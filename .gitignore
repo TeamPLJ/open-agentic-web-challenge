@@ -19,3 +19,11 @@ __pycache__/
 dist/
 build/
 *.log
+# 비밀·키 (절대 올리지 않음)
+*secret*
+*token*
+# 봉인한 평가 문제
+sealed/
+eval_sealed/
+# 운영체제·편집기
+# 의존성·빌드
