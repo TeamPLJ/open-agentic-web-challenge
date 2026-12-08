@@ -3,7 +3,7 @@
 NC AI 과정 팀 프로젝트 **Team PLJ** (박준 · 이성빈 · 정승희)의 팀 공용 저장소입니다.
 
 - **할 일·회의록·주간 보고**: [Team PLJ 보드](https://github.com/orgs/TeamPLJ/projects/1/views/2) (공개, 강사님 공유용 링크)
-- **공모전 자료**: [docs/공모전](docs/공모전/README.md) — Open Agentic Web Challenge 한글 정리와 원문 링크
+- **공모전 자료**: [위키 「공모전 자료」](https://github.com/TeamPLJ/team/wiki/%EA%B3%B5%EB%AA%A8%EC%A0%84-%EC%9E%90%EB%A3%8C) — Open Agentic Web Challenge 한글 정리와 원문 링크 (12/8 저장소에서 위키로 옮김)
 - **코드**: 데스크별 저장소에 따로 둡니다 (만들면 여기에 링크)
 
 ## 기록 쓰는 법
