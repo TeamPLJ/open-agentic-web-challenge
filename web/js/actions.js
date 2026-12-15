@@ -4,7 +4,7 @@
 export function createSiteActions({ confirm, run }) {
   return [{
     name: 'analyze_selected_photos',
-    description: 'Compare the three photos the visitor has selected on this page. '
+    description: 'Compare the photos (1 to 3, front first) the visitor has selected on this page. '
       + 'Returns face similarity, image similarity and hash distance for each pair. Results are candidates for human review.',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     effect: 'compute-private-data',

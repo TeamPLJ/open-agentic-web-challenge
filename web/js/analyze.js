@@ -1,7 +1,9 @@
 // The single entry point used by the page, the site action and the tests.
 import { THRESHOLDS } from './config.js';
 
-export const PHOTO_COUNT = 3;
+// Front photo is required (first); up to two side views are optional.
+export const MIN_PHOTOS = 1;
+export const MAX_PHOTOS = 3;
 
 let worker = null, nextId = 0;
 const waiting = new Map();
@@ -44,12 +46,14 @@ export function unsupportedReason() {
 }
 
 /**
- * Compares three photos in this browser. Resolves to a JSON-serializable report without
+ * Compares one to three photos (the first is the front view) in this browser. Resolves to a JSON-serializable report without
  * face descriptors or hashes. `thresholds` and `models` override the settings (used by tests).
  */
 export async function analyze(files, { thresholds, models, onProgress } = {}) {
   const list = [...files];
-  if (list.length !== PHOTO_COUNT) throw new Error(`Choose exactly ${PHOTO_COUNT} photos.`);
+  if (list.length < MIN_PHOTOS || list.length > MAX_PHOTOS) {
+    throw new Error(`Choose 1 to ${MAX_PHOTOS} photos (front first).`);
+  }
   return call('analyze', { files: list, thresholds: { ...THRESHOLDS, ...thresholds }, models }, onProgress);
 }
 

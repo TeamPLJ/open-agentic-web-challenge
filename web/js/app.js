@@ -1,4 +1,6 @@
-import { analyze, PHOTO_COUNT, unsupportedReason } from './analyze.js';
+import { analyze, MIN_PHOTOS, MAX_PHOTOS, unsupportedReason } from './analyze.js';
+
+const ready = n => n >= MIN_PHOTOS && n <= MAX_PHOTOS;
 import { createSiteActions, register } from './actions.js';
 import { MODELS, THRESHOLDS } from './config.js';
 
@@ -102,16 +104,16 @@ function run() {
       running = null;
       $('bar').hidden = true;
       $('files').disabled = false;
-      $('run').disabled = files.length !== PHOTO_COUNT;
+      $('run').disabled = !ready(files.length);
     });
   return running;
 }
 
 $('files').addEventListener('change', event => {
   files = [...event.target.files];
-  $('run').disabled = files.length !== PHOTO_COUNT;
+  $('run').disabled = !ready(files.length);
   $('results').hidden = true;
-  status(files.length === PHOTO_COUNT ? 'Ready.' : `Choose exactly ${PHOTO_COUNT} photos (selected ${files.length}).`);
+  status(ready(files.length) ? 'Ready. The first photo is the front view.' : `Choose 1 to ${MAX_PHOTOS} photos (selected ${files.length}).`);
   preview();
 });
 $('run').addEventListener('click', () => run().catch(() => {}));
@@ -127,7 +129,7 @@ function confirmAction(message) {
 register(createSiteActions({
   confirm: confirmAction,
   run: () => {
-    if (files.length !== PHOTO_COUNT) throw new Error(`The visitor has not selected ${PHOTO_COUNT} photos.`);
+    if (!ready(files.length)) throw new Error(`The visitor has not selected 1 to ${MAX_PHOTOS} photos.`);
     return run();
   },
 }));

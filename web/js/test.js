@@ -41,10 +41,12 @@ async function loadPhotos() {
 
 const photos = await loadPhotos();
 
-await test('rejects anything but three photos', async () => {
+await test('rejects zero or more than three photos, accepts one front photo', async () => {
   const one = await blank();
-  await analyze([one]).then(() => { throw new Error('accepted one photo'); },
-    error => assert(/exactly 3/.test(error.message), error.message));
+  await analyze([]).then(() => { throw new Error('accepted zero photos'); }, () => {});
+  await analyze([one, one, one, one]).then(() => { throw new Error('accepted four photos'); }, () => {});
+  const r = await analyze([one]);
+  assert(r.photos.length === 1 && r.pairs.length === 0, 'one photo gives no pairs');
 });
 
 await test('a photo without a face is reported as no face, other columns still measured', async () => {

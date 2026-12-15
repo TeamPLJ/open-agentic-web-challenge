@@ -1,6 +1,6 @@
 # Face and Photo Candidate Search
 
-A static page that compares three photos entirely in the visitor's browser. Nothing is uploaded.
+A static page that compares one to three photos (front first, side views optional) entirely in the visitor's browser. Nothing is uploaded.
 Results are **candidates** for a person to check; the scores are not probabilities.
 
 ## Run
