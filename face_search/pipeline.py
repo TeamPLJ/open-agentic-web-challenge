@@ -19,10 +19,10 @@ def run_pipeline(photo_paths, models):
 
 
 def _process_photo(path, models):
-    face = detect_faces(path, models["detector"])
+    face, aligned = detect_faces(path, models["detector"])
     return {
         "path": path,
         "face": face,
-        "embeddings": {name: embed_face(face, models[name]) for name in MODEL_NAMES},
+        "embeddings": {name: embed_face(aligned, models[name]) for name in MODEL_NAMES},
         "fingerprint": fingerprint(path, models["sscd"]),
     }

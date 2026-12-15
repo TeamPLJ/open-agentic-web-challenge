@@ -4,6 +4,8 @@ import cv2
 import numpy as np
 import pdqhash
 
+from ..image import load_bgr
+
 
 def pdq_hash(image_path):
     """해시를 16진수 64자 문자열로 돌려줘요. 사진은 크기 조절이나 정렬 없이 그대로 넣어요."""
@@ -17,6 +19,4 @@ def pdq_distance(hash_a, hash_b):
 
 
 def _load_rgb(image_path):
-    # cv2.imread는 Windows에서 한글 경로를 읽지 못해서 바이트를 읽어 디코드해요.
-    data = np.fromfile(image_path, dtype=np.uint8)
-    return cv2.cvtColor(cv2.imdecode(data, cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
+    return cv2.cvtColor(load_bgr(image_path), cv2.COLOR_BGR2RGB)

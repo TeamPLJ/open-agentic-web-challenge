@@ -7,6 +7,7 @@
 import argparse
 import os
 
+from .detect import NO_FACE
 from .load_models import load_models
 from .pipeline import run_pipeline
 
@@ -27,7 +28,7 @@ def main():
 def format_table(result):
     """값이 없는 칸은 -로 보여줘요."""
     lines = [
-        f"사진 {number}: {photo['path']}"
+        f"사진 {number}: {photo['path']}" + (f" ({NO_FACE})" if photo["face"] == NO_FACE else "")
         for number, photo in enumerate(result["photos"], start=1)
     ]
     rows = [_cells(row) for row in result["pairs"]]
