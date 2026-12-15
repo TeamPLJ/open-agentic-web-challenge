@@ -30,3 +30,43 @@ eval_sealed/
 # 로컬 시험 사진·측정 결과 (올리지 않음)
 web/local/
 *.onnx
+
+# 로컬 전용
+.scratch/
+*기획서*.md
+docs/face-test-photo-links.html
+
+# 모델 가중치
+models/
+weights/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# 사진
+photos/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.webp
+*.ppm
+
+# 식별값·지문 결과
+results/
+outputs/
+*.npy
+*.npz
+*.pkl
+*.result.json
+
+# Python
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
+
+# 도구 작업 폴더
+.claude/
