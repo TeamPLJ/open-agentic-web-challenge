@@ -16,6 +16,8 @@ def test_three_photos_give_a_result_table(make_photo):
         assert set(photo["fingerprint"]) == {"pdq", "sscd"}
     assert [(row["a"], row["b"]) for row in result["pairs"]] == [(0, 1), (0, 2), (1, 2)]
     for row in result["pairs"]:
-        assert set(row) == {"a", "b", "face_similarity", "pdq_distance", "sscd_distance"}
+        assert set(row) == {
+            "a", "b", "face_similarity", "pdq_distance", "sscd_distance", "face_candidate",
+        }
         assert set(row["face_similarity"]) == {"lvface_b", "adaface_r100"}
     assert json.loads(json.dumps(result)) == result
