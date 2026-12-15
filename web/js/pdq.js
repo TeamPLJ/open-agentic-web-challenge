@@ -88,14 +88,30 @@ function dct(a) {
   return out;
 }
 
-// Returns the 256-bit hash (Uint8Array of 0/1, bit k = row*16+column) and its quality 0..100.
+function threshold(coefficients) {
+  const median = Float32Array.from(coefficients).sort()[127];
+  return Uint8Array.from(coefficients, v => (v > median ? 1 : 0));
+}
+
+// Returns 256-bit hashes (Uint8Array of 0/1, bit k = row*16+column) and the quality 0..100.
+// Mirroring left to right negates the odd horizontal frequencies, which are the even columns here.
 export function pdqHash(rgb, width, height) {
   const luma = lumaOf(rgb, width * height);
   blur(luma, width, height);
   const small = decimate(luma, width, height);
   const coefficients = dct(small);
-  const median = Float32Array.from(coefficients).sort()[127];
-  return { bits: Uint8Array.from(coefficients, v => (v > median ? 1 : 0)), quality: quality(small) };
+  return {
+    bits: threshold(coefficients),
+    mirroredBits: threshold(coefficients.map((v, k) => (k % 2 === 0 ? -v : v))),
+    quality: quality(small),
+  };
+}
+
+// 64 hex digits, most significant bit first, as the reference tools print it.
+export function toHex(bits) {
+  let hex = '';
+  for (let k = 252; k >= 0; k -= 4) hex += (bits[k] | bits[k + 1] << 1 | bits[k + 2] << 2 | bits[k + 3] << 3).toString(16);
+  return hex;
 }
 
 export function hammingDistance(a, b) {

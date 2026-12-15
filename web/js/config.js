@@ -21,15 +21,6 @@ export const MODELS = {
   },
 };
 
-// null = no candidate decision for that column; scores are still shown.
-// Left empty on purpose: the team has no licensed evaluation set to set these on.
-// Values to use once measured: face cosine (above), SSCD cosine (above), PDQ distance (at or below).
-export const THRESHOLDS = {
-  faceSimilarity: null,
-  imageSimilarity: null,
-  hashDistance: null,
-};
-
 export const DETECTION_THRESHOLD = 0.6;
 export const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 export const CACHE_NAME = 'face-search-models-v1';

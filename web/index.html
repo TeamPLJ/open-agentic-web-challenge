@@ -3,14 +3,14 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Face and Photo Candidate Search</title>
+  <title>Face Descriptor and Image Fingerprint</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <main>
-  <h1>Face and Photo Candidate Search</h1>
-  <p class="lead">Choose a front photo first, then up to two side views (optional). The page compares the faces and the pictures themselves, so you can find
-    likely matches, including cropped or mirrored copies.</p>
+  <h1>Face Descriptor and Image Fingerprint</h1>
+  <p class="lead">Choose a front photo first, then up to two side views (optional). Each photo is turned into a
+    face descriptor and an image fingerprint.</p>
   <p class="notice"><strong>Your photos never leave this device.</strong> Everything is computed in your browser.
     The first run downloads the models (<span id="download-size"></span>) from Hugging Face and keeps them in the browser cache.</p>
 
@@ -24,13 +24,9 @@
 
   <section id="results" hidden>
     <h2>Results</h2>
-    <p class="notice">A <strong>candidate</strong> is not a match. These scores are not probabilities.
-      A person must check every candidate.</p>
-    <div class="scroll"><table id="pair-table"></table></div>
-    <p id="criteria" class="muted"></p>
-    <p id="problems" class="problem"></p>
-    <h3>Photos</h3>
-    <div class="scroll"><table id="photo-table"></table></div>
+    <p class="notice">A face descriptor is biometric data. Keep the saved file private.</p>
+    <button id="download">Save as JSON</button>
+    <div id="cards"></div>
   </section>
 
   <details>
@@ -38,14 +34,6 @@
     <ul id="licenses"></ul>
   </details>
 </main>
-
-<dialog id="confirm">
-  <form method="dialog">
-    <p id="confirm-text"></p>
-    <button value="yes">Allow</button>
-    <button value="no" autofocus>Decline</button>
-  </form>
-</dialog>
 
 <script type="module" src="js/app.js"></script>
 </body>

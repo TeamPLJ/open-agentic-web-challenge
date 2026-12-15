@@ -18,7 +18,8 @@ export async function detectFace(ort, session, bitmap) {
 
   let best = null;
   for (const stride of [8, 16, 32]) {
-    const cls = out[`cls_${stride}`].data, obj = out[`obj_${stride}`].data, kps = out[`kps_${stride}`].data;
+    const cls = out[`cls_${stride}`].data, obj = out[`obj_${stride}`].data;
+    const kps = out[`kps_${stride}`].data, bbox = out[`bbox_${stride}`].data;
     const cols = SIZE / stride;
     for (let i = 0; i < cls.length; i++) {
       const score = Math.sqrt(Math.max(0, cls[i]) * Math.max(0, obj[i]));
@@ -28,7 +29,9 @@ export async function detectFace(ort, session, bitmap) {
         (kps[i * 10 + 2 * k] + col) * stride / scale,
         (kps[i * 10 + 2 * k + 1] + row) * stride / scale,
       ]);
-      best = { score, points };
+      const w = Math.exp(bbox[i * 4 + 2]) * stride / scale, h = Math.exp(bbox[i * 4 + 3]) * stride / scale;
+      const cx = (bbox[i * 4] + col) * stride / scale, cy = (bbox[i * 4 + 1] + row) * stride / scale;
+      best = { score, points, box: [cx - w / 2, cy - h / 2, w, h] };
     }
   }
   return best;

@@ -9,11 +9,7 @@ h1 { margin: 0 0 8px; }
 .previews img { width: 160px; height: 120px; object-fit: contain; border: 1px solid #8886; border-radius: 6px; }
 button { font: inherit; padding: 4px 16px; }
 progress { width: 100%; }
-.scroll { overflow-x: auto; }
-table { border-collapse: collapse; width: 100%; }
-th, td { border-bottom: 1px solid #8886; padding: 6px 10px; text-align: left; white-space: nowrap; }
-.badge { margin-left: 8px; padding: 1px 8px; border-radius: 10px; font-size: 12px; background: #b45309; color: #fff; }
-.badge.off { background: #6b7280; }
+dt { font-weight: 600; margin-top: 8px; }
+dd { margin: 0; overflow-wrap: anywhere; }
+.value { font-family: ui-monospace, monospace; font-size: 14px; }
 .muted { opacity: .7; }
-.problem { color: #c0392b; }
-dialog { max-width: 420px; border-radius: 8px; }

@@ -6,7 +6,7 @@
 <pre id="log"></pre>
 <script type="module">
 import { extractRaw } from './js/analyze.js';
-import { hammingDistance } from './js/pdq.js';
+import { hammingDistance, toHex } from './js/pdq.js';
 
 const log = t => { document.getElementById('log').textContent += t + '\n'; };
 const cos = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
@@ -18,6 +18,9 @@ try {
     file: r.file,
     // The reference vector may be listed in either bit order.
     hashBitsDifferent: Math.min(hammingDistance(mine[i].hash, r.hash), hammingDistance(mine[i].hash, [...r.hash].reverse())),
+    // Distance to the closest of the 8 rotated/mirrored reference hashes, and which one it is.
+    mirrored: r.dihedral.map((h, k) => [hammingDistance(mine[i].mirroredHash, [...h].reverse()), k]).sort((x, y) => x[0] - y[0])[0].join(' bits, variant '),
+    hex: toHex(mine[i].hash) === toHex([...r.hash].reverse()),
     quality: `${mine[i].quality}/${r.quality}`,
     imageCosine: mine[i].image && +cos(mine[i].image, r.image).toFixed(5),
     faceCosine: mine[i].face && r.face ? +cos(mine[i].face, r.face).toFixed(5) : 'not compared',

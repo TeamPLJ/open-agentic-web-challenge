@@ -1,7 +1,5 @@
-// The single entry point used by the page, the site action and the tests.
-import { THRESHOLDS } from './config.js';
-
-// Front photo is required (first); up to two side views are optional.
+// The single entry point used by the page and the tests.
+// Front photo first; up to two side views are optional.
 export const MIN_PHOTOS = 1;
 export const MAX_PHOTOS = 3;
 
@@ -46,18 +44,18 @@ export function unsupportedReason() {
 }
 
 /**
- * Compares one to three photos (the first is the front view) in this browser. Resolves to a JSON-serializable report without
- * face descriptors or hashes. `thresholds` and `models` override the settings (used by tests).
+ * Turns one to three photos into face descriptors and image fingerprints, in this browser.
+ * Resolves to a JSON-serializable report. `models` overrides the model settings (used by tests).
  */
-export async function analyze(files, { thresholds, models, onProgress } = {}) {
+export async function analyze(files, { models, onProgress } = {}) {
   const list = [...files];
   if (list.length < MIN_PHOTOS || list.length > MAX_PHOTOS) {
     throw new Error(`Choose 1 to ${MAX_PHOTOS} photos (front first).`);
   }
-  return call('analyze', { files: list, thresholds: { ...THRESHOLDS, ...thresholds }, models }, onProgress);
+  return call('analyze', { files: list, models }, onProgress);
 }
 
-/** Raw descriptors for the local measurement and parity pages. Not exposed to agents. */
+/** Raw descriptors for the local measurement and parity pages. */
 export function extractRaw(files, { onProgress, faces = true } = {}) {
   return call('raw', { files: [...files], faces }, onProgress);
 }

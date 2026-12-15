@@ -1,8 +1,7 @@
 import { analyze, MIN_PHOTOS, MAX_PHOTOS, unsupportedReason } from './analyze.js';
+import { MODELS } from './config.js';
 
 const ready = n => n >= MIN_PHOTOS && n <= MAX_PHOTOS;
-import { createSiteActions, register } from './actions.js';
-import { MODELS, THRESHOLDS } from './config.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, text, className) => {
@@ -12,18 +11,13 @@ const el = (tag, text, className) => {
   return node;
 };
 
-let files = [], running = null;
+let files = [], lastReport = null;
 
 const megabytes = bytes => Math.round(bytes / 1048576);
 const totalBytes = Object.values(MODELS).reduce((s, m) => s + m.bytes, 0);
 $('download-size').textContent = `about ${megabytes(totalBytes)} MB`;
 for (const model of Object.values(MODELS)) $('licenses').append(el('li', `${model.label}: ${model.license}`));
 $('licenses').append(el('li', 'PDQ hash (JavaScript port of the Meta reference): BSD'));
-
-const threshold = (value, text) => (value === null ? 'no threshold yet' : `${text} ${value}`);
-$('criteria').textContent = `Candidate rules: face similarity ${threshold(THRESHOLDS.faceSimilarity, 'above')}; `
-  + `image similarity ${threshold(THRESHOLDS.imageSimilarity, 'above')}; `
-  + `hash distance ${threshold(THRESHOLDS.hashDistance, 'at or below')}.`;
 
 function status(text) { $('status').textContent = text; }
 
@@ -39,43 +33,36 @@ function preview() {
   }));
 }
 
-function cell(pair, value) {
-  if (pair.status === 'no_face') return el('td', 'no face', 'muted');
-  if (pair.status === 'unmeasured') {
-    const td = el('td', 'not measured', 'muted');
-    td.title = pair.reason;
-    return td;
-  }
-  const td = el('td', String(value));
-  if (pair.candidate === true) td.append(el('span', 'candidate', 'badge'));
-  if (pair.candidate === null) td.append(el('span', 'not judged', 'badge off'));
-  return td;
-}
+const short = values => `[${values.slice(0, 4).map(v => v.toFixed(4)).join(', ')}, ...] (${values.length} numbers)`;
 
-function row(cells, header) {
-  const tr = el('tr');
-  tr.append(...cells.map(c => (c instanceof Node ? c : el(header ? 'th' : 'td', c))));
-  return tr;
+function card(photo) {
+  const { face, faceDescriptor, fingerprint } = photo;
+  const list = el('dl');
+  const add = (name, text, ok = true) => list.append(el('dt', name), el('dd', text, ok ? 'value' : 'muted'));
+  add('Face', { ok: `found, score ${face.score}, box ${face.box}`, no_face: 'no face found' }[face.status] ?? 'not measured', face.status === 'ok');
+  for (const [name, part] of [['Face descriptor', faceDescriptor], ['Fingerprint: SSCD', fingerprint.sscd]]) {
+    add(name, part.status === 'ok' ? short(part.values) : `not available: ${part.reason}`, part.status === 'ok');
+  }
+  add('Fingerprint: PDQ', fingerprint.pdq.hash);
+  add('Fingerprint: PDQ, mirrored', fingerprint.pdq.mirroredHash);
+  const section = el('section');
+  section.append(el('h3', `Photo ${photo.index + 1}`), list);
+  return section;
 }
 
 function render(report) {
-  $('photo-table').replaceChildren(
-    row(['Photo', 'Size', 'Face', 'Detection score', 'Hash quality'], true),
-    ...report.photos.map(p => row([
-      `Photo ${p.index + 1}`, `${p.width} x ${p.height}`,
-      { ok: 'found', no_face: 'no face', unmeasured: 'not measured' }[p.face.status],
-      p.face.score === undefined ? '-' : String(p.face.score), String(p.hashQuality),
-    ])));
-  $('pair-table').replaceChildren(
-    row(['Pair', 'Face similarity', 'Image similarity (SSCD)', 'Hash distance (PDQ)'], true),
-    ...report.pairs.map(p => row([
-      `${p.a + 1} and ${p.b + 1}`, cell(p.face, p.face.similarity),
-      cell(p.image, p.image.similarity), cell(p.hash, p.hash.distance),
-    ])));
-  const problems = Object.values(report.models).filter(m => m.status !== 'ok').map(m => m.reason);
-  $('problems').textContent = problems.length ? `Not measured: ${problems.join('; ')}` : '';
+  lastReport = report;
+  $('cards').replaceChildren(...report.photos.map(card));
   $('results').hidden = false;
 }
+
+$('download').addEventListener('click', () => {
+  const link = el('a');
+  link.href = URL.createObjectURL(new Blob([JSON.stringify(lastReport, null, 2)], { type: 'application/json' }));
+  link.download = 'descriptors.json';
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+});
 
 function progress(p) {
   if (p.stage === 'download') status(`Downloading ${p.model}: ${megabytes(p.loaded)} / ${megabytes(p.total)} MB`);
@@ -85,28 +72,19 @@ function progress(p) {
   $('bar').hidden = p.stage !== 'download';
 }
 
-function run() {
-  if (running) return running;
+async function run() {
   $('run').disabled = $('files').disabled = true;
   $('results').hidden = true;
   const started = performance.now();
-  running = analyze(files, { onProgress: progress })
-    .then(report => {
-      render(report);
-      status(`Done in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
-      return report;
-    })
-    .catch(error => {
-      status(`Analysis failed: ${error.message} A desktop browser with more free memory may be needed.`);
-      throw error;
-    })
-    .finally(() => {
-      running = null;
-      $('bar').hidden = true;
-      $('files').disabled = false;
-      $('run').disabled = !ready(files.length);
-    });
-  return running;
+  try {
+    render(await analyze(files, { onProgress: progress }));
+    status(`Done in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
+  } catch (error) {
+    status(`Analysis failed: ${error.message} A desktop browser with more free memory may be needed.`);
+  }
+  $('bar').hidden = true;
+  $('files').disabled = false;
+  $('run').disabled = !ready(files.length);
 }
 
 $('files').addEventListener('change', event => {
@@ -116,23 +94,7 @@ $('files').addEventListener('change', event => {
   status(ready(files.length) ? 'Ready. The first photo is the front view.' : `Choose 1 to ${MAX_PHOTOS} photos (selected ${files.length}).`);
   preview();
 });
-$('run').addEventListener('click', () => run().catch(() => {}));
-
-function confirmAction(message) {
-  const dialog = $('confirm');
-  $('confirm-text').textContent = message;
-  dialog.returnValue = 'no';
-  dialog.showModal();
-  return new Promise(resolve => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'yes'), { once: true }));
-}
-
-register(createSiteActions({
-  confirm: confirmAction,
-  run: () => {
-    if (!ready(files.length)) throw new Error(`The visitor has not selected 1 to ${MAX_PHOTOS} photos.`);
-    return run();
-  },
-}));
+$('run').addEventListener('click', run);
 
 const unsupported = unsupportedReason();
 if (unsupported) {

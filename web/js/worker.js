@@ -6,8 +6,7 @@ import { decode, toRgb } from './image.js';
 import { alignFace, detectFace } from './detect.js';
 import { faceDescriptor } from './embed.js';
 import { imageDescriptor } from './sscd.js';
-import { pdqHash } from './pdq.js';
-import { comparePair } from './compare.js';
+import { pdqHash, toHex } from './pdq.js';
 
 ort.env.wasm.wasmPaths = ORT_BASE;
 ort.env.wasm.numThreads = 1;
@@ -39,7 +38,7 @@ async function loadAll(overrides, report) {
   return models;
 }
 
-// Everything computed from one photo. Descriptors never leave the worker except for measurement.
+// Everything computed from one photo.
 async function extract(blob, models, { faces = true } = {}) {
   const bitmap = await decode(blob);
   const { width, height } = bitmap;
@@ -57,11 +56,14 @@ async function extract(blob, models, { faces = true } = {}) {
     const found = await detectFace(ort, models.yunet.session, bitmap);
     if (!found) photo.faceStatus = { status: 'no_face' };
     else {
-      photo.faceStatus = { status: 'ok', score: Math.round(found.score * 1000) / 1000 };
+      photo.faceStatus = {
+        status: 'ok', score: Math.round(found.score * 1000) / 1000,
+        box: found.box.map(Math.round), landmarks: found.points.map(p => p.map(Math.round)),
+      };
       if (models.auraface.session) {
         photo.face = await faceDescriptor(ort, models.auraface.session, alignFace(bitmap, found.points));
       } else {
-        photo.faceStatus = { status: 'unmeasured', score: photo.faceStatus.score, reason: models.auraface.reason };
+        photo.faceReason = models.auraface.reason;
       }
     }
   }
@@ -69,25 +71,28 @@ async function extract(blob, models, { faces = true } = {}) {
   return photo;
 }
 
-async function analyze({ files, thresholds, models: overrides }, report) {
+// Input: photos. Output: a face descriptor and an image fingerprint for each.
+async function analyze({ files, models: overrides }, report) {
   const models = await loadAll(overrides, report);
   const photos = [];
   for (const [index, file] of files.entries()) {
     report({ stage: 'photo', index, count: files.length });
-    photos.push(await extract(file, models));
-  }
-  const pairs = [];
-  for (let a = 0; a < photos.length; a++) {
-    for (let b = a + 1; b < photos.length; b++) pairs.push({ a, b, ...comparePair(photos[a], photos[b], thresholds) });
+    const p = await extract(file, models);
+    const faceReason = p.faceReason ?? p.faceStatus.reason ?? (p.faceStatus.status === 'no_face' ? 'no face found' : undefined);
+    photos.push({
+      index, width: p.width, height: p.height,
+      face: p.faceStatus,
+      faceDescriptor: p.face ? { status: 'ok', values: [...p.face] } : { status: p.faceStatus.status === 'no_face' ? 'no_face' : 'unmeasured', reason: faceReason },
+      fingerprint: {
+        pdq: { status: 'ok', hash: toHex(p.hash.bits), mirroredHash: toHex(p.hash.mirroredBits), quality: p.hash.quality },
+        sscd: p.image ? { status: 'ok', values: [...p.image] } : { status: 'unmeasured', reason: p.imageReason },
+      },
+    });
   }
   return {
-    thresholds,
-    models: Object.fromEntries(Object.entries(models).map(([name, m]) =>
-      [name, m.session ? { status: 'ok' } : { status: 'unmeasured', reason: m.reason }])),
-    photos: photos.map((p, index) => ({
-      index, width: p.width, height: p.height, face: p.faceStatus, hashQuality: p.hash.quality,
-    })),
-    pairs,
+    models: Object.fromEntries(Object.entries(models).map(([name, m]) => [name,
+      { source: { ...MODELS[name], ...overrides?.[name] }.url, ...(m.session ? { status: 'ok' } : { status: 'unmeasured', reason: m.reason }) }])),
+    photos,
   };
 }
 
@@ -100,7 +105,7 @@ async function raw({ files, faces }, report) {
     const p = await extract(file, models, { faces });
     out.push({
       faceStatus: p.faceStatus, face: p.face && [...p.face], image: p.image && [...p.image],
-      hash: [...p.hash.bits], quality: p.hash.quality,
+      hash: [...p.hash.bits], mirroredHash: [...p.hash.mirroredBits], quality: p.hash.quality,
     });
   }
   return out;

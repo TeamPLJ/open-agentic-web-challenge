@@ -102,7 +102,9 @@ def main():
             continue
         image = read(path)
         vector, quality = pdqhash.compute(np.array(image))
+        dihedral, _ = pdqhash.compute_dihedral(np.array(image))
         out.append({"file": path.name, "hash": [int(b) for b in vector], "quality": int(quality),
+                    "dihedral": [[int(b) for b in v] for v in dihedral],
                     "image": sscd(image), "face": face(image) if face else None})
     (args.photos / "reference.json").write_text(json.dumps(out))
     print(f"wrote {len(out)} references, face={'yes' if face else 'no'}")
