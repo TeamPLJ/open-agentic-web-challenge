@@ -4,7 +4,11 @@ version = "0.1.0"
 description = "사진 3장의 식별값과 지문을 만들어 후보를 비교해요."
 requires-python = ">=3.13"
 # 패키지를 더하면 여기에 한 줄씩 적어요.
-dependencies = []
+dependencies = [
+    "numpy",
+    "opencv-python",
+    "pdqhash",
+]
 
 [dependency-groups]
 dev = [
