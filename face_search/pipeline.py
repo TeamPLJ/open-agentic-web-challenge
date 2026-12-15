@@ -16,7 +16,7 @@ def run_pipeline(photo_paths, models, thresholds=None):
     """
     photos = [_process_photo(str(path), models) for path in photo_paths]
     pairs = [
-        {"a": a, "b": b, **compare(photos[a], photos[b], thresholds)}
+        {"a": a, "b": b, **compare(photos[a], photos[b], models, thresholds)}
         for a, b in combinations(range(len(photos)), 2)
     ]
     return {"photos": photos, "pairs": pairs, "notice": NOTICE}

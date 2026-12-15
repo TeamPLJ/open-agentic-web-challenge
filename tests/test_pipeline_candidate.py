@@ -54,10 +54,10 @@ def test_a_pair_below_either_threshold_is_not_a_face_candidate(models_dir, three
         {"face_similarity": {"lvface_b": 0.3, "adaface_r100": None}},
     ],
 )
-def test_without_both_thresholds_no_pair_is_judged_and_the_row_says_so(make_photo, thresholds):
-    photo = make_photo("front")
-
-    result = run_pipeline([photo] * 3, load_models(), thresholds)
+def test_without_both_thresholds_no_pair_is_judged_and_the_row_says_so(
+    models_dir, three_views, thresholds
+):
+    result = run_pipeline(three_views, load_models(models_dir), thresholds)
 
     assert [row["face_candidate"] for row in result["pairs"]] == ["기준값 없음"] * 3
 
@@ -72,13 +72,13 @@ def test_a_pair_with_a_faceless_photo_is_not_judged_for_a_face_candidate(
     assert [row["face_candidate"] for row in result["pairs"]] == ["얼굴 없음", True, "얼굴 없음"]
 
 
-def test_a_pair_missing_one_models_similarity_is_left_unjudged(models_dir, three_views):
+def test_a_pair_with_one_candidate_model_unmeasured_is_marked_unmeasured(models_dir, three_views):
     models = load_models(models_dir)
     models["embedders"]["adaface_r100"] = None
 
     result = run_pipeline(three_views, models, _face_thresholds(0.3, 0.3))
 
-    assert [row["face_candidate"] for row in result["pairs"]] == [None] * 3
+    assert [row["face_candidate"] for row in result["pairs"]] == ["미측정"] * 3
 
 
 def test_only_the_two_candidate_models_decide_the_face_candidate(models_dir, three_views):
