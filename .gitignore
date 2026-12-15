@@ -1,30 +1,22 @@
-# 비밀·키 (절대 올리지 않음)
+# 로컬 전용
+.scratch/
+*기획서*.md
+# 환경 변수와 키
 .env
 .env.*
 !.env.example
 *.key
 *.pem
 secrets/
-*secret*
-*token*
-
-# 봉인한 평가 문제
-sealed/
-eval_sealed/
-
-# 운영체제·편집기
+# 운영체제와 편집기
 .DS_Store
 Thumbs.db
-.vscode/
 .idea/
-
-# 의존성·빌드
+.vscode/
+# 의존성, 캐시, 빌드 결과
 node_modules/
+.venv/
+__pycache__/
 dist/
 build/
 *.log
-# 환경 변수와 키
-# 운영체제와 편집기
-# 의존성, 캐시, 빌드 결과
-.venv/
-__pycache__/
