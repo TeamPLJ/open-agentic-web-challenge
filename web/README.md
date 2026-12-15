@@ -35,7 +35,7 @@ ONNX Runtime Web (MIT) is loaded from jsDelivr.
 ## Checked and not checked
 
 - PDQ: same 256 bits as `pdqhash` on 11 photos, for the plain and the mirrored hash. SSCD: cosine 0.9998 or higher against the official TorchScript model.
-- Face descriptors: identical 112x112 pixels give cosine 1.000000 in the browser and in Python onnxruntime.
-  Through the whole pipeline the cosine is 0.975 to 0.996 (8 of 11 photos reach the 0.99 target set beforehand).
-  The difference comes from how the face crop is resampled (canvas vs. OpenCV).
+- Face descriptors: cosine 0.9999 or higher against the Python pipeline (OpenCV and onnxruntime) on 11 photos,
+  from the photo file to the 512 numbers. The target set beforehand was 0.99. `js/resample.js` follows OpenCV's
+  resizing and warping, because the browser's own canvas scaling gave 0.975 to 0.996.
 - Not tested on phones.

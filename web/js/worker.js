@@ -53,7 +53,7 @@ async function extract(blob, models, { faces = true } = {}) {
   } else if (!models.yunet.session) {
     photo.faceStatus = { status: 'unmeasured', reason: models.yunet.reason };
   } else {
-    const found = await detectFace(ort, models.yunet.session, bitmap);
+    const found = await detectFace(ort, models.yunet.session, rgb, width, height);
     if (!found) photo.faceStatus = { status: 'no_face' };
     else {
       photo.faceStatus = {
@@ -61,7 +61,7 @@ async function extract(blob, models, { faces = true } = {}) {
         box: found.box.map(Math.round), landmarks: found.points.map(p => p.map(Math.round)),
       };
       if (models.auraface.session) {
-        photo.face = await faceDescriptor(ort, models.auraface.session, alignFace(bitmap, found.points));
+        photo.face = await faceDescriptor(ort, models.auraface.session, alignFace(rgb, width, height, found.points));
       } else {
         photo.faceReason = models.auraface.reason;
       }

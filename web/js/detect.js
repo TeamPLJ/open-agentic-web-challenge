@@ -1,19 +1,19 @@
 // YuNet face detection and 5-point alignment to 112x112.
-import { canvas2d, rgbOf, toPlanes } from './image.js';
+import { toPlanes } from './image.js';
+import { resize, warpSimilarity } from './resample.js';
 import { DETECTION_THRESHOLD } from './config.js';
 
 const SIZE = 640;
 // ArcFace alignment template: eyes, nose, mouth corners in a 112x112 crop.
 const TEMPLATE = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
 
-export async function detectFace(ort, session, bitmap) {
-  const scale = Math.min(SIZE / bitmap.width, SIZE / bitmap.height);
-  const ctx = canvas2d(SIZE, SIZE);
-  ctx.fillStyle = '#000';
-  ctx.fillRect(0, 0, SIZE, SIZE);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(bitmap, 0, 0, bitmap.width * scale, bitmap.height * scale);
-  const planes = toPlanes(rgbOf(ctx), SIZE * SIZE, [2, 1, 0], v => v); // BGR, 0..255
+export async function detectFace(ort, session, rgb, width, height) {
+  const scale = Math.min(SIZE / width, SIZE / height);
+  const w = Math.round(width * scale), h = Math.round(height * scale);
+  const small = resize(rgb, width, height, w, h);
+  const square = new Uint8ClampedArray(SIZE * SIZE * 3); // black padding on the right and bottom
+  for (let y = 0; y < h; y++) square.set(small.subarray(y * w * 3, (y + 1) * w * 3), y * SIZE * 3);
+  const planes = toPlanes(square, SIZE * SIZE, [2, 1, 0], v => v); // BGR, 0..255
   const out = await session.run({ [session.inputNames[0]]: new ort.Tensor('float32', planes, [1, 3, SIZE, SIZE]) });
 
   let best = null;
@@ -40,7 +40,7 @@ export async function detectFace(ort, session, bitmap) {
 const mean = points => [0, 1].map(k => points.reduce((s, p) => s + p[k], 0) / points.length);
 
 // Least-squares similarity transform from the 5 landmarks to the template.
-export function alignFace(bitmap, points) {
+export function alignFace(rgb, width, height, points) {
   const from = mean(points), to = mean(TEMPLATE);
   let a = 0, b = 0, d = 0;
   points.forEach((p, i) => {
@@ -50,9 +50,11 @@ export function alignFace(bitmap, points) {
     d += x * x + y * y;
   });
   a /= d; b /= d;
-  const ctx = canvas2d(112, 112);
-  ctx.imageSmoothingQuality = 'high';
-  ctx.setTransform(a, b, -b, a, to[0] - (a * from[0] - b * from[1]), to[1] - (b * from[0] + a * from[1]));
-  ctx.drawImage(bitmap, 0, 0);
-  return rgbOf(ctx);
+  const tx = to[0] - (a * from[0] - b * from[1]), ty = to[1] - (b * from[0] + a * from[1]);
+  // Large faces are shrunk first so the bilinear warp does not skip pixels.
+  const shrink = Math.min(1, Math.hypot(a, b));
+  if (shrink === 1) return warpSimilarity(rgb, width, height, { a, b, tx, ty }, 112);
+  const w = Math.round(width * shrink), h = Math.round(height * shrink);
+  const small = resize(rgb, width, height, w, h, 1 / shrink, 1 / shrink);
+  return warpSimilarity(small, w, h, { a: a / shrink, b: b / shrink, tx, ty }, 112);
 }
