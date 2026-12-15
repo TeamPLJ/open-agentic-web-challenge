@@ -21,11 +21,13 @@ export const MODELS = {
   },
 };
 
-// null = no candidate decision is made for that column.
+// null = no candidate decision for that column; scores are still shown.
+// Left empty on purpose: the team has no licensed evaluation set to set these on.
+// Values to use once measured: face cosine (above), SSCD cosine (above), PDQ distance (at or below).
 export const THRESHOLDS = {
-  faceSimilarity: 0.4, // cosine, candidate when above (chosen from a small local measurement)
-  imageSimilarity: 0.75, // SSCD cosine, candidate when above (SSCD README, 90% precision on DISC)
-  hashDistance: 31, // PDQ Hamming distance, candidate when at or below (PDQ README)
+  faceSimilarity: null,
+  imageSimilarity: null,
+  hashDistance: null,
 };
 
 export const DETECTION_THRESHOLD = 0.6;

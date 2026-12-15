@@ -23,7 +23,7 @@ Any static HTTPS host works; there is no server code. The first visit downloads 
 Models are fetched from Hugging Face at pinned revisions and checked by SHA-256. No weights are in this repository.
 ONNX Runtime Web (MIT) is loaded from jsDelivr.
 
-Candidate thresholds are in `js/config.js`. The face threshold (0.4) comes from a small local measurement and is not a validated error rate.
+Candidate thresholds are in `js/config.js` and are **empty**, so the page shows scores only and makes no candidate decision. The team has no licensed evaluation set to set them on.
 
 ## For agents
 
