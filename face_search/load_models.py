@@ -2,6 +2,8 @@
 
 from pathlib import Path
 
+import torch
+
 
 def load_models(models_dir=None):
     """models_dir의 가중치로 모델을 올려요. 아직 올리는 모델이 없는 자리는 None이에요."""
@@ -13,7 +15,7 @@ def load_models(models_dir=None):
         # AdaFace R100
         "adaface_r100": None,
         # SSCD
-        "sscd": None,
+        "sscd": _load_sscd(models_dir),
     }
 
 
@@ -29,3 +31,15 @@ def _load_detector(models_dir):
     # SCRFD는 첫 검출 때 가중치를 다시 읽어요. 빈 사진을 한 번 넣어 여기서 다 올려요.
     detector.detect(np.zeros((640, 640, 3), dtype=np.uint8))
     return detector
+
+
+def _load_sscd(models_dir):
+    """가중치 파일이 없으면 None이에요."""
+    if models_dir is None:
+        return None
+    path = Path(models_dir) / "sscd" / "sscd_disc_mixup.torchscript.pt"
+    if not path.is_file():
+        return None
+    # 경로를 직접 넘기지 않고 파일을 열어 넘겨서 한글 폴더 이름도 읽어요.
+    with path.open("rb") as file:
+        return torch.jit.load(file, map_location="cpu").eval()
