@@ -26,7 +26,7 @@ def main():
 
 
 def format_table(result):
-    """값이 없는 칸은 -로 보여줘요."""
+    """실수는 소수 셋째 자리까지, 값이 없는 칸은 -로 보여줘요."""
     lines = [
         f"사진 {number}: {photo['path']}" + (f" ({NO_FACE})" if photo["face"] == NO_FACE else "")
         for number, photo in enumerate(result["photos"], start=1)
@@ -37,6 +37,8 @@ def format_table(result):
     lines.append("|" + " --- |" * len(rows[0]))
     for cells in rows:
         lines.append("| " + " | ".join(cells.values()) + " |")
+    lines.append("")
+    lines.append(result["notice"])
     return "\n".join(lines)
 
 
@@ -48,8 +50,14 @@ def _cells(row):
     }
     return {
         "사진 쌍": f"{row['a'] + 1} - {row['b'] + 1}",
-        **{column: "-" if value is None else str(value) for column, value in values.items()},
+        **{column: _text(value) for column, value in values.items()},
     }
+
+
+def _text(value):
+    if value is None:
+        return "-"
+    return f"{value:.3f}" if isinstance(value, float) else str(value)
 
 
 if __name__ == "__main__":

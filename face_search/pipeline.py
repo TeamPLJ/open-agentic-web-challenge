@@ -2,7 +2,7 @@
 
 from itertools import combinations
 
-from .compare import compare
+from .compare import NOTICE, compare
 from .detect import detect_faces
 from .embed import embed_face
 from .fingerprint import fingerprint
@@ -15,7 +15,7 @@ def run_pipeline(photo_paths, models):
         {"a": a, "b": b, **compare(photos[a], photos[b])}
         for a, b in combinations(range(len(photos)), 2)
     ]
-    return {"photos": photos, "pairs": pairs}
+    return {"photos": photos, "pairs": pairs, "notice": NOTICE}
 
 
 def _process_photo(path, models):
