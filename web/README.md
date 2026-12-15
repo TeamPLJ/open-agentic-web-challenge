@@ -1,7 +1,8 @@
 # Face Descriptor and Image Fingerprint
 
 Photo in, face descriptor and image fingerprint out. A static page that does all the work in the visitor's
-browser; nothing is uploaded. It takes one to three photos of a person (front first, side views optional).
+browser; nothing is uploaded. It has one slot for the front photo (required)
+and two for side photos (left and right, optional).
 
 ## Run
 

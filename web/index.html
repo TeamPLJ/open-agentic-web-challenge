@@ -9,17 +9,39 @@
 <body>
 <main>
   <h1>Face Descriptor and Image Fingerprint</h1>
-  <p class="lead">Choose a front photo first, then up to two side views (optional). Each photo is turned into a
+  <p class="lead">Add a front photo and, if you have them, side photos of the same person. Each photo is turned into a
     face descriptor and an image fingerprint.</p>
   <p class="notice"><strong>Your photos never leave this device.</strong> Everything is computed in your browser.
     The first run downloads the models (<span id="download-size"></span>) from Hugging Face and keeps them in the browser cache.</p>
 
-  <p>
-    <input type="file" id="files" accept="image/*" multiple>
-    <button id="run" disabled>Analyze</button>
-  </p>
-  <div id="previews" class="previews"></div>
-  <p id="status" role="status">Choose 1 to 3 photos. The first is the front view.</p>
+  <div class="uploads">
+    <fieldset>
+      <legend>Front photo (required)</legend>
+      <div class="slot">
+        <label for="front">Front</label>
+        <img id="front-preview" alt="" hidden>
+        <input type="file" id="front" accept="image/*">
+        <button type="button" id="front-remove" hidden>Remove</button>
+      </div>
+    </fieldset>
+    <fieldset>
+      <legend>Side photos (optional)</legend>
+      <div class="slot">
+        <label for="left">Left side, about 45°</label>
+        <img id="left-preview" alt="" hidden>
+        <input type="file" id="left" accept="image/*">
+        <button type="button" id="left-remove" hidden>Remove</button>
+      </div>
+      <div class="slot">
+        <label for="right">Right side, about 45°</label>
+        <img id="right-preview" alt="" hidden>
+        <input type="file" id="right" accept="image/*">
+        <button type="button" id="right-remove" hidden>Remove</button>
+      </div>
+    </fieldset>
+  </div>
+  <p><button id="run" disabled>Analyze</button></p>
+  <p id="status" role="status">Choose a front photo.</p>
   <progress id="bar" max="1" value="0" hidden></progress>
 
   <section id="results" hidden>
