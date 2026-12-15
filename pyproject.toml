@@ -10,6 +10,9 @@ dependencies = [
     "onnxruntime",
     "opencv-python",
     "pdqhash",
+    "pillow",
+    "torch",
+    "torchvision",
 ]
 
 [dependency-groups]
