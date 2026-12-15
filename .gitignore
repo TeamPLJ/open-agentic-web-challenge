@@ -28,8 +28,38 @@ build/
 .scratch/
 *기획서*.md
 docs/face-test-photo-links.html
+
+# 모델 가중치
+models/
+weights/
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+
+# 사진
+photos/
+*.jpg
+*.jpeg
+*.png
+*.bmp
+*.webp
+*.ppm
+
+# 식별값·지문 결과
+results/
+outputs/
+*.npy
+*.npz
+*.pkl
+*.result.json
+
+# Python
+__pycache__/
+*.egg-info/
+.pytest_cache/
+.venv/
 # 환경 변수와 키
 # 운영체제와 편집기
 # 의존성, 캐시, 빌드 결과
-.venv/
-__pycache__/
