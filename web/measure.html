@@ -1,0 +1,11 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>threshold measurement</title>
+<body style="font:14px system-ui;max-width:900px;margin:20px auto">
+<h3>Threshold measurement (local only)</h3>
+<p>Choose a folder with one sub-folder per person, or place <code>local/measure.json</code>
+  (<code>[{"person": "p1", "path": "measure/p1/1.jpg"}]</code>). The report holds numbers only: no photos, names or descriptors.</p>
+<input type="file" id="folder" webkitdirectory multiple>
+<pre id="log"></pre>
+<script type="module" src="js/measure.js"></script>
+</body>

@@ -1,0 +1,32 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>parity with the reference implementations</title>
+<body style="font:14px system-ui;max-width:900px;margin:20px auto">
+<h3>Browser vs. reference values (web/local/reference.json from tools/parity_reference.py)</h3>
+<pre id="log"></pre>
+<script type="module">
+import { extractRaw } from './js/analyze.js';
+import { hammingDistance } from './js/pdq.js';
+
+const log = t => { document.getElementById('log').textContent += t + '\n'; };
+const cos = (a, b) => a.reduce((s, v, i) => s + v * b[i], 0);
+try {
+  const reference = await (await fetch('local/reference.json')).json();
+  const files = await Promise.all(reference.map(async r => (await fetch(`local/${r.file}`)).blob()));
+  const mine = await extractRaw(files);
+  const rows = reference.map((r, i) => ({
+    file: r.file,
+    // The reference vector may be listed in either bit order.
+    hashBitsDifferent: Math.min(hammingDistance(mine[i].hash, r.hash), hammingDistance(mine[i].hash, [...r.hash].reverse())),
+    quality: `${mine[i].quality}/${r.quality}`,
+    imageCosine: mine[i].image && +cos(mine[i].image, r.image).toFixed(5),
+    faceCosine: mine[i].face && r.face ? +cos(mine[i].face, r.face).toFixed(5) : 'not compared',
+  }));
+  rows.forEach(row => log(JSON.stringify(row)));
+  window.__result = rows;
+  log('DONE');
+} catch (error) {
+  log('ERROR ' + (error.stack || error));
+}
+</script>
+</body>

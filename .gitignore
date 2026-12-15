@@ -27,3 +27,6 @@ sealed/
 eval_sealed/
 # 운영체제·편집기
 # 의존성·빌드
+# 로컬 시험 사진·측정 결과 (올리지 않음)
+web/local/
+*.onnx

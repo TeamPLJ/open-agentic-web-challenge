@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Face and Photo Candidate Search</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <h1>Face and Photo Candidate Search</h1>
+  <p class="lead">Choose three photos. The page compares the faces and the pictures themselves, so you can find
+    likely matches, including cropped or mirrored copies.</p>
+  <p class="notice"><strong>Your photos never leave this device.</strong> Everything is computed in your browser.
+    The first run downloads the models (<span id="download-size"></span>) from Hugging Face and keeps them in the browser cache.</p>
+
+  <p>
+    <input type="file" id="files" accept="image/*" multiple>
+    <button id="run" disabled>Analyze</button>
+  </p>
+  <div id="previews" class="previews"></div>
+  <p id="status" role="status">Choose exactly 3 photos.</p>
+  <progress id="bar" max="1" value="0" hidden></progress>
+
+  <section id="results" hidden>
+    <h2>Results</h2>
+    <p class="notice">A <strong>candidate</strong> is not a match. These scores are not probabilities.
+      A person must check every candidate.</p>
+    <div class="scroll"><table id="pair-table"></table></div>
+    <p id="criteria" class="muted"></p>
+    <p id="problems" class="problem"></p>
+    <h3>Photos</h3>
+    <div class="scroll"><table id="photo-table"></table></div>
+  </section>
+
+  <details>
+    <summary>Models and licenses</summary>
+    <ul id="licenses"></ul>
+  </details>
+</main>
+
+<dialog id="confirm">
+  <form method="dialog">
+    <p id="confirm-text"></p>
+    <button value="yes">Allow</button>
+    <button value="no" autofocus>Decline</button>
+  </form>
+</dialog>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
