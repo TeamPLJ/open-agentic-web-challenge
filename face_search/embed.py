@@ -4,6 +4,7 @@
 (1, 3, 112, 112) 입력을 받아 512차원 값을 돌려주는 함수를 만들어요.
 """
 
+import contextlib
 from pathlib import Path
 
 import numpy as np
@@ -44,12 +45,16 @@ MODEL_NAMES = tuple(_MODELS)
 
 
 def load_embedders(models_dir=None):
-    """모델 이름마다 올린 모델을 돌려줘요. 가중치 파일이 없는 모델은 None이에요."""
+    """모델 이름마다 올린 모델을 돌려줘요. 가중치 파일이 없거나 올리지 못한 모델은 None이에요."""
     embedders = {}
     for name in MODEL_NAMES:
         file, load = _MODELS[name]
         path = Path(models_dir or "", file)
-        embedders[name] = load(path) if models_dir and path.is_file() else None
+        embedders[name] = None
+        if models_dir and path.is_file():
+            # 깨진 가중치 하나 때문에 나머지 결과까지 못 내면 안 돼서, 오류는 가리지 않아요.
+            with contextlib.suppress(Exception):
+                embedders[name] = load(path)
     return embedders
 
 

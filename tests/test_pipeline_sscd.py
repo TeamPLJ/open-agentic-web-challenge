@@ -45,11 +45,11 @@ def test_sscd_distances_match_the_reference_run(models_dir, photos_dir):
     )
 
 
-def test_without_the_sscd_weights_only_sscd_is_empty(tmp_path, make_photo):
+def test_without_the_sscd_weights_only_sscd_is_unmeasured(tmp_path, make_photo):
     photo = make_photo("front")
 
     result = run_pipeline([photo, photo, photo], load_models(tmp_path))
 
     assert [photo["fingerprint"]["sscd"] for photo in result["photos"]] == [None] * 3
-    assert [row["sscd_distance"] for row in result["pairs"]] == [None] * 3
+    assert [row["sscd_distance"] for row in result["pairs"]] == ["미측정"] * 3
     assert [row["pdq_distance"] for row in result["pairs"]] == [0, 0, 0]

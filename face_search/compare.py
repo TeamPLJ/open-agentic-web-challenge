@@ -8,19 +8,28 @@ from .fingerprint.sscd import sscd_distance
 
 # 결과 표 옆에 함께 내는 문구예요.
 NOTICE = "후보는 확률이 아니며 사람이 최종 확인해요."
+# 모델을 올리지 못해 재지 못한 칸이에요.
+UNMEASURED = "미측정"
 
 
-def compare(photo_a, photo_b):
+def compare(photo_a, photo_b, models):
     fingerprint_a, fingerprint_b = photo_a["fingerprint"], photo_b["fingerprint"]
     faceless = NO_FACE in (photo_a["face"], photo_b["face"])
     return {
-        # 올린 식별값 모델마다 하나씩이에요. 얼굴이 없는 사진이 낀 쌍은 "얼굴 없음"이에요.
+        # 식별값 모델마다 하나씩이에요. 못 올린 모델은 "미측정"이고,
+        # 그 밖에는 얼굴이 없는 사진이 낀 쌍이 "얼굴 없음"이에요.
         "face_similarity": {
-            name: NO_FACE if faceless else _cosine(vector, photo_b["embeddings"][name])
+            name: UNMEASURED
+            if models["embedders"][name] is None
+            else NO_FACE
+            if faceless
+            else _cosine(vector, photo_b["embeddings"][name])
             for name, vector in photo_a["embeddings"].items()
         },
         "pdq_distance": pdq_distance(fingerprint_a["pdq"], fingerprint_b["pdq"]),
-        "sscd_distance": sscd_distance(fingerprint_a["sscd"], fingerprint_b["sscd"]),
+        "sscd_distance": UNMEASURED
+        if models["sscd"] is None
+        else sscd_distance(fingerprint_a["sscd"], fingerprint_b["sscd"]),
     }
 
 

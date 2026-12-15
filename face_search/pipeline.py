@@ -12,7 +12,7 @@ def run_pipeline(photo_paths, models):
     """models는 load_models의 결과예요. 반환값은 JSON으로 바꿀 수 있어요."""
     photos = [_process_photo(str(path), models) for path in photo_paths]
     pairs = [
-        {"a": a, "b": b, **compare(photos[a], photos[b])}
+        {"a": a, "b": b, **compare(photos[a], photos[b], models)}
         for a, b in combinations(range(len(photos)), 2)
     ]
     return {"photos": photos, "pairs": pairs, "notice": NOTICE}
