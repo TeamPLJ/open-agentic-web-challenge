@@ -35,6 +35,7 @@ function choose(view, file) {
     img.removeAttribute('src');
     $(view).value = '';
   }
+  $(`${view}-name`).textContent = file ? file.name : 'No photo chosen';
   img.hidden = $(`${view}-remove`).hidden = !file;
   $('run').disabled = !chosen.front;
   $('results').hidden = true;
@@ -42,7 +43,7 @@ function choose(view, file) {
 }
 
 function lock(locked) {
-  for (const view of Object.keys(VIEWS)) $(view).disabled = $(`${view}-remove`).disabled = locked;
+  for (const view of Object.keys(VIEWS)) $(`${view}-pick`).disabled = $(`${view}-remove`).disabled = locked;
   $('run').disabled = locked || !chosen.front;
 }
 
@@ -104,6 +105,7 @@ async function run() {
 
 for (const view of Object.keys(VIEWS)) {
   $(view).addEventListener('change', event => choose(view, event.target.files[0]));
+  $(`${view}-pick`).addEventListener('click', () => $(view).click());
   $(`${view}-remove`).addEventListener('click', () => choose(view, null));
 }
 $('run').addEventListener('click', run);

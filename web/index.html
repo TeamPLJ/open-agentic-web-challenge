@@ -20,7 +20,9 @@
       <div class="slot">
         <label for="front">Front</label>
         <img id="front-preview" alt="" hidden>
-        <input type="file" id="front" accept="image/*">
+        <input type="file" id="front" class="native" accept="image/*" tabindex="-1" aria-hidden="true">
+        <button type="button" id="front-pick">Choose photo</button>
+        <span id="front-name" class="name">No photo chosen</span>
         <button type="button" id="front-remove" hidden>Remove</button>
       </div>
     </fieldset>
@@ -29,13 +31,17 @@
       <div class="slot">
         <label for="left">Left side, about 45°</label>
         <img id="left-preview" alt="" hidden>
-        <input type="file" id="left" accept="image/*">
+        <input type="file" id="left" class="native" accept="image/*" tabindex="-1" aria-hidden="true">
+        <button type="button" id="left-pick">Choose photo</button>
+        <span id="left-name" class="name">No photo chosen</span>
         <button type="button" id="left-remove" hidden>Remove</button>
       </div>
       <div class="slot">
         <label for="right">Right side, about 45°</label>
         <img id="right-preview" alt="" hidden>
-        <input type="file" id="right" accept="image/*">
+        <input type="file" id="right" class="native" accept="image/*" tabindex="-1" aria-hidden="true">
+        <button type="button" id="right-pick">Choose photo</button>
+        <span id="right-name" class="name">No photo chosen</span>
         <button type="button" id="right-remove" hidden>Remove</button>
       </div>
     </fieldset>
