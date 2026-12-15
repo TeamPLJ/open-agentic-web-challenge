@@ -27,6 +27,7 @@ build/
 # 로컬 전용
 .scratch/
 *기획서*.md
+docs/face-test-photo-links.html
 # 환경 변수와 키
 # 운영체제와 편집기
 # 의존성, 캐시, 빌드 결과
