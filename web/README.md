@@ -23,7 +23,7 @@ Any static HTTPS host works; there is no server code. The first visit downloads 
 Models are fetched from Hugging Face at pinned revisions and checked by SHA-256. No weights are in this repository.
 ONNX Runtime Web (MIT) is loaded from jsDelivr.
 
-Candidate thresholds are in `js/config.js`. The face threshold is empty until it has been measured.
+Candidate thresholds are in `js/config.js`. The face threshold (0.4) comes from a small local measurement and is not a validated error rate.
 
 ## For agents
 
@@ -39,5 +39,7 @@ The visitor approves each call; the result holds scores only.
 ## Checked and not checked
 
 - PDQ: same 256 bits as `pdqhash` on 9 photos. SSCD: cosine 0.9998 or higher against the official TorchScript model.
-- Face descriptors have not yet been compared with a Python run of the same model.
+- Face descriptors: identical 112x112 pixels give cosine 1.000000 in the browser and in Python onnxruntime.
+  Through the whole pipeline the cosine is 0.975 to 0.996 (8 of 11 photos reach the 0.99 target set beforehand).
+  The difference comes from how the face crop is resampled (canvas vs. OpenCV).
 - Not tested on phones.

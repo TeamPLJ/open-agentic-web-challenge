@@ -26,6 +26,17 @@ def unit(v):
     return (v / np.linalg.norm(v)).tolist()
 
 
+def similarity(src, dst):
+    """Least-squares similarity transform, the same formula as web/js/detect.js."""
+    a0, b0 = src.mean(axis=0), dst.mean(axis=0)
+    x, u = src - a0, dst - b0
+    d = (x ** 2).sum()
+    a = (x * u).sum() / d
+    b = (x[:, 0] * u[:, 1] - x[:, 1] * u[:, 0]).sum() / d
+    rot = np.array([[a, -b], [b, a]])
+    return np.hstack([rot, (b0 - rot @ a0)[:, None]])
+
+
 def sscd_model(path):
     import torch
 
@@ -51,7 +62,8 @@ def face_model(yunet_path, auraface_path):
     def run(image):
         bgr = np.array(image)[:, :, ::-1].copy()
         scale = min(640 / image.width, 640 / image.height)
-        small = cv2.resize(bgr, (round(image.width * scale), round(image.height * scale)))
+        size = (round(image.width * scale), round(image.height * scale))
+        small = cv2.resize(bgr, size, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
         canvas = np.zeros((640, 640, 3), np.uint8)
         canvas[:small.shape[0], :small.shape[1]] = small
         detector = cv2.FaceDetectorYN.create(yunet_path, "", (640, 640), 0.6)
@@ -60,8 +72,14 @@ def face_model(yunet_path, auraface_path):
             return None
         face = max(faces, key=lambda f: f[-1])
         points = face[4:14].reshape(5, 2).astype(np.float64) / scale
-        matrix, _ = cv2.estimateAffinePartial2D(points, TEMPLATE, method=cv2.LMEDS)
-        aligned = cv2.warpAffine(np.array(image), matrix, (112, 112))
+        matrix = similarity(points, TEMPLATE)
+        # Shrink first so the warp does not alias, as the browser's smoothing does not either.
+        shrink = min(1.0, float(np.hypot(matrix[0, 0], matrix[1, 0])))
+        rgb = np.array(image)
+        if shrink < 1:
+            rgb = cv2.resize(rgb, None, fx=shrink, fy=shrink, interpolation=cv2.INTER_AREA)
+            matrix[:, :2] /= shrink
+        aligned = cv2.warpAffine(rgb, matrix, (112, 112))
         x = ((aligned.astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
         return unit(session.run(None, {session.get_inputs()[0].name: x})[0][0])
 

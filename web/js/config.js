@@ -21,9 +21,9 @@ export const MODELS = {
   },
 };
 
-// null = not measured yet, so no candidate decision is made.
+// null = no candidate decision is made for that column.
 export const THRESHOLDS = {
-  faceSimilarity: null, // cosine, candidate when above
+  faceSimilarity: 0.4, // cosine, candidate when above (chosen from a small local measurement)
   imageSimilarity: 0.75, // SSCD cosine, candidate when above (SSCD README, 90% precision on DISC)
   hashDistance: 31, // PDQ Hamming distance, candidate when at or below (PDQ README)
 };
