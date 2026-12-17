@@ -1,0 +1,21 @@
+# 환경 변수와 키
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+
+# 운영체제와 편집기
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# 의존성, 캐시, 빌드 결과
+node_modules/
+.venv/
+__pycache__/
+dist/
+build/
+*.log
