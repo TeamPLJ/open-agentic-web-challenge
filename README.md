@@ -1,6 +1,6 @@
 # 같은 사진일까, 같은 사람일까? · 사진 검색 코어
 
-[@sbleeedu1-ai](https://github.com/sbleeedu1-ai) · [팀 위키 발표 1–10쪽](https://github.com/TeamPLJ/team/wiki/얼굴-임베딩으로-옆얼굴-찾기와-합성-흔적-검사)
+[@sbleeedu1-ai](https://github.com/sbleeedu1-ai) · [공모전 위키 발표 1–10쪽](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/얼굴-임베딩으로-옆얼굴-찾기와-합성-흔적-검사)
 
 **사진을 넣으면 파일 해시와 이미지 지문을 추출하고, 선택한 경우 얼굴 특징도 추출합니다.** 같은 사진을 잘라 올린 경우와 같은 사람을 옆에서 새로 찍은 경우를 따로 찾습니다. 얼굴이 보이지 않아도 사본 검색은 할 수 있습니다.
 
@@ -104,7 +104,7 @@ const faces = await findFaces(refs, pool) // 3장이면 첫 장을 정면으로 
 
 ### 같은 표본으로 발표 6쪽 확인하기
 
-[위키 사진](https://github.com/TeamPLJ/team/wiki/얼굴-임베딩-테스트용-데이터셋)에서 시연판이 저장한 파일명과 SHA-256을 [목록](scripts/photos.json)으로 확인합니다. 모델 준비 후 아래 함수에 67장을 전달하면 필요한 50장만 검증해 사용합니다. 압축은 비교 사진만 긴 변 120px, JPEG 품질 42로 변환합니다.
+[위키 사진](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/얼굴-임베딩-테스트용-데이터셋)에서 시연판이 저장한 파일명과 SHA-256을 [목록](scripts/photos.json)으로 확인합니다. 모델 준비 후 아래 함수에 67장을 전달하면 필요한 50장만 검증해 사용합니다. 압축은 비교 사진만 긴 변 120px, JPEG 품질 42로 변환합니다.
 
 ```js
 import { evaluateWiki } from '/core.js'
