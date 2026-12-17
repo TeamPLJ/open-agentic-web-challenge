@@ -1,0 +1,3670 @@
+{
+  "one": {
+    "A": {
+      "summary": [
+        [
+          "박준 · 단서·코어 연결",
+          15,
+          4,
+          40,
+          18,
+          22,
+          8
+        ],
+        [
+          "가상 플랫폼·접수함",
+          16,
+          1,
+          38,
+          19,
+          18,
+          18
+        ],
+        [
+          "데스크·에이전트 통합",
+          15,
+          1,
+          40,
+          15,
+          14,
+          28
+        ]
+      ],
+      "example": false,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 0,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-21"
+            ],
+            "1": [
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-04": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-26",
+              "PLJ-30",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-24",
+              "PLJ-25",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ],
+            "1": [
+              "PLJ-25"
+            ]
+          }
+        },
+        "PLJ-09": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-25"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-11": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-25"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-25",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-18": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-19": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-21",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-22"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-26",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-03"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-26",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-19",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-27": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-09",
+              "PLJ-32",
+              "PLJ-35"
+            ],
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-12",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-41"
+            ]
+          }
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-41"
+            ]
+          }
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-42": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-20",
+              "PLJ-44",
+              "PLJ-46",
+              "CORE-01"
+            ],
+            "1": [
+              "PLJ-14",
+              "PLJ-25"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-21"
+            ]
+          }
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-01": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "CORE-03"
+            ],
+            "0": [
+              "PLJ-20"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-04": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    },
+    "B": {
+      "summary": [
+        [
+          "단서·코어 연결",
+          17,
+          1,
+          39,
+          19,
+          21,
+          12
+        ],
+        [
+          "박준 · 가상 플랫폼·접수함",
+          14,
+          4,
+          39,
+          17,
+          17,
+          11
+        ],
+        [
+          "데스크·에이전트 통합",
+          15,
+          1,
+          40,
+          16,
+          13,
+          28
+        ]
+      ],
+      "example": true,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 0,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-21"
+            ],
+            "1": [
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-04": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-30",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-24",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-09": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-11": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-25",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-25",
+              "PLJ-26"
+            ],
+            "1": [
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-18": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-19": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-21",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-22"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-03"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-31"
+            ],
+            "0": [
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-27": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-09",
+              "PLJ-32",
+              "PLJ-35"
+            ],
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-12",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ],
+            "0": [
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-42": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-20",
+              "PLJ-25",
+              "PLJ-44",
+              "PLJ-46"
+            ],
+            "1": [
+              "PLJ-14",
+              "CORE-01"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-21"
+            ]
+          }
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-01": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "CORE-03"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-04": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    },
+    "C": {
+      "summary": [
+        [
+          "단서·코어 연결",
+          17,
+          1,
+          39,
+          17,
+          22,
+          12
+        ],
+        [
+          "가상 플랫폼·접수함",
+          16,
+          1,
+          38,
+          18,
+          19,
+          15
+        ],
+        [
+          "박준 · 데스크·에이전트 통합",
+          13,
+          4,
+          41,
+          17,
+          16,
+          30
+        ]
+      ],
+      "example": false,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 0,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-21"
+            ],
+            "1": [
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-04": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-30",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-24",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-09": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-37"
+            ]
+          }
+        },
+        "PLJ-11": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-25",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-25",
+              "PLJ-26"
+            ],
+            "1": [
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-18": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-19": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-21",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-22"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-31"
+            ],
+            "1": [
+              "PLJ-23",
+              "PLJ-24",
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-03"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-31"
+            ],
+            "0": [
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-13",
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-27": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-09",
+              "PLJ-32",
+              "PLJ-35"
+            ],
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-12",
+              "PLJ-30",
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-18",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ],
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-41"
+            ]
+          }
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ],
+            "0": [
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-41"
+            ]
+          }
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-42": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-20",
+              "PLJ-25",
+              "PLJ-44",
+              "PLJ-46"
+            ],
+            "1": [
+              "PLJ-10",
+              "PLJ-14"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-19",
+              "PLJ-21"
+            ]
+          }
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-01": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "0": [
+              "CORE-03",
+              "PLJ-20"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "CORE-04": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    }
+  },
+  "flow": {
+    "A": {
+      "summary": [
+        [
+          "박준 · 조사·실행",
+          13,
+          4,
+          41,
+          15,
+          13,
+          19
+        ],
+        [
+          "후보·신청",
+          17,
+          1,
+          39,
+          18,
+          19,
+          17
+        ],
+        [
+          "사건·접수",
+          16,
+          1,
+          38,
+          19,
+          21,
+          17
+        ]
+      ],
+      "example": false,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 2,
+          "review": 1,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-21",
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 2,
+          "review": 1,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-04": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-07",
+              "PLJ-08",
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ],
+            "1": [
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-22",
+              "PLJ-24",
+              "PLJ-26",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-06",
+              "PLJ-07",
+              "PLJ-08",
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "1": [
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-09": {
+          "owner": 2,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-37"
+            ]
+          }
+        },
+        "PLJ-11": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-26"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-26",
+              "PLJ-38"
+            ],
+            "2": [
+              "PLJ-30"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-45"
+            ],
+            "2": [
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-40",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-18": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-19": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-05",
+              "PLJ-30",
+              "PLJ-31"
+            ],
+            "0": [
+              "PLJ-11"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-21"
+            ],
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-05",
+              "PLJ-31"
+            ],
+            "0": [
+              "PLJ-11"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-03",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-27": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-30",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13"
+            ],
+            "1": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ],
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-12"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-33",
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-42": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-20",
+              "PLJ-25",
+              "PLJ-42",
+              "PLJ-44",
+              "PLJ-46",
+              "CORE-01"
+            ],
+            "1": [
+              "PLJ-10"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-35"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-01": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "CORE-03"
+            ],
+            "0": [
+              "PLJ-20"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "CORE-04": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    },
+    "B": {
+      "summary": [
+        [
+          "조사·실행",
+          15,
+          1,
+          39,
+          19,
+          13,
+          24
+        ],
+        [
+          "박준 · 후보·신청",
+          15,
+          4,
+          41,
+          16,
+          21,
+          15
+        ],
+        [
+          "사건·접수",
+          16,
+          1,
+          38,
+          17,
+          21,
+          16
+        ]
+      ],
+      "example": false,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 2,
+          "review": 1,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-21",
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 2,
+          "review": 1,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-04": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-07",
+              "PLJ-08",
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ],
+            "1": [
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-22",
+              "PLJ-24",
+              "PLJ-26",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-06",
+              "PLJ-07",
+              "PLJ-08",
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "1": [
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-09": {
+          "owner": 2,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-11": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-26"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-26",
+              "PLJ-38"
+            ],
+            "2": [
+              "PLJ-30"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-28",
+              "PLJ-45"
+            ],
+            "2": [
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-40",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 2,
+          "weight": 1,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-18": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-19"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-19": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-05",
+              "PLJ-30",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-21"
+            ],
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-05",
+              "PLJ-31"
+            ],
+            "0": [
+              "PLJ-11"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-03",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-13",
+              "PLJ-19"
+            ],
+            "2": [
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-27": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ],
+            "1": [
+              "PLJ-28",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ],
+            "2": [
+              "PLJ-30",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ],
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-12"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ],
+            "1": [
+              "PLJ-33",
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-42": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-10",
+              "PLJ-20",
+              "PLJ-25",
+              "PLJ-42",
+              "PLJ-44",
+              "PLJ-46"
+            ],
+            "1": [
+              "CORE-01"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-35"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-01": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "2": [
+              "CORE-03"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "CORE-04": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    },
+    "C": {
+      "summary": [
+        [
+          "조사·실행",
+          15,
+          1,
+          39,
+          19,
+          13,
+          18
+        ],
+        [
+          "후보·신청",
+          17,
+          1,
+          39,
+          17,
+          19,
+          16
+        ],
+        [
+          "박준 · 사건·접수",
+          14,
+          4,
+          40,
+          16,
+          19,
+          17
+        ]
+      ],
+      "example": true,
+      "jobs": {
+        "PLJ-01": {
+          "owner": 2,
+          "review": 1,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-02": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05"
+            ],
+            "1": [
+              "PLJ-21",
+              "PLJ-23"
+            ]
+          }
+        },
+        "PLJ-03": {
+          "owner": 2,
+          "review": 0,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-04": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-05",
+              "PLJ-07",
+              "PLJ-08",
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ],
+            "1": [
+              "PLJ-18",
+              "PLJ-21",
+              "PLJ-22",
+              "PLJ-24",
+              "PLJ-26",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-05": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-03",
+              "PLJ-09"
+            ]
+          }
+        },
+        "PLJ-06": {
+          "owner": 0,
+          "review": 1,
+          "weight": 1,
+          "send": {
+            "1": [
+              "PLJ-18"
+            ]
+          }
+        },
+        "PLJ-07": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-08": {
+          "owner": 0,
+          "review": 2,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-09": {
+          "owner": 2,
+          "review": 0,
+          "weight": 1,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13",
+              "PLJ-25",
+              "PLJ-44"
+            ]
+          }
+        },
+        "PLJ-10": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-11": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-26"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-12": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-26",
+              "PLJ-38"
+            ],
+            "2": [
+              "PLJ-30"
+            ]
+          }
+        },
+        "PLJ-13": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-45"
+            ],
+            "2": [
+              "PLJ-27",
+              "PLJ-36",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-14": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-15",
+              "PLJ-16",
+              "PLJ-17",
+              "PLJ-40",
+              "PLJ-45"
+            ],
+            "0": [
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-15": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-16": {
+          "owner": 1,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-17": {
+          "owner": 1,
+          "review": 2,
+          "weight": 1,
+          "send": {}
+        },
+        "PLJ-18": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-19": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05",
+              "PLJ-11"
+            ],
+            "2": [
+              "PLJ-30",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-20": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-18",
+              "PLJ-19",
+              "PLJ-21"
+            ],
+            "2": [
+              "PLJ-31",
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-21": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-22": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-05",
+              "PLJ-11"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-23": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "2": [
+              "PLJ-03",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-24": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-25": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-26"
+            ]
+          }
+        },
+        "PLJ-26": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-13"
+            ],
+            "2": [
+              "PLJ-39"
+            ]
+          }
+        },
+        "PLJ-27": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-28",
+              "PLJ-29",
+              "PLJ-34",
+              "PLJ-38"
+            ]
+          }
+        },
+        "PLJ-28": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-30",
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-29": {
+          "owner": 1,
+          "review": 2,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-36"
+            ]
+          }
+        },
+        "PLJ-30": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-12",
+              "PLJ-13"
+            ],
+            "1": [
+              "PLJ-19"
+            ]
+          }
+        },
+        "PLJ-31": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-33",
+              "PLJ-40"
+            ],
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-32": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-12"
+            ],
+            "1": [
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-33": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-34": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-31"
+            ]
+          }
+        },
+        "PLJ-35": {
+          "owner": 2,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "1": [
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-36": {
+          "owner": 2,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "1": [
+              "PLJ-19",
+              "PLJ-33",
+              "PLJ-34",
+              "PLJ-38",
+              "PLJ-40"
+            ]
+          }
+        },
+        "PLJ-37": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-38": {
+          "owner": 1,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-11",
+              "PLJ-13"
+            ]
+          }
+        },
+        "PLJ-39": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-40": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-41",
+              "PLJ-42"
+            ]
+          }
+        },
+        "PLJ-41": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {}
+        },
+        "PLJ-42": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-43": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "PLJ-08",
+              "PLJ-10",
+              "PLJ-20",
+              "PLJ-25",
+              "PLJ-42",
+              "PLJ-44",
+              "PLJ-46"
+            ]
+          }
+        },
+        "PLJ-44": {
+          "owner": 0,
+          "review": 1,
+          "weight": 2,
+          "send": {
+            "2": [
+              "PLJ-35"
+            ]
+          }
+        },
+        "PLJ-45": {
+          "owner": 1,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "PLJ-46": {
+          "owner": 0,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-01": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {
+            "0": [
+              "CORE-02"
+            ]
+          }
+        },
+        "CORE-02": {
+          "owner": 0,
+          "review": 2,
+          "weight": 3,
+          "send": {
+            "1": [
+              "CORE-03"
+            ]
+          }
+        },
+        "CORE-03": {
+          "owner": 1,
+          "review": 0,
+          "weight": 3,
+          "send": {
+            "0": [
+              "PLJ-42"
+            ]
+          }
+        },
+        "CORE-04": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        },
+        "CORE-05": {
+          "owner": 2,
+          "review": 1,
+          "weight": 3,
+          "send": {}
+        },
+        "CORE-06": {
+          "owner": 2,
+          "review": 0,
+          "weight": 2,
+          "send": {}
+        }
+      }
+    }
+  }
+}

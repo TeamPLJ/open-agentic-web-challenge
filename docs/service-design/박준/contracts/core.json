@@ -1,0 +1,416 @@
+{
+  "proposal": "박준 · 브라우저 특징 추출",
+  "fixtureOnly": true,
+  "initial": {
+    "caseId": "C3",
+    "grant": "GD",
+    "site": "YOUTUBE",
+    "origin": "https://youtube.example",
+    "network": "youtube_mock",
+    "session": "SD",
+    "account": "TEST",
+    "remaining": 6
+  },
+  "grant": {
+    "caseId": "C3",
+    "grant": "GD",
+    "sites": [
+      "YOUTUBE"
+    ],
+    "purposes": [
+      "FACE_PAST",
+      "PUBLIC",
+      "REPORT",
+      "STATUS"
+    ],
+    "active": true
+  },
+  "prepared": {
+    "caseId": "C3",
+    "kind": "PAST",
+    "query": "PAST_DEMO",
+    "discarded": true
+  },
+  "body": {
+    "query": "PAST_DEMO",
+    "filter": "VIDEO"
+  },
+  "internal": {
+    "site": "YOUTUBE",
+    "job": "J1",
+    "localItem": "L51",
+    "localTemplate": "DEMO_AURA",
+    "version": "V1"
+  },
+  "cases": [
+    {
+      "label": "추출만 성공",
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": false,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "추출만 성공",
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": true,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "얼굴 없음",
+      "result": {
+        "faceDescriptor": {
+          "status": "no_face"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": false,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "얼굴 없음",
+      "result": {
+        "faceDescriptor": {
+          "status": "no_face"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": true,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "측정 실패",
+      "result": {
+        "faceDescriptor": {
+          "status": "unmeasured"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": false,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "측정 실패",
+      "result": {
+        "faceDescriptor": {
+          "status": "unmeasured"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": true,
+      "expected": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "label": "상태 미상",
+      "result": {
+        "faceDescriptor": {
+          "status": "unknown"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": false,
+      "expected": {
+        "site": "YOUTUBE",
+        "code": "INVALID"
+      },
+      "candidate": null
+    },
+    {
+      "label": "상태 미상",
+      "result": {
+        "faceDescriptor": {
+          "status": "unknown"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "selectedOnSite": true,
+      "expected": {
+        "site": "YOUTUBE",
+        "code": "INVALID"
+      },
+      "candidate": null
+    }
+  ],
+  "liveCalls": 0,
+  "profile": "p",
+  "platforms": [
+    {
+      "key": "pastFacebook",
+      "binding": {
+        "site": "META",
+        "supported": true,
+        "ready": false,
+        "grant": {
+          "caseId": "C3",
+          "grant": "GFP",
+          "sites": [
+            "META"
+          ],
+          "purposes": [
+            "FACE_PAST"
+          ],
+          "active": true
+        },
+        "session": {
+          "caseId": "C3",
+          "grant": "GFP",
+          "site": "META",
+          "origin": "https://meta.example",
+          "network": "meta_mock",
+          "session": "SFP",
+          "account": "TEST",
+          "remaining": 6
+        },
+        "version": "V1",
+        "internal": {
+          "site": "META",
+          "job": "J2",
+          "localItem": "LF17",
+          "localTemplate": "DEMO_AURA",
+          "version": "V1"
+        },
+        "location": {
+          "site": "META",
+          "service": "FACEBOOK",
+          "postId": "17"
+        },
+        "selectedOnSite": false,
+        "selected": null,
+        "candidate": "D2"
+      },
+      "attempts": 0,
+      "body": null,
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "response": {
+        "site": "META",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "key": "pastInstagram",
+      "binding": {
+        "site": "META",
+        "supported": true,
+        "ready": false,
+        "grant": {
+          "caseId": "C3",
+          "grant": "GIP",
+          "sites": [
+            "META"
+          ],
+          "purposes": [
+            "FACE_PAST"
+          ],
+          "active": true
+        },
+        "session": {
+          "caseId": "C3",
+          "grant": "GIP",
+          "site": "META",
+          "origin": "https://meta.example",
+          "network": "meta_mock",
+          "session": "SIP",
+          "account": "TEST",
+          "remaining": 6
+        },
+        "version": "V1",
+        "internal": {
+          "site": "META",
+          "job": "J3",
+          "localItem": "LI17",
+          "localTemplate": "DEMO_AURA",
+          "version": "V1"
+        },
+        "location": {
+          "site": "META",
+          "service": "INSTAGRAM",
+          "postId": "17"
+        },
+        "selectedOnSite": false,
+        "selected": null,
+        "candidate": "D3"
+      },
+      "attempts": 0,
+      "body": null,
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "response": {
+        "site": "META",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "key": "pastYoutube",
+      "binding": {
+        "site": "YOUTUBE",
+        "supported": true,
+        "ready": false,
+        "grant": {
+          "caseId": "C3",
+          "grant": "GDP",
+          "sites": [
+            "YOUTUBE"
+          ],
+          "purposes": [
+            "FACE_PAST"
+          ],
+          "active": true
+        },
+        "session": {
+          "caseId": "C3",
+          "grant": "GDP",
+          "site": "YOUTUBE",
+          "origin": "https://youtube.example",
+          "network": "youtube_mock",
+          "session": "SDP",
+          "account": "TEST",
+          "remaining": 6
+        },
+        "version": "V1",
+        "internal": {
+          "site": "YOUTUBE",
+          "job": "J1",
+          "localItem": "L51",
+          "localTemplate": "DEMO_AURA",
+          "version": "V1"
+        },
+        "location": {
+          "site": "YOUTUBE",
+          "service": "YOUTUBE",
+          "postId": "51"
+        },
+        "selectedOnSite": false,
+        "selected": null,
+        "candidate": "D1"
+      },
+      "attempts": 0,
+      "body": null,
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "response": {
+        "site": "YOUTUBE",
+        "review": "HOLD"
+      },
+      "candidate": null
+    },
+    {
+      "key": "pastReddit",
+      "binding": {
+        "site": "REDDIT",
+        "supported": true,
+        "ready": false,
+        "grant": {
+          "caseId": "C3",
+          "grant": "GRP",
+          "sites": [
+            "REDDIT"
+          ],
+          "purposes": [
+            "FACE_PAST"
+          ],
+          "active": true
+        },
+        "session": {
+          "caseId": "C3",
+          "grant": "GRP",
+          "site": "REDDIT",
+          "origin": "https://reddit.example",
+          "network": "reddit_mock",
+          "session": "SRP",
+          "account": "TEST",
+          "remaining": 6
+        },
+        "version": "V1",
+        "internal": {
+          "site": "REDDIT",
+          "job": "J6",
+          "localItem": "LR62",
+          "localTemplate": "DEMO_AURA",
+          "version": "V1"
+        },
+        "location": {
+          "site": "REDDIT",
+          "service": "REDDIT",
+          "postId": "62"
+        },
+        "selectedOnSite": false,
+        "selected": null,
+        "candidate": "D6"
+      },
+      "attempts": 0,
+      "body": null,
+      "result": {
+        "faceDescriptor": {
+          "status": "ok"
+        },
+        "comparatorReady": false,
+        "criteriaReady": false
+      },
+      "response": {
+        "site": "REDDIT",
+        "review": "HOLD"
+      },
+      "candidate": null
+    }
+  ],
+  "simulatedC3Calls": 0
+}

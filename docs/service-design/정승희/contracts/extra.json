@@ -1,0 +1,256 @@
+{
+  "CORE-01": {
+    "id": "CORE-01",
+    "title": "선정 구현을 고정해 한 건 재현",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-43",
+    "input": "허용된 시험 입력 하나",
+    "expected": "성공·실패 응답 대조",
+    "failure": "응답 형식 미확인",
+    "stop": "PLJ-43의 권리 확인 뒤에 한다. 형식이나 소스가 없으면 이 지점에서 멈춘다. PLJ-44의 기기 준비와 구분한다.",
+    "proof": "승인된 시험 입력으로 판본·실행 환경·실제 반환 형식과 실패 응답을 재현한다.",
+    "next": "PLJ-46",
+    "path": "packages/match/dual/core-01/",
+    "branch": "feat/core-01-d",
+    "plans": [
+      [
+        "역할별",
+        "정승희 · 가상 플랫폼·접수함",
+        "단서·코어 연결",
+        "단서·코어 연결 → CORE-02"
+      ],
+      [
+        "기능별",
+        "정승희 · 사건·접수",
+        "조사·실행",
+        "조사·실행 → CORE-02"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-46",
+      "fields": [
+        "internal.localTemplate"
+      ],
+      "kind": "verification",
+      "evidence": "core.json"
+    }
+  },
+  "CORE-02": {
+    "id": "CORE-02",
+    "title": "플랫폼 안에서 실제 계산기 구동",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-46",
+    "input": "플랫폼 시험표 DEMO_DUAL",
+    "expected": "실행 시간·메모리 기록과 종료 후 잔류 0건",
+    "failure": "중단 뒤 자료 잔류",
+    "stop": "PLJ-46의 가상 작업표와 PLJ-20의 공개 결과 변환 사이에 둔다. 서버에 원본을 전송하거나 영구 보관하지 않는다.",
+    "proof": "플랫폼이 이미 가진 허용 시험 자료로 실행 시간·메모리·중단 시 자원 해제를 확인한다.",
+    "next": "PLJ-20",
+    "path": "packages/match/dual/core-02/",
+    "branch": "feat/core-02-d",
+    "plans": [
+      [
+        "역할별",
+        "단서·코어 연결",
+        "정승희 · 가상 플랫폼·접수함",
+        "데스크·에이전트 통합 → CORE-03"
+      ],
+      [
+        "기능별",
+        "조사·실행",
+        "정승희 · 사건·접수",
+        "후보·신청 → CORE-03"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-20",
+      "fields": [
+        "internal.job"
+      ],
+      "kind": "fixture",
+      "evidence": "core.json"
+    }
+  },
+  "CORE-03": {
+    "id": "CORE-03",
+    "title": "분리한 표본에서 선택한 버전 평가",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-40",
+    "input": "조정에 쓰지 않은 본인·타인 쌍",
+    "expected": "분모와 오탐·누락·보류·오류별 건수",
+    "failure": "조정 표본 재사용",
+    "stop": "PLJ-40의 서비스 통합과 구별한다. 평가 자료를 조정에 되쓰지 않는다. 자료가 없으면 성능은 미확인이다.",
+    "proof": "조정에 쓰지 않은 허용 표본으로 본인·타인 수, 오탐·누락·보류·계산 실패를 분모와 함께 남긴다.",
+    "next": "PLJ-42",
+    "path": "packages/match/dual/core-03/",
+    "branch": "feat/core-03-d",
+    "plans": [
+      [
+        "역할별",
+        "데스크·에이전트 통합",
+        "단서·코어 연결",
+        "같은 역할에서 확인"
+      ],
+      [
+        "기능별",
+        "후보·신청",
+        "조사·실행",
+        "조사·실행 → PLJ-42"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-42",
+      "fields": [
+        "release"
+      ],
+      "kind": "verification",
+      "evidence": "examples.json"
+    }
+  },
+  "CORE-04": {
+    "id": "CORE-04",
+    "title": "두 모델의 실제 결과 분리",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-46",
+    "input": "동일 후보의 두 모델 응답",
+    "expected": "각 계산의 성공과 실패를 따로 기록",
+    "failure": "한 계산 결과 누락",
+    "stop": "공1은 실행 재현이다. 여기서는 두 계산 분기와 한쪽 실패를 확인한다. 구현을 받지 못하면 진행하지 않는다.",
+    "proof": "두 모델의 유효성·각 점수·실패를 분리한다. 실제 응답과 장표의 대응을 고정한다.",
+    "next": "PLJ-20",
+    "path": "packages/match/dual/core-04/",
+    "branch": "feat/core-04-d",
+    "plans": [
+      [
+        "역할별",
+        "정승희 · 가상 플랫폼·접수함",
+        "단서·코어 연결",
+        "같은 역할에서 확인"
+      ],
+      [
+        "기능별",
+        "정승희 · 사건·접수",
+        "조사·실행",
+        "같은 역할에서 확인"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-20",
+      "fields": [
+        "result.lvFace",
+        "result.adaFace"
+      ],
+      "kind": "fixture",
+      "evidence": "core.json"
+    }
+  },
+  "CORE-05": {
+    "id": "CORE-05",
+    "title": "서버 보관 없이 대조 가능한지 시험",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-04",
+    "input": "장기 보관을 끈 시험 환경",
+    "expected": "종료·철회 뒤 잔류 0건",
+    "failure": "저장 없이는 실행 불가",
+    "stop": "시연의 보관 방식은 채택하지 않았다. 보관이 필수라면 PLJ-04·PLJ-35·PLJ-39 재설계와 권한 합의 전 중단한다.",
+    "proof": "등록 장기 보관을 끈 시험 경로로 실행하고 중단·종료 뒤 임시 자료가 남지 않는지 확인한다.",
+    "next": "PLJ-35",
+    "path": "packages/match/dual/core-05/",
+    "branch": "feat/core-05-d",
+    "plans": [
+      [
+        "역할별",
+        "정승희 · 가상 플랫폼·접수함",
+        "데스크·에이전트 통합",
+        "같은 역할에서 확인"
+      ],
+      [
+        "기능별",
+        "정승희 · 사건·접수",
+        "후보·신청",
+        "같은 역할에서 확인"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-35",
+      "fields": [
+        "localRefs"
+      ],
+      "kind": "verification",
+      "evidence": "examples.json"
+    }
+  },
+  "CORE-06": {
+    "id": "CORE-06",
+    "title": "PDQ 선행 분기 경계 재현",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-08",
+    "input": "거리 30 · 31 · 32",
+    "expected": "판본별 다음 경로 확인",
+    "failure": "거리 31 규칙이 서로 다름",
+    "stop": "PLJ-08의 가상 지문 제출과 다른 내부 선행 분기다. 장표가 30과 31로 달라 임의로 정하지 않는다.",
+    "proof": "기존 시연에서 거리 30·31·32의 다음 경로를 확인하고 판본과 함께 기록한다.",
+    "next": "PLJ-46",
+    "path": "packages/match/dual/core-06/",
+    "branch": "feat/core-06-d",
+    "plans": [
+      [
+        "역할별",
+        "정승희 · 가상 플랫폼·접수함",
+        "단서·코어 연결",
+        "같은 역할에서 확인"
+      ],
+      [
+        "기능별",
+        "정승희 · 사건·접수",
+        "조사·실행",
+        "같은 역할에서 확인"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-46",
+      "fields": [
+        "internal.localItem"
+      ],
+      "kind": "verification",
+      "evidence": "core.json"
+    }
+  },
+  "CORE-07": {
+    "id": "CORE-07",
+    "title": "두 결과를 합치는 규칙 대조",
+    "core": "정승희 · 두 모델 교차검증",
+    "source": "PLJ-46",
+    "input": "PASS / PASS · PASS / FAIL · FAIL / FAIL · ERROR",
+    "expected": "후보·보류·제외·오류를 각각 반환",
+    "failure": "ERROR를 FAIL로 변환",
+    "stop": "한쪽만 통과하면 보류합니다. 계산 실패나 누락은 INVALID로 처리하고 위치는 반환하지 않습니다.",
+    "proof": "조정용 사례에서 양쪽 통과·한쪽 통과·양쪽 유효 미달·계산 실패를 각각 확인한다.",
+    "next": "PLJ-20",
+    "path": "packages/match/dual/core-07/",
+    "branch": "feat/core-07-d",
+    "plans": [
+      [
+        "역할별",
+        "정승희 · 가상 플랫폼·접수함",
+        "데스크·에이전트 통합",
+        "같은 역할에서 확인"
+      ],
+      [
+        "기능별",
+        "정승희 · 사건·접수",
+        "후보·신청",
+        "같은 역할에서 확인"
+      ]
+    ],
+    "handoff": {
+      "ticket": "PLJ-20",
+      "fields": [
+        "result.lvFace",
+        "result.adaFace"
+      ],
+      "kind": "fixture",
+      "evidence": "core.json"
+    }
+  }
+}
