@@ -19,3 +19,14 @@ __pycache__/
 dist/
 build/
 *.log
+
+# 로컬 시연 자료
+.local/
+*.onnx
+*.jpg
+*.jpeg
+*.png
+*.webp
+*.npy
+*.bin
+samples/
