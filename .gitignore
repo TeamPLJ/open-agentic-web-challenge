@@ -30,3 +30,10 @@ build/
 *.npy
 *.bin
 samples/
+*.onnx.data
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+*.npz
+*.zip

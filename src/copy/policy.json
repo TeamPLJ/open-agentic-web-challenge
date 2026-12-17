@@ -1,0 +1,6 @@
+{
+  "bits": 256,
+  "minimumQuality": 50,
+  "maximumDifference": 31,
+  "maxEdge": 2048
+}

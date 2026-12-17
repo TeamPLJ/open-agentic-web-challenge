@@ -1,40 +1,140 @@
-# 옆얼굴도 찾을 수 있을까? · 얼굴 비교 코어
+# 같은 사진일까, 같은 사람일까? · 사진 검색 코어
 
-[@sbleeedu1-ai](https://github.com/sbleeedu1-ai) · [팀 위키 발표](https://github.com/TeamPLJ/team/wiki/얼굴-임베딩으로-옆얼굴-찾기와-합성-흔적-검사) · 6–7쪽의 세 방향 비교와 선택적 재검사
+[@sbleeedu1-ai](https://github.com/sbleeedu1-ai) · [팀 위키 발표 1–10쪽](https://github.com/TeamPLJ/team/wiki/얼굴-임베딩으로-옆얼굴-찾기와-합성-흔적-검사)
 
-얼굴 사진에서 미리 추출한 특징을 받아 유사도를 계산합니다. 기준 사진이 세 장일 때만 후보·제외·보류를 판정합니다. 사진을 읽거나 모델을 내려받는 코드는 로컬 시연판에 있습니다.
+**사진을 넣으면 파일 해시와 이미지 지문을 추출하고, 선택한 경우 얼굴 특징도 추출합니다.** 같은 사진을 잘라 올린 경우와 같은 사람을 옆에서 새로 찍은 경우를 따로 찾습니다. 얼굴이 보이지 않아도 사본 검색은 할 수 있습니다.
+
+- `sbleeedu1-ai/face-search-core`는 다른 화면에서 호출할 수 있는 브라우저용 코드입니다.
+- `sbleeedu1-ai/face-search-demo`는 같은 코어에 로컬 서버, 사진 선택 화면, 모델·위키 사진 받기 버튼을 더합니다.
+
+> 사본 검색은 얼굴 가중치 없이 실행됩니다. 얼굴 검색에 쓰는 [KP-RPE + DFA](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa#licence-and-use)는 개인 비상업용으로 제한됩니다. 이 모델을 사용하는 공모전 출품과 가중치 재배포는 보류했습니다. 저장소에 원본·양자화 가중치와 사진은 없습니다.
+
+## 코어만 빌드하기
+
+Node.js 22.12 이상이 필요합니다. 빌드 과정에서 모델이나 사진을 받지 않습니다.
+
+```sh
+npm ci
+npm test
+npm run build
+```
+
+`dist/`를 로컬 웹 서버의 루트에 연결하세요. `/core.js`와 같은 출처의 `/copies.js`, `/worker.js`, `/ort/`를 그대로 유지합니다. 별도 화면 없이 통합하는 경우의 예시는 아래에 있습니다. 사진을 바로 선택하려면 시연 브랜치를 사용하세요.
+
+얼굴 검색 이용 조건을 확인한 경우에만 [uv](https://docs.astral.sh/uv/getting-started/installation/) 설치 후 `npm run models`를 실행하세요. 원본 약 463 MB를 받아 기기에서 가중치를 변환합니다. 로컬 서버에서 `.local/models/`의 검증된 두 ONNX 파일만 `/models/` 경로로 제공하세요. 서버 루트에 저장소 전체나 `.local/`을 노출하지 마세요.
+
+## 한 장에서 무엇을 얻나
+
+| 결과 | 물어볼 수 있는 질문 | 읽는 방법 |
+| --- | --- | --- |
+| SHA-256 파일 해시 | 복사한 파일인가? | 파일 내용이 같으면 해시가 같습니다. JPEG로 다시 저장하면 달라질 수 있습니다. |
+| PDQ 이미지 지문 | 크기나 압축을 바꾼 사본인가? | 사진 전체를 256비트로 표현합니다. 다른 비트 수가 적을수록 닮았습니다. |
+| ORB 부분 대조 | 원본 일부만 남았나? | 두 사진에 공통으로 남은 점을 찾아 위치와 화소를 맞춰 봅니다. |
+| 얼굴 임베딩 | 새로 찍은 사진에도 같은 인물이 있을까? | 한 얼굴을 숫자 512개로 표현합니다. 두 벡터의 방향이 가까울수록 유사도가 높습니다. |
+
+## 사진을 검색하는 두 경로
 
 ```mermaid
 flowchart TD
-  A["시연판에서 사진 검출·정렬·특징 추출"] --> B["코어 입력 · 같은 모델로 얻은 512차원 벡터와 검출 정보"]
-  B -->|기준 1~2장| C["평균 방향과의 코사인 유사도 반환"]
-  B -->|정면과 좌우 사선 3장| D{"세 장의 평균 방향과 비교"}
-  D -->|상한 초과| E["후보"]
-  D -->|하한 미만| F["제외"]
-  D -->|경계 구간| G["시연판에 해당 쌍만 재추출 요청"]
-  G --> H{"정면과 더 가까운 사선 점수로 재검사"}
-  H -->|높음| E
-  H -->|낮음| F
-  H -->|불확실 또는 실패| I["보류"]
-  D -->|입력 이상| I
+  A["기준 사진 1~3장 + 비교 사진"] --> S["SHA-256 · 파일 내용 확인"]
+  S -->|같은 파일| I["동일 파일 표시 · 얼굴 비교 보류"]
+  S -->|다른 파일| P["사진 전체의 PDQ 지문 비교"]
+  P -->|품질 부족| U["사본 판단 보류"]
+  P -->|원본 또는 회전·반전 일치| C["전체 사본 후보"]
+  P -->|전체 불일치| O["ORB 대응점 → 겹친 부분 정렬 → 화소와 PDQ 확인"]
+  O -->|통과| T["부분 사본 후보"]
+  O -->|근거 부족| X["일치 근거 없음 또는 검사 미완료"]
+  S -->|다른 파일 · 얼굴 검색 선택 시| Y["YuNet · 얼굴과 다섯 점 검출"]
+  Y -->|한 얼굴| F["112 × 112 정렬 → DFA 위치 보정 → KP-RPE ViT-B"]
+  Y -->|미검출 또는 여러 얼굴| H["비교 보류 · 기준 사진이면 등록 중단"]
+  F --> V["사진마다 512차원 특징 추출"]
+  V -->|기준 1~2장| R["평균 방향과 유사한 순서로 정렬"]
+  V -->|기준 3장| B{"정면과 양쪽 사선의 평균 방향과 비교"}
+  B -->|상한 초과| K["후보"]
+  B -->|하한 미만| N["제외"]
+  B -->|경계 구간| D["해당 사진만 112 → 40 → 112로 다시 추출"]
+  D --> E{"정면과 더 가까운 사선으로 점수 보정"}
+  E -->|높음| K
+  E -->|낮음| N
+  E -->|불확실 또는 실패| Z["보류"]
 ```
 
-## 모델 없이 확인하기
+이 그림은 판정 기준을 보여줍니다. 사본과 얼굴 검색은 독립적으로 실행합니다. 사본을 못 찾아도 얼굴을 비교하고, 얼굴을 못 찾아도 사본 결과를 유지합니다. 같은 파일은 사본 쪽에 표시하고 얼굴 점수에서는 뺍니다.
 
-Node.js 22.12 이상에서 아래 명령을 실행합니다. [테스트](src/core/test.mjs)는 수식으로 만든 벡터를 사용합니다. 별도 패키지나 사진은 필요 없습니다.
+## 화면에서 코어 호출하기
 
-```sh
-node --test src/core/test.mjs
+[공개 함수](src/index.mjs)는 Chrome에서 선택한 `File`을 받습니다. 아래의 `refs`와 `pool`은 각각 기준 사진과 비교 사진을 선택한 파일 입력 요소입니다.
+
+```js
+import { extractPhoto, findCopies, findFaces } from '/core.js'
+
+const refs = document.querySelector('#refs').files
+const pool = document.querySelector('#pool').files
+const features = await extractPhoto(refs[0]) // sha256, pdq, quality, face = null
+const copies = await findCopies(refs, pool) // 모든 기준과 비교 사진의 조합
+
+// 얼굴 모델이 준비된 경우에만 실행
+const withFace = await extractPhoto(refs[0], { face: true })
+const faces = await findFaces(refs, pool) // 3장이면 첫 장을 정면으로 전달
 ```
 
-## 연결 방법
+- `extractPhoto`는 SHA-256과 PDQ를 16진수 문자열로 반환합니다. 얼굴을 요청하면 `face.vector`와 검출 정보도 받습니다. 검출 실패 시 `vector`는 null이고 `reason`에 사유가 있습니다. 원시 특징을 로그나 저장소에 남기지 마세요.
+- `findCopies`는 기준별로 `referenceIndex`와 비교 사진의 `id`를 돌려줍니다. `identical`은 동일 파일, `possible`은 전체 사본 후보, `partial`은 부분 사본 후보입니다. `apart`는 일치 근거 부족, `uncertain`은 낮은 품질, `incomplete`는 부분 검사 미완료, `error`는 처리 실패입니다.
+- `findFaces`는 같은 `id`로 결과를 연결합니다. `rank`는 직접 확인할 순위, `keep`은 후보, `out`은 제외, `hold`는 보류입니다. `score`는 1차 코사인 유사도이고 확률이 아닙니다. `second`는 재검사 시도 여부입니다. 기준 등록에 실패하면 호출이 실패합니다.
+- 사진은 JPG·PNG, 한 장당 16 MiB·2천만 화소·긴 변 8192px 이하입니다. 기준 1~3장, 비교 1~120장을 받습니다. 세 번째 인자에 `{ signal, progress }`를 주면 중지와 진행률 표시를 연결할 수 있습니다.
 
-- [similarity](src/core/features.mjs)는 기준 1~2장과 비교 사진 1장의 유사도를 반환합니다. 중복 파일이나 검출 실패 등으로 비교할 수 없으면 `null`입니다.
-- [plan과 guarded](src/core/guard.mjs)는 기준 3장과 비교 사진을 받습니다. [입력 검증](src/core/selective.mjs)과 [1차 분기](src/core/rule.mjs)를 거쳐 경계에 걸린 사진만 다시 추출합니다. [보정](src/core/rescue.mjs) 후 결과는 `keep`, `out`, `hold` 중 하나입니다. 후보는 사람이 검토할 대상으로, 신원이나 합성 여부를 확정하지 않습니다.
-- 사진마다 고유한 `id`, 파일 SHA-256인 `digest`, 얼굴 수 `count`, 실패 사유 `reason`(성공 시 null), 512차원 `vector`를 전달합니다. 세 장 판정에는 `role`(front, left, right, candidate), `view`(aligned112 또는 resampled40), `detail`(얼굴 폭, 높이, 검출 신뢰도, 정렬 오차)도 필요합니다. 입력 예시는 테스트의 `photo()`를 참고하세요.
+## 위키 발표와 코드 연결하기
 
-## 모델을 바꿀 때
+| 발표 | 질문과 근거 | 구현 범위 |
+| --- | --- | --- |
+| 1–2쪽 | 잘린 사본과 같은 사람의 새 사진을 어떻게 구분하나? | [파일 해시](src/input.ts), [PDQ](src/copy/pdq.ts), [회전·반전](src/copy/turns.ts), [ORB 부분 비교](src/copy/partial.ts)를 [얼굴 검색](src/search.mjs)과 따로 실행합니다. |
+| 3쪽 | 다섯 점을 왜 두 번 찾나? | [YuNet 정렬](src/vision/geometry.ts)은 사진 전체에서 얼굴을 자릅니다. [추론](src/engine.ts)은 잘라낸 얼굴에서 DFA와 KP-RPE를 함께 실행합니다. |
+| 4쪽 | 67장이 왜 208쌍인가? | [표본 구성](src/wiki.mjs)은 등록 8명 × 3장과 후보 26장을 사용합니다. 본인 26쌍과 타인 182쌍입니다. 셀카 15장과 크롭 2장은 얼굴 평가에서 제외했습니다. |
+| 5쪽 | 왜 KP-RPE인가? | 긴 변 128px·JPEG 품질 65에서 발표 당시 SFace 14장, Buffalo_L 24장, KP-RPE 26장을 찾았습니다. 채택한 KP-RPE만 연결했습니다. [변환](scripts/models.py)은 가중치를 INT8로 저장해 약 118 MB로 줄입니다. 연산은 FP32입니다. |
+| 6쪽 | 옆얼굴과 압축본은 어떻게 찾나? | [세 방향 특징](src/core/features.mjs) → [1차 분기](src/core/rule.mjs) → [선택적 재검사](src/core/guard.mjs) → [보정](src/core/rescue.mjs) 순서입니다. 상위 몇 장으로 제한하지 않습니다. |
+| 7쪽 | 보류는 왜 필요한가? | 발표의 89가지 화질 조합에서 보류 22쌍은 본인과 타인 각 11쌍이었습니다. 같은 8명으로 반복한 과거 측정입니다. 이번 코드의 고정 표본 평가는 원본과 120px 압축본 두 조건입니다. |
+| 8–9쪽 | 에이전트에 무엇을 전달하나? | [작업 스레드](src/worker.ts)는 기기에서 분석합니다. 사진과 특징은 기기에 두고 아래 예시처럼 필요한 결과만 전달하는 구상입니다. 공개 네트워크 연결, 신고·삭제 요청, 후속 보고는 제안 단계입니다. |
+| 10쪽 | 합성 여부도 판단하나? | 별도 GenD 실험에서 실제 촬영본 26장 중 15장을 합성으로 잘못 표시했습니다. 합성본이 없어 탐지율은 알 수 없습니다. 합성 탐지기는 이 코어와 후보 판정에 포함하지 않았습니다. |
 
-기준 사진과 비교 사진을 모두 같은 모델과 전처리로 다시 추출하세요. 차원이 같아도 서로 다른 모델의 특징을 섞으면 안 됩니다. 정렬 방식과 크기, 112 → 40 → 112 재검사 방식, 검출 정보의 의미도 맞춰야 합니다. 다른 차원을 쓰려면 [벡터 검사](src/core/features.mjs)를 수정해야 합니다.
+### 판정 기준을 읽는 법
 
-모델을 바꾸면 1차 상·하한뿐 아니라 `widen`의 범위와 재검사 보정값도 새 검증 자료로 다시 평가하세요. 테스트 통과는 판정 흐름만 확인합니다. 실제 정확도와 사용권은 모델별로 따로 검토하세요.
+[사본 기준](src/copy/policy.json)은 양쪽 PDQ 품질 50 이상, 지문 차이 31비트 이하입니다. 전체 사진과 회전·반전을 비교한 뒤 불일치하면 [부분 검사](src/copy/geometry.json)에서 ORB 점의 배치, 화소 차이, 상관도, 정렬한 영역의 PDQ를 확인합니다. 작은 조각은 놓칠 수 있습니다.
+
+얼굴 기준 사진이 세 장이면 [1차 기준](src/search.mjs) 약 0.1258 미만은 제외, 약 0.3773 초과는 후보입니다. 경계에서는 정면과 더 닮은 사선 쪽을 보고 1차 점수와 재검사 점수를 3 대 1로 섞습니다. 검출 신뢰도와 얼굴 크기도 반영합니다. 후보는 사람이 검토할 대상입니다. 신원·피해·신고 여부를 확정하지 않습니다.
+
+### 같은 표본으로 발표 6쪽 확인하기
+
+[위키 사진](https://github.com/TeamPLJ/team/wiki/얼굴-임베딩-테스트용-데이터셋)에서 시연판이 저장한 파일명과 SHA-256을 [목록](scripts/photos.json)으로 확인합니다. 모델 준비 후 아래 함수에 67장을 전달하면 필요한 50장만 검증해 사용합니다. 압축은 비교 사진만 긴 변 120px, JPEG 품질 42로 변환합니다.
+
+```js
+import { evaluateWiki } from '/core.js'
+const original = await evaluateWiki(files)
+const compressed = await evaluateWiki(files, { compress: true })
+console.table([original.metrics, compressed.metrics])
+```
+
+발표에서는 원본 26장, 압축본 23장을 찾았습니다. 압축본에서 본인 3쌍과 타인 2쌍을 보류했습니다. 새 사람에 대한 정확도는 검증되지 않았습니다.
+
+### 에이전트에 전달할 최소 결과 예시
+
+아래는 가상 번호로 만든 연동 예시입니다. 보류와 실패를 구분하고, 파일명·해시·얼굴 벡터는 제외합니다. 자동 전송은 없습니다.
+
+```json
+[
+  { "id": "q0", "copy": "partial", "face": "hold" },
+  { "id": "q1", "copy": "error", "face": "hold" }
+]
+```
+
+## 모델을 교체한다면
+
+[비교 코어](src/core/)는 같은 모델에서 얻은 512차원 특징을 받습니다. [모델 정보](models.json)와 [다운로드·변환](scripts/models.py), [입출력과 정렬](src/engine.ts)을 교체 모델의 형식에 맞춰야 합니다. 다른 차원은 [특징 검사](src/core/features.mjs)도 수정해야 합니다. 기준 사진과 비교 사진을 모두 다시 추출하고 [1차 기준](src/search.mjs)과 [재검사 보정값](src/core/rescue.mjs)을 새 모델로 검증하세요.
+
+## 자료 출처와 범위
+
+얼굴 특징 추출은 Kim 외, [KeyPoint Relative Position Encoding for Face Recognition](https://arxiv.org/abs/2403.14852) (CVPR 2024)의 [KP-RPE](https://huggingface.co/minchul/cvlface_adaface_vit_base_kprpe_webface12m)와 [DFA](https://huggingface.co/minchul/cvlface_DFA_mobilenet)를 OpenKiwi가 결합한 ONNX를 사용합니다. 원 가중치 배포자는 학습 데이터의 이용 조건을 따르도록 요청합니다. DFA 학습 자료의 조건은 확인되지 않았습니다.
+
+- [YuNet](https://huggingface.co/opencv/face_detection_yunet)과 [KP-RPE ViT-B + DFA](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa#licence-and-use)를 사용합니다. 후자의 배포자는 개인 비상업용으로 제한합니다. [해당 버전의 이용 조건](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa/raw/4ea529d988cb478973b11a7baa02193114b87065/LICENSE)에서 상금이 있는 팀 공모전의 공개 시연과 양자화 가중치 재배포 허락은 확인되지 않았습니다.
+- 각도·조명·표정 50장과 크롭 2장은 [Contardo 외, FRMDB](https://doi.org/10.3390/s23041939)의 [연구·교육용 자료](https://github.com/airtlab/face-recognition-from-mugshots-database#dataset-release-agreement)입니다. 셀카 15장은 [Axon Labs 공개 샘플](https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset)입니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 조건에 따라 출처를 표시하며 원본 내용은 그대로 두고 파일명만 바꿉니다.
+- 사용 동의를 받은 사진으로만 확인하세요. 모델과 위키 사진은 각각 `.local/models/`, `samples/`에 보관합니다. 개인 사진·특징값·판정 결과는 업로드하지 않습니다.
+- 사본 검색에는 [pdq-wasm 고지](notices/pdq-wasm.txt)와 [OpenCV.js 고지](notices/opencv-js.txt)가 적용됩니다. [로컬 빌드](scripts/feature-runtime.mjs)에서 OpenCV.js의 동적 함수 생성 부분을 정적 호출로 교체합니다. 의존성과 빌드 결과는 ZIP에 포함하지 않습니다.

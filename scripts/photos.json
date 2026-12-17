@@ -1,0 +1,337 @@
+[
+  {
+    "name": "001_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001_Mugshots/Img_33.JPG",
+    "sha256": "5f0fd36f1980594bd2ae2fbe7d06c008d90c1408bfaade1d3699b6863aa3267d"
+  },
+  {
+    "name": "001_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001_Mugshots/Img_23.JPG",
+    "sha256": "68ad8804a6127886616d17f9c3a6cbc2f09a52702640df3e0a0086c2e5cf7173"
+  },
+  {
+    "name": "001_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001_Mugshots/Img_43.JPG",
+    "sha256": "2367b3315119cccf6b3368fff8d58b47320cb9b9831e077cc67eb0bd6283845b"
+  },
+  {
+    "name": "001_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001_Mugshots/Img_13.JPG",
+    "sha256": "f66071a1f2abbbff5204bdc4114699f0865c47bdcfe4a7f7859a2268ed62f906"
+  },
+  {
+    "name": "001_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001_Mugshots/Img_53.JPG",
+    "sha256": "20a2772de88ed8100d6a21c88221e824471b4758d56b5dabec9fedba4bbac174"
+  },
+  {
+    "name": "001_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/001/001.jpg",
+    "sha256": "a87eea52bd6dc03f8be28bda75e23c0a2b8b1f61f08fb0fd06ba0612537202a7"
+  },
+  {
+    "name": "003_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003_Mugshots/Img_33.JPG",
+    "sha256": "135c323a7aba1a6e06b78d9f346805ab4d651e7b048f61ae463f5b70dae6fe0f"
+  },
+  {
+    "name": "003_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003_Mugshots/Img_23.JPG",
+    "sha256": "ee6f5720114a43fdc90b7409783ebf83eab81ecd122d527c1fe081d5d56e2b35"
+  },
+  {
+    "name": "003_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003_Mugshots/Img_43.JPG",
+    "sha256": "de103baf4c94705f3866f771e614a7833c44aa38eb739c9ed562423943b479e0"
+  },
+  {
+    "name": "003_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003_Mugshots/Img_13.JPG",
+    "sha256": "80e72f84fc5911329b4de135871543f5ce80ea4d16986ac2eb17832c7d3b3e1a"
+  },
+  {
+    "name": "003_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003_Mugshots/Img_53.JPG",
+    "sha256": "a2cab182fdf1bc4e3910c588b74893d57a9dbb7595401bdd403c942796cf2e67"
+  },
+  {
+    "name": "003_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/003/003.jpg",
+    "sha256": "35f8d64e7acaea23c80306743dc015556eb2e2cb21a54386f7eb1bddaa601e71"
+  },
+  {
+    "name": "013_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots/Img_33.JPG",
+    "sha256": "38c06888a020940bb1c4d125fdf29c7b3aed05889755ab6e547c51460760dcda"
+  },
+  {
+    "name": "013_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots/Img_23.JPG",
+    "sha256": "90fbd059a07031c8c3fb9e86a6110e9b9bb8fb15e550339ca62527ec44e4fed4"
+  },
+  {
+    "name": "013_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots/Img_43.JPG",
+    "sha256": "22aad5f5942ded231dc86346dae6b763b45c4e44a0919a0fbe5f87d9cc43ca88"
+  },
+  {
+    "name": "013_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots/Img_13.JPG",
+    "sha256": "ce3f3fb7fd414966c86be1c284097667af661127b137c8d24c60d0eff5eac480"
+  },
+  {
+    "name": "013_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots/Img_53.JPG",
+    "sha256": "e5d3fbebbb37091f4670535912e3aa979303f7c77c5c1e4abedcb40cb1881b8f"
+  },
+  {
+    "name": "013_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013.jpg",
+    "sha256": "15996b6602d6425d28ec0716f421e2be2e809b879061c7088cf40c605b3d7379"
+  },
+  {
+    "name": "013_7_smile.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/013/013_Mugshots_Smiling/Img_33.JPG",
+    "sha256": "516585218a2642e27843b01c49d5d463d48b9c2672c5ed4090d343cac9e07bea"
+  },
+  {
+    "name": "032_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032_Mugshots/Img_33.JPG",
+    "sha256": "4c8b4c8383758ce54ef9603ed1b8fc13a4b5f6d482c89027ff46bb33f4c1c910"
+  },
+  {
+    "name": "032_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032_Mugshots/Img_23.JPG",
+    "sha256": "8c22afd1b6035740a338ccb2114ddf45f710400eabdd019b00edad5fce04a887"
+  },
+  {
+    "name": "032_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032_Mugshots/Img_43.JPG",
+    "sha256": "965cacd1d092da8bd423e0c5de839b622e1444add4b719bf5bc9f6b4446badb8"
+  },
+  {
+    "name": "032_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032_Mugshots/Img_13.JPG",
+    "sha256": "dd9ea7c838478c95cc6d2f4e83088911d84cb3d065fac4219f9591e2f9c24531"
+  },
+  {
+    "name": "032_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032_Mugshots/Img_53.JPG",
+    "sha256": "985eca17420d2054e6b8a41ba50c2e95ae9d863b6d655d832eb3fd842b2614e2"
+  },
+  {
+    "name": "032_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/032/032.jpg",
+    "sha256": "72821ecf2eccd7b0ca0112f3e73d4e574e01207faef530246fbb9f0e63aa37d0"
+  },
+  {
+    "name": "028_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028_Mugshots/Img_33.JPG",
+    "sha256": "dc14767168974ca9a3524437118f8b0dfae26ead07145ac1b0c2623bf094ee2e"
+  },
+  {
+    "name": "028_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028_Mugshots/Img_23.JPG",
+    "sha256": "e540cb805136743746a80fc0ea447fb2c6029453ee4fec21d9a551d43098ce96"
+  },
+  {
+    "name": "028_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028_Mugshots/Img_43.JPG",
+    "sha256": "3a3747d8d08eb1585d35612507cd722d767251b6011167ee77be68f15dfd904c"
+  },
+  {
+    "name": "028_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028_Mugshots/Img_13.JPG",
+    "sha256": "d359f58e260129a9d6fd95929c451cb1ce12d620600b910f444ae6f8dbaaaa5d"
+  },
+  {
+    "name": "028_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028_Mugshots/Img_53.JPG",
+    "sha256": "543e00e8ea499de7ae69fb56eca7e7d3b50d17d38ebfcbb7de0a127d3cbd205d"
+  },
+  {
+    "name": "028_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/028/028.jpg",
+    "sha256": "3c4ce579ee8979f770f6395aa2aba11d3405f0a79ba314f6a8cd11afc172baae"
+  },
+  {
+    "name": "031_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031_Mugshots/Img_33.JPG",
+    "sha256": "48235a6a646e201305a04a9786e619eccbceecbb644df592f700ffa1ceb375b8"
+  },
+  {
+    "name": "031_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031_Mugshots/Img_23.JPG",
+    "sha256": "4d358a86d756b58ac61a071bf1ab94162945d73c221dd3173f06c65a39fcebf3"
+  },
+  {
+    "name": "031_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031_Mugshots/Img_43.JPG",
+    "sha256": "3316a8ca5896ccc57283f71e9b520f267f5ce5b69da08bdc5e1cc0ae759ab308"
+  },
+  {
+    "name": "031_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031_Mugshots/Img_13.JPG",
+    "sha256": "9b000b45567657e7316a542e872254f70c41ea370a0fe8f6ddd3a28341bbc59a"
+  },
+  {
+    "name": "031_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031_Mugshots/Img_53.JPG",
+    "sha256": "f5f416c23fe6982a110f3344fae00a756ae8bc7b76a85f037a28d4ca99472ff3"
+  },
+  {
+    "name": "031_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/031/031.jpg",
+    "sha256": "c0db23ab7f8ef8b6b540ad0b01438bc9b5bbbef174fbbe7a7d2f01930ee06a2c"
+  },
+  {
+    "name": "029_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots/Img_33.JPG",
+    "sha256": "f354356272a317161c92378126929a86ebb9909c4d81ae05d6698df027fecd57"
+  },
+  {
+    "name": "029_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots/Img_23.JPG",
+    "sha256": "8967db30e547ead57445fc93e3d929d060f4ee445104a2663282871c5b97e388"
+  },
+  {
+    "name": "029_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots/Img_43.JPG",
+    "sha256": "04c9a83d35349fe802b9614ab4572829a9cc7e17a4004c37ad6ebee2c31e72ee"
+  },
+  {
+    "name": "029_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots/Img_13.JPG",
+    "sha256": "40fd008097e858552e3b74e3865acc99eb7aad0e5e6c5ce999ba06bd7db05e78"
+  },
+  {
+    "name": "029_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots/Img_53.JPG",
+    "sha256": "c39cfd3cf1e8189f95e61d0a97c1a825c060a4b7f075d71a9290708bb8cbd42f"
+  },
+  {
+    "name": "029_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029.jpg",
+    "sha256": "e353972c0031bc1ba43d9b95fe8c2d9c6b20fd2ff91c9a90ed5a1174e6a119b4"
+  },
+  {
+    "name": "029_7_smile.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/029/029_Mugshots_Smiling/Img_33.JPG",
+    "sha256": "ec635e4b44e480767dda13bc771a65df4b1b868cebb59071d5da0330e7552ab1"
+  },
+  {
+    "name": "030_1_front.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030_Mugshots/Img_33.JPG",
+    "sha256": "e5736955f4f0804d437f787eda2bbed64042ff89eef7ed761ffe476d26c3ba96"
+  },
+  {
+    "name": "030_2_left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030_Mugshots/Img_23.JPG",
+    "sha256": "29100ad87a9237d475fbf4d6f955d3d3dfbc56686e3a97f9d7f2fb2751fc5503"
+  },
+  {
+    "name": "030_3_right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030_Mugshots/Img_43.JPG",
+    "sha256": "b1563eb258a7841e07eaa35b8b7bdc2b51e4d67c74065421855a68fed30ade56"
+  },
+  {
+    "name": "030_4_profile-left.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030_Mugshots/Img_13.JPG",
+    "sha256": "6e4de8afe3229c856b7caed424951057215a5ef98e9fa1418bc8d86b9bd7442b"
+  },
+  {
+    "name": "030_5_profile-right.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030_Mugshots/Img_53.JPG",
+    "sha256": "d5c4f3f5d31eec4c437e7828d6d9bb6ba50b3e0272d19cc29f0b0f8c8b5893b9"
+  },
+  {
+    "name": "030_6_lighting.jpg",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/original/030/030.jpg",
+    "sha256": "fd9812d637603b84e95ca5f713c7429b4e88854709de6a74abbdc6deead82b08"
+  },
+  {
+    "name": "selfie_1_1.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/2/selfies/1.jpeg",
+    "sha256": "2371551ee634b1ce03c9bc9f888e020c2c593fa2dacbac83d5337d2f02c055ae"
+  },
+  {
+    "name": "selfie_1_2.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/2/selfies/2.jpeg",
+    "sha256": "a80b3e137dd999588545f5bbc33875f360867c2404e4d5b448489b510a56a36d"
+  },
+  {
+    "name": "selfie_1_3.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/2/selfies/3.jpeg",
+    "sha256": "b16b9295f2215e88c803a6ee5a71af19ed518e3e409f3bb9d185a6fd55e4c8a8"
+  },
+  {
+    "name": "selfie_2_1.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/3/selfies/1.jpeg",
+    "sha256": "cf0ab0ecee9fb1ca2a472027eddb0ed0ecb28112198bbe9ab17dac1a8f684e97"
+  },
+  {
+    "name": "selfie_2_2.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/3/selfies/2.jpeg",
+    "sha256": "7d73a4af39dbd447b767459ccbcb424e15b48c9dcb4e5e4ab540c41f6fca8c48"
+  },
+  {
+    "name": "selfie_2_3.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/3/selfies/3.jpeg",
+    "sha256": "5f6b3c457127c5e325e5f9bf422167df046c55e9bfd66b1d4dfbad370540e14b"
+  },
+  {
+    "name": "selfie_3_1.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Caucasians/Caucasian_female_28/Phone_indoor_01.jpg",
+    "sha256": "9557b47f2c650ff6cb8dfe66bba93d015f8c236b696f84b278fc1225ae5ee455"
+  },
+  {
+    "name": "selfie_3_2.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Caucasians/Caucasian_female_28/Phone_outdoor_01.jpg",
+    "sha256": "e9c4b2ade1ecfd38b4ae23671b668ca29963ec09ae4e23f567c30936b3426f4f"
+  },
+  {
+    "name": "selfie_3_3.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Caucasians/Caucasian_female_28/Phone_outdoor_02.jpg",
+    "sha256": "0af2748ef8b95e407a2b1daf0ca66dc97a935f5e520fe7f3a5dc0620e1df8d6e"
+  },
+  {
+    "name": "selfie_4_1.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/10/selfies/1.jpeg",
+    "sha256": "6bfaad5cac61a37560daab7d00c52ce88f29ae4a54c8201139b122a10b24a1e2"
+  },
+  {
+    "name": "selfie_4_2.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/10/selfies/2.jpeg",
+    "sha256": "9b17ae35944caa7dc6e59abf329aee70198dd42ac28849fd3557008a7725f543"
+  },
+  {
+    "name": "selfie_4_3.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/Selfie%20%26%20id%20data%20-%20public%20sample/10/selfies/3.jpeg",
+    "sha256": "bb6e6f436ae2bcd9fcc0b00f77dbcb66504cdc8dc3fe1bc1046db1d4791cb0ad"
+  },
+  {
+    "name": "selfie_5_1.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/African/African_Male_22/Phone_indoor_01.jpg",
+    "sha256": "9a8a7e144ac0f0a50349d2d2531063234535dc41d3c5f491240decd92f761f7b"
+  },
+  {
+    "name": "selfie_5_2.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/African/African_Male_22/Phone_outdoor_01.jpg",
+    "sha256": "b64ea0d98cafda9f5e7171e94a5b60759015d0c9e9f2965f0e4409ac8808de56"
+  },
+  {
+    "name": "selfie_5_3.jpg",
+    "url": "https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset/resolve/5da0a5cc8f9fc8e33e816330f02a8b98a33dc768/African/African_Male_22/Phone_outdoor_02.jpg",
+    "sha256": "1ba01840531e1107510be8b063eed1b2416721e592ea62a46ea665d7c653cec5"
+  },
+  {
+    "name": "crop_031.png",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/cropped/mugshots/031/Img_33.png",
+    "sha256": "5403a7511f0e004f8f95f7bc17cdd6b1bce996384da44b36adbc8f69762381cf"
+  },
+  {
+    "name": "crop_032.png",
+    "url": "https://raw.githubusercontent.com/airtlab/face-recognition-from-mugshots-database/424e4895a0e01e473938db8117650f66e1b08eb5/frmdb/cropped/mugshots/032/Img_33.png",
+    "sha256": "aa4640332ad4453c0c08db9fafd922a9c8829c4a8b46b92c85b0facdb641cfba"
+  }
+]
