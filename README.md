@@ -30,7 +30,13 @@ flowchart TD
   class H hold
 ```
 
-## 실행
+## 모델 없이 먼저 확인하기
+
+Node.js 22.12 이상에서 `node --test src/core/test.mjs`를 실행하세요. 패키지나 모델을 받지 않고 합성 벡터로 비교·보류·재검사 흐름을 확인할 수 있습니다. 실제 인식 정확도를 측정하는 테스트는 아닙니다.
+
+## 내 컴퓨터에서 시연하기
+
+실행 위치가 개인 컴퓨터여도 팀 공모전 준비에 대한 허가가 생기지는 않습니다. [원배포처의 사용 조건](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa#licence-and-use)을 먼저 확인하세요. 원본과 양자화 가중치, 위키 사진을 저장소나 공유 폴더에 올리지 마세요.
 
 [Node.js](https://nodejs.org/) 22.12 이상, [uv](https://docs.astral.sh/uv/getting-started/installation/), Chrome을 준비하세요. 브랜치를 내려받은 폴더에서 실행합니다.
 
@@ -69,6 +75,8 @@ npm start
 [비교 코어](src/core/)는 같은 모델에서 얻은 512차원 특징을 받습니다. [모델 정보](models.json)와 [다운로드·변환](scripts/models.py), [입출력과 정렬](src/engine.ts)을 교체 모델의 형식에 맞춰야 합니다. 다른 차원은 [특징 검사](src/core/features.mjs)도 수정해야 합니다. 기준 사진과 비교 사진을 모두 다시 추출하고 [1차 기준](src/search.mjs)과 [재검사 보정값](src/core/rescue.mjs)을 새 모델로 검증하세요.
 
 ## 자료 출처와 범위
+
+얼굴 특징 추출은 Kim 외, [KeyPoint Relative Position Encoding for Face Recognition](https://arxiv.org/abs/2403.14852) (CVPR 2024)의 [KP-RPE](https://huggingface.co/minchul/cvlface_adaface_vit_base_kprpe_webface12m)와 [DFA](https://huggingface.co/minchul/cvlface_DFA_mobilenet)를 OpenKiwi가 결합한 ONNX를 사용합니다. 원 가중치 배포자는 학습 데이터의 이용 조건을 따르도록 요청합니다. DFA 학습 자료의 조건은 확인되지 않았습니다.
 
 - [YuNet](https://huggingface.co/opencv/face_detection_yunet)과 [KP-RPE ViT-B + DFA](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa#licence-and-use)를 사용합니다. 후자의 배포자는 개인 비상업용으로 제한합니다. [해당 버전의 이용 조건](https://huggingface.co/openkiwi-ai/kprpe-vitb-dfa/raw/4ea529d988cb478973b11a7baa02193114b87065/LICENSE)에서 상금이 있는 팀 공모전의 공개 시연과 양자화 가중치 재배포 허락은 확인되지 않았습니다.
 - 각도·조명·표정 50장과 크롭 2장은 [Contardo 외, FRMDB](https://doi.org/10.3390/s23041939)의 [연구·교육용 자료](https://github.com/airtlab/face-recognition-from-mugshots-database#dataset-release-agreement)입니다. 셀카 15장은 [Axon Labs 공개 샘플](https://huggingface.co/datasets/AxonData/Selfie_and_Official_ID_Photo_Dataset)입니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) 조건에 따라 출처를 표시하며 원본 내용은 그대로 두고 파일명만 바꿉니다.

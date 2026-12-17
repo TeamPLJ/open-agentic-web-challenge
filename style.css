@@ -11,6 +11,10 @@
 * {
   box-sizing: border-box;
 }
+a {
+  color: var(--teal);
+  text-underline-offset: 3px;
+}
 body {
   margin: 0;
 }
