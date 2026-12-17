@@ -1,0 +1,16 @@
+{
+  "name": "plj-face-search",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "samples": "node scripts/samples.mjs",
+    "test": "node --test src/core/test.mjs"
+  },
+  "dependencies": {
+    "esbuild": "0.28.2",
+    "image-size": "2.3.0",
+    "onnxruntime-web": "1.31.1"
+  }
+}

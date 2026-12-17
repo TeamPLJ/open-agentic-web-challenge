@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>얼굴 사진 검색 · Team PLJ</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
+<script type="module" src="/app.js"></script>
+</head>
+<body>
+<header><div><strong><i></i>Team PLJ</strong><span>얼굴 검색 연구용 시연</span></div><span class="local">● 이 기기에서만 분석</span></header>
+<main>
+<h1>옆얼굴도 찾을 수 있을까?</h1>
+<p>한 사람의 사진을 1~3장 넣고, 비교할 사진에서 닮은 얼굴을 찾아보세요.</p>
+<section class="setup">
+<div><b>YuNet + KP-RPE ViT-B · DFA</b><small id="modelInfo">최초 약 463 MB 다운로드 · 개인 비상업용 · uv 필요</small></div>
+<button id="models" disabled>모델 받기</button>
+</section>
+<div class="dataset"><div><b>팀 위키 데이터셋 · 선택 사항</b><small id="sampleInfo">사진 67장을 프로젝트의 samples 폴더에 저장합니다. 연구·교육용입니다.</small></div>
+<button id="samples" disabled>위키 사진 67장 받기</button></div>
+<section id="personal">
+<h2>기준 사진 1~3장</h2>
+<p>한두 장이면 유사도가 높은 순으로 보여줍니다. 정면과 양쪽 사선 세 장을 넣으면 후보·제외·보류까지 판정합니다.</p>
+<label class="pool"><input type="file" multiple id="refs" accept="image/jpeg,image/png"><span>＋ 기준 사진 선택</span><small>같은 사람의 얼굴이 한 명씩 나온 사진</small></label>
+<div class="poses" id="preview"></div>
+<h2>비교할 사진</h2>
+<label class="pool"><input type="file" multiple id="pool" accept="image/jpeg,image/png"><span>＋ 여러 장 선택</span><small>JPG · PNG / 장당 16 MB, 2천만 화소 이하 / 최대 120장</small></label>
+<p>사용 동의를 받은 사진만 선택하세요. 사진과 얼굴 특징은 서버로 보내지 않습니다.</p>
+</section>
+<div class="actions"><button id="run" disabled>분석 시작</button><button id="reset">초기화</button><strong role="status" id="status"></strong></div>
+<div id="output"></div>
+<details class="guide"><summary>사진이 판정으로 이어지는 과정</summary>
+<ol><li>YuNet으로 얼굴과 다섯 점을 찾아 112 × 112로 정렬합니다.</li><li>DFA가 눈·코·입의 위치를 다시 짚고 KP-RPE가 512개 수로 얼굴을 표현합니다.</li><li>기준 사진의 평균 방향과 비교합니다. 세 장일 때만 경계에 걸린 쌍을 40픽셀로 줄였다 복원해 한 번 더 검사합니다.</li><li>근거가 부족하면 보류합니다. 후보는 사람이 검토할 대상이며 신원 확정이나 신고 근거로 쓸 수 없습니다.</li></ol></details>
+</main></body></html>
