@@ -46,10 +46,9 @@ export async function search({ groups, pool }, signal, progress) {
           const score = similarity(refs, q)
           const reason =
             messages[q.reason] ??
-            (refs.some((r) => r.digest === q.digest)
-              ? '등록 사진과 동일한 파일'
-              : '비교 조건 미충족')
+            (refs.some((r) => r.digest === q.digest) ? '등록 사진과 동일한 파일' : '비교 조건 미충족')
           return {
+            id: item.id,
             name: item.file.name,
             score,
             status: score === null ? 'hold' : 'rank',
@@ -96,6 +95,7 @@ export async function search({ groups, pool }, signal, progress) {
           target: person,
           person: item.person,
           side: item.side,
+          id: item.id,
           name: item.file.name,
           score: x?.[0],
           reason,

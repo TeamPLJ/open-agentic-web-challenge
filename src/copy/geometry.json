@@ -1,0 +1,13 @@
+{
+  "edge": 1280,
+  "points": 500,
+  "ratio": 0.75,
+  "pixels": 3,
+  "minPairs": 12,
+  "support": 0.5,
+  "shear": 0.08,
+  "maxScale": 4,
+  "region": 0.9,
+  "maxError": 14,
+  "minCorrelation": 0.9
+}
