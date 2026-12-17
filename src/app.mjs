@@ -89,7 +89,7 @@ function previews() {
       el.append(node('span', front === i ? '✓ 정면' : '정면으로 지정'))
       el.onclick = () => {
         front = i
-        $('output').replaceChildren()
+        clearOutput()
         previews()
         refresh()
       }
@@ -106,11 +106,22 @@ for (const input of document.querySelectorAll('input')) {
       front = 0
       previews()
     }
-    $('output').replaceChildren()
+    clearOutput()
     refresh()
     const files = [...input.files]
     if (!small) return
-    small.textContent = files.map((f) => f.name).join(' · ') || initial
+    small.textContent =
+      files.length > 4
+        ? files.length +
+          '장 선택 · ' +
+          files
+            .slice(0, 3)
+            .map((f) => f.name)
+            .join(', ') +
+          ' 외 ' +
+          (files.length - 3) +
+          '장'
+        : files.map((f) => f.name).join(' · ') || initial
   }
 }
 $('models').onclick = () => prepare('models')
@@ -121,7 +132,7 @@ $('reset').onclick = () => {
     input.value = ''
     input.onchange()
   }
-  $('output').replaceChildren()
+  clearOutput()
   refresh()
 }
 
@@ -144,9 +155,10 @@ function table(head, rows) {
   wrap.append(t)
   return wrap
 }
-function render(title, rows) {
-  const section = node('section', '')
-  section.append(node('h2', title + ' · ' + rows.length + '쌍'))
+function renderFaces(rows) {
+  const section = node('details', '')
+  section.className = 'guide'
+  section.append(node('summary', '얼굴 검색 상세 · ' + rows.length + '장'))
   if ($('refs').files.length < 3) {
     section.append(
       node(
@@ -177,10 +189,7 @@ function render(title, rows) {
         .join('  ·  '),
     ),
   )
-  const detail = node('details', '')
-  detail.open = true
-  detail.append(
-    node('summary', '사진별 판정 근거'),
+  section.append(
     node(
       'p',
       '1차 코사인 유사도 ' +
@@ -190,13 +199,12 @@ function render(title, rows) {
         ' 부근은 재검사합니다. 유사도는 확률이 아닙니다.',
     ),
   )
-  detail.append(
+  section.append(
     table(
       ['기준', '비교 사진', '1차 유사도', '판정', '근거'],
       rows.map((r) => [r.target, r.name, r.score?.toFixed(4) ?? '—', labels[r.status], r.reason]),
     ),
   )
-  section.append(detail)
   $('output').append(section)
 }
 const copyLabels = {
@@ -209,10 +217,11 @@ const copyLabels = {
   error: '사진 처리 실패',
 }
 function renderCopies(rows) {
-  const section = node('section', '')
+  const section = node('details', '')
+  section.className = 'guide'
   const hits = rows.filter((r) => ['identical', 'possible', 'partial'].includes(r.kind))
   section.append(
-    node('h2', '사본 검색 · ' + rows.length + '쌍'),
+    node('summary', '사본 검색 상세 · ' + rows.length + '쌍'),
     node('b', '동일 파일 또는 사본 후보 ' + new Set(hits.map((r) => r.id)).size + '장'),
     node(
       'p',
@@ -244,34 +253,198 @@ function renderCopies(rows) {
   $('output').append(section)
 }
 
+// 결과는 파일명이 아닌 비교 사진 ID로 묶는다. 한 장이 여러 기준에 대응할 수 있다.
+const imageURLs = new Map()
+function clearOutput() {
+  if ($('viewer').open) $('viewer').close()
+  $('large').removeAttribute('src')
+  $('caption').textContent = ''
+  $('output').replaceChildren()
+  for (const url of imageURLs.values()) URL.revokeObjectURL(url)
+  imageURLs.clear()
+}
+$('close').onclick = () => $('viewer').close()
+$('viewer').onclick = (e) => {
+  if (e.target === $('viewer')) $('viewer').close()
+}
+
+function thumbnail(file, label) {
+  const button = node('button', '')
+  button.className = 'thumb'
+  button.type = 'button'
+  button.setAttribute('aria-label', label + ' ' + file.name + ' 크게 보기')
+  if (!imageURLs.has(file)) imageURLs.set(file, URL.createObjectURL(file))
+  const image = new Image()
+  image.alt = ''
+  image.loading = 'lazy'
+  image.src = imageURLs.get(file)
+  button.append(image, node('span', file.name))
+  button.onclick = () => {
+    $('large').src = image.src
+    $('caption').textContent = label + ' · ' + file.name
+    $('viewer').showModal()
+  }
+  return button
+}
+function renderSummary(refs, pool, copies, faces, includeFaces) {
+  const report = node('section', '')
+  report.className = 'report'
+  report.append(node('h2', '검색 결과 · 비교 사진 ' + pool.length + '장'))
+  const caption = node('p', '기준 ' + refs.length + '장 · 사진을 누르면 크게 볼 수 있습니다.')
+  report.append(caption)
+  const byID = new Map(pool.map((file, i) => ['q' + i, file]))
+  const names = (items) =>
+    items
+      .slice(0, 4)
+      .map((r) => r.name)
+      .join(', ') + (items.length > 4 ? ' 외 ' + (items.length - 4) + '장' : '')
+  const block = (title, count) => {
+    const group = node('div', '')
+    group.className = 'group'
+    const heading = node('h3', title)
+    if (count !== null) heading.append(node('span', count + '장'))
+    group.append(heading)
+    report.append(group)
+    return group
+  }
+  if (copies) {
+    for (const [type, title] of [
+      ['identical', '동일 파일'],
+      ['edited', '편집·부분 사본 후보'],
+    ]) {
+      const hits = copies.filter((r) =>
+        type === 'identical' ? r.kind === 'identical' : ['possible', 'partial'].includes(r.kind),
+      )
+      if (!hits.length) continue
+      const group = block(title, new Set(hits.map((r) => r.id)).size)
+      const pairs = node('div', '')
+      pairs.className = 'pairs'
+      group.append(pairs)
+      refs.forEach((ref, i) => {
+        const matches = hits.filter((r) => r.referenceIndex === i)
+        if (!matches.length) return
+        const pair = node('div', '')
+        pair.append(
+          node(
+            'p',
+            type === 'identical'
+              ? '기준 ' + (i + 1) + '번과 동일한 파일은 ' + names(matches) + '입니다.'
+              : '기준 ' + (i + 1) + '번의 사본 후보는 ' + names(matches) + '입니다.',
+          ),
+        )
+        const line = node('div', '')
+        line.className = 'match'
+        if (matches.length === 1) line.classList.add('single')
+        else pair.className = 'multiple'
+        const reference = node('div', '')
+        reference.className = 'origin'
+        reference.append(node('small', '기준 ' + (i + 1)), thumbnail(ref, '기준 ' + (i + 1)))
+        const arrow = node('span', '→')
+        arrow.className = 'arrow'
+        const results = node('div', '')
+        results.className = 'gallery'
+        for (const hit of matches) {
+          const item = node('div', '')
+          const text =
+            hit.kind === 'identical'
+              ? '동일 파일'
+              : hit.kind === 'partial'
+                ? '부분 사본 후보'
+                : (hit.direction ?? '전체 사본 후보')
+          item.append(node('small', text), thumbnail(byID.get(hit.id), '비교 사진'))
+          results.append(item)
+        }
+        line.append(reference, arrow, results)
+        pair.append(line)
+        pairs.append(pair)
+      })
+    }
+    const uncertain = new Set(
+      copies.filter((r) => ['error', 'incomplete', 'uncertain'].includes(r.kind)).map((r) => r.id),
+    )
+    if (!report.querySelector('.group'))
+      block('사본 검색', null).append(node('p', '동일 파일이나 사본 후보를 찾지 못했습니다.'))
+    if (uncertain.size)
+      report.append(
+        node('p', uncertain.size + '장은 일부 사본 비교를 마치지 못했습니다. 상세에서 확인하세요.'),
+      )
+  } else report.append(node('p', '사본 검색을 완료하지 못했습니다.'))
+  if (faces) {
+    const rank = refs.length < 3
+    const rows = rank
+      ? faces.filter((r) => r.status === 'rank').slice(0, 3)
+      : faces.filter((r) => r.status === 'keep').sort((a, b) => b.score - a.score)
+    const group = block(rank ? '얼굴 유사도 상위 사진' : '같은 사람으로 보이는 후보', rows.length)
+    const sentence = rank
+      ? '유사도가 높은 순서로 최대 3장만 먼저 보여줍니다. 기준이 1~2장이어서 동일 인물 판정은 하지 않았습니다.'
+      : rows.length
+        ? '기준 사진 세 장과 비교한 결과, ' +
+          names(rows) +
+          '에서 닮은 얼굴을 찾았습니다. 직접 확인해 주세요.'
+        : '기준 사진 세 장과 비교해 후보로 분류된 사진이 없습니다.'
+    group.append(node('p', sentence))
+    const strip = node('div', '')
+    strip.className = 'faces'
+    for (const r of rows) {
+      const item = node('div', '')
+      item.append(
+        thumbnail(byID.get(r.id), '비교 사진'),
+        node('small', (r.second ? '재검사 · 1차 ' : '유사도 ') + r.score.toFixed(4)),
+      )
+      strip.append(item)
+    }
+    if (rows.length) group.append(strip)
+    const held = faces.filter((r) => r.status === 'hold' && r.reason !== '등록 사진과 동일한 파일')
+    const duplicate = faces.filter((r) => r.status === 'hold' && r.reason === '등록 사진과 동일한 파일')
+    const counts = []
+    if (!rank) counts.push('제외 ' + faces.filter((r) => r.status === 'out').length + '장')
+    if (duplicate.length) counts.push('동일 파일로 비교 생략 ' + duplicate.length + '장')
+    if (held.length) counts.push('판단 보류 ' + held.length + '장 (' + names(held) + ')')
+    if (counts.length) group.append(node('p', counts.join(' · ')))
+  } else
+    report.append(
+      node(
+        'p',
+        includeFaces
+          ? '얼굴 검색을 완료하지 못했습니다.'
+          : '사본만 검색했습니다. 얼굴 유사도는 비교하지 않았습니다.',
+      ),
+    )
+  $('output').append(report)
+  if (copies) renderCopies(copies)
+  if (faces) renderFaces(faces)
+  report.scrollIntoView({ block: 'start' })
+}
+
 async function run(includeFaces) {
   controller = new AbortController()
   const { signal } = controller
-  $('output').replaceChildren()
+  clearOutput()
   busy = true
   refresh()
   const refs = Array.from($('refs').files)
   const pool = Array.from($('pool').files)
   const failures = []
+  let copies, faces
   try {
     try {
-      renderCopies(await findCopies(refs, pool, { signal, progress: show }))
+      copies = await findCopies(refs, pool, { signal, progress: show })
     } catch (e) {
       signal.throwIfAborted()
       failures.push('사본 검색 실패 · ' + e.message)
     }
     if (includeFaces) {
-      refs.unshift(...refs.splice(front, 1))
+      const ordered = refs.slice()
+      ordered.unshift(...ordered.splice(front, 1))
       try {
-        const rows = await findFaces(refs, pool, { signal, progress: show })
-        signal.throwIfAborted()
-        render('얼굴 검색', rows)
+        faces = await findFaces(ordered, pool, { signal, progress: show })
       } catch (e) {
         signal.throwIfAborted()
         failures.push('얼굴 검색 실패 · ' + e.message)
       }
     }
     signal.throwIfAborted()
+    renderSummary(refs, pool, copies, faces, includeFaces)
   } finally {
     controller = null
     busy = false
