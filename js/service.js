@@ -1,0 +1,268 @@
+// 시연 기능 묶음 — 예전 server.py 의 API 와 같은 입력·출력을 브라우저 안에서 그대로 처리
+// 화면(index.html)과 에이전트 도구(webmcp.js)가 모두 이 함수들을 부름 → 기능은 하나, 입구는 둘
+import { decodeImage, encodePng, toDataUrl } from "./imgops.js";
+import { readMetadata } from "./metadata.js";
+import { qualityCheck } from "./quality.js";
+import { extract, dot } from "./face.js";
+import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
+import { AuditLog, CaseVault, sha256hex } from "./vault.js";
+import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
+import { evaluate, identify } from "./experiment.js";
+import * as models from "./models.js";
+
+export const TH = { lvface: 0.3, adaface: 0.3 };   // 임시값 — 실험 분석에서 측정한 값으로 바꿀 것
+export const CASE_TTL_SEC = 3600, MAX_BYTES = 10 * 1024 * 1024;
+
+const log = new AuditLog();
+const vault = new CaseVault(CASE_TTL_SEC, cid => log.append(cid, "자동 파기", { "사유": "보관 시간 초과" }));
+const jobs = new Map(), exps = new Map();
+const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
+setInterval(() => vault.purgeExpired(), 5000);
+
+export const verdictOf = (lv, ada) => {
+  const a = lv >= TH.lvface, b = ada >= TH.adaface;
+  return a && b ? "candidate" : (a || b ? "human_review" : "no_match");
+};
+
+export async function health() {
+  await log.ready;
+  return { ok: models.ready(), models: models.status(), th_lvface: TH.lvface, th_adaface: TH.adaface,
+           sign_public_key: log.publicHex, sign_algorithm: log.algName, runtime: "브라우저 (서버 없음)" };
+}
+
+// ---------------------------------------------------------------- 01 동의 → 사건
+export async function createCase({ consent }) {
+  if (consent !== true) throw new Error("얼굴 특징값(민감정보) 처리 동의가 필요합니다");
+  const cid = await vault.create();
+  await log.append(cid, "사건 생성", { "동의": "확인함", "보관 시간": `${CASE_TTL_SEC / 60}분` });
+  return { case_id: cid, ttl_sec: CASE_TTL_SEC };
+}
+
+function needModels() { if (!models.ready()) throw new Error("모델이 아직 준비되지 않았습니다. 화면 위쪽에서 모델 파일을 불러오세요"); }
+
+// ---------------------------------------------------------------- 01 접수 → 02 추출 → 03 레코드
+export async function intake(cid, blob, fileName = "image") {
+  vault.get(cid); needModels();
+  let data = new Uint8Array(await blob.arrayBuffer());
+  if (data.byteLength > MAX_BYTES) throw new Error(`${fileName}: 10MB 이하만 가능합니다`);
+  const steps = {};
+  let img = null, cleaned = null, faces = [];
+  try {
+    // 01-1 메타데이터 확인 → 픽셀만 PNG로 다시 인코딩해 제거
+    const before = readMetadata(data);
+    img = await decodeImage(new Blob([data]));
+    cleaned = new Uint8Array(await (await encodePng(img)).arrayBuffer());
+    const after = readMetadata(cleaned);
+    steps.metadata = { before, after };
+    // 02 얼굴 찾기 + 임베딩 (메타데이터를 지운 픽셀로)
+    faces = await extract(img);
+    // 01-2 품질 확인
+    const q = qualityCheck(img, faces);
+    steps.quality = q;
+    const result = { file: fileName, accepted: q.passed, steps };
+    if (q.passed) {
+      const f = faces[0];
+      const pdq = pdqHash(img);   // 02 이미지 지문
+      const rec = await vault.addRecord(cid, f.lvface, f.adaface, pdq.hex);   // 03 암호화 레코드
+      const ctHash = await sha256hex(rec.ct);
+      Object.assign(result, {
+        crop: await toDataUrl(f.aligned), det_score: Math.round(f.det_score * 1000) / 1000, bbox: f.bbox,
+        lvface: Array.from(f.lvface, v => Math.round(v * 1e4) / 1e4), adaface: Array.from(f.adaface, v => Math.round(v * 1e4) / 1e4),
+        pdq, record: { id: rec.id, cipher_bytes: rec.ct.byteLength, cipher_sha256: ctHash },
+      });
+      await log.append(cid, "사진 접수", { "레코드": rec.id, "품질": "통과", "제거한 메타데이터": before.exif_tags.length + before.other.length,
+                                          "암호문 SHA-256": ctHash.slice(0, 16) + "…", "원본": "파기" });
+    } else {
+      await log.append(cid, "사진 거절", { "사유": q.checks.filter(c => c.status === "fail").map(c => c.item), "원본": "파기" });
+    }
+    return result;
+  } finally {
+    // 01-3 원본 파기: 받은 파일·디코드한 픽셀·재인코딩본을 지우고 참조를 끊음
+    data.fill(0); if (img) img.data.fill(0); if (cleaned) cleaned.fill(0);
+    faces.forEach(f => f.aligned && f.aligned.data.fill(0));
+    data = img = cleaned = null;
+    steps.original_destroyed = true;
+  }
+}
+
+export async function makeRecord(cid) {
+  const t = await vault.buildTemplate(cid);
+  await log.append(cid, "템플릿 생성", { "사용 레코드 수": t.n, "암호문 SHA-256": (await sha256hex(t.ct)).slice(0, 16) + "…" });
+  return vault.info(cid);
+}
+export const caseInfo = cid => vault.info(cid);
+export async function caseLog(cid) { await log.ready; return { public_key: log.publicHex, algorithm: log.algName, entries: log.get(cid) }; }
+export const verifyLog = cid => log.verify(cid);
+
+export async function destroy(cid, reason = "사용자 요청") {
+  for (const [jid, j] of jobs) if (j.case === cid) { j.cancel = true; j.ctrl.abort(); jobs.delete(jid); }   // 일괄 대조 결과도 함께 삭제
+  const n = vault.destroy(cid);
+  if (n !== null) await log.append(cid, "특징값 파기", { "사유": reason, "삭제한 암호문": n, "사건 키": "삭제" });
+  return { destroyed: n !== null };
+}
+
+// ---------------------------------------------------------------- 04 대조 (사진 한 장)
+const ORDER = { candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4 };
+
+/** 이미지 → 1차 PDQ 지문 · 2차 얼굴 대조 (일괄 대조와 에이전트 도구가 같이 씀) */
+export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
+  needModels();
+  const m = await vault.matcher(cid);
+  let img = await decodeImage(new Blob([bytes]));
+  try {
+    const [dist, how] = m.pdqs.length ? pdqMatch(pdqVariants(img), m.pdqs) : [null, null];
+    const faces = await extract(img);
+    const fl = [];
+    for (const f of faces) {
+      const lv = dot(m.lv, f.lvface), ada = dot(m.ada, f.adaface);
+      fl.push({ bbox: f.bbox, det_score: Math.round(f.det_score * 1000) / 1000, crop: withCrops ? await toDataUrl(f.aligned) : undefined,
+                lvface: Math.round(lv * 1e4) / 1e4, adaface: Math.round(ada * 1e4) / 1e4, verdict: verdictOf(lv, ada) });
+      f.aligned.data.fill(0);
+    }
+    fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.lvface + b.adaface) - (a.lvface + a.adaface)));
+    const item = { pdq_distance: dist, face_count: fl.length, faces: fl.slice(0, 5) };
+    if (dist !== null && dist <= PDQ_SAME) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
+    else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, reason: "2차 얼굴 대조" });
+    else Object.assign(item, { verdict: "no_face", reason: "얼굴을 찾지 못함" });
+    return item;
+  } finally { img.data.fill(0); img = null; m.lv.fill(0); m.ada.fill(0); }
+}
+
+// ---------------------------------------------------------------- 04 주소로 일괄 대조
+async function runBatch(jid, cid, url) {
+  const job = jobs.get(jid);
+  try {
+    const { rawUrl, text } = await fetchPage(url, job.ctrl.signal);
+    const links = extractImageLinks(text, rawUrl);
+    if (!links.length) throw new FetchError("페이지에서 이미지 링크를 찾지 못했습니다");
+    Object.assign(job, { total: links.length, status: "running" });
+    const u = new URL(url);
+    await log.append(cid, "일괄 대조 시작", { "주소": (u.hostname + decodeURIComponent(u.pathname)).slice(0, 80), "이미지 수": links.length });
+    for (let i = 0; i < links.length; i++) {
+      if (job.cancel) break;
+      const link = links[i], item = { url: link, label: shortLabel(link) };
+      try {
+        let bytes = await fetchImage(link, job.ctrl.signal);
+        Object.assign(item, await compareBytes(cid, bytes));
+        bytes.fill(0); bytes = null;
+      } catch (e) {
+        if (job.cancel || !vault.cases.has(cid)) { job.status = "stopped"; return; }
+        Object.assign(item, { verdict: "error", reason: e.message });
+      }
+      job.items.push(item); job.done = i + 1;
+    }
+    const counts = Object.fromEntries(Object.keys(ORDER).map(k => [k, job.items.filter(it => it.verdict === k).length]));
+    Object.assign(job, { status: job.cancel ? "cancelled" : "done", counts });
+    if (vault.cases.has(cid)) await log.append(cid, "일괄 대조 완료", { "후보": counts.candidate, "사람 확인": counts.human_review,
+      "불일치": counts.no_match, "얼굴 없음": counts.no_face, "실패": counts.error, "이미지": "저장 안 함" });
+  } catch (e) { Object.assign(job, { status: job.cancel ? "cancelled" : "error", error: e.message }); }
+}
+
+export async function startBatch(cid, { url }) {
+  await vault.matcher(cid).then(m => { m.lv.fill(0); m.ada.fill(0); });   // 템플릿이 있는지 먼저 확인
+  needModels();
+  for (const j of jobs.values()) if (j.case === cid && ["starting", "running"].includes(j.status)) throw new Error("이미 일괄 대조가 진행 중입니다");
+  normalizePageUrl(url);
+  const jid = rid();
+  jobs.set(jid, { case: cid, status: "starting", total: 0, done: 0, items: [], cancel: false, ctrl: new AbortController() });
+  runBatch(jid, cid, url);
+  return { job_id: jid };
+}
+export function batchStatus(cid, jid, since = 0) {
+  const j = jobs.get(jid);
+  if (!j || j.case !== cid) throw new Error("일괄 대조 작업이 없거나 파기되었습니다");
+  return { status: j.status, total: j.total, done: j.done, error: j.error || null, counts: j.counts || null, items: j.items.slice(since), next: j.items.length };
+}
+export function cancelBatch(cid, jid) {
+  const j = jobs.get(jid);
+  if (!j || j.case !== cid) throw new Error("일괄 대조 작업이 없습니다");
+  j.cancel = true; j.ctrl.abort();
+  return { cancelled: true };
+}
+/** 끝날 때까지 기다림 (에이전트 도구용) */
+export async function waitBatch(cid, jid, signal) {
+  for (;;) {
+    const j = jobs.get(jid);
+    if (!j) throw new Error("일괄 대조 작업이 없거나 파기되었습니다");
+    if (!["starting", "running"].includes(j.status)) return batchStatus(cid, jid, 0);
+    if (signal && signal.aborted) { cancelBatch(cid, jid); throw new DOMException("취소됨", "AbortError"); }
+    await new Promise(r => setTimeout(r, 300));
+  }
+}
+
+// ---------------------------------------------------------------- 실험 분석
+async function runExperiment(jid, url) {
+  const job = exps.get(jid);
+  try {
+    const { rawUrl, text } = await fetchPage(url, job.ctrl.signal);
+    const links = extractImageLinks(text, rawUrl);
+    if (!links.length) throw new FetchError("페이지에서 이미지 링크를 찾지 못했습니다");
+    Object.assign(job, { total: links.length, status: "running" });
+    let items = []; const skipped = [];
+    for (let i = 0; i < links.length; i++) {
+      if (job.cancel) throw new Error("중지됨");
+      const link = links[i], label = shortLabel(link), [person, pose] = identify(link);
+      try {
+        let bytes = await fetchImage(link, job.ctrl.signal);
+        let img = await decodeImage(new Blob([bytes])); bytes = null;
+        const faces = await extract(img); img = null;
+        if (!faces.length) skipped.push({ label, person, pose, reason: "얼굴을 찾지 못함" });
+        else {
+          const f = faces.reduce((a, b) => ((b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]) > (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]) ? b : a));
+          items.push({ url: link, label, person, pose, lvface: f.lvface, adaface: f.adaface });
+        }
+      } catch (e) { if (job.cancel) throw e; skipped.push({ label, person, pose, reason: e.message }); }
+      job.done = i + 1;
+    }
+    const result = evaluate(items, TH.lvface, TH.adaface);
+    Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
+                            images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });
+    items = null;   // 임베딩 버림
+    Object.assign(job, { status: "done", result });
+  } catch (e) { Object.assign(job, { status: "error", error: e.message }); }
+}
+export function startExperiment({ url }) {
+  needModels();
+  for (const j of exps.values()) if (["starting", "running"].includes(j.status)) throw new Error("이미 실험이 진행 중입니다");
+  normalizePageUrl(url);
+  exps.clear();   // 지난 실험 결과는 버림
+  const jid = rid();
+  exps.set(jid, { status: "starting", total: 0, done: 0, ctrl: new AbortController() });
+  runExperiment(jid, url);
+  return { job_id: jid };
+}
+export function experimentStatus(jid) {
+  const j = exps.get(jid);
+  if (!j) throw new Error("실험이 없습니다");
+  return { status: j.status, total: j.total, done: j.done, error: j.error || null, result: j.result || null };
+}
+export async function waitExperiment(jid, signal) {
+  for (;;) {
+    const j = exps.get(jid);
+    if (!j) throw new Error("실험이 없습니다");
+    if (!["starting", "running"].includes(j.status)) return experimentStatus(jid);
+    if (signal && signal.aborted) { j.cancel = true; j.ctrl.abort(); throw new DOMException("취소됨", "AbortError"); }
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+// ---------------------------------------------------------------- 04 미리보기: 비교 사진 → 얼굴별 임베딩 (저장 안 함)
+export async function embedFiles(files) {
+  needModels();
+  if (files.length > 30) throw new Error("한 번에 30장까지 가능합니다");
+  const items = [];
+  for (const f of files) {
+    if (f.size > MAX_BYTES) throw new Error(`${f.name}: 10MB 이하만 가능합니다`);
+    let faces = [];
+    try { let img = await decodeImage(f); faces = await extract(img); img.data.fill(0); img = null; } catch (_) { faces = []; }
+    if (!faces.length) items.push({ file: f.name, face: null });
+    for (let i = 0; i < faces.length; i++) {
+      const face = faces[i];
+      items.push({ file: f.name, face: i, bbox: face.bbox, det_score: Math.round(face.det_score * 1000) / 1000, crop: await toDataUrl(face.aligned),
+                   lvface: Array.from(face.lvface, v => Math.round(v * 1e4) / 1e4), adaface: Array.from(face.adaface, v => Math.round(v * 1e4) / 1e4) });
+    }
+  }
+  return { items };
+}
+
+export const _internal = { vault, log, jobs, exps };

@@ -19,3 +19,12 @@ __pycache__/
 dist/
 build/
 *.log
+
+# 모델 가중치 (비상업 연구용 — 올리지 않음)
+models/
+*.onnx
+*.ckpt
+
+# 개발용 확인 결과 (테스트 얼굴 임베딩이 들어 있음)
+tools/reference.json
+tools/prepare_log.txt

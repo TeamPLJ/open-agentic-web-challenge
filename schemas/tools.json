@@ -1,0 +1,230 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
+  "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
+  "version": "1.0.0",
+  "$defs": {
+    "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
+    "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },
+    "imageBase64": { "type": "string", "maxLength": 14000000, "description": "이미지 파일 내용 (base64, 또는 data:image/...;base64, 로 시작하는 주소). 10MB 이하" },
+    "verdict": { "enum": ["candidate", "human_review", "no_match", "no_face", "error"], "description": "candidate=후보(두 모델 통과 또는 같은 사진), human_review=사람 확인(한 모델만 통과), no_match=불일치" },
+    "error": { "type": "object", "properties": { "error": { "type": "string" } }, "required": ["error"] },
+    "face": {
+      "type": "object",
+      "properties": {
+        "bbox": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
+        "det_score": { "type": "number" },
+        "lvface": { "type": "number", "description": "LVFace-B 코사인 유사도" },
+        "adaface": { "type": "number", "description": "AdaFace R100 코사인 유사도" },
+        "verdict": { "$ref": "#/$defs/verdict" }
+      },
+      "required": ["bbox", "lvface", "adaface", "verdict"]
+    }
+  },
+  "tools": [
+    {
+      "name": "face_models_status",
+      "description": "얼굴 모델 3개(SCRFD-10GF, LVFace-B, AdaFace R100)가 이 브라우저에 준비됐는지와 판정 임계값을 확인한다. 다른 도구를 쓰기 전에 먼저 부른다.",
+      "annotations": { "readOnlyHint": true },
+      "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "ready": { "type": "boolean" },
+            "models": { "type": "object", "additionalProperties": { "type": "object", "properties": { "label": { "type": "string" }, "loaded": { "type": "boolean" } } } },
+            "thresholds": { "type": "object", "properties": { "lvface": { "type": "number" }, "adaface": { "type": "number" } } },
+            "runtime": { "type": "string" }
+          },
+          "required": ["ready", "models", "thresholds"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_case_create",
+      "description": "새 사건을 시작한다. 얼굴 특징값은 민감정보라 화면에서 사람이 직접 동의해야 하며, 이 도구는 화면에 동의 요청을 띄우고 사람이 '사건 시작'을 누를 때까지 기다린다(최대 2분).",
+      "annotations": { "readOnlyHint": false },
+      "inputSchema": {
+        "type": "object",
+        "properties": { "purpose": { "type": "string", "maxLength": 200, "description": "사람에게 보여 줄 요청 이유" } },
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": { "case_id": { "$ref": "#/$defs/caseId" }, "ttl_sec": { "type": "integer" } },
+          "required": ["case_id", "ttl_sec"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_intake_image",
+      "description": "본인 사진 한 장을 사건에 접수한다: 품질 확인 → 메타데이터 제거 → 임베딩·지문 생성 → 사건 키로 암호화 → 원본 파기. 본인 얼굴만 나온 사진이어야 한다. 임베딩 값은 돌려주지 않는다.",
+      "annotations": { "readOnlyHint": false },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": { "$ref": "#/$defs/caseId" },
+          "image_url": { "$ref": "#/$defs/imageUrl" },
+          "image_base64": { "$ref": "#/$defs/imageBase64" },
+          "file_name": { "type": "string", "maxLength": 200 }
+        },
+        "required": ["case_id"],
+        "anyOf": [{ "required": ["image_url"] }, { "required": ["image_base64"] }],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "accepted": { "type": "boolean" },
+            "record_id": { "type": ["integer", "null"] },
+            "det_score": { "type": ["number", "null"] },
+            "quality": { "type": "array", "items": { "type": "object", "properties": { "item": { "type": "string" }, "value": { "type": "string" }, "status": { "enum": ["pass", "warn", "fail"] }, "note": { "type": "string" } } } },
+            "metadata_removed": { "type": "integer" },
+            "original_destroyed": { "type": "boolean" }
+          },
+          "required": ["accepted", "quality", "original_destroyed"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_build_template",
+      "description": "접수한 레코드(2개 이상)의 임베딩을 평균 내 본인 템플릿을 만들고 암호화해 보관한다. 대조하기 전에 한 번 부른다.",
+      "annotations": { "readOnlyHint": false },
+      "inputSchema": { "type": "object", "properties": { "case_id": { "$ref": "#/$defs/caseId" } }, "required": ["case_id"], "additionalProperties": false },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": { "from_records": { "type": "integer" }, "cipher_bytes": { "type": "integer" } },
+          "required": ["from_records", "cipher_bytes"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_compare_image",
+      "description": "이미지 한 장을 사건의 본인 템플릿과 대조한다. 1차로 PDQ 지문(회전·반전 포함)이 접수 사진과 같은지, 아니면 2차로 사진 속 모든 얼굴을 두 모델로 비교해 판정한다. 이미지는 저장하지 않는다.",
+      "annotations": { "readOnlyHint": true },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": { "$ref": "#/$defs/caseId" },
+          "image_url": { "$ref": "#/$defs/imageUrl" },
+          "image_base64": { "$ref": "#/$defs/imageBase64" }
+        },
+        "required": ["case_id"],
+        "anyOf": [{ "required": ["image_url"] }, { "required": ["image_base64"] }],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "verdict": { "$ref": "#/$defs/verdict" },
+            "reason": { "type": "string" },
+            "pdq_distance": { "type": ["integer", "null"] },
+            "face_count": { "type": "integer" },
+            "faces": { "type": "array", "items": { "$ref": "#/$defs/face" } }
+          },
+          "required": ["verdict", "reason", "face_count", "faces"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_batch_compare",
+      "description": "허용 주소(GitHub 위키 페이지, raw.githubusercontent.com, huggingface.co)의 페이지에 있는 모든 이미지를 본인 템플릿과 대조하고 끝날 때까지 기다린다. 결과에는 이미지 주소·이름표·점수·판정만 있다.",
+      "annotations": { "readOnlyHint": false, "untrustedContentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "case_id": { "$ref": "#/$defs/caseId" },
+          "page_url": { "type": "string", "maxLength": 2048, "pattern": "^https://(github\\.com/[^/]+/[^/]+/wiki|raw\\.githubusercontent\\.com/|huggingface\\.co/)" },
+          "max_results": { "type": "integer", "minimum": 1, "maximum": 200, "default": 50, "description": "돌려줄 결과 수 (후보·사람 확인이 먼저)" }
+        },
+        "required": ["case_id", "page_url"],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "status": { "enum": ["done", "cancelled", "error", "stopped"] },
+            "total": { "type": "integer" },
+            "counts": { "type": ["object", "null"] },
+            "items": { "type": "array", "items": { "type": "object", "properties": {
+              "url": { "type": "string" }, "label": { "type": "string" }, "verdict": { "$ref": "#/$defs/verdict" }, "reason": { "type": "string" },
+              "pdq_distance": { "type": ["integer", "null"] }, "lvface": { "type": ["number", "null"] }, "adaface": { "type": ["number", "null"] }, "face_count": { "type": "integer" }
+            }, "required": ["url", "verdict"] } }
+          },
+          "required": ["status", "total", "items"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_case_status",
+      "description": "사건의 보관 상태를 본다: 암호화 방식, 레코드·템플릿 암호문 크기, 자동 파기까지 남은 시간. 키와 평문은 돌려주지 않는다.",
+      "annotations": { "readOnlyHint": true },
+      "inputSchema": { "type": "object", "properties": { "case_id": { "$ref": "#/$defs/caseId" } }, "required": ["case_id"], "additionalProperties": false },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "case_id": { "$ref": "#/$defs/caseId" }, "algorithm": { "type": "string" }, "expires_in": { "type": "integer" },
+            "records": { "type": "array" }, "template": { "type": ["object", "null"] }
+          },
+          "required": ["case_id", "algorithm", "expires_in", "records"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_audit_log",
+      "description": "사건의 위·변조 방지 기록(SHA-256 해시 체인 + 서명)을 보고, verify 가 true 면 처음부터 다시 계산해 무결성을 검증한다. 파기한 사건의 기록도 볼 수 있다.",
+      "annotations": { "readOnlyHint": true },
+      "inputSchema": {
+        "type": "object",
+        "properties": { "case_id": { "$ref": "#/$defs/caseId" }, "verify": { "type": "boolean", "default": true } },
+        "required": ["case_id"], "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "algorithm": { "type": "string" }, "public_key": { "type": "string" },
+            "entries": { "type": "array", "items": { "type": "object", "properties": { "seq": { "type": "integer" }, "time": { "type": "string" }, "event": { "type": "string" }, "detail": { "type": "object" }, "hash": { "type": "string" } } } },
+            "verified": { "type": ["object", "null"], "properties": { "ok": { "type": "boolean" }, "broken_at": { "type": ["integer", "null"] } } }
+          },
+          "required": ["entries"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_case_destroy",
+      "description": "사건의 암호화된 레코드·템플릿·일괄 대조 결과와 사건 키를 지운다. 되돌릴 수 없고, 기록에는 '특징값 파기'가 남는다.",
+      "annotations": { "readOnlyHint": false, "consequentialHint": true },
+      "inputSchema": { "type": "object", "properties": { "case_id": { "$ref": "#/$defs/caseId" } }, "required": ["case_id"], "additionalProperties": false },
+      "outputSchema": {
+        "anyOf": [{ "type": "object", "properties": { "destroyed": { "type": "boolean" } }, "required": ["destroyed"] }, { "$ref": "#/$defs/error" }]
+      }
+    },
+    {
+      "name": "face_run_experiment",
+      "description": "테스트 데이터셋 페이지의 모든 이미지로 등록 방식(정면 한 장 / 세 장 평균 / 세 장 각각)과 점수 분포를 측정하고 요약을 돌려준다. 사건과 상관없고 임베딩은 끝나면 버린다. 수 분 걸린다.",
+      "annotations": { "readOnlyHint": true, "untrustedContentHint": true },
+      "inputSchema": {
+        "type": "object",
+        "properties": { "page_url": { "type": "string", "maxLength": 2048, "pattern": "^https://(github\\.com/[^/]+/[^/]+/wiki|raw\\.githubusercontent\\.com/|huggingface\\.co/)" } },
+        "required": ["page_url"], "additionalProperties": false
+      },
+      "outputSchema": {
+        "anyOf": [{
+          "type": "object",
+          "properties": {
+            "n_images": { "type": "integer" }, "n_used": { "type": "integer" }, "subjects": { "type": "array", "items": { "type": "string" } },
+            "top3_profiles_found": { "type": "object" }, "score_gap": { "type": "object" }, "verdicts": { "type": "object" }, "thresholds": { "type": "object" }
+          },
+          "required": ["n_images", "n_used", "subjects", "verdicts"]
+        }, { "$ref": "#/$defs/error" }]
+      }
+    }
+  ]
+}

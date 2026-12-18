@@ -1,0 +1,658 @@
+<!doctype html>
+<html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>PLJ · 얼굴 임베딩 시연</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f7fa;color:#142940;font:16px/1.65 system-ui,sans-serif;word-break:keep-all}
+main{max-width:1120px;margin:auto;padding:40px 4%}
+header{background:#12344a;color:white;border-radius:20px;padding:28px}small{color:#83e6cf;font-weight:700;letter-spacing:2px}
+h1{font-size:clamp(25px,4vw,38px);margin:10px 0}p{margin:6px 0}h2{font-size:20px;margin:0 0 8px}h3{font-size:15px;margin:14px 0 6px}
+a{color:#075995}
+button{background:#075f58;color:white;border-radius:9px;border:0;padding:10px 15px;font:600 14px system-ui;cursor:pointer}
+button:hover{background:#152e49}button:disabled{opacity:.45;cursor:default;background:#075f58}button.ghost{background:#d7f5ed;color:#12554f}button.danger{background:#a93226}
+.box{padding:20px;background:white;border-radius:14px;margin-top:14px}.box[hidden]{display:none}
+.muted{color:#5b6f80;font-size:14px}.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.stage{display:inline-block;background:#12344a;color:#83e6cf;border-radius:8px;padding:2px 10px;font-size:14px;font-weight:800;margin-right:8px;letter-spacing:1px}
+.pipe{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:16px 0 4px}
+.pipe a{display:block;text-decoration:none;border-radius:10px;padding:9px 14px;font-weight:700;font-size:14px;background:#d7f5ed;color:#12554f}
+.pipe a.off{background:#e9edf1;color:#8a97a3}.pipe i{color:#8a97a3;font-style:normal}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0}.chip{font-size:12px;font-weight:700;border-radius:7px;padding:2px 9px;background:#eef1f4;color:#4b5c6b}
+.chip.ok{background:#d2f5eb;color:#065447}.chip.no{background:#fde3e0;color:#a93226}.chip.warn{background:#fdf0d5;color:#9a6200}
+.flow{display:flex;gap:8px;flex-wrap:wrap;align-items:center;font-size:13px;font-weight:650}.flow span{background:#edf4fd;border-radius:8px;padding:5px 10px}.flow i{color:#738293;font-style:normal}
+.card{border:1px solid #dae5ec;border-radius:12px;padding:14px;margin-top:10px}
+.card .t{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-weight:700;font-size:14px;overflow-wrap:anywhere}
+table.q{border-collapse:collapse;width:100%;font-size:13px;margin-top:6px}table.q td,table.q th{border-bottom:1px solid #eef2f5;padding:4px 6px;text-align:left}
+.pass{color:#0b7a6f;font-weight:700}.warn{color:#b57100;font-weight:700}.fail{color:#a93226;font-weight:700}
+.tags{display:flex;gap:5px;flex-wrap:wrap;margin-top:4px}.tags span{font:12px ui-monospace,monospace;background:#f4eeff;color:#634395;border-radius:6px;padding:1px 7px}
+.tags span.s{background:#fde3e0;color:#a93226}
+.emb{display:grid;grid-template-columns:112px 1fr 120px;gap:16px;align-items:start}
+.emb img{width:112px;height:112px;border-radius:8px;border:1px solid #dae5ec}
+.bar{display:block;width:100%;height:24px;border-radius:5px;margin:3px 0 2px}
+.vals{font:12px ui-monospace,monospace;color:#43596c;overflow-wrap:anywhere}
+.tag{display:inline-block;font-size:12px;font-weight:700;border-radius:6px;padding:0 7px;background:#d2f5eb;color:#065447;margin-right:4px}
+.pdq{text-align:center;font-size:12px;color:#43596c}.pdq canvas{width:112px;height:112px;border-radius:6px;border:1px solid #dae5ec;image-rendering:pixelated}
+@media(max-width:820px){.emb{grid-template-columns:80px 1fr}.emb img{width:80px;height:80px}.pdq{grid-column:1/-1}}
+table.pairs{border-collapse:collapse;font-size:13px;margin-top:6px}table.pairs td,table.pairs th{border-bottom:1px solid #eef2f5;padding:5px 10px;text-align:left}
+.tplview{border:1px dashed #9fd9cb;border-radius:12px;padding:14px;margin:10px 0;background:#f7fdfb}
+.tplsrc{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.tplfaces{display:flex;gap:6px;flex-wrap:wrap}
+.tplfaces img{width:48px;height:48px;border-radius:7px;border:1px solid #dae5ec}.arrow{font-size:13px;font-weight:700;color:#075f58}
+.avgface{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:700;color:#075f58}.avgface canvas{width:96px;height:96px;border-radius:9px;border:2px solid #075f58}
+.vault{margin-top:12px;padding:12px 14px;border-radius:10px;background:#12344a;color:#e6f2f7}.vault .muted{color:#9fb7c6}
+.vault pre{font:12px/1.7 ui-monospace,monospace;color:#83e6cf;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+table.log{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:8px}table.log td,table.log th{border-bottom:1px solid #eef2f5;padding:5px 6px;text-align:left;vertical-align:top}
+table.log code{font:11.5px ui-monospace,monospace;color:#43596c}table.log tr.bad td{background:#fdeeee}table.log tr.good td:last-child{color:#0b7a6f}
+.verdict{font-weight:700;border-radius:6px;padding:1px 7px;font-size:12px;white-space:nowrap}
+.candidate{background:#fde3e0;color:#a93226}.human_review{background:#fdf0d5;color:#9a6200}.no_match{background:#eef1f4;color:#66727e}
+details.preview{margin-top:14px;background:white;border-radius:14px;padding:16px 20px}details.preview summary{cursor:pointer;font-weight:700;font-size:17px}
+.rank{display:grid;grid-template-columns:56px 1fr auto auto auto;gap:6px 12px;align-items:center;font-size:13.5px;margin-top:8px}
+.rank img{width:56px;height:56px;border-radius:7px;border:1px solid #dae5ec}.rank .h{font-size:12px;color:#738293;font-weight:600}
+svg{width:100%;max-width:620px;height:auto;background:#fafbfc;border-radius:10px;border:1px solid #eef2f5}
+.legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:6px}.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.bar-wrap{height:8px;background:#e9edf1;border-radius:4px;overflow:hidden;margin:6px 0}#batchBar{height:100%;width:0;background:#0b7a6f;transition:width .3s}
+.fbtn{background:#eef1f4;color:#4b5c6b;padding:6px 12px;font-size:13px}.fbtn.on{background:#12344a;color:#fff}
+.brow{display:grid;grid-template-columns:56px minmax(0,1fr) 70px 70px 80px 92px;gap:6px 12px;align-items:center;font-size:13.5px;padding:7px 0;border-bottom:1px solid #eef2f5}
+.brow img,.brow .ph{width:56px;height:56px;border-radius:7px;border:1px solid #dae5ec;background:#f0f3f6}
+.brow .lbl a{color:#142940;text-decoration:none;font-weight:600;overflow-wrap:anywhere}.brow .lbl a:hover{text-decoration:underline}
+.brow .why{font-size:12px;color:#5b6f80}.brow.h{font-size:12px;color:#738293;font-weight:600}
+.no_face{background:#eef1f4;color:#8a97a3}.error{background:#fde3e0;color:#a93226}
+.tabs button{background:#d7f5ed;color:#12554f;padding:7px 12px}.tabs button.on{background:#075f58;color:#fff}
+#expBar{height:100%;width:0;background:#0b7a6f;transition:width .3s}
+.xcard{border:1px solid #dae5ec;border-radius:14px;padding:18px 20px;margin-top:14px}
+.xhead{display:flex;justify-content:space-between;font-size:13px;font-weight:700;color:#2f55d4;letter-spacing:.3px}
+.xtitle{font-size:24px;margin:8px 0 4px;color:#14213d}
+.xrows{display:grid;grid-template-columns:170px 1fr 110px;gap:14px 16px;align-items:center;margin-top:16px}
+.xrows .nm{font-size:15px;font-weight:600}.xrows .ct{font-size:22px;font-weight:800;text-align:right;color:#14213d}
+.sq{display:flex;gap:6px;flex-wrap:wrap}.sq i{width:26px;height:26px;border-radius:5px;background:#dde3ec;display:inline-block}
+.sq i.f{background:#3358f0}.sq i.x{background:#0b8a72}
+.xnote{border-left:4px solid #3358f0;padding:4px 0 4px 12px;margin-top:16px;font-weight:600;color:#14213d}
+table.xt{border-collapse:collapse;font-size:13px;margin-top:10px;width:100%}table.xt td,table.xt th{border-bottom:1px solid #eef2f5;padding:5px 8px;text-align:left;vertical-align:top}
+table.xt th{color:#5b6f80;font-weight:600}
+.mlist{display:grid;grid-template-columns:1fr auto;gap:4px 14px;font-size:14px;margin:8px 0}.mlist .st{font-weight:700}
+.filebtn{background:#075f58;color:#fff;border-radius:9px;padding:9px 14px;font:600 14px system-ui;cursor:pointer}.filebtn:hover{background:#152e49}
+.agentask{margin-top:10px;padding:12px 14px;border-radius:10px;background:#fdf0d5;color:#6b4500;font-weight:600}
+footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px;padding-top:16px}
+</style>
+<main>
+<header><small>TEAM PLJ　 /　 얼굴 임베딩 시연</small><h1>사진 한 장이 식별 레코드가 되기까지</h1>
+<p>피해자 본인 사진을 접수해 얼굴 임베딩과 이미지 지문을 만들고, 원본 없이 암호화된 식별 레코드로 남기는 과정입니다.</p>
+<p style="color:#bfe3f2;font-size:14px">서버 없이 이 브라우저 탭 안에서만 동작합니다. 사진·임베딩·키는 탭 밖으로 나가지 않고, 탭을 닫으면 모두 사라집니다.</p></header>
+
+<div class="pipe">
+  <a href="#s1">01 이미지 접수</a><i>→</i><a href="#s2">02 특징값·지문 추출</a><i>→</i><a href="#s3">03 식별 레코드</a><i>→</i>
+  <a href="#s4">04 대조</a><i>→</i><a class="off">05 URL 확인 (범위 밖)</a>
+  <a href="#s5">실험 분석</a>
+  <a href="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B" target="_blank" rel="noopener" style="margin-left:auto">테스트 사진 고르기 ↗</a>
+</div>
+<div class="box" id="modelBox"><h2 style="font-size:17px">모델 준비 <span class="muted" style="font-weight:400">— 이 브라우저에서 직접 실행 (onnxruntime-web)</span></h2>
+<div id="modelList" class="mlist"></div>
+<div class="row"><label class="filebtn">모델 파일 고르기 (.onnx 3개)<input type="file" id="modelFiles" accept=".onnx" multiple hidden></label>
+<label class="muted" style="font-size:13px"><input type="checkbox" id="modelSave" checked> 이 브라우저에 저장해 다음에 다시 고르지 않기</label>
+<button class="ghost" id="modelClear" style="padding:6px 12px;font-size:13px">저장한 모델 지우기</button></div>
+<div id="health" class="muted">모델을 찾는 중…</div>
+<div id="agentInfo" class="muted" style="margin-top:4px"></div>
+<div id="agentAsk" class="agentask" hidden></div></div>
+
+<!-- 01 -->
+<div class="box" id="s1"><h2><span class="stage">01</span>이미지 접수</h2>
+<div class="flow"><span>동의 확인</span><i>→</i><span>품질 확인</span><i>→</i><span>메타데이터 제거</span><i>→</i><span>특징값·지문 생성</span><i>→</i><span>원본 파기</span></div>
+<h3>① 동의 확인</h3>
+<div class="row"><label><input type="checkbox" id="consent"> 본인 얼굴 사진으로 얼굴 특징값(민감정보)을 만들고 대조하는 데 동의합니다</label>
+<button id="startBtn">사건 시작</button><span id="caseMsg" class="muted"></span></div>
+<h3>② 본인 사진 접수</h3>
+<p class="muted">본인 얼굴만 나온 사진 2장 이상 (예: 한 사람의 정면 · 사선 −45° · 사선 +45°). 사진은 어디에도 올라가거나 저장되지 않습니다.</p>
+<div class="row"><input type="file" id="selfies" accept="image/*" multiple disabled><button id="intakeBtn" disabled>접수</button><span id="intakeMsg" class="muted"></span></div>
+<div id="intakeList"></div></div>
+
+<!-- 02 -->
+<div class="box" id="s2" hidden><h2><span class="stage">02</span>특징값·지문 추출</h2>
+<div class="flow"><span>SCRFD-10GF 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>LVFace-B 512차원</span><span>AdaFace R100 512차원</span>
+<i>＋</i><span>PDQ 방식 이미지 지문 256비트</span></div>
+<p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (512칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. 오른쪽 격자는 사진 전체의 지문 256비트입니다.</p>
+<div id="embList"></div>
+<div id="pairBox" hidden><h3>얼굴 임베딩과 이미지 지문은 무엇이 다른가</h3>
+<p class="muted">지문은 <b>같은 사진</b>을 찾는 용도(거리 0에 가까울수록 같은 사진, 30 이하를 같은 사진으로 봄 · 회전·반전한 사진도 일괄 대조에서 잡음)이고, 임베딩은 <b>같은 사람의 다른 사진</b>을 찾는 용도(1에 가까울수록 같은 사람)입니다.</p>
+<div id="pairs" style="overflow:auto"></div></div></div>
+
+<!-- 03 -->
+<div class="box" id="s3" hidden><h2><span class="stage">03</span>식별 레코드</h2>
+<p class="muted">사진마다 만든 임베딩·지문은 이미 <b>사건별 키로 암호화한 레코드</b>로 이 탭의 메모리에 들어가 있습니다. 이 레코드들을 평균 내 본인 <b>템플릿</b>을 만들고, 모든 처리는 위·변조를 막는 기록으로 남깁니다.</p>
+<div class="row"><button id="recordBtn">식별 레코드 만들기</button><span id="recordMsg" class="muted"></span></div>
+<div id="tplView" class="tplview" hidden>
+  <div class="tplsrc"><div id="tplFaces" class="tplfaces"></div><div class="arrow">→ 평균 →</div>
+    <div class="avgface"><canvas id="avgFace" width="112" height="112"></canvas><span>평균 얼굴<br><span class="muted" style="font-weight:400">(눈으로 보기용)</span></span></div></div>
+  <p class="muted" style="margin:8px 0 0">실제 템플릿은 사진의 평균이 아니라 <b>임베딩 숫자들의 평균</b>입니다 (아래 색 띠).</p>
+  <div id="tplBars"></div>
+</div>
+<div class="vault"><b>보관된 모습</b> <span class="muted">(보관소에 직접 물어본 결과 · 키는 꺼낼 수 없는 키라 화면에 나오지 않음)</span><pre id="vaultInfo">아직 사건이 없습니다</pre></div>
+
+<h3>위·변조 방지 기록 <span class="muted" style="font-weight:400">(SHA-256 해시 체인 + <span id="sigAlg">Ed25519</span> 서명)</span></h3>
+<p class="muted">기록마다 앞 기록의 해시를 이어 붙이고 이 탭에서 만든 서명 키로 서명합니다. 얼굴 사진·임베딩은 기록에 들어가지 않고, 특징값을 파기해도 기록은 남습니다.</p>
+<div class="row"><button class="ghost" id="verifyBtn">무결성 검증</button><span id="verifyMsg" class="muted"></span></div>
+<div style="overflow:auto"><table class="log" id="logTable"></table></div>
+
+<h3>시연 종료</h3>
+<div class="row"><button class="danger" id="destroyBtn" disabled>특징값 파기</button>
+<span class="muted">암호화된 레코드·템플릿과 사건 키를 지우고, 화면의 얼굴·임베딩도 지웁니다. 새로고침하거나 창을 닫아도 자동으로 파기됩니다.</span></div>
+<div id="destroyMsg" class="muted"></div></div>
+
+<!-- 04 미리보기 -->
+<details class="preview" id="s4" open><summary>04 대조 <span class="muted" style="font-weight:400">— 03에서 만든 템플릿으로 다른 이미지 속 얼굴 찾기</span></summary>
+<h3>주소로 일괄 대조</h3>
+<p class="muted">페이지에 있는 <b>모든 이미지</b>를 위키 4장 순서대로 판정합니다: <b>1차</b> PDQ 지문으로 접수한 사진과 같은 사진인지 → 아니면 <b>2차</b> 얼굴 대조.
+받는 주소는 GitHub 위키 · raw.githubusercontent.com · huggingface.co 뿐입니다 (SNS 자동 수집 제외 · 브라우저 CORS 규칙 안에서만). 이미지는 저장하지 않습니다.</p>
+<div class="row"><input type="url" id="batchUrl" value="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
+ style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
+<button id="batchBtn">주소 분석</button><button class="ghost" id="batchStop" hidden>중지</button></div>
+<div id="batchProg" class="muted"></div>
+<div class="bar-wrap" id="batchBarWrap" hidden><div id="batchBar"></div></div>
+<div class="row" id="batchFilter" hidden></div>
+<div id="batchList"></div>
+<h3 style="margin-top:22px">사진 파일로 미리 대조</h3>
+<p class="muted" style="margin-top:8px">03에서 만든 템플릿과 처음 보는 사진 속 얼굴을 비교합니다. 두 모델이 모두 임계값을 넘으면 <span class="verdict candidate">후보</span>, 한 모델만 넘으면 <span class="verdict human_review">사람 확인</span>, 둘 다 못 넘으면 <span class="verdict no_match">불일치</span>. 비교 사진은 저장되지 않습니다.</p>
+<div class="row"><input type="file" id="targets" accept="image/*" multiple><button id="previewBtn">미리 대조</button><span id="previewMsg" class="muted"></span></div>
+<div id="rank"></div>
+<div id="scatterBox" hidden><h3>임베딩 분포 (LVFace-B, 512차원 → 2차원)</h3><div id="scatter"></div><div id="legend" class="legend"></div></div>
+</details>
+
+<!-- 실험 분석 -->
+<div class="box" id="s5"><h2><span class="stage">분석</span>실험 분석 · 등록 방식 비교</h2>
+<p class="muted">데이터셋의 모든 이미지를 한 번씩 임베딩한 뒤, 각도 사진이 모두 있는 사람마다 <b>등록 방식</b>을 바꿔 가며 같은 데이터로 검색합니다.
+사건과 상관없이 돌아가며, 결과에는 점수와 이름표만 남고 임베딩은 끝나면 버립니다.</p>
+<div class="row"><input type="url" id="expUrl" value="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
+ style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
+<button id="expBtn">실험 실행</button><button class="ghost" id="expSave" hidden>결과 JSON 저장</button></div>
+<div id="expProg" class="muted"></div>
+<div class="bar-wrap" id="expBarWrap" hidden><div id="expBar"></div></div>
+<div id="expOut" hidden>
+  <div class="row tabs" id="expTabs"></div>
+  <div class="xcard"><div class="xhead"><span>실험 1 · 등록 사진을 바꾼 실험</span><span id="x1n"></span></div>
+    <h3 class="xtitle" id="x1title"></h3><p class="muted" id="x1sub"></p>
+    <div id="x1rows" class="xrows"></div><p class="xnote" id="x1note"></p>
+    <details style="margin-top:10px"><summary class="muted">사람별 결과와 추천 3장</summary><div id="x1table" style="overflow:auto"></div></details></div>
+  <div class="xcard"><div class="xhead"><span>실험 2 · 점수 분포와 임계값</span><span>등록 방식: 세 장의 특징 평균</span></div>
+    <h3 class="xtitle" id="x2title"></h3><p class="muted" id="x2sub"></p>
+    <div id="x2plot"></div><div id="x2stats" style="overflow:auto"></div></div>
+  <div class="xcard"><div class="xhead"><span>실험 3 · 지금 기준의 교차 판정</span><span id="x3th"></span></div>
+    <h3 class="xtitle" id="x3title"></h3><div id="x3table"></div><p class="muted" id="x3skip" style="margin-top:8px"></p></div>
+</div></div>
+
+<footer>교육·연구용 시연입니다. 서버 없이 HTTPS 정적 호스팅만으로 동작하고, 기능은 WebMCP 도구로도 공개됩니다(입력·출력 정의: <a href="schemas/tools.json" target="_blank">schemas/tools.json</a>). LVFace · AdaFace 가중치는 비상업 연구용이며 사이트와 함께 배포하지 않습니다. PDQ 지문은 공개 알고리즘을 옮긴 참고 구현입니다.</footer>
+</main>
+
+<script type="module">
+import * as svc from "./js/service.js";
+import * as models from "./js/models.js";
+import { registerTools } from "./js/webmcp.js";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const norm = v => Math.sqrt(v.reduce((s, x) => s + x * x, 0));
+const dot = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0);
+const meanUnit = vs => { const m = vs[0].map((_, d) => vs.reduce((a, v) => a + v[d], 0) / vs.length); const n = norm(m) || 1; return m.map(x => x / n); };
+const hamming = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } } return d; };
+const VLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "불일치"};
+const PALETTE = ["#0b7a6f","#c0392b","#2e6fb7","#d68910","#7d3c98","#1e8449","#b9446c","#5d6d7e"];
+let TH = {lvface: 0.3, adaface: 0.3};
+let caseId = null, accepted = [], vaultTimer = null, recordDone = false;
+
+// 예전 서버 주소(/api/...)를 그대로 두고, 요청을 이 탭 안의 서비스 함수로 바로 보냄 (네트워크로 나가지 않음)
+async function api(url, opt = {}) {
+  const [path, qs] = url.split("?"), q = new URLSearchParams(qs || ""), method = (opt.method || "GET").toUpperCase();
+  const body = typeof opt.body === "string" ? JSON.parse(opt.body) : opt.body;
+  let m;
+  if (path === "/api/health") return svc.health();
+  if (path === "/api/cases" && method === "POST") return svc.createCase(body);
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/intake$/))) { const f = body.get("file"); return svc.intake(m[1], f, f.name); }
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/record$/))) return svc.makeRecord(m[1]);
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/log\/verify$/))) return svc.verifyLog(m[1]);
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/log$/))) return svc.caseLog(m[1]);
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/batch\/([0-9a-f]+)$/))) return method === "DELETE" ? svc.cancelBatch(m[1], m[2]) : svc.batchStatus(m[1], m[2], Number(q.get("since") || 0));
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/batch$/))) return svc.startBatch(m[1], body);
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/destroy$/))) return svc.destroy(m[1], "페이지 이탈(새로고침·닫기)");
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)$/))) return method === "DELETE" ? svc.destroy(m[1]) : svc.caseInfo(m[1]);
+  if (path === "/api/experiment") return svc.startExperiment(body);
+  if ((m = path.match(/^\/api\/experiment\/([0-9a-f]+)$/))) return svc.experimentStatus(m[1]);
+  if (path === "/api/embed") return svc.embedFiles(body.getAll("files"));
+  throw new Error("알 수 없는 요청: " + path);
+}
+
+// ---------------- 모델 준비 (서버 없음: 저장한 사본 → 사이트의 models 폴더 → 내가 고른 파일)
+const mb = n => n ? (n / 1048576).toFixed(0) + "MB" : "";
+models.onStatus(st => {
+  $("modelList").innerHTML = Object.values(st).map(v => `<span>${esc(v.label)}${v.file ? ` <span class="muted">· ${esc(v.file)} ${mb(v.bytes)}</span>` : ""}</span>
+    <span class="st ${v.loaded ? "pass" : (v.error ? "fail" : "warn")}">${v.loaded ? "✓ 준비됨" : (v.error ? "✗ " + esc(v.error) : "… 없음")}</span>`).join("");
+  showHealth();
+});
+async function showHealth() {
+  const h = await api("/api/health"); TH = {lvface: h.th_lvface, adaface: h.th_adaface};
+  $("sigAlg").textContent = h.sign_algorithm;
+  $("health").textContent = (h.ok ? "✓ 모델 3개 준비됨 — 아래 01부터 진행하세요" : "모델 파일 3개(det_10g · LVFace-B · AdaFace)를 불러와야 시작할 수 있습니다") +
+    ` · 04 판정 임계값 LVFace ${TH.lvface} / AdaFace ${TH.adaface}` + (TH.lvface === 0.3 && TH.adaface === 0.3 ? " (임시값)" : "") +
+    ` · 기록 서명 공개키 ${h.sign_public_key.slice(0, 16)}…`;
+}
+$("modelFiles").onchange = async () => {
+  const files = [...$("modelFiles").files]; if (!files.length) return;
+  $("health").textContent = "모델을 불러오는 중… (큰 파일은 수십 초 걸립니다)";
+  const res = await models.loadFromFiles(files, {save: $("modelSave").checked});
+  const bad = res.filter(r => r.error);
+  if (bad.length) $("health").textContent = "⚠ " + bad.map(b => `${b.file}: ${b.error}`).join(" / ");
+  $("modelFiles").value = "";
+};
+$("modelClear").onclick = async () => { await models.clearSaved(); $("health").textContent = "이 브라우저에 저장한 모델 사본을 지웠습니다 (지금 불러온 모델은 탭을 닫을 때까지 그대로 씁니다)"; };
+models.autoLoad().then(showHealth).catch(e => $("health").textContent = "⚠ " + e.message);
+
+// ---------------- 01 동의 → 사건 시작
+$("startBtn").onclick = async () => {
+  try {
+    if (!$("consent").checked) throw new Error("동의에 체크해 주세요");
+    if (caseId) return;
+    const j = await api("/api/cases", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({consent: true})});
+    caseId = j.case_id; consentWaiters.splice(0).forEach(w => w(caseId)); $("agentAsk").hidden = true;
+    $("caseMsg").innerHTML = `사건 번호 <b>${esc(caseId)}</b> · 보관 ${j.ttl_sec / 60}분`;
+    $("selfies").disabled = false; $("intakeBtn").disabled = false; $("startBtn").disabled = true; $("consent").disabled = true;
+    $("destroyBtn").disabled = false; $("s3").hidden = false;
+    refreshVault(); refreshLog();
+  } catch (e) { $("caseMsg").textContent = "⚠ " + e.message; }
+};
+
+// ---------------- 01 접수 (품질 → 메타데이터 제거 → 02 추출 → 03 레코드 → 원본 파기)
+$("intakeBtn").onclick = async () => {
+  const files = [...$("selfies").files]; if (!files.length) { $("intakeMsg").textContent = "사진을 골라 주세요"; return; }
+  $("intakeBtn").disabled = true;
+  for (const f of files) {
+    $("intakeMsg").textContent = `${f.name} 처리 중…`;
+    const card = document.createElement("div"); card.className = "card"; $("intakeList").appendChild(card);
+    try {
+      const fd = new FormData(); fd.append("file", f);
+      const r = await api(`/api/cases/${caseId}/intake`, {method: "POST", body: fd});
+      card.innerHTML = intakeCard(r);
+      if (r.accepted) { accepted.push(r); renderEmb(); }
+    } catch (e) { card.innerHTML = `<div class="t">${esc(f.name)}<span class="fail">오류</span></div><p class="muted">⚠ ${esc(e.message)}</p>`; }
+  }
+  $("intakeMsg").textContent = `접수 완료 — 통과 ${accepted.length}장`; $("selfies").value = ""; $("intakeBtn").disabled = false;
+  refreshVault(); refreshLog();
+};
+
+function intakeCard(r) {
+  const q = r.steps.quality, m = r.steps.metadata;
+  const qs = q.checks.some(c => c.status === "fail") ? "no" : (q.checks.some(c => c.status === "warn") ? "warn" : "ok");
+  const before = [...m.before.exif_tags, ...m.before.other], after = [...m.after.exif_tags, ...m.after.other];
+  const sens = new Set(m.before.sensitive);
+  const icon = {pass: "✓ 통과", warn: "! 주의", fail: "✗ 불합격"};
+  return `<div class="t">${esc(r.file)}<span class="${r.accepted ? "pass" : "fail"}">${r.accepted ? "접수 — 레코드 " + r.record.id + "번" : "거절"}</span></div>
+    <div class="chips"><span class="chip ok">✓ 동의 확인</span><span class="chip ${qs}">${qs === "no" ? "✗" : "✓"} 품질 확인</span>
+      <span class="chip ok">✓ 메타데이터 제거</span><span class="chip ${r.accepted ? "ok" : ""}">${r.accepted ? "✓ 특징값·지문 생성" : "– 특징값 생성 안 함"}</span>
+      <span class="chip ok">✓ 원본 파기</span></div>
+    <table class="q"><tr><th>품질 항목</th><th>값</th><th>결과</th><th></th></tr>${q.checks.map(c =>
+      `<tr><td>${esc(c.item)}</td><td>${esc(c.value)}</td><td class="${c.status}">${icon[c.status]}</td><td class="muted">${esc(c.note)}</td></tr>`).join("")}</table>
+    <div style="margin-top:8px;font-size:13px"><b>메타데이터</b> — 제거 전 ${before.length}개${m.before.sensitive.length ? ` <span class="fail">(추적 가능: ${m.before.sensitive.map(esc).join(", ")})</span>` : ""}
+      → 재인코딩 후 <b class="pass">${after.length}개</b>
+      ${before.length ? `<div class="tags">${before.map(t => `<span class="${[...sens].length && /GPS|Make|Model|DateTime|Serial|Owner|Artist|Software|Lens|Host/.test(t) ? "s" : ""}">${esc(t)}</span>`).join("")}</div>` : `<span class="muted"> (원래 없음)</span>`}
+      <div class="muted" style="font-size:12px">값은 화면에 표시하지 않고 항목 이름만 보여 줍니다.</div></div>`;
+}
+
+// ---------------- 02 임베딩·지문
+function renderEmb() {
+  $("s2").hidden = false;
+  $("embList").innerHTML = accepted.map((r, k) => `<div class="card"><div class="t">${esc(r.file)}<span class="muted">레코드 ${r.record.id} · 탐지 ${r.det_score}</span></div>
+    <div class="emb"><img src="${r.crop}" alt="">
+      <div>${["lvface", "adaface"].map(m => `<div><span class="tag">${m === "lvface" ? "LVFace-B" : "AdaFace R100"}</span>
+        <span class="muted">${r[m].length}차원 · 길이 ${norm(r[m]).toFixed(3)}</span></div>
+        <canvas class="bar" data-k="${k}" data-m="${m}" width="${r[m].length}" height="1"></canvas>
+        <div class="vals">[${r[m].slice(0, 8).map(v => v.toFixed(3)).join(", ")}, … ${r[m].length - 8}개 더]</div>`).join("")}</div>
+      <div class="pdq"><canvas data-pdq="${k}" width="16" height="16"></canvas><div>PDQ 지문 · 품질 ${r.pdq.quality}</div>
+        <div class="vals" style="font-size:10.5px">${r.pdq.hex.slice(0, 16)}…</div></div></div></div>`).join("");
+  document.querySelectorAll("canvas.bar[data-k]").forEach(c => drawBar(c, accepted[c.dataset.k][c.dataset.m]));
+  document.querySelectorAll("canvas[data-pdq]").forEach(c => drawPdq(c, accepted[c.dataset.pdq].pdq.bits));
+  if (accepted.length >= 2) {
+    $("pairBox").hidden = false; const rows = [];
+    for (let i = 0; i < accepted.length; i++) for (let j = i + 1; j < accepted.length; j++) {
+      const a = accepted[i], b = accepted[j], hd = hamming(a.pdq.hex, b.pdq.hex);
+      rows.push(`<tr><td>${esc(a.file)}</td><td>${esc(b.file)}</td><td>${hd} <span class="muted">${hd <= 30 ? "같은 사진" : "다른 사진"}</span></td>
+        <td>${dot(a.lvface, b.lvface).toFixed(3)}</td><td>${dot(a.adaface, b.adaface).toFixed(3)}</td></tr>`);
+    }
+    $("pairs").innerHTML = `<table class="pairs"><tr><th>사진 A</th><th>사진 B</th><th>PDQ 지문 거리 (0~256)</th><th>LVFace 유사도</th><th>AdaFace 유사도</th></tr>${rows.join("")}</table>`;
+  }
+}
+function drawBar(c, v) {
+  const ctx = c.getContext("2d"), img = ctx.createImageData(v.length, 1), mx = Math.max(...v.map(Math.abs)) || 1;
+  v.forEach((x, i) => { const t = Math.min(1, Math.abs(x) / mx), p = i * 4, [r, g, b] = x >= 0 ? [176, 58, 46] : [31, 95, 158];
+    img.data[p] = 255 + (r - 255) * t; img.data[p + 1] = 255 + (g - 255) * t; img.data[p + 2] = 255 + (b - 255) * t; img.data[p + 3] = 255; });
+  ctx.putImageData(img, 0, 0);
+}
+function drawPdq(c, bits) {
+  const ctx = c.getContext("2d"), img = ctx.createImageData(16, 16);
+  bits.flat().forEach((b, i) => { const v = b ? 20 : 235; img.data[i * 4] = v; img.data[i * 4 + 1] = b ? 52 : 245; img.data[i * 4 + 2] = b ? 74 : 240; img.data[i * 4 + 3] = 255; });
+  ctx.putImageData(img, 0, 0);
+}
+
+// ---------------- 03 식별 레코드
+$("recordBtn").onclick = async () => {
+  try {
+    if (accepted.length < 2) throw new Error("품질 확인을 통과한 사진이 2장 이상 필요합니다");
+    const info = await api(`/api/cases/${caseId}/record`, {method: "POST"});
+    $("recordMsg").textContent = `템플릿 생성 — 레코드 ${info.template.from_records}개 평균, 암호화 보관`;
+    recordDone = true; $("previewMsg").textContent = "템플릿 준비됨 — 비교할 사진을 골라 '미리 대조'를 누르세요";
+    showTemplate(); refreshVault(); refreshLog();
+  } catch (e) { $("recordMsg").textContent = "⚠ " + e.message; }
+};
+async function showTemplate() {
+  $("tplView").hidden = false;
+  $("tplFaces").innerHTML = accepted.map(r => `<img src="${r.crop}" title="${esc(r.file)}" alt="">`).join("");
+  $("tplBars").innerHTML = ["lvface", "adaface"].map(m => `<div style="margin-top:8px"><span class="tag">${m === "lvface" ? "LVFace-B" : "AdaFace R100"} 템플릿</span>
+    <span class="muted">512차원 · 길이 1.000</span><canvas class="bar" data-t="${m}" width="512" height="1"></canvas><div class="vals" id="tv_${m}"></div></div>`).join("");
+  ["lvface", "adaface"].forEach(m => { const t = meanUnit(accepted.map(r => r[m]));
+    drawBar($("tplBars").querySelector(`canvas[data-t="${m}"]`), t);
+    $("tv_" + m).textContent = `[${t.slice(0, 8).map(v => v.toFixed(3)).join(", ")}, … ${t.length - 8}개 더]`; });
+  const S = 112, acc = new Float32Array(S * S * 3), tmp = document.createElement("canvas"); tmp.width = tmp.height = S; const t = tmp.getContext("2d");
+  for (const r of accepted) { const im = new Image(); im.src = r.crop; await im.decode(); t.drawImage(im, 0, 0, S, S);
+    const d = t.getImageData(0, 0, S, S).data; for (let p = 0, q = 0; p < d.length; p += 4, q += 3) { acc[q] += d[p]; acc[q + 1] += d[p + 1]; acc[q + 2] += d[p + 2]; } }
+  const ctx = $("avgFace").getContext("2d"), out = ctx.createImageData(S, S);
+  for (let p = 0, q = 0; p < out.data.length; p += 4, q += 3) { out.data[p] = acc[q] / accepted.length; out.data[p + 1] = acc[q + 1] / accepted.length; out.data[p + 2] = acc[q + 2] / accepted.length; out.data[p + 3] = 255; }
+  ctx.putImageData(out, 0, 0);
+}
+async function refreshVault() {
+  clearInterval(vaultTimer);
+  const tick = async () => {
+    if (!caseId) return;
+    try {
+      const v = await api(`/api/cases/${caseId}`);
+      const mm = String(Math.floor(v.expires_in / 60)).padStart(2, "0"), ss = String(v.expires_in % 60).padStart(2, "0");
+      $("vaultInfo").textContent = `사건 번호   ${v.case_id}\n암호 방식   ${v.algorithm}\n보관 위치   ${v.where}\n` +
+        (v.records.length ? v.records.map(r => `레코드 ${r.id}    ${r.cipher_bytes}바이트  ${r.cipher_preview_hex.match(/.{1,8}/g).join(" ")} …`).join("\n") : "레코드      없음") +
+        (v.template ? `\n템플릿      ${v.template.cipher_bytes}바이트  ${v.template.cipher_preview_hex.slice(0, 48).match(/.{1,8}/g).join(" ")} … (레코드 ${v.template.from_records}개 평균)` : "") +
+        `\n원본 사진   보관 안 함 (접수 직후 파기)\n자동 파기   ${mm}:${ss} 남음`;
+    } catch (e) { $("vaultInfo").textContent = `보관소 확인: ${e.message}`; clearInterval(vaultTimer); }
+  };
+  await tick(); vaultTimer = setInterval(tick, 1000);
+}
+let logCid = null;
+async function refreshLog(marks) {
+  const cid = caseId || logCid; if (!cid) return; logCid = cid;
+  const j = await api(`/api/cases/${cid}/log`);
+  const det = d => Object.entries(d).map(([k, v]) => `${esc(k)}: ${esc(Array.isArray(v) ? v.join(", ") : v)}`).join(" · ");
+  const mk = s => marks ? (marks[s] ? "✓" : "✗ 깨짐") : "";
+  $("logTable").innerHTML = `<tr><th>#</th><th>시각</th><th>처리</th><th>내용</th><th>이전 해시</th><th>이 기록 해시</th><th>서명</th>${marks ? "<th>검증</th>" : ""}</tr>` +
+    j.entries.map(e => `<tr class="${marks ? (marks[e.seq] ? "good" : "bad") : ""}"><td>${e.seq}</td><td>${e.time}</td><td><b>${esc(e.event)}</b></td><td>${det(e.detail)}</td>
+      <td><code>${e.prev.slice(0, 10)}…</code></td><td><code>${e.hash.slice(0, 10)}…</code></td><td><code>${e.sig.slice(0, 10)}…</code></td>${marks ? `<td>${mk(e.seq)}</td>` : ""}</tr>`).join("");
+}
+async function verify() {
+  const cid = caseId || logCid; if (!cid) return;
+  const v = await api(`/api/cases/${cid}/log/verify`);
+  const marks = {}; v.results.forEach(r => marks[r.seq] = r.ok);
+  await refreshLog(marks);
+  if (v.ok) $("verifyMsg").innerHTML = `<span class="pass">✓ 기록 ${v.results.length}개 모두 정상 — 고리·해시·서명 일치</span>`;
+  else {
+    const b = v.results.find(r => !r.ok);
+    $("verifyMsg").innerHTML = `<span class="fail">✗ ${b.seq}번 기록부터 깨짐</span> — 기록이 변경되었습니다`;
+  }
+}
+$("verifyBtn").onclick = () => verify().catch(e => $("verifyMsg").textContent = "⚠ " + e.message);
+
+// ---------------- 파기
+async function destroyAll(reasonText, already = false) {
+  let msg = "";
+  if (caseId) {
+    try { if (!already) await api(`/api/cases/${caseId}`, {method: "DELETE"}); msg = "암호화 레코드·템플릿·일괄 대조 결과와 사건 키를 삭제했습니다. "; }
+    catch (e) { msg = "파기 실패: " + e.message + " "; }
+    try { await api(`/api/cases/${caseId}`); msg += "(확인: 아직 남아 있음!)"; }
+    catch (e) { msg += `보관소에 다시 물어보니 '${e.message}'라고 답했습니다. `; }
+  }
+  clearInterval(vaultTimer); const cid = caseId; caseId = null; accepted = []; recordDone = false;
+  stopBatchUi(); batch = {jid: null, items: [], next: 0, timer: null, filter: "all"};
+  $("batchList").innerHTML = ""; $("batchFilter").hidden = true; $("batchBarWrap").hidden = true; $("batchProg").textContent = "";
+  ["intakeList", "embList", "pairs", "tplFaces", "tplBars", "rank", "scatter", "legend"].forEach(id => $(id).innerHTML = "");
+  $("avgFace").getContext("2d").clearRect(0, 0, 112, 112);
+  ["s2", "tplView", "pairBox", "scatterBox"].forEach(id => $(id).hidden = true);
+  $("vaultInfo").textContent = "특징값 파기됨 — 보관된 것이 없습니다";
+  $("selfies").disabled = $("intakeBtn").disabled = $("destroyBtn").disabled = true;
+  $("consent").disabled = false; $("consent").checked = false; $("startBtn").disabled = false;
+  $("caseMsg").textContent = ""; $("intakeMsg").textContent = ""; $("recordMsg").textContent = ""; $("previewMsg").textContent = "";
+  logCid = cid; await refreshLog().catch(() => {});
+  $("destroyMsg").innerHTML = msg + "화면의 얼굴·임베딩도 지웠습니다. 위 기록에 '특징값 파기'가 마지막으로 남았습니다.";
+}
+$("destroyBtn").onclick = () => destroyAll();
+// 새로고침·창 닫기: 탭 메모리가 통째로 사라지므로 키와 암호문도 함께 사라짐 (그 전에 한 번 더 지움)
+window.addEventListener("pagehide", () => { if (caseId) api(`/api/cases/${caseId}/destroy`, {method: "POST"}); });
+
+// ---------------- 04 미리보기
+$("previewBtn").onclick = async () => {
+  const files = [...$("targets").files];
+  if (!caseId) { $("previewMsg").textContent = "⚠ 먼저 01에서 동의 → 사건 시작 → 본인 사진 접수를 하세요"; return; }
+  if (!recordDone) { $("previewMsg").textContent = "⚠ 먼저 03에서 '식별 레코드 만들기'를 누르세요 (템플릿이 있어야 비교할 수 있습니다)"; return; }
+  if (!files.length) { $("previewMsg").textContent = "⚠ 비교할 사진을 골라 주세요"; return; }
+  $("previewBtn").disabled = true; $("previewMsg").textContent = "비교 중…";
+  try {
+    const fd = new FormData(); files.forEach(f => fd.append("files", f));
+    const j = await api("/api/embed", {method: "POST", body: fd});
+    const faces = j.items.filter(i => i.face !== null);
+    const T = {lvface: meanUnit(accepted.map(r => r.lvface)), adaface: meanUnit(accepted.map(r => r.adaface))};
+    const rows = faces.map(f => { const lv = dot(T.lvface, f.lvface), ada = dot(T.adaface, f.adaface);
+      const v = lv >= TH.lvface && ada >= TH.adaface ? "candidate" : (lv >= TH.lvface || ada >= TH.adaface ? "human_review" : "no_match");
+      return {f, lv, ada, v}; }).sort((a, b) => (b.lv + b.ada) - (a.lv + a.ada));
+    $("rank").innerHTML = rows.length ? `<div class="rank"><span></span><span class="h">비교 얼굴</span><span class="h">LVFace</span><span class="h">AdaFace</span><span class="h">판정</span>` +
+      rows.map(x => `<img src="${x.f.crop}" alt=""><span>${esc(x.f.file)}${countFaces(j.items, x.f.file) > 1 ? ` #${x.f.face + 1}` : ""}</span><span>${x.lv.toFixed(3)}</span><span>${x.ada.toFixed(3)}</span><span class="verdict ${x.v}">${VLABEL[x.v]}</span>`).join("") + `</div>` : "";
+    drawScatter(faces);
+    const miss = j.items.filter(i => i.face === null).map(i => i.file);
+    $("previewMsg").textContent = `얼굴 ${faces.length}개 비교` + (miss.length ? ` · 얼굴 없음: ${miss.join(", ")}` : "");
+  } catch (e) { $("previewMsg").textContent = "⚠ " + e.message; }
+  finally { $("previewBtn").disabled = false; $("targets").value = ""; }
+};
+
+// ---------------- 04 주소로 일괄 대조
+const BLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "불일치", no_face: "얼굴 없음", error: "실패"};
+let batch = {jid: null, items: [], next: 0, timer: null, filter: "all"};
+$("batchBtn").onclick = async () => {
+  const url = $("batchUrl").value.trim();
+  if (!caseId) { $("batchProg").textContent = "⚠ 먼저 01에서 동의 → 사건 시작 → 본인 사진 접수를 하세요"; return; }
+  if (!recordDone) { $("batchProg").textContent = "⚠ 먼저 03에서 '식별 레코드 만들기'를 누르세요"; return; }
+  if (!url) { $("batchProg").textContent = "⚠ 주소를 넣어 주세요"; return; }
+  try {
+    const j = await api(`/api/cases/${caseId}/batch`, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url})});
+    batch = {jid: j.job_id, items: [], next: 0, timer: null, filter: "all"};
+    $("batchList").innerHTML = ""; $("batchFilter").hidden = true; $("batchBarWrap").hidden = false; $("batchBar").style.width = "0";
+    $("batchBtn").disabled = true; $("batchStop").hidden = false; $("batchProg").textContent = "페이지에서 이미지 링크를 찾는 중…";
+    batch.timer = setInterval(pollBatch, 1000);
+  } catch (e) { $("batchProg").textContent = "⚠ " + e.message; }
+};
+$("batchStop").onclick = async () => { if (caseId && batch.jid) await api(`/api/cases/${caseId}/batch/${batch.jid}`, {method: "DELETE"}).catch(() => {}); };
+async function pollBatch() {
+  if (!caseId || !batch.jid) { stopBatchUi(); return; }
+  try {
+    const j = await api(`/api/cases/${caseId}/batch/${batch.jid}?since=${batch.next}`);
+    batch.items.push(...j.items); batch.next = j.next;
+    if (j.total) { $("batchBar").style.width = (100 * j.done / j.total) + "%";
+      $("batchProg").textContent = j.status === "running" ? `${j.done} / ${j.total}장 분석 중…` : $("batchProg").textContent; }
+    if (j.items.length) renderBatch();
+    if (["done", "cancelled", "error", "stopped"].includes(j.status)) {
+      stopBatchUi(); if (j.status === "done") $("batchBar").style.width = "100%";
+      $("batchProg").textContent = j.status === "error" ? "⚠ " + j.error
+        : `${j.status === "done" ? "완료" : "중지됨"} — 이미지 ${j.done}장 분석` + (j.status === "done" ? " · 결과는 파기 때 함께 지워집니다" : "");
+      refreshLog().catch(() => {});
+    }
+  } catch (e) { stopBatchUi(); $("batchProg").textContent = "⚠ " + e.message; }
+}
+function stopBatchUi() { clearInterval(batch.timer); batch.timer = null; $("batchBtn").disabled = false; $("batchStop").hidden = true; }
+function renderBatch() {
+  const order = {candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4};
+  const cnt = {}; batch.items.forEach(it => cnt[it.verdict] = (cnt[it.verdict] || 0) + 1);
+  $("batchFilter").hidden = false;
+  $("batchFilter").innerHTML = [["all", `전체 ${batch.items.length}`], ...Object.keys(BLABEL).filter(k => cnt[k]).map(k => [k, `${BLABEL[k]} ${cnt[k]}`])]
+    .map(([k, t]) => `<button class="fbtn ${batch.filter === k ? "on" : ""}" data-f="${k}">${t}</button>`).join("");
+  $("batchFilter").querySelectorAll("button").forEach(b => b.onclick = () => { batch.filter = b.dataset.f; renderBatch(); });
+  const rows = batch.items.filter(it => batch.filter === "all" || it.verdict === batch.filter)
+    .sort((a, b) => (order[a.verdict] - order[b.verdict]) || (same(b) - same(a)) || (score(b) - score(a)));
+  $("batchList").innerHTML = `<div class="brow h"><span></span><span>이미지 (누르면 원본)</span><span>LVFace</span><span>AdaFace</span><span>지문 거리</span><span>판정</span></div>` +
+    rows.map(it => { const f = (it.faces || [])[0];
+      return `<div class="brow">${f ? `<img src="${f.crop}" alt="">` : `<span class="ph"></span>`}
+        <span class="lbl"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.label)}</a><br><span class="why">${esc(it.reason || "")}${it.face_count > 1 ? ` · 얼굴 ${it.face_count}개 중 가장 비슷한 얼굴` : ""}</span></span>
+        <span>${f ? f.lvface.toFixed(3) : "–"}</span><span>${f ? f.adaface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span>
+        <span class="verdict ${it.verdict}">${BLABEL[it.verdict]}</span></div>`; }).join("");
+}
+const same = it => it.pdq_distance != null && it.pdq_distance <= 30 ? 1 : 0;
+const score = it => it.faces && it.faces[0] ? it.faces[0].lvface + it.faces[0].adaface : -9;
+
+
+// ---------------- 실험 분석
+let exp = {jid: null, timer: null, res: null, model: "both"};
+$("expBtn").onclick = async () => {
+  try {
+    const j = await api("/api/experiment", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({url: $("expUrl").value.trim()})});
+    exp.jid = j.job_id; $("expBtn").disabled = true; $("expBarWrap").hidden = false; $("expBar").style.width = "0"; $("expOut").hidden = true; $("expSave").hidden = true;
+    $("expProg").textContent = "페이지에서 이미지 링크를 찾는 중…";
+    exp.timer = setInterval(pollExp, 1500);
+  } catch (e) { $("expProg").textContent = "⚠ " + e.message; }
+};
+async function pollExp() {
+  try {
+    const j = await api(`/api/experiment/${exp.jid}`);
+    if (j.total) { $("expBar").style.width = (100 * j.done / j.total) + "%"; $("expProg").textContent = `${j.done} / ${j.total}장 임베딩 중…`; }
+    if (j.status === "done" || j.status === "error") {
+      clearInterval(exp.timer); $("expBtn").disabled = false;
+      if (j.status === "error") { $("expProg").textContent = "⚠ " + j.error; return; }
+      $("expBar").style.width = "100%"; exp.res = j.result; $("expSave").hidden = false;
+      $("expProg").textContent = `완료 — 이미지 ${j.result.n_images}장 중 ${j.result.n_used}장 사용 · 실험 대상 ${j.result.subjects.length}명`;
+      renderExp();
+    }
+  } catch (e) { clearInterval(exp.timer); $("expBtn").disabled = false; $("expProg").textContent = "⚠ " + e.message; }
+}
+$("expSave").onclick = () => {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(exp.res, null, 2)], {type: "application/json"}));
+  a.download = "experiment_result.json"; a.click(); URL.revokeObjectURL(a.href);
+};
+function renderExp() {
+  const R = exp.res; $("expOut").hidden = false;
+  $("expTabs").innerHTML = R.models.map(m => `<button class="${exp.model === m.id ? "on" : ""}" data-m="${m.id}">${m.name}</button>`).join("");
+  $("expTabs").querySelectorAll("button").forEach(b => b.onclick = () => { exp.model = b.dataset.m; renderExp(); });
+  const E = R.exp1[exp.model], S = R.strategies;
+  const base = E.front.found, keyOf = f => f.person + "|" + f.pose;
+  const baseHit = new Set(base.filter(f => f.found).map(keyOf));
+  const tot = base.length;
+  // 실험 1 막대
+  $("x1rows").innerHTML = S.map(s => { const fs = E[s.id].found;
+    return `<span class="nm">${s.name}</span><span class="sq">${fs.map(f => `<i class="${f.found ? (s.id !== "front" && !baseHit.has(keyOf(f)) ? "x" : "f") : ""}" title="${esc(f.person)} ${esc(f.pose)} · ${f.rank}위 · ${f.score.toFixed(3)}"></i>`).join("")}</span><span class="ct">${E[s.id].hits} / ${tot}장</span>`; }).join("");
+  const best = S.reduce((a, s) => E[s.id].hits > E[a.id].hits ? s : a, S[0]);
+  const diff = E[best.id].hits - E.front.hits;
+  $("x1n").textContent = `${R.models.find(m => m.id === exp.model).name}`;
+  $("x1title").textContent = diff > 0 ? `${best.name}로 등록하니 옆얼굴을 ${diff}장 더 찾았습니다` : (S.every(s => E[s.id].hits === E.front.hits) ? `세 방식 모두 옆얼굴 ${E.front.hits}장을 찾았습니다` : `정면 한 장이 가장 많이 찾았습니다`);
+  $("x1sub").textContent = `${R.subjects.length}명에게 ${R.top_k}장씩 추천했습니다. 각자 왼쪽과 오른쪽 옆얼굴(±90°)이 추천 목록에 들었는지 봤습니다. 칸에 마우스를 올리면 사람·순위·점수가 보입니다.`;
+  const extra = S.filter(s => s.id !== "front").flatMap(s => E[s.id].found.filter(f => f.found && !baseHit.has(keyOf(f))).map(f => `${f.person} ${f.pose}`));
+  const lost = S.filter(s => s.id !== "front").flatMap(s => E[s.id].found.filter(f => !f.found && baseHit.has(keyOf(f))).map(f => `${s.name}: ${f.person} ${f.pose}`));
+  const miss = [...new Set(S.flatMap(s => E[s.id].found.filter(f => !f.found).map(f => `${f.person} ${f.pose}`)))];
+  $("x1note").textContent = (extra.length ? `정면 한 장으로는 못 찾고 다른 방식으로 찾은 사진: ${[...new Set(extra)].join(", ")}. ` : "정면 한 장보다 더 찾은 사진은 없습니다. ")
+    + (lost.length ? `반대로 놓친 사진: ${lost.join(", ")}. ` : "")
+    + (miss.length ? `한 방식이라도 놓친 사진: ${miss.join(", ")}.` : "모든 옆얼굴을 찾았습니다.");
+  $("x1table").innerHTML = `<table class="xt"><tr><th>사람</th>${S.map(s => `<th>${s.name}</th>`).join("")}</tr>` + R.subjects.map(p =>
+    `<tr><td><b>${esc(p)}</b></td>${S.map(s => { const fs = E[s.id].found.filter(f => f.person === p);
+      return `<td>${E[s.id].persons[p].hits} / ${E[s.id].persons[p].of} — ${fs.map(f => `${f.pose.replace("옆얼굴 ", "")} ${f.rank}위`).join(" · ")}<br><span class="muted">추천: ${E[s.id].persons[p].top3.map(t => `${esc(t.person)} ${esc(t.pose)} (${t.score.toFixed(2)})`).join(", ")}</span></td>`; }).join("")}</tr>`).join("") + `</table>`;
+  // 실험 2
+  const M = R.exp2[exp.model];
+  $("x2title").textContent = M.gap > 0 ? `본인과 타인 점수 사이에 ${M.gap.toFixed(3)}만큼 빈틈이 있습니다` : `본인과 타인 점수가 ${(-M.gap).toFixed(3)}만큼 겹칩니다`;
+  $("x2sub").textContent = `본인 점수 ${M.genuine_n}개 (등록 세 장을 뺀 같은 사람의 사진) · 타인 점수 ${M.impostor_n}개 (다른 사람의 모든 사진). 가로축이 유사도입니다.`;
+  drawStrip(M);
+  const cur = M.at_current;
+  $("x2stats").innerHTML = `<table class="xt"><tr><th>본인 최저</th><th>본인 중앙값</th><th>타인 최고</th><th>타인 상위 1%</th><th>EER (같은 오류율)</th><th>오탐 0이 되는 임계값</th><th>그때 본인 찾는 비율</th>${cur ? "<th>지금 임계값 " + cur.threshold + "</th>" : ""}</tr>
+    <tr><td>${M.genuine_min.toFixed(3)}</td><td>${M.genuine_median.toFixed(3)}</td><td>${M.impostor_max.toFixed(3)}</td><td>${M.impostor_p99.toFixed(3)}</td>
+    <td>${(M.eer * 100).toFixed(1)}% @ ${M.eer_threshold.toFixed(3)}</td><td>${M.zero_far_threshold.toFixed(3)}</td><td>${(M.recall_at_zero_far * 100).toFixed(1)}%</td>
+    ${cur ? `<td>오탐 ${(cur.far * 100).toFixed(2)}% · 놓침 ${(cur.frr * 100).toFixed(1)}%</td>` : ""}</tr></table>`;
+  // 실험 3
+  const V = R.verdicts, g = V.genuine, im = V.impostor, gt = g.candidate + g.human_review + g.no_match, it = im.candidate + im.human_review + im.no_match;
+  $("x3th").textContent = `LVFace ${R.thresholds.lvface} · AdaFace ${R.thresholds.adaface}`;
+  $("x3title").textContent = `본인 ${gt}건 중 ${g.candidate + g.human_review}건을 찾았고, 타인 ${it}건 중 ${im.candidate + im.human_review}건이 잘못 걸렸습니다`;
+  $("x3table").innerHTML = `<table class="xt"><tr><th></th><th>후보 (두 모델 통과)</th><th>사람 확인 (한 모델만)</th><th>불일치</th></tr>
+    <tr><td><b>본인 사진</b></td><td>${g.candidate}</td><td>${g.human_review}</td><td>${g.no_match}${g.no_match ? " ← 놓침" : ""}</td></tr>
+    <tr><td><b>타인 사진</b></td><td>${im.candidate}${im.candidate ? " ← 오탐" : ""}</td><td>${im.human_review}${im.human_review ? " ← 사람이 걸러야 함" : ""}</td><td>${im.no_match}</td></tr></table>
+    <details style="margin-top:8px"><summary class="muted">본인 사진별 점수</summary><table class="xt"><tr><th>사람</th><th>사진</th><th>LVFace</th><th>AdaFace</th><th>판정</th></tr>${R.genuine_detail.map(d => `<tr><td>${esc(d.person)}</td><td>${esc(d.pose)}</td><td>${d.lvface.toFixed(3)}</td><td>${d.adaface.toFixed(3)}</td><td><span class="verdict ${d.verdict}">${VLABEL[d.verdict]}</span></td></tr>`).join("")}</table></details>`;
+  $("x3skip").textContent = R.skipped.length ? `분석에서 빠진 이미지 ${R.skipped.length}장: ` + R.skipped.map(s => `${s.label} (${s.reason})`).join(", ") : "모든 이미지에서 얼굴을 찾았습니다.";
+}
+function drawStrip(M) {
+  const W = 900, H = 150, L = 40, Rr = 20, x0 = Math.min(-0.2, ...M.impostor), x1 = 1;
+  const sx = v => L + (v - x0) / (x1 - x0) * (W - L - Rr);
+  const jit = i => ((i * 37) % 23) - 11;
+  const ticks = []; for (let t = Math.ceil(x0 * 10) / 10; t <= 1.0001; t += 0.1) ticks.push(+t.toFixed(1));
+  const line = (v, c, lab, y) => v == null ? "" : `<line x1="${sx(v)}" x2="${sx(v)}" y1="14" y2="${H - 26}" stroke="${c}" stroke-width="2" stroke-dasharray="5 4"/><text x="${sx(v) + 4}" y="${y}" font-size="11" fill="${c}">${lab}</text>`;
+  $("x2plot").innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="max-width:none;width:100%;margin-top:8px">
+    ${ticks.map(t => `<line x1="${sx(t)}" x2="${sx(t)}" y1="14" y2="${H - 26}" stroke="#eef2f5"/><text x="${sx(t)}" y="${H - 8}" font-size="11" text-anchor="middle" fill="#738293">${t}</text>`).join("")}
+    <text x="4" y="48" font-size="11" fill="#5b6f80">타인</text><text x="4" y="100" font-size="11" fill="#2f55d4">본인</text>
+    ${M.impostor.map((v, i) => `<circle cx="${sx(v)}" cy="${46 + jit(i) * 0.9}" r="3" fill="#9aa5b1" fill-opacity=".55"/>`).join("")}
+    ${M.genuine.map((v, i) => `<circle cx="${sx(v)}" cy="${98 + jit(i) * 0.9}" r="4.5" fill="#3358f0"/>`).join("")}
+    ${line(M.at_current ? M.at_current.threshold : null, "#c0392b", "지금 임계값", 24)}
+    ${line(M.zero_far_threshold, "#0b8a72", "오탐 0 경계", 38)}</svg>`;
+}
+
+const countFaces = (items, file) => items.filter(i => i.file === file && i.face !== null).length;
+const person = name => name.replace(/\.[^.]+$/, "").trim().split(/[_ ]/)[0];
+
+function pca2(M) {   // 행렬 M (N x D) → 2차원 좌표 (그람 행렬 거듭제곱법)
+  const N = M.length, D = M[0].length, mu = new Array(D).fill(0);
+  M.forEach(r => r.forEach((x, d) => mu[d] += x / N));
+  const X = M.map(r => r.map((x, d) => x - mu[d])), G = X.map(a => X.map(b => dot(a, b)));
+  const comps = [];
+  for (let k = 0; k < 2; k++) {
+    let v = Array.from({length: N}, (_, i) => Math.sin(i + 1 + k)), lam = 0;
+    for (let it = 0; it < 200; it++) {
+      let w = G.map(row => dot(row, v)); comps.forEach(c => { const p = dot(w, c.v); w = w.map((x, i) => x - p * c.v[i]); });
+      const n = norm(w) || 1; lam = n; v = w.map(x => x / n);
+    }
+    comps.push({v, lam});
+  }
+  return M.map((_, i) => comps.map(c => c.v[i] * Math.sqrt(c.lam)));
+}
+function drawScatter(faces) {
+  const pts = [...accepted.map(r => ({label: r.file, who: "본인 (접수 사진)", v: r.lvface, kind: "self"})),
+               ...faces.map(f => ({label: f.file, who: person(f.file), v: f.lvface, kind: "cmp"}))];
+  pts.push({label: "템플릿", who: "본인 (접수 사진)", v: meanUnit(accepted.map(r => r.lvface)), kind: "tpl"});
+  if (pts.length < 3) return;
+  const P = pca2(pts.map(p => p.v)), groups = [...new Set(pts.map(p => p.who))];
+  const col = w => w === "본인 (접수 사진)" ? "#0b7a6f" : PALETTE[(groups.indexOf(w)) % PALETTE.length + 1] || "#5d6d7e";
+  const W = 600, H = 340, pad = 36, xs = P.map(p => p[0]), ys = P.map(p => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const padR = 110;
+  const sx = x => pad + (x1 === x0 ? .5 : (x - x0) / (x1 - x0)) * (W - pad - padR), sy = y => H - pad - (y1 === y0 ? .5 : (y - y0) / (y1 - y0)) * (H - 2 * pad);
+  const short = s => { const b = s.replace(/\.[^.]+$/, "").trim(), p = b.split(/[_ ]/); return p.length > 1 ? p.slice(1).join(" ") : b.slice(0, 10); };
+  $("scatter").innerHTML = `<svg viewBox="0 0 ${W} ${H}">` + pts.map((p, i) => {
+    const x = sx(P[i][0]), y = sy(P[i][1]);
+    const mark = p.kind === "tpl" ? `<path d="M${x} ${y - 11} L${x + 3.5} ${y - 3.5} L${x + 11} ${y - 3.5} L${x + 5} ${y + 2} L${x + 7} ${y + 10} L${x} ${y + 5} L${x - 7} ${y + 10} L${x - 5} ${y + 2} L${x - 11} ${y - 3.5} L${x - 3.5} ${y - 3.5} Z" fill="#0b7a6f" stroke="white" stroke-width="1.5"/>`
+      : `<circle cx="${x}" cy="${y}" r="${p.kind === "self" ? 7 : 6}" fill="${col(p.who)}" stroke="white" stroke-width="2" ${p.kind === "cmp" ? 'fill-opacity=".8"' : ""}/>`;
+    return `<g>${mark}<title>${esc(p.label)}</title><text x="${x + 11}" y="${y + 4}" font-size="11" fill="#43596c">${esc(p.kind === "tpl" ? "템플릿 ★" : short(p.label))}</text></g>`;
+  }).join("") + `<text x="${W - pad}" y="${H - 10}" font-size="11" text-anchor="end" fill="#738293">주성분 1</text><text x="10" y="${pad - 12}" font-size="11" fill="#738293">주성분 2</text></svg>`;
+  $("legend").innerHTML = groups.map(g => `<span><i style="background:${col(g)}"></i>${esc(g)}</span>`).join("") + `<span>★ 템플릿</span>`;
+  $("scatterBox").hidden = false;
+}
+
+// ---------------- 에이전트 도구 (WebMCP) — 화면과 같은 기능을 도구로 공개. 동의는 반드시 사람이 화면에서
+const consentWaiters = [];
+function requestConsent(purpose, signal) {
+  if (caseId) return Promise.resolve(caseId);   // 이미 사람이 동의해 시작한 사건이 있으면 그 사건을 씀
+  $("agentAsk").hidden = false;
+  $("agentAsk").textContent = "에이전트가 새 사건을 시작하려고 합니다" + (purpose ? ` (이유: ${purpose})` : "") +
+    ". 진행하려면 아래 01에서 동의에 체크하고 '사건 시작'을 누르세요. 2분 안에 누르지 않으면 요청이 취소됩니다.";
+  $("s1").scrollIntoView({behavior: "smooth", block: "start"});
+  return new Promise(resolve => {
+    const done = v => { clearTimeout(t); const i = consentWaiters.indexOf(done); if (i >= 0) consentWaiters.splice(i, 1); $("agentAsk").hidden = true; resolve(v); };
+    const t = setTimeout(() => done(null), 120000);
+    consentWaiters.push(done);
+    if (signal) signal.addEventListener("abort", () => done(null), {once: true});
+  });
+}
+const agentHooks = {
+  requestConsent,
+  onIntake(r) {
+    const card = document.createElement("div"); card.className = "card"; $("intakeList").appendChild(card);
+    card.innerHTML = intakeCard(r); if (r.accepted) { accepted.push(r); renderEmb(); }
+    refreshVault(); refreshLog().catch(() => {});
+  },
+  onTemplate() { recordDone = true; $("recordMsg").textContent = "템플릿 생성 (에이전트 요청)"; showTemplate(); refreshVault(); refreshLog().catch(() => {}); },
+  onBatch(jid) {
+    stopBatchUi(); batch = {jid, items: [], next: 0, timer: null, filter: "all"};
+    $("batchList").innerHTML = ""; $("batchFilter").hidden = true; $("batchBarWrap").hidden = false; $("batchBar").style.width = "0";
+    $("batchBtn").disabled = true; $("batchStop").hidden = false; $("batchProg").textContent = "에이전트 요청으로 일괄 대조 중…";
+    batch.timer = setInterval(pollBatch, 1000);
+  },
+  onDestroy(cid) { if (cid === caseId) destroyAll("에이전트 요청", true); else refreshLog().catch(() => {}); },
+};
+registerTools(agentHooks).then(r => {
+  $("agentInfo").innerHTML = r.api
+    ? `에이전트 도구 ${r.registered}/${r.total}개 공개됨 (${r.api}) — <a href="schemas/tools.json" target="_blank">도구 정의 보기</a>`
+    : `이 브라우저는 WebMCP 를 아직 지원하지 않아 도구를 공개하지 못했습니다 (도구 ${r.total}개는 준비됨 · <a href="schemas/tools.json" target="_blank">정의 보기</a>). WebMCP 를 켠 Chrome 에서 열면 자동으로 공개됩니다.`;
+}).catch(e => $("agentInfo").textContent = "⚠ 에이전트 도구 준비 실패: " + e.message);
+</script>
+</html>

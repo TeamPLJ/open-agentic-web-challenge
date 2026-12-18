@@ -1,0 +1,118 @@
+// 실험 분석 — 등록 방식에 따라 얼굴 검색 성능이 어떻게 달라지는지 측정 (experiment.py 와 같은 계산)
+//   실험 1: 정면 한 장 / 세 장 특징 평균 / 세 장 각각 비교 → 추천 3장 안에 ±90° 옆얼굴이 드는가
+//   실험 2: '세 장 평균' 기준 본인·타인 점수 분포와 임계값
+// 임베딩은 메모리에서만 쓰고 끝나면 버림. 결과에는 점수와 이름표만 남음.
+import { dot } from "./face.js";
+
+const POSE = { Img_33: "정면", Img_23: "사선 −45°", Img_43: "사선 +45°", Img_13: "옆얼굴 −90°", Img_53: "옆얼굴 +90°" };
+const ENROLL = ["정면", "사선 −45°", "사선 +45°"], PROFILE = ["옆얼굴 −90°", "옆얼굴 +90°"];
+export const STRATEGIES = [["front", "정면 한 장"], ["mean3", "세 장의 특징 평균"], ["each3", "세 장과 각각 비교"]];
+export const MODELS = [["lvface", "LVFace-B"], ["adaface", "AdaFace R100"], ["both", "두 모델 평균"]];
+const TOP_K = 3;
+
+/** 주소 → [사람, 사진 종류] */
+export function identify(url) {
+  let p = new URL(url).pathname;
+  try { p = decodeURIComponent(p); } catch (_) {}
+  let m;
+  if ((m = p.match(/\/cropped\/mugshots\/(\d+)\//))) return [m[1], "얼굴 크롭"];
+  if ((m = p.match(/\/original\/(\d+)\/(\d+)_Mugshots_Smiling\//))) return [m[1], "미소"];
+  if ((m = p.match(/\/original\/(\d+)\/\d+_Mugshots\/(Img_\d+)\./i))) return [m[1], POSE[m[2]] || m[2]];
+  if ((m = p.match(/\/original\/(\d+)\/\d+\.jpe?g$/i))) return [m[1], "조명 변경"];
+  if ((m = p.match(/public sample\/(\d+)\/selfies\/([^/]+)$/))) return [`셀카 묶음 ${m[1]}`, "셀카"];
+  if ((m = p.match(/\/(Caucasians|African|Asians?)\/([^/]+)\/([^/]+)$/))) return [m[2], "셀카"];
+  const parts = p.split("/").filter(Boolean);
+  return [parts.length > 1 ? parts[parts.length - 2] : "?", "기타"];
+}
+
+const score = (model, a, b) => model === "both" ? (dot(a.lvface, b.lvface) + dot(a.adaface, b.adaface)) / 2 : dot(a[model], b[model]);
+const unit = v => { let s = 0; for (const x of v) s += x * x; const n = Math.sqrt(s) || 1; return Float32Array.from(v, x => x / n); };
+const meanOf = vs => { const m = new Float64Array(vs[0].length); for (const v of vs) for (let i = 0; i < m.length; i++) m[i] += v[i] / vs.length; return unit(m); };
+function templates(enroll, strategy) {
+  if (strategy === "front") return enroll.filter(e => e.pose === "정면");
+  if (strategy === "mean3") return [{ lvface: meanOf(enroll.map(e => e.lvface)), adaface: meanOf(enroll.map(e => e.adaface)) }];
+  return enroll;
+}
+const match = (model, tpl, x) => Math.max(...tpl.map(t => score(model, t, x)));
+const r4 = x => Math.round(x * 1e4) / 1e4;
+const median = a => { const s = [...a].sort((x, y) => x - y), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+function quantile(a, q) {   // numpy 기본(linear)
+  const s = [...a].sort((x, y) => x - y), pos = (s.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return s[lo] + (s[hi] - s[lo]) * (pos - lo);
+}
+
+/** items: [{url, label, person, pose, lvface, adaface}] (얼굴이 하나 잡힌 이미지만) */
+export function evaluate(items, thLv = 0.3, thAda = 0.3) {
+  const byPerson = new Map();
+  for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
+  const subjects = [...byPerson.keys()].filter(p => ENROLL.every(e => byPerson.get(p).some(i => i.pose === e))).sort();
+  const enrollOf = p => ENROLL.map(e => byPerson.get(p).find(i => i.pose === e));
+
+  // ---- 실험 1
+  const exp1 = {}, ranks = {};
+  for (const [m] of MODELS) { exp1[m] = {}; ranks[m] = {}; for (const [s] of STRATEGIES) { exp1[m][s] = { hits: 0, total: 0, found: [], persons: {} }; ranks[m][s] = []; } }
+  for (const p of subjects) {
+    const enroll = enrollOf(p);
+    const gallery = items.filter(i => !(i.person === p && ENROLL.includes(i.pose)));
+    const targets = byPerson.get(p).filter(i => PROFILE.includes(i.pose));
+    for (const [m] of MODELS) for (const [s] of STRATEGIES) {
+      const tpl = templates(enroll, s);
+      const scored = gallery.map(x => [x, match(m, tpl, x)]);
+      scored.sort((a, b) => b[1] - a[1]);   // 안정 정렬: 점수가 같으면 원래 순서 (파이썬 sorted 와 같음)
+      const pos = new Map(scored.map(([x], k) => [x, k + 1])), top = new Set(scored.slice(0, TOP_K).map(([x]) => x));
+      const r = exp1[m][s]; let hits = 0;
+      for (const t of targets) {
+        const rank = pos.get(t), ok = top.has(t);
+        ranks[m][s].push(rank); r.total++; if (ok) { r.hits++; hits++; }
+        r.found.push({ person: p, pose: t.pose, found: ok, rank, score: r4(match(m, tpl, t)) });
+      }
+      r.persons[p] = { hits, of: targets.length,
+        top3: scored.slice(0, TOP_K).map(([x, sc]) => ({ label: x.label, person: x.person, pose: x.pose, score: r4(sc) })) };
+    }
+  }
+  for (const [m] of MODELS) for (const [s] of STRATEGIES) {
+    const rk = ranks[m][s];
+    exp1[m][s].median_rank = rk.length ? median(rk) : null;
+    exp1[m][s].worst_rank = rk.length ? Math.max(...rk) : null;
+  }
+
+  // ---- 실험 2·3
+  const genuine = {}, impostor = {};
+  for (const [m] of MODELS) { genuine[m] = []; impostor[m] = []; }
+  const genDetail = [], verdicts = { genuine: { candidate: 0, human_review: 0, no_match: 0 }, impostor: { candidate: 0, human_review: 0, no_match: 0 } };
+  for (const p of subjects) {
+    const tpl = templates(enrollOf(p), "mean3");
+    for (const x of items) {
+      if (x.person === p && ENROLL.includes(x.pose)) continue;
+      const same = x.person === p, sc = {};
+      for (const [m] of MODELS) { sc[m] = match(m, tpl, x); (same ? genuine : impostor)[m].push(sc[m]); }
+      const a = sc.lvface >= thLv, b = sc.adaface >= thAda;
+      const v = a && b ? "candidate" : (a || b ? "human_review" : "no_match");
+      verdicts[same ? "genuine" : "impostor"][v]++;
+      if (same) genDetail.push({ person: p, pose: x.pose, lvface: r4(sc.lvface), adaface: r4(sc.adaface), verdict: v });
+    }
+  }
+  function stats(g, im, th) {
+    if (!g.length || !im.length) return null;
+    const cand = [...new Set([...g, ...im])].sort((a, b) => a - b);
+    let best = 0, bestDiff = Infinity, far = [], frr = [];
+    cand.forEach((t, k) => {
+      far[k] = im.filter(x => x >= t).length / im.length; frr[k] = g.filter(x => x < t).length / g.length;
+      const d = Math.abs(far[k] - frr[k]); if (d < bestDiff) { bestDiff = d; best = k; }
+    });
+    const gmin = Math.min(...g), imax = Math.max(...im), zero = imax + 1e-4;
+    return {
+      genuine_n: g.length, impostor_n: im.length, genuine_min: r4(gmin), genuine_median: r4(median(g)),
+      impostor_max: r4(imax), impostor_p99: r4(quantile(im, 0.99)), gap: r4(gmin - imax),
+      eer: r4((far[best] + frr[best]) / 2), eer_threshold: r4(cand[best]),
+      zero_far_threshold: r4(zero), recall_at_zero_far: r4(g.filter(x => x >= zero).length / g.length),
+      at_current: th == null ? null : { threshold: th, far: r4(im.filter(x => x >= th).length / im.length), frr: r4(g.filter(x => x < th).length / g.length) },
+      genuine: g.map(r4), impostor: im.map(r4),
+    };
+  }
+  const thOf = { lvface: thLv, adaface: thAda };
+  const exp2 = {}; for (const [m] of MODELS) exp2[m] = stats(genuine[m], impostor[m], thOf[m]);
+
+  return { subjects, top_k: TOP_K, strategies: STRATEGIES.map(([id, name]) => ({ id, name })), models: MODELS.map(([id, name]) => ({ id, name })),
+           exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { lvface: thLv, adaface: thAda } };
+}
