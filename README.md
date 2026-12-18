@@ -1,15 +1,28 @@
 # Open Agentic Web Challenge
 
-Team PLJ는 여러 플랫폼에 퍼진 사진이나 영상에 대해 한 번만 설명하고, 게시물마다 신고 내용을 확인해 승인하는 서비스를 설계합니다. 시연은 가상의 소셜미디어와 동영상 플랫폼에서 진행합니다.
+피해자가 한 번 설명하면 에이전트가 가상의 소셜미디어와 동영상 플랫폼을 조사합니다. 근거가 충분한 건부터 신고서를 준비하고, 피해자가 건별로 승인하면 모의 신고를 접수합니다. 신고한 건이 없어도 조사 결과와 보류 이유를 알려 줍니다.
 
 ## GitHub에서 설계 읽기
 
 - [공모전 위키](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki)에서 기획, 공모전 규격과 기술 조사 자료를 확인합니다.
 - [전체 구조도와 서비스 흐름](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%94%BC%ED%95%B4-%EC%9C%A0%ED%98%95%EB%B3%84-%ED%86%B5%ED%95%A9-%EC%A0%91%EC%88%98%EC%99%80-%EC%97%90%EC%9D%B4%EC%A0%84%ED%8A%B8-%EC%8B%A4%ED%96%89-%EC%84%A4%EA%B3%84)에서 사용자 브라우저와 두 사이트가 주고받는 요청을 살펴봅니다.
-- [담당별 작업 명세](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%86%B5%ED%95%A9-%EC%A0%91%EC%88%98-%EC%84%B8%EB%B6%80-%EB%AA%85%EC%84%B8)에서 각 작업의 입출력, 예외, 시험 방법과 AI용 JSON을 확인합니다.
+- [담당별 작업 51개](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%86%B5%ED%95%A9-%EC%A0%91%EC%88%98-%EC%84%B8%EB%B6%80-%EB%AA%85%EC%84%B8)에서 입출력과 예외 처리, [AI용 JSON 사용법](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%86%B5%ED%95%A9-%EC%A0%91%EC%88%98-%EC%84%B8%EB%B6%80-%EB%AA%85%EC%84%B8#ai)을 확인합니다.
+
+AI가 팀 회의록을 바탕으로 작성한 명세입니다. 명세에 정한 입출력의 형식과 의미, 변수명과 함수명은 유지합니다. 세부 구현 방식은 각 담당자가 결정합니다.
+
+| 담당 | 구현 범위 | 작업 |
+|---|---|---|
+| 박준 | 피해자 데스크, 조사 계획과 근거 판정, 승인과 결과 보고 | [D01–D17](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%94%BC%ED%95%B4%EC%9E%90-%EB%8D%B0%EC%8A%A4%ED%81%AC-%EC%9E%91%EC%97%85) |
+| 이성빈 | 두 플랫폼 에이전트, 가상 사이트와 MCP, 신고 양식 | [P01–P15](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EA%B0%80%EC%83%81-%ED%94%8C%EB%9E%AB%ED%8F%BC%EA%B3%BC-MCP-%EC%9E%91%EC%97%85) |
+| 정승희 | 브라우저 런타임, 공통 LLM 라우터와 사진 대조 | [R01–R11, K01–K05](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EB%B8%8C%EB%9D%BC%EC%9A%B0%EC%A0%80-%EB%9F%B0%ED%83%80%EC%9E%84%EA%B3%BC-%ED%86%B5%ED%95%A9-%EC%BD%94%EC%96%B4-%EC%9E%91%EC%97%85) |
+| 팀 | 통합 시험, 규격 확인, 제출과 시연 | [F01–F03](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%86%B5%ED%95%A9-%EC%8B%9C%ED%97%98%EA%B3%BC-%EA%B3%B5%EB%AA%A8%EC%A0%84-%EC%A0%9C%EC%B6%9C) |
+
+사진 대조는 정승희 님이 구현한 [`61fa171` 버전](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/61fa171d2219cae60ccf8193f7e77b53a2904716)을 기준으로 설계했습니다. [K04](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EB%B8%8C%EB%9D%BC%EC%9A%B0%EC%A0%80-%EB%9F%B0%ED%83%80%EC%9E%84%EA%B3%BC-%ED%86%B5%ED%95%A9-%EC%BD%94%EC%96%B4-%EC%9E%91%EC%97%85#k04)에서 찾은 사진은 조사 후보입니다. [D09](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%94%BC%ED%95%B4%EC%9E%90-%EB%8D%B0%EC%8A%A4%ED%81%AC-%EC%9E%91%EC%97%85#d09)에서 피해자의 진술과 게시물 정보를 대조해 신고 근거를 확인합니다.
 
 ## HTML 공유본 열기
 
 [별도 설계 브랜치](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design)에서 [ZIP 파일](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)을 내려받습니다. 압축을 풀고 `docs/service-design/index.html`을 열면 구조도의 작업 번호를 누르거나 의존성 화면에서 변경 영향을 확인할 수 있습니다.
+
+작업별 예시는 가상 입력을 사용합니다. [독립 시험과 모의 연결 시험](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design/current)의 실행 방법과 [실제 브라우저에서 확인할 항목](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%86%B5%ED%95%A9-%EC%8B%9C%ED%97%98%EA%B3%BC-%EA%B3%B5%EB%AA%A8%EC%A0%84-%EC%A0%9C%EC%B6%9C#f02)을 구분해 확인하세요.
 
 [팀 위키](https://github.com/TeamPLJ/team/wiki) · [팀 보드](https://github.com/orgs/TeamPLJ/projects/1)
