@@ -60,7 +60,7 @@ desk=dict(caseId=c,type=n,types=[n],intimate=True,subject=a,region='US',clue='AC
 sites=[s,v]; rights=['ACCOUNT','PUBLIC','REPORT']
 grant=dict(caseId=c,sites=sites,grant='G1',purposes=rights)
 post=dict(service=p,postId='17',version=2)
-target=dict(caseId=c,site=s,type=n,confirmed=True,**post)
+target=dict(caseId=c,site=s,type=n,qualified=True,person='U1',purpose='REPORT',facts='E1',evidenceVersion=1,**post)
 videos=[dict(service=v,postId=k,version=1,alias='demo') for k in ['51','52']]
 def question(k,t):
     return dict(caseId=c,person='U1',purpose='REPORT',facts='E1',type=n,target=k,common=['capacity','description'],local=['position','medium','timeRange'],answers=dict(position=v,medium='IMAGE',**({'timeRange':t} if t else {})))
@@ -91,7 +91,7 @@ def choose(r):
     evidence=D09(one('D09',candidate=item['candidate'],basisFor=item['candidate'],version=item['version'],basisVersion=item['version'],facts=[r['basis']]))
     if evidence==hold:return hold
     preview=P01(dict(rows=[r],allowed=True,synthetic=True,preview=r))
-    return D10(dict(item,previewRef=preview['previewRef'],shown=item['candidate'],seen=r['seen'],confirmed=r['confirmed'],reasons=evidence['reasons'],type=r['type']))
+    return D10(dict(item,previewRef=preview['previewRef'],basisFor=item['candidate'],basisVersion=r['seen'],person='U1',purpose='REPORT',facts='E1',evidenceVersion=1,qualified=r['qualified'],reasons=evidence['reasons'],type=r['type']))
 def state(r):return r.get('state',r.get('code'))
 def read(plan,args,**mods):
     return R08(one('R08',action=plan['action'],args=args,remaining=plan['remaining'],**mods))
@@ -112,7 +112,7 @@ for site,clue,rows,args in [(s,'URL',[post],dict(service=p,postId='17')),(v,user
 ok([r['postId'] for r in found]==['17','51','52'] and budget==3,'주소와 채널 검색에서 세 대상, 두 번 차감')
 forms={}; questions=[]; targets={}
 for row in found:
-    pick=choose(dict(row,confirmed=True,type=n,caseId=c,basis='NO_CONSENT',seen=row['version']))
+    pick=choose(dict(row,qualified=True,type=n,caseId=c,basis='NO_CONSENT',seen=row['version']))
     form=P06(dict(user,**{k:z for k,z in pick.items() if k not in user}))
     k=pick['postId']; forms[k]=form;targets[k]=pick
     questions.append(dict(first,answers={},target=pick['service']+'/'+k,common=form['common'],local=form['local']))
@@ -132,7 +132,7 @@ for iteration in range(2):
         form=forms[k]; r=targets[k]; q,receipt=labels[k]
         b=P07(dict(draft,service=r['service'],answers=result['answers'],postId=k,fields=form['common']+form['local'],formId=form['formId'],issued=q))
         if 'requestId' not in b:
-            ok(k=='52' and b=={'state':'NEED_INPUT','missing':['timeRange'],'write':False},'영상 52에 시간대만 누락, 요청 번호 없음')
+            ok(k=='52' and b=={'state':'NEED_INPUT','missing':['timeRange'],'target':'VIDEO/52','write':False},'영상 52에 시간대만 누락, 요청 번호 없음')
             continue
         lock=dict(binding,site=r['site'],origin=r['site'].lower()+'.example',target=result['target'],answerVersion=result['answerVersion'],version=r['version'])
         a1=D12(one('D12',body=b,binding=lock,postVersion=r['version'],grantRecord=g))
@@ -200,11 +200,11 @@ for k in ['keyReady','direct']:ok(not R04(one('R04',**{k:False})).get('ready'),'
 ok(R04(one('R04',mode='DEFAULT',keyReady=False))['ready'] and not R04(one('R04',peerChange=True)).get('ready'),'기본 경로 선택과 외부 변경 거부')
 for service,reason,fid,basis,aa in [(p,'IMPERSONATION','F2','FALSE_BIO',dict(displayName='demo',profile='17',capacity='SELF')),('PHOTO','IMPERSONATION','I2','FALSE_ACCOUNT',dict(userName='demo',profile='17',capacity='SELF')),('PHOTO',n,'I1','NO_CONSENT',dict(subject='SELF',relationship='SELF',position='PHOTO')),(v,'SYNTHETIC','Y1','CHANGE_DESCRIPTION',dict(answers,change='합성 장면'))]:
     site=v if service==v else s
-    chosen=choose(dict(post,code='MATCH',caseId=c,confirmed=True,seen=post['version'],service=service,site=site,type=reason,basis=basis))
+    chosen=choose(dict(post,code='MATCH',caseId=c,qualified=True,seen=post['version'],service=service,site=site,type=reason,basis=basis))
     f=P06(dict(chosen,region='US',subject=a,intimate=True))
     b=P07(dict(draft,service=service,postId=chosen['postId'],type=reason,fields=f['common']+f['local'],formId=f['formId'],answers=aa,issued='QX'))
     ok(b['formId']==fid and P08(one('P08',site=site,rows=[chosen],body=b))['stored']==1,fid+' '+reason+' 양식과 접수')
-    ok(choose(dict(post,code='MATCH',caseId=c,confirmed=True,seen=post['version'],service=service,site=site,type=reason,basis='ONLY_NAME'))==hold,'이름만 있는 '+fid+' 보류')
+    ok(choose(dict(post,code='MATCH',caseId=c,qualified=True,seen=post['version'],service=service,site=site,type=reason,basis='ONLY_NAME'))==hold,'이름만 있는 '+fid+' 보류')
 ok(P07(dict(draft,answers=dict(answers,timeRange='00:65')))['state']=='INVALID','초 범위 오류')
 ok(P07(dict(draft,directOnly=True))['write']==False,'직접 제출')
 ok(P08(one('P08',previous=dict(owner='U1',site=v,body=body,code='IN_PROGRESS')))==dict(code='IN_PROGRESS',stored=0),'진행 중 접수증 생성 금지')
@@ -217,8 +217,8 @@ ok(D15(dict(file=dict(file,requests=pairs+pairs)))==invalid and D15(dict(file=di
 for k in ['source','weights','data','separate','criteria','compatible']:
     gate=K05(one('K05',**{k:False}))
     ok(K02(one('K02',ready=gate['ready']))['state']=='HOLD' and K03(one('K03',ready=gate['ready']))==hold and K04(one('K04',ready=gate['ready']))=={'code':'HOLD'},'대조 비활성 '+k)
-for verdict,answer in [('FAIL','EXCLUDED'),('ERROR','ERROR'),('UNCERTAIN','HOLD')]:
-    ok(K04(one('K04',result=verdict))==dict(code=answer),'내부 위치 비공개 '+verdict)
+for verdict,answer in [('no_match','NO_MATCH'),('error','ERROR'),('human_review','HOLD')]:
+    ok(K04(one('K04',comparison=dict(verdict=verdict)))==dict(code=answer),'내부 위치 비공개 '+verdict)
 ok(K02(one('K02',source='COPY'))['state']=='HOLD','사본 얼굴 재사용 차단')
 for kind,action,request,alias in [('HASH','submit_hash','QH1','H1'),('PROTECT','protect','QP1','T1'),('CANCEL','cancel','QC1','Z1')]:
     k,f={'HASH':('P11',P11),'PROTECT':('P12',P12),'CANCEL':('P14',P14)}[kind]
@@ -238,7 +238,7 @@ search=D06(dict(faceGrant,site=s,remaining=1,clue='PAST',ready=True,**net))
 query=read(search,{'ref':alias['ref']},site=s,grantRecord=faceGrant)
 job=K03(one('K03',verified=query['args']['ref']=='T1',ready=gate['ready']))
 res=K04(one('K04',site=job['site'],**job['items'][0]))
-ok(choose(dict(res,confirmed=True,type=n,basis='NO_CONSENT',seen=2,caseId=c))==target and not {'job','items','ref'}.intersection(res),'과거 대조의 별칭부터 선택된 공개 위치까지 연결')
+ok(choose(dict(res,qualified=True,type=n,basis='NO_CONSENT',seen=2,caseId=c))==target and not {'job','items','ref'}.intersection(res),'대조에서 얻은 공개 위치와 별개 진술의 결합')
 ok(P07(dict(draft,fields=[],answers={}))==dict(state='INVALID',write=False),'양식 조건 제거 차단')
 ok(P07(dict(draft,formId='F2'))==dict(state='INVALID',write=False),'신고 사유와 다른 양식 차단')
 ok(P11(one('P11',type='IMPERSONATION'))['state']=='STOP','사칭에 사본 지문 사용 차단')
@@ -257,7 +257,7 @@ ok(P02(one('P02',action='lookup_profile',alias=D03(one('D03'))['alias']))['args'
 ok(R09(one('R09',active=D16(one('D16'))['active']))==stop,'철회된 승인으로 쓰기 차단')
 ok(R08(one('R08',remaining=R06(one('R06'))['remaining']))['remaining']==0,'한도 마지막 1회')
 ok(D13(one('D13',entries=[reply],response=dict(reply,revision=3,receiptId='ZZZ')))==invalid,'접수증 교체 금지')
-ok(D14(one('D14',code=new['code']))['next']=='OPEN_ORIGINAL','보완은 기존 글에서 처리')
+ok(D14(one('D14',code=new['code']))['next']=='PREPARE_SUPPLEMENT','보완은 기존 글에서 처리')
 ok(not F02(one('F02',integrated=F01(one('F01',real=False))['integrated']))['ready'],'모의 결과로 실제 규격 통과 금지')
 ok(not F03(one('F03',ready=F02(one('F02',officialPass=False))['ready']))['handoff'],'규격 미통과 상태에서 인계 금지')
 for mode in ['DEFAULT','BYOK']:
@@ -327,12 +327,15 @@ platform=P05(dict(action='lookup_profile',alias='demo',**wire('P01','P05',availa
 listing=D08(dict(**wire('P05','D08',platform),caseId=c,rows=[],issuedList=['A51','A52'],active=True))
 ok([z['candidate'] for z in listing['results']]==['A51','A52'],'목록 실제 인계와 후보 번호 순서')
 hit=listing['results'][0]
-basis=D09(dict(**wire('D08','D09',hit),facts=['NO_CONSENT'],basisFor='A51',basisVersion=1))
+statement=dict(id='E1',targets=['VIDEO/51','VIDEO/52'],denied=True,private=True,revision=1)
+source=D02(dict(desk,person='U1',statement=statement))
+public=wire('P05','D09',platform)
+basis=D09(dict(**wire('D08','D09',hit),**wire('D02','D09',source),site=public['site'],publication=public['posts'][0]))
 picture=P01(dict(rows=videos,allowed=True,synthetic=True,preview=videos[0]))
-selection=D10(dict(**wire('D08','D10',hit),**wire('P01','D10',picture),shown='A51',seen=1,type=n,confirmed=True,reasons=wire('D09','D10',basis)['reasons']))
+selection=D10(dict(**wire('D08','D10',hit),**wire('P01','D10',picture),type=n,**wire('D09','D10',basis)))
 form=P06(dict(**wire('D10','P06',selection),region='US',subject=a))
 siteInput=wire('D10','D11',selection)
-questionRow=dict(caseId=siteInput['caseId'],type=siteInput['type'],person='U1',purpose='REPORT',facts='E1',target=siteInput['service']+'/'+siteInput['postId'],answers=answers,**wire('P06','D11',form))
+questionRow=dict(siteInput,target=siteInput['service']+'/'+siteInput['postId'],answers=answers,**wire('P06','D11',form))
 filled=D11(dict(targets=[questionRow]))
 spec=wire('P06','P07',form)
 drafted=P07(dict(**wire('D10','P07',selection),answers=wire('D11','P07',filled)['targets'][0]['answers'],fields=spec['common']+spec['local'],formId=spec['formId'],verified=True,directOnly=False,issued='QV1'))
@@ -355,7 +358,7 @@ def transmit(permission,authorized,latest=hit,pending=None):
     return R09(dict(**wire('R06','R09',forecast(True,1)),restored=False,active=gr['active'],approval=auth,current=ctx,postVersion=item['version'],body=drafted,grantRecord=gr,unresolved=[] if pending is None else pending,attempted=False))
 authorized=approve(record)
 sent=transmit(record,authorized)
-ok(sent['calls']==1 and sent['args']==body,'연결표만으로 선택부터 전송 한 번')
+ok(sent['calls']==1 and sent['args']==body,'근거 판정부터 전송 한 번')
 for purpose,site in [('STATUS',v),('REPORT',s),('PUBLIC',v)]:
     bad=reportGrant([purpose],[site])
     ok(approve(bad)==stop and transmit(bad,authorized)==stop,site+' '+purpose+' 범위 변경 시 승인과 전송 중단')
@@ -411,11 +414,11 @@ history=wire('P10','R11',failed)['code']
 ok(readcard(failed)['state']=='RETRY_CHECK','일시 장애만 재시도 여부 확인')
 packet,retries=recover('G3',history,retries,spent)
 ok(retries==1 and recover('G4',history,retries,wire('R08','R11',packet)['spent'])==stop,'두 번째 재시도 차단')
-update=P09(dict(record=wire('P08','P09',stored)['reply'],authorized=True,transition='NEED_INFO',service=v,postId='51',missing=['description']))
+update=P09(dict(original=sent['args'],record=wire('P08','P09',stored)['reply'],authorized=True,transition='NEED_INFO',service=v,postId='51',missing=['description']))
 notice=readcard(lookup(wire('P09','P10',update)))
 entry=wire('D13','D14',notice)['entries'][0]
 ok(D14(dict(**pair,entry=entry))['next']=='CONFIRM_TARGET','복원한 탭에서 글 위치 재확인')
-ok(D14(dict(**pair,entry=entry,target='VIDEO/51'))==dict(next='OPEN_ORIGINAL',target='VIDEO/51',missing=['description'],write=False),'보완 항목 이름만 원래 글 화면으로 인계')
+ok(D14(dict(**pair,entry=entry,target='VIDEO/51'))==dict(next='PREPARE_SUPPLEMENT',target='VIDEO/51',missing=['description'],write=False),'보완 항목 이름만 원래 글 화면으로 인계')
 for cap in [0,6]:
     internal=forecast(False,0,cap)
     ok(internal['allowed'] and R08(one('R08',**wire('R06','R08',internal)))==stop,'내부 견적의 원격 호출권 0')
@@ -432,7 +435,7 @@ subject=D02(dict(desk,**wire('D01','D02',start)))
 elig=wire('D02','D05',subject)
 rightsTab=D05(dict(grant,agree=elig['subject']==a,**elig))
 ok(wire('D01','D15',D01(one('D01',resume=True)))['route']=='RESTORE' and D15(saved)['restored'],'이어 보기 선택 시에만 파일 복원')
-ok(P06(dict(**wire('D02','P06',subject),site=s,service=p,type=n,confirmed=True))['formId']=='F1','당사자와 사적 이미지 확인 답 전달')
+ok(P06(dict(**wire('D02','P06',subject),site=s,service=p,type=n,qualified=True))['formId']=='F1','당사자와 사적 이미지 확인 답 전달')
 ok(D09(one('D09',**wire('D02','D09',subject)))['reasons']==[n],'진술에 포함한 근거만 채택')
 setting=D17(one('D17',settings=dict(mode='DEFAULT')))
 router=R04(one('R04',**wire('D17','R04',setting)['settings']))
@@ -513,8 +516,8 @@ key=wire('R08','K03',facePacket)['args']['ref']
 match=K03(gateInput('K03',faceGate,verified=key=='T1',items=wire('P01','K03',socialRows)['rows']))
 job=wire('K03','K04',match)
 inside=job['items'][0]
-location=K04(gateInput('K04',faceGate,site=job['site'],**inside,selected=inside in wire('P01','K04',socialRows)['rows']))
-ok(D08(one('D08',post=wire('K04','D08',location)))['key']==[c,s,p,'17'],'사이트 내부 선택 뒤 위치만 공개')
+location=K04(gateInput('K04',faceGate,site=job['site'],**inside,bound=inside in wire('P01','K04',socialRows)['rows']))
+ok(D08(one('D08',post=wire('K04','D08',location)))['key']==[c,s,p,'17'],'탭의 대조 결과를 위치와 연결')
 hashRef=K01(gateInput('K01',gateHash,consented=consent(hashGrant,'K01','HASH')))
 hashPlan=D06(dict(**wire('D05','D06',hashGrant),site=s,clue='COPY',type=n,remaining=1,available=sites))
 hashDraft=P11(one('P11',**wire('D06','P11',hashPlan),**wire('D02','P11',subject),**wire('K01','P11',hashRef),consented=consent(hashGrant,'P11','HASH')))
@@ -560,6 +563,79 @@ audit=F02(one('F02',**wire('F01','F02',mock)))
 firstCheck=wire('F01','F03',mock)
 secondCheck=wire('F02','F03',audit)
 ok(not F03(one('F03',**{**firstCheck,**secondCheck},sameBuild=firstCheck['build']==secondCheck['build']))['handoff'],'모의 통합으로는 제출 인계 금지')
+social=wire('P04','D09',P04(dict(service=p,postId='17',rows=[post])))
+ok(social['postId']=='17','위치를 진술과 대조')
+# 가상 작성자 세션에서 새로 올린 영상으로 시작한다.
+uploaded=P01(dict(allowed=True,synthetic=True,role='AUTHOR',site=v,rows=[],duration=40,attachment=dict(service=v,postId='51',version=1,fixture='clip51'),allowedFixtures=['clip51'],authorSession=dict(site=v,account='WRITER',alias='demo')))
+channel=D06(one('D06',alias='demo'))
+cmd=P03(wire('D06','P03',channel))
+ok(cmd['args']==dict(alias='demo'),'플래너가 만든 채널 인자만으로 조회')
+packet=R08(one('R08',**wire('D06','R08',channel),args=cmd['args'],grantRecord=wire('D05','R08',rightsTab)))
+pub=P05(dict(**wire('P01','P05',uploaded),action=cmd['action'],**wire('R08','P05',packet)['args']))
+ok(pub['posts']==[dict(service=v,postId='51',version=1,alias='demo',duration=40)],'새 영상 조회와 서버 전용 정보 제외')
+newListing=D08(dict(**wire('P05','D08',pub),caseId=c,active=True,rows=[],issuedList=['A51']))
+fresh=newListing['results'][0]
+refs=[wire('D08','R05',r)['candidate'] for r in newListing['results']]
+choice=R05(one('R05',toolCode=wire('P05','R05',pub)['code'],modelAnswer=dict(delegate='Planner',clue='URL',candidateRef='A51'),publicRefs=refs))
+lookup=wire('R05','D06',choice)
+follow=D06(one('D06',**lookup,candidates=newListing['results'],caseId=c))
+ok(P03(wire('D06','P03',follow))['args']==dict(service=v,postId='51'),'후보 참조를 현재 사건에서만 실제 위치로 변환')
+ok(D06(one('D06',**lookup,candidates=newListing['results'],caseId='C7'))==dict(state='REPLAN'),'다른 사건의 참조 차단')
+publication=wire('P05','D09',pub)
+raw=D02(dict(desk,person='U1',statement=dict(id='E3',targets=['VIDEO/51'],denied=True,private=True,revision=1)))
+claimInput=dict(**wire('D02','D09',raw),**wire('D08','D09',fresh),site=publication['site'],publication=publication['posts'][0])
+reason=D09(claimInput)
+ok(D09(dict(claimInput,relation='AUTHORIZED'))==hold,'본인이 허용한 영상으로 확인된 경우 보류')
+preview=P01(dict(rows=uploaded['rows'],allowed=True,synthetic=True,preview=publication['posts'][0]))
+accepted=D10(dict(**wire('D08','D10',fresh),**wire('P01','D10',preview),type=reason['reasons'][0],**wire('D09','D10',reason)))
+template=P06(dict(**wire('D10','P06',accepted),region=desk['region'],subject=desk['subject']))
+q=wire('D10','D11',accepted)
+row=dict(q,target=q['service']+'/'+q['postId'],answers=answers,**wire('P06','D11',template))
+facts=D11(dict(targets=[row]))
+ok(facts['targets'][0]['evidence']==['E3',1,1],'근거와 게시물 버전을 답변에 고정')
+questionSpec=wire('P06','P07',template)
+media=[r for r in wire('P05','P07',pub)['posts'] if all(r[k]==accepted[k] for k in ('service','postId','version'))]
+def prepareAt(stamp):
+    filled=wire('D11','P07',D11(dict(targets=[dict(row,answers=dict(answers,timeRange=stamp))])))['targets'][0]
+    return P07(dict(**wire('D10','P07',accepted),answers=filled['answers'],duration=media[0]['duration'],fields=questionSpec['common']+questionSpec['local'],formId=questionSpec['formId'],verified=True,directOnly=False,issued='QV1'))
+ok(prepareAt('00:12')==drafted and prepareAt('00:42')['state']=='INVALID','새 영상의 공개 길이로 시각 확인 후 네 필드만 준비')
+profile=P01(dict(allowed=True,synthetic=True,role='AUTHOR',site=s,rows=[],bio='가온공방 본인입니다',attachment=dict(service=p,postId='17',version=1,fixture='profile17'),allowedFixtures=['profile17'],authorSession=dict(site=s,account='WRITER',alias='demo')))
+identity=P04(dict(**wire('P01','P04',profile),service=p,postId='17'))
+socialPub=wire('P04','D09',identity)
+ok('author' not in identity and 'fixture' not in identity and socialPub['bio']=='가온공방 본인입니다','소개 문구만 공개하고 작성자 식별자와 시험 자료 이름은 제외')
+victim=D02(dict(desk,person='U1',type='IMPERSONATION',types=['IMPERSONATION'],statement=dict(id='E4',targets=['PROFILE/17'],unauthorized=True,identity='가온공방',revision=1)))
+profileHit=D08(dict(caseId=c,active=True,post=wire('P04','D08',identity),rows=[],issued='A17'))
+proof=dict(**wire('D08','D09',profileHit),**wire('D02','D09',victim),site=s,publication=socialPub)
+ok(D09(proof)==hold and D09(dict(proof,relation='OTHER'))['reasons']==['IMPERSONATION'],'사칭은 계정 관계를 확인한 뒤 판정')
+emptyReport=D13(dict(investigation=[],entries=[]))
+ok(D17(dict(public=True,**wire('D13','D17',emptyReport)))['display']==dict(counts={},items=[],receipts=[]),'0건이어도 결과 표시')
+sessionInput=next(t['input'] for t in cases['D05'] if 'sessionScope' in t['input'])
+g1=D05(sessionInput)
+tick=next(t['input'] for t in cases['R11'] if t['scenario']=='동의한 세션에서 진행 확인')
+polling=R11(dict(tick,newGrant=wire('D05','R11',g1)))
+step=R08(one('R08',**wire('R11','R08',polling),grantRecord=wire('D05','R08',g1),sessionScope=tick['sessionScope'],sameTab=True,session=tick['session'],account=tick['account'],now=tick['now'],spent=[],restored=False))
+ok(step['calls']==1 and step['sessionScope']['remaining']==1 and step['spent']==[g1['grant']],'동의 범위와 이번 조회권을 한 번씩 차감')
+for now,allow in [(21,False),(35,True),(60,False)]:
+    granted=D05(dict(sessionInput,grant='GS2',sessionScope=step['sessionScope'],now=now))
+    ok(granted['active']==allow,'다음 시각과 만료 경계 '+str(now))
+
+
+held=D09(dict(claimInput,claim=dict(claimInput['claim'],targets=['VIDEO/52'])))
+item=dict(**wire('D08','D13',fresh),decision=wire('D09','D13',held))
+report=D13(dict(caseId=c,entries=[],assessments=[item]))
+shown=D17(dict(public=True,**wire('D13','D17',report)))['display']
+ok(shown['counts']==dict(HELD=1) and not shown['receipts'],'진술 범위 밖의 영상은 보류로 표시')
+partial=prepareAt(None)
+waiting=dict(**wire('D08','D13',fresh),decision=wire('D09','D13',reason),form=wire('P07','D13',partial))
+ok(D13(dict(caseId=c,entries=[],assessments=[waiting]))['report']['counts']==dict(WAITING=1),'시각 누락을 보완 대기로 보고')
+server=P15(one('P15',trackRegistration=True))
+snapshot=wire('P15','P10',server)
+latest=next(t['input'] for t in cases['P10'] if 'currentRegistration' in t['input'])
+activeState=P10(dict(latest,currentRegistration=snapshot['currentRegistration']))
+ok(latest['record']['enabled'] and not activeState['enabled'] and 'owner' not in activeState,'해지 이후에도 접수 이력은 남고 서버의 소유자 정보는 공개하지 않음')
+ok(P13(one('P13',**wire('P10','P13',activeState)))['state']=='STOP','이미 해지한 원등록에 대한 후속 알림 차단')
+
+
 if visited!=set(edges):raise AssertionError(sorted(set(edges)-visited))
 print('연결표를 사용한 경로',len(visited),'/',len(edges))
 print('모의 연결·예외 검사 통과',len(log))

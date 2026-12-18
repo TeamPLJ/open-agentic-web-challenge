@@ -1,27 +1,21 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K04　통합 대조와 위치 공개 판정 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>K04　통합 대조와 위치 공개 판정</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#K04">작업 목록</a><a href="dependencies.html#K04">선행 입력과 변경 영향</a><a href="작업별/K04.md" download>이슈 MD</a>　<a href="작업별/K04.json" download>AI용 JSON</a><a href="예시/example_K04.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　각 사이트 내부<br>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K04　사진 대조 결과와 신고 근거 구분 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>K04　사진 대조 결과와 신고 근거 구분</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#K04">작업 목록</a><a href="dependencies.html#K04">선행 입력과 변경 영향</a><a href="작업별/K04.md" download>이슈 MD</a>　<a href="작업별/K04.json" download>AI용 JSON</a><a href="예시/example_K04.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>match/decision</code>　　<strong>제안 브랜치</strong>　<code>work/k04-decision</code></p>
+<p><strong>명세 안내</strong>　이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다. 명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다. 세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다.</p>
 <blockquote>
-<p><strong>상황 예시　얼굴이 비슷한 후보가 두 건이면 둘 다 데스크에 표시되나요?</strong></p>
-<p>가상 사이트에서 대조 기준을 통과한 후보 두 건을 사용자가 확인했습니다. 그중 프로필 17번만 본인과 관련 있다고 보고 선택했습니다.</p>
-<p>데스크에는 선택한 프로필의 공개 위치만 알려 줍니다. 선택하지 않은 후보와 대조 점수는 사이트 안에 남습니다. 얼굴이 비슷하다는 이유만으로 사칭이 확정되거나 신고가 접수되지는 않습니다.</p>
+<p><strong>상황 예시　얼굴이 비슷하다는 결과만으로 신고할까요?</strong></p>
+<p>대조 결과가 candidate여도 지문이 가까운 경우와 두 얼굴 모델이 통과한 경우가 있습니다.</p>
+<p>어떤 종류의 단서인지 구별해 데스크로 전달합니다. 당사자 진술과 게시 맥락이 없으면 신고하지 않습니다.</p>
 </blockquote>
-<p>대조 기준을 통과한 후보 중 사용자가 사이트에서 직접 선택한 게시물의 공개 위치만 돌려줍니다.</p>
+<p><code>face_compare_image</code>의 <code>verdict</code>와 <code>pdq_distance</code>를 읽습니다. <code>PDQ</code> 거리 30 이하는 접수 사진 유사 후보입니다. 어느 접수 사진인지는 응답만으로 알 수 없습니다.</p>
 <ul>
-<li><strong>대조 방식</strong>　사본과 얼굴을 별도로 대조합니다. 얼굴 검출, 여러 사진 비교, 경계 구간 재검사는 각각 교체할 수 있게 만듭니다.</li>
-<li><strong>결과 표시</strong>　사이트 안에서 보류, 제외, 오류를 구별합니다. 사용자가 직접 고르기 전에는 위치를 공개하지 않습니다.</li>
+<li><strong>처리 방법</strong>　얼굴 후보는 <code>AuraFace</code> 0.31과 <code>SFace</code> 0.40을 모두 충족한 경우입니다. <code>human_review</code>는 보류하고 <code>no_match</code>·<code>no_face</code>·<code>error</code>는 구별합니다.</li>
+<li><strong>확인할 점</strong>　내부 점수·얼굴 좌표·원본·사건 키를 밖으로 보내지 않습니다. 게시물 버전이 일치할 때만 공개 위치와 근거 종류를 연결합니다.</li>
 <li><strong>사용할 버전</strong>　K05에서 평가한 <code>modelVersion</code>과 실행 환경의 <code>installed</code>가 같고 <code>ready</code>가 참이어야 합니다.</li>
 </ul>
-<div class="chart"><svg id="diagram1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" style="max-width: 512.34375px;" viewBox="0 0 512.34375 453.609375" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#diagram1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#diagram1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#diagram1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#diagram1 .error-icon{fill:#552222;}#diagram1 .error-text{fill:#552222;stroke:#552222;}#diagram1 .edge-thickness-normal{stroke-width:1px;}#diagram1 .edge-thickness-thick{stroke-width:3.5px;}#diagram1 .edge-pattern-solid{stroke-dasharray:0;}#diagram1 .edge-thickness-invisible{stroke-width:0;fill:none;}#diagram1 .edge-pattern-dashed{stroke-dasharray:3;}#diagram1 .edge-pattern-dotted{stroke-dasharray:2;}#diagram1 .marker{fill:#666;stroke:#666;}#diagram1 .marker.cross{stroke:#666;}#diagram1 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#diagram1 p{margin:0;}#diagram1 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#diagram1 .cluster-label text{fill:#333;}#diagram1 .cluster-label span{color:#333;}#diagram1 .cluster-label span p{background-color:transparent;}#diagram1 .label text,#diagram1 span{fill:#000000;color:#000000;}#diagram1 .node rect,#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node polygon,#diagram1 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#diagram1 .rough-node .label text,#diagram1 .node .label text,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-anchor:middle;}#diagram1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#diagram1 .rough-node .label,#diagram1 .node .label,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-align:center;}#diagram1 .node.clickable{cursor:pointer;}#diagram1 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#diagram1 .arrowheadPath{fill:#333333;}#diagram1 .edgePaths .path{stroke:#666;stroke-width:1px;}#diagram1 .flowchart-link{stroke:#666;fill:none;}#diagram1 .edgeLabel{background-color:white;text-align:center;}#diagram1 .edgeLabel p{background-color:white;}#diagram1 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#diagram1 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#diagram1 .cluster text{fill:#333;}#diagram1 .cluster span{color:#333;}#diagram1 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#diagram1 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#diagram1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#diagram1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#diagram1 rect.text{fill:none;stroke-width:0;}#diagram1 .icon-shape,#diagram1 .image-shape{background-color:white;text-align:center;}#diagram1 .icon-shape p,#diagram1 .image-shape p{background-color:white;padding:2px;}#diagram1 .icon-shape .label rect,#diagram1 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#diagram1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#diagram1 .node .neo-node{stroke:#999;}#diagram1 [data-look="neo"].node rect,#diagram1 [data-look="neo"].cluster rect,#diagram1 [data-look="neo"].node polygon{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].swimlane.cluster rect{filter:none;}#diagram1 [data-look="neo"].node path{stroke:url(#diagram1-gradient);stroke-width:1px;}#diagram1 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#diagram1 [data-look="neo"].node circle{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node circle .state-start{fill:#000000;}#diagram1 [data-look="neo"].icon-shape .icon{fill:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="diagram1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="diagram1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="diagram1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M120.172,68L120.172,72.667C120.172,77.333,120.172,86.667,131.842,103.068C143.512,119.469,166.853,142.939,178.523,154.673L190.193,166.408" id="diagram1-L_A_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_A_B_0" data-points="W3sieCI6MTIwLjE3MTg3NSwieSI6Njh9LHsieCI6MTIwLjE3MTg3NSwieSI6OTZ9LHsieCI6MTkzLjAxMzYxMTM5OTEyODYsInkiOjE2OS4yNDQyMDExMDA4NzE0fV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M380.344,80L380.344,82.667C380.344,85.333,380.344,90.667,368.674,105.068C357.003,119.469,333.663,142.939,321.993,154.673L310.323,166.408" id="diagram1-L_I_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_I_B_0" data-points="W3sieCI6MzgwLjM0Mzc1LCJ5Ijo4MH0seyJ4IjozODAuMzQzNzUsInkiOjk2fSx7IngiOjMwNy41MDIwMTM2MDA4NzE0LCJ5IjoxNjkuMjQ0MjAxMTAwODcxNH1d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M209.231,300.583L202.834,312.087C196.437,323.592,183.642,346.601,177.245,362.105C170.848,377.609,170.848,385.609,170.848,389.609L170.848,393.609" id="diagram1-L_B_C_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_C_0" data-points="W3sieCI6MjA5LjIzMTQ4ODUyMTEwMzI0LCJ5IjozMDAuNTgzMDUxMDIxMTAzMjR9LHsieCI6MTcwLjg0NzY1NjI1LCJ5IjozNjkuNjA5Mzc1fSx7IngiOjE3MC44NDc2NTYyNSwieSI6Mzk3LjYwOTM3NX1d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M291.284,300.583L297.681,312.087C304.079,323.592,316.873,346.601,323.271,362.105C329.668,377.609,329.668,385.609,329.668,389.609L329.668,393.609" id="diagram1-L_B_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_E_0" data-points="W3sieCI6MjkxLjI4NDEzNjQ3ODg5Njc2LCJ5IjozMDAuNTgzMDUxMDIxMTAzMjR9LHsieCI6MzI5LjY2Nzk2ODc1LCJ5IjozNjkuNjA5Mzc1fSx7IngiOjMyOS42Njc5Njg3NSwieSI6Mzk3LjYwOTM3NX1d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_A_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_I_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(170.84765625, 369.609375)"><g class="label" data-id="L_B_C_0" transform="translate(-6.921875, -12)"><foreignObject width="13.84375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>예</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(329.66796875, 369.609375)"><g class="label" data-id="L_B_E_0" transform="translate(-20.765625, -12)"><foreignObject width="41.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>아니요</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="diagram1-flowchart-A-0" data-look="classic" transform="translate(120.171875, 44)"><rect class="basic label-container" style="" x="-112.171875" y="-24" width="224.34375" height="48"></rect><g class="label" style="" transform="translate(-88.171875, -12)"><rect></rect><foreignObject width="176.34375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>service · postId · version</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-B-1" data-look="classic" transform="translate(250.2578125, 226.8046875)"><polygon points="114.8046875,0 229.609375,-114.8046875 114.8046875,-229.609375 0,-114.8046875" class="label-container" transform="translate(-114.3046875, 114.8046875)"></polygon><g class="label" style="" transform="translate(-90.8046875, -12)"><rect></rect><foreignObject width="181.609375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>기준을 통과하고 선택했나요?</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-I-2" data-look="classic" transform="translate(380.34375, 44)"><rect class="basic label-container" style="" x="-124" y="-36" width="248" height="72"></rect><g class="label" style="" transform="translate(-100, -24)"><rect></rect><foreignObject width="200" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel"><p>result · selected · modelVersion</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-C-5" data-look="classic" transform="translate(170.84765625, 421.609375)"><rect class="basic label-container" style="" x="-63.421875" y="-24" width="126.84375" height="48"></rect><g class="label" style="" transform="translate(-39.421875, -12)"><rect></rect><foreignObject width="78.84375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>공개 글 위치</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-E-7" data-look="classic" transform="translate(329.66796875, 421.609375)"><rect class="basic label-container" style="" x="-71.3984375" y="-24" width="142.796875" height="48"></rect><g class="label" style="" transform="translate(-47.3984375, -12)"><rect></rect><foreignObject width="94.796875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>보류·제외·오류</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="diagram1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="diagram1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="diagram1-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></linearGradient></svg></div>
+<div class="chart"><svg id="diagram1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" style="max-width: 487.296875px;" viewBox="0 0 487.296875 496" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#diagram1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#diagram1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#diagram1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#diagram1 .error-icon{fill:#552222;}#diagram1 .error-text{fill:#552222;stroke:#552222;}#diagram1 .edge-thickness-normal{stroke-width:1px;}#diagram1 .edge-thickness-thick{stroke-width:3.5px;}#diagram1 .edge-pattern-solid{stroke-dasharray:0;}#diagram1 .edge-thickness-invisible{stroke-width:0;fill:none;}#diagram1 .edge-pattern-dashed{stroke-dasharray:3;}#diagram1 .edge-pattern-dotted{stroke-dasharray:2;}#diagram1 .marker{fill:#666;stroke:#666;}#diagram1 .marker.cross{stroke:#666;}#diagram1 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#diagram1 p{margin:0;}#diagram1 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#diagram1 .cluster-label text{fill:#333;}#diagram1 .cluster-label span{color:#333;}#diagram1 .cluster-label span p{background-color:transparent;}#diagram1 .label text,#diagram1 span{fill:#000000;color:#000000;}#diagram1 .node rect,#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node polygon,#diagram1 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#diagram1 .rough-node .label text,#diagram1 .node .label text,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-anchor:middle;}#diagram1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#diagram1 .rough-node .label,#diagram1 .node .label,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-align:center;}#diagram1 .node.clickable{cursor:pointer;}#diagram1 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#diagram1 .arrowheadPath{fill:#333333;}#diagram1 .edgePaths .path{stroke:#666;stroke-width:1px;}#diagram1 .flowchart-link{stroke:#666;fill:none;}#diagram1 .edgeLabel{background-color:white;text-align:center;}#diagram1 .edgeLabel p{background-color:white;}#diagram1 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#diagram1 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#diagram1 .cluster text{fill:#333;}#diagram1 .cluster span{color:#333;}#diagram1 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#diagram1 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#diagram1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#diagram1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#diagram1 rect.text{fill:none;stroke-width:0;}#diagram1 .icon-shape,#diagram1 .image-shape{background-color:white;text-align:center;}#diagram1 .icon-shape p,#diagram1 .image-shape p{background-color:white;padding:2px;}#diagram1 .icon-shape .label rect,#diagram1 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#diagram1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#diagram1 .node .neo-node{stroke:#999;}#diagram1 [data-look="neo"].node rect,#diagram1 [data-look="neo"].cluster rect,#diagram1 [data-look="neo"].node polygon{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].swimlane.cluster rect{filter:none;}#diagram1 [data-look="neo"].node path{stroke:url(#diagram1-gradient);stroke-width:1px;}#diagram1 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#diagram1 [data-look="neo"].node circle{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node circle .state-start{fill:#000000;}#diagram1 [data-look="neo"].icon-shape .icon{fill:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="diagram1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="diagram1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="diagram1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M107.648,68L107.648,72.667C107.648,77.333,107.648,86.667,117.689,103.659C127.73,120.651,147.811,145.302,157.852,157.627L167.893,169.953" id="diagram1-L_A_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_A_B_0" data-points="W3sieCI6MTA3LjY0ODQzNzUsInkiOjY4fSx7IngiOjEwNy42NDg0Mzc1LCJ5Ijo5Nn0seyJ4IjoxNzAuNDE4OTM5NDA3MDE1MiwieSI6MTczLjA1MzcxNjg0Mjk4NDh9XQ==" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M355.297,80L355.297,82.667C355.297,85.333,355.297,90.667,345.256,105.659C335.215,120.651,315.134,145.302,305.093,157.627L295.053,169.953" id="diagram1-L_I_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_I_B_0" data-points="W3sieCI6MzU1LjI5Njg3NSwieSI6ODB9LHsieCI6MzU1LjI5Njg3NSwieSI6OTZ9LHsieCI6MjkyLjUyNjM3MzA5Mjk4NDgsInkiOjE3My4wNTM3MTY4NDI5ODQ4fV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M183.355,335.883L176.409,348.569C169.463,361.255,155.572,386.628,148.626,403.314C141.68,420,141.68,428,141.68,432L141.68,436" id="diagram1-L_B_C_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_C_0" data-points="W3sieCI6MTgzLjM1NTMxMTU4ODUzNTY0LCJ5IjozMzUuODgyNjU1MzM4NTM1NjR9LHsieCI6MTQxLjY3OTY4NzUsInkiOjQxMn0seyJ4IjoxNDEuNjc5Njg3NSwieSI6NDQwfV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M279.59,335.883L286.536,348.569C293.482,361.255,307.374,386.628,314.32,403.314C321.266,420,321.266,428,321.266,432L321.266,436" id="diagram1-L_B_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_E_0" data-points="W3sieCI6Mjc5LjU5MDAwMDkxMTQ2NDM2LCJ5IjozMzUuODgyNjU1MzM4NTM1NjR9LHsieCI6MzIxLjI2NTYyNSwieSI6NDEyfSx7IngiOjMyMS4yNjU2MjUsInkiOjQ0MH1d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_A_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_I_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(141.6796875, 412)"><g class="label" data-id="L_B_C_0" transform="translate(-6.921875, -12)"><foreignObject width="13.84375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>예</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(321.265625, 412)"><g class="label" data-id="L_B_E_0" transform="translate(-20.765625, -12)"><foreignObject width="41.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>아니요</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="diagram1-flowchart-A-0" data-look="classic" transform="translate(107.6484375, 44)"><rect class="basic label-container" style="" x="-99.6484375" y="-24" width="199.296875" height="48"></rect><g class="label" style="" transform="translate(-75.6484375, -12)"><rect></rect><foreignObject width="151.296875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>site · service · postId</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-B-1" data-look="classic" transform="translate(231.47265625, 248)"><polygon points="136,0 272,-136 136,-272 0,-136" class="label-container" transform="translate(-135.5, 136)"></polygon><g class="label" style="" transform="translate(-100, -24)"><rect></rect><foreignObject width="200" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel"><p>현재 대조 결과를 해석할 수 있나요?</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-I-2" data-look="classic" transform="translate(355.296875, 44)"><rect class="basic label-container" style="" x="-124" y="-36" width="248" height="72"></rect><g class="label" style="" transform="translate(-100, -24)"><rect></rect><foreignObject width="200" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel"><p>modelVersion · installed · module</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-C-5" data-look="classic" transform="translate(141.6796875, 464)"><rect class="basic label-container" style="" x="-77.265625" y="-24" width="154.53125" height="48"></rect><g class="label" style="" transform="translate(-53.265625, -12)"><rect></rect><foreignObject width="106.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>구분된 조사 단서</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-E-7" data-look="classic" transform="translate(321.265625, 464)"><rect class="basic label-container" style="" x="-78.3203125" y="-24" width="156.640625" height="48"></rect><g class="label" style="" transform="translate(-54.3203125, -12)"><rect></rect><foreignObject width="108.640625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>보류·불일치·실패</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="diagram1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="diagram1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="diagram1-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></linearGradient></svg></div>
 <p><a href="K03.html">K03</a> · <a href="K05.html">K05</a> · <a href="P01.html">P01</a> → <strong>K04</strong> → <a href="D08.html">D08</a></p>
-<p><strong>산출물</strong>　공개 글 위치<br>
-<strong>범위 밖</strong>　점수·사진·특징·내부 번호 반환과 피해 확정</p>
-<p><strong>구현할 때 확인할 점</strong></p>
-<ul>
-<li>사본은 동일 파일·편집 후보, 얼굴은 검출·복수 기준 사진 비교·불확실 구간 재검사로 나눕니다.</li>
-<li>기준 통과 <code>PASS</code>라도 사이트에서 직접 고르기 전에는 <code>HOLD</code>입니다.</li>
-<li>기준 미달 <code>FAIL</code>은 <code>EXCLUDED</code>로 처리합니다.</li>
-<li>점수의 의미가 다른 방법을 단순 합산하지 않습니다.</li>
-</ul>
+<p><strong>산출물</strong>　구분된 조사 단서<br>
+<strong>범위 밖</strong>　피해 여부 확정과 자동 신고</p>
 <p><strong>앞뒤 작업과 주고받는 값</strong></p>
 <div class="scroll"><table>
 <thead>
@@ -33,29 +27,29 @@
 </thead>
 <tbody>
 <tr>
-<td>받음 · <a href="K03.html">K03</a> 사이트별 내부 대조 자료 연결</td>
+<td>받음 · <a href="K03.html">K03</a> 탭에서 대조 대상과 현재 버전 연결</td>
 <td>site, items, job</td>
-<td>내부 작업의 항목별 판정과 선택 여부 대조</td>
+<td>탭의 대조 요청과 자료 버전 대조</td>
 </tr>
 <tr>
-<td>받음 · <a href="K05.html">K05</a> 모델 선정과 교체 평가</td>
+<td>받음 · <a href="K05.html">K05</a> 코어 버전·권리와 교차 판정 검증</td>
 <td>module, ready, modelVersion</td>
 <td>검증된 판정 기준이 없으면 보류</td>
 </tr>
 <tr>
-<td>받음 · <a href="P01.html">P01</a> 가상 게시물과 미리보기 자료</td>
+<td>받음 · <a href="P01.html">P01</a> 가상 게시물과 작성 계정 연결</td>
 <td>rows</td>
-<td>사이트 화면에서 해당 버전의 가상 글을 보여 주고 선택값은 본인 조작으로만 생성</td>
+<td>탭이 확인한 공개 위치와 버전만 대조 결과에 연결</td>
 </tr>
 <tr>
 <td>전달 · <a href="D08.html">D08</a> 후보 중복 제거</td>
-<td>code, site, service, postId, version</td>
-<td>선택된 공개 위치만 후보에 추가</td>
+<td>code, site, service, postId, version, signal</td>
+<td>허용한 공개 위치만 후보에 연결하고 단서 종류는 탭에 보관</td>
 </tr>
 </tbody>
 </table></div>
 <p><strong>자료와 권한</strong>　이미지·모델·가중치의 사용과 표시 조건을 확인합니다. 원본·특징·점수는 외부에 공개하지 않습니다.</p>
-<p><strong>완료 조건</strong>　미선택과 기준 미정은 보류, 기준 미달은 제외, 측정 실패는 오류로 구별합니다.</p>
+<p><strong>완료 조건</strong>　내부 점수·얼굴 좌표·원본·사건 키를 밖으로 보내지 않습니다. 게시물 버전이 일치할 때만 공개 위치와 근거 종류를 연결합니다.</p>
 <p><strong>독립 시험</strong>　가상 자료로 매번 초기화합니다. 다른 담당자의 구현은 필요하지 않습니다.</p>
 <div class="scroll"><table>
 <thead>
@@ -65,6 +59,10 @@
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>site</code></td>
+<td>플랫폼 식별자</td>
+</tr>
 <tr>
 <td><code>service</code></td>
 <td>플랫폼 안의 서비스</td>
@@ -78,14 +76,6 @@
 <td>대상 자료의 현재 버전</td>
 </tr>
 <tr>
-<td><code>site</code></td>
-<td>플랫폼 식별자</td>
-</tr>
-<tr>
-<td><code>selected</code></td>
-<td>사이트 안에서 사용자가 공개할 위치를 고른 상태</td>
-</tr>
-<tr>
 <td><code>modelVersion</code></td>
 <td>사용을 허용한 모델 또는 지문 처리 모듈의 버전</td>
 </tr>
@@ -97,57 +87,75 @@
 <td><code>module</code></td>
 <td>개별 평가할 모듈 이름</td>
 </tr>
+<tr>
+<td><code>comparison</code></td>
+<td>탭에서만 읽는 face_compare_image 결과</td>
+</tr>
 </tbody>
 </table></div>
 <details><summary>입출력 예시와 독립 시험</summary><p><strong>기본 예시의 자료형</strong></p>
 <pre><code class="language-json">{
   &quot;input&quot;: {
+    &quot;site&quot;: &quot;string&quot;,
     &quot;service&quot;: &quot;string&quot;,
     &quot;postId&quot;: &quot;string&quot;,
     &quot;version&quot;: &quot;integer&quot;,
-    &quot;site&quot;: &quot;string&quot;,
     &quot;ready&quot;: &quot;boolean&quot;,
-    &quot;result&quot;: &quot;string&quot;,
-    &quot;selected&quot;: &quot;boolean&quot;,
     &quot;modelVersion&quot;: &quot;string&quot;,
     &quot;installed&quot;: &quot;string&quot;,
-    &quot;module&quot;: &quot;string&quot;
+    &quot;module&quot;: &quot;string&quot;,
+    &quot;comparison&quot;: {
+      &quot;verdict&quot;: &quot;string&quot;,
+      &quot;pdq_distance&quot;: &quot;integer&quot;,
+      &quot;face_count&quot;: &quot;integer&quot;,
+      &quot;faces&quot;: &quot;array&quot;
+    },
+    &quot;bound&quot;: &quot;boolean&quot;
   },
   &quot;output&quot;: {
+    &quot;site&quot;: &quot;string&quot;,
     &quot;service&quot;: &quot;string&quot;,
     &quot;postId&quot;: &quot;string&quot;,
     &quot;version&quot;: &quot;integer&quot;,
-    &quot;site&quot;: &quot;string&quot;,
-    &quot;code&quot;: &quot;string&quot;
+    &quot;code&quot;: &quot;string&quot;,
+    &quot;signal&quot;: &quot;string&quot;
   }
 }
 </code></pre>
-<p><strong>1 · 정상</strong>　아래 전체 입력으로 시작합니다.</p>
+<p><strong>1 · 접수 사진과 유사한 후보</strong>　아래 전체 입력으로 시작합니다.</p>
 <pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
   &quot;service&quot;: &quot;PROFILE&quot;,
   &quot;postId&quot;: &quot;17&quot;,
   &quot;version&quot;: 2,
-  &quot;site&quot;: &quot;SOCIAL&quot;,
   &quot;ready&quot;: true,
-  &quot;result&quot;: &quot;PASS&quot;,
-  &quot;selected&quot;: true,
   &quot;modelVersion&quot;: &quot;M1&quot;,
   &quot;installed&quot;: &quot;M1&quot;,
-  &quot;module&quot;: &quot;FACE&quot;
+  &quot;module&quot;: &quot;FACE&quot;,
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;candidate&quot;,
+    &quot;pdq_distance&quot;: 30,
+    &quot;face_count&quot;: 0,
+    &quot;faces&quot;: []
+  },
+  &quot;bound&quot;: true
 }
 </code></pre>
 <p>기대 결과</p>
 <pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
   &quot;service&quot;: &quot;PROFILE&quot;,
   &quot;postId&quot;: &quot;17&quot;,
   &quot;version&quot;: 2,
-  &quot;site&quot;: &quot;SOCIAL&quot;,
-  &quot;code&quot;: &quot;MATCH&quot;
+  &quot;code&quot;: &quot;MATCH&quot;,
+  &quot;signal&quot;: &quot;PHOTO_SIMILAR&quot;
 }
 </code></pre>
-<p><strong>2 · 예외</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>2 · human_review</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
-  &quot;selected&quot;: false
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;human_review&quot;
+  }
 }
 </code></pre>
 <p>기대 결과</p>
@@ -155,9 +163,35 @@
   &quot;code&quot;: &quot;HOLD&quot;
 }
 </code></pre>
-<p><strong>3 · 측정 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>3 · no_face</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
-  &quot;result&quot;: &quot;ERROR&quot;
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;no_face&quot;
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;code&quot;: &quot;NO_FACE&quot;
+}
+</code></pre>
+<p><strong>4 · no_match</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;no_match&quot;
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;code&quot;: &quot;NO_MATCH&quot;
+}
+</code></pre>
+<p><strong>5 · error</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;error&quot;
+  }
 }
 </code></pre>
 <p>기대 결과</p>
@@ -165,7 +199,41 @@
   &quot;code&quot;: &quot;ERROR&quot;
 }
 </code></pre>
-<p><strong>4 · 기준 미정</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>6 · 얼굴만 비슷한 후보</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;candidate&quot;,
+    &quot;pdq_distance&quot;: 31,
+    &quot;face_count&quot;: 1,
+    &quot;faces&quot;: [
+      {
+        &quot;verdict&quot;: &quot;candidate&quot;
+      }
+    ]
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;postId&quot;: &quot;17&quot;,
+  &quot;version&quot;: 2,
+  &quot;code&quot;: &quot;MATCH&quot;,
+  &quot;signal&quot;: &quot;FACE_SIMILAR&quot;
+}
+</code></pre>
+<p><strong>7 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;bound&quot;: false
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;code&quot;: &quot;HOLD&quot;
+}
+</code></pre>
+<p><strong>8 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
   &quot;ready&quot;: false
 }
@@ -175,19 +243,9 @@
   &quot;code&quot;: &quot;HOLD&quot;
 }
 </code></pre>
-<p><strong>5 · 제외 판정</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>9 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
-  &quot;result&quot;: &quot;FAIL&quot;
-}
-</code></pre>
-<p>기대 결과</p>
-<pre><code class="language-json">{
-  &quot;code&quot;: &quot;EXCLUDED&quot;
-}
-</code></pre>
-<p><strong>6 · 평가 버전 불일치 또는 누락</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
-<pre><code class="language-json">{
-  &quot;modelVersion&quot;: &quot;M2&quot;
+  &quot;installed&quot;: &quot;other&quot;
 }
 </code></pre>
 <p>기대 결과</p>
@@ -195,9 +253,9 @@
   &quot;code&quot;: &quot;HOLD&quot;
 }
 </code></pre>
-<p><strong>7 · 평가 버전 불일치 또는 누락</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>10 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
-  &quot;modelVersion&quot;: null
+  &quot;service&quot;: &quot;VIDEO&quot;
 }
 </code></pre>
 <p>기대 결과</p>
@@ -205,9 +263,26 @@
   &quot;code&quot;: &quot;HOLD&quot;
 }
 </code></pre>
-<p><strong>8 · 서비스가 다른 위치</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<p><strong>11 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
 <pre><code class="language-json">{
-  &quot;site&quot;: &quot;VIDEO&quot;
+  &quot;comparison&quot;: {
+    &quot;error&quot;: &quot;failed&quot;
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;code&quot;: &quot;ERROR&quot;
+}
+</code></pre>
+<p><strong>12 · 연결이나 판정 확인 실패</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;comparison&quot;: {
+    &quot;verdict&quot;: &quot;candidate&quot;,
+    &quot;pdq_distance&quot;: 31,
+    &quot;face_count&quot;: 0,
+    &quot;faces&quot;: []
+  }
 }
 </code></pre>
 <p>기대 결과</p>
@@ -216,31 +291,113 @@
 }
 </code></pre>
 </details><p><strong>변경 후 재시험</strong>　<a href="K04.html">K04</a> · <a href="D08.html">D08</a></p>
+<h3>정승희 님의 사진 대조 시연과 연결</h3>
+<p><a href="https://github.com/TeamPLJ/open-agentic-web-challenge/tree/61fa171d2219cae60ccf8193f7e77b53a2904716">구현 기준</a> · <a href="https://github.com/TeamPLJ/open-agentic-web-challenge/blob/61fa171d2219cae60ccf8193f7e77b53a2904716/schemas/tools.json">도구 정의</a> · <a href="https://github.com/TeamPLJ/open-agentic-web-challenge/blob/61fa171d2219cae60ccf8193f7e77b53a2904716/js/webmcp.js">호출 코드</a></p>
+<p><strong>현재 시연에서 가능한 일</strong></p>
+<ol>
+<li>브라우저에서 face_models_status로 YuNet·AuraFace·SFace를 확인합니다. WebMCP를 지원하지 않으면 같은 페이지의 faceTools.call을 사용합니다.</li>
+<li>face_case_create는 화면에서 사람이 동의할 때까지 기다립니다.</li>
+</ol>
+<p>코어의 case_id는 16자리 소문자 16진수이고 ttl_sec는 3600입니다.</p>
+<p>데스크 사건 번호 C6과 분리해 탭에서만 연결합니다.
+3. face_intake_image에 본인 사진을 한 장씩 넣습니다.</p>
+<p>accepted와 original_destroyed를 확인합니다.</p>
+<p>통과한 레코드가 두 개 이상이어야 face_build_template을 호출합니다.
+4. face_case_status에서 남은 시간을 확인합니다.</p>
+<p>face_compare_image에는 case_id와 허용된 image_url 또는 기기에서 준비한 image_base64 중 하나를 전달합니다.</p>
+<p>임의 가상 사이트 주소를 허용 목록에 넣지 않습니다.
+5. face_case_destroy로 철회·종료를 처리합니다.</p>
+<p>face_audit_log는 탭에서 점검할 때만 사용합니다.</p>
+<p>face_batch_compare와 face_run_experiment는 시험 도구입니다.</p>
+<p><strong>서비스에서 연결할 부분</strong></p>
+<p>가상 플랫폼이 공개 위치와 버전, 허용한 시험 첨부를 확인하고 브라우저가 같은 버전의 자료를 로컬 도구에 연결합니다.</p>
+<p>이미지 바이트를 모델의 인자나 다른 사이트의 MCP에 전달하지 않습니다.</p>
+<p>두 가상 사이트에서 기준 사진을 받는 기능은 이 브랜치에 없습니다.</p>
+<p>PDQ 거리 30 이하면 얼굴이 없어도 candidate가 될 수 있습니다.</p>
+<p>이는 접수 사진 가운데 유사 자료가 있다는 뜻입니다.</p>
+<p>개별 레코드의 피해 범위까지 확인할 수 없습니다.</p>
+<p>다른 경우에는 AuraFace와 SFace가 각각 0.31과 0.40 이상이면 얼굴 후보입니다.</p>
+<p>하나만 통과하면 human_review로 보류합니다.</p>
+<p>no_match는 불일치, no_face는 얼굴 미검출, error는 처리 실패입니다.</p>
+<p>점수는 탭에서만 읽습니다.</p>
+<p>임계값은 이 시연판의 기준입니다.</p>
+<p>모델과 평가 결과는 K05에서 별도로 검증합니다.</p>
+<p>이 도구가 단독 사본 검색, 영상 장면 추적, 합성 판별, 신고 또는 보호 등록을 수행하지는 않습니다.</p>
+<p>별도 사본 경로는 검증 전까지 끕니다.</p>
 <details><summary>공통 약속과 AI 구현 요청</summary>
 <ul>
-<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</li>
-<li>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</li>
-<li>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
-<li>사건 C6에서 U1은 미국의 성인 본인입니다.</li>
-<li>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</li>
-<li>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
-<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</li>
-<li>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</li>
-<li>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</li>
-<li>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
-<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</li>
-<li>해당 분기에 실제로 있는 값만 전달합니다.</li>
-<li>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
-<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</li>
-<li>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</li>
-<li>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
-<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</li>
-<li>키는 선택한 모델 제공자로만 직접 보냅니다.</li>
-<li>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
+<li>
+<p>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</p>
+</li>
+<li>
+<p>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</p>
+</li>
+<li>
+<p>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</p>
+</li>
+<li>
+<p>사건 C6에서 U1은 미국의 성인 본인입니다.</p>
+</li>
+<li>
+<p>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</p>
+</li>
+<li>
+<p>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</p>
+</li>
+<li>
+<p>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</p>
+</li>
+<li>
+<p>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</p>
+</li>
+<li>
+<p>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</p>
+</li>
+<li>
+<p>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</p>
+</li>
+<li>
+<p>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</p>
+</li>
+<li>
+<p>해당 분기에 실제로 있는 값만 전달합니다.</p>
+</li>
+<li>
+<p>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</p>
+</li>
+<li>
+<p>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</p>
+</li>
+<li>
+<p>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</p>
+</li>
+<li>
+<p>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</p>
+</li>
+<li>
+<p>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</p>
+</li>
+<li>
+<p>키는 선택한 모델 제공자로만 직접 보냅니다.</p>
+</li>
+<li>
+<p>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</p>
+</li>
+<li>
+<p>조사 결과와 신고 허가는 구분합니다. 후보 선별과 초안 작성은 위임받은 에이전트가 처리하고, 실제 제출은 사람이 한 건씩 승인합니다.</p>
+</li>
+<li>
+<p>신고 상태는 별도로 동의한 현재 세션에서만 제한적으로 확인합니다. 탭 종료 뒤에도 플랫폼 처리는 계속될 수 있습니다.</p>
+</li>
+<li>
+<p>사진 대조는 브라우저 안의 별도 도구입니다. 가상 사이트의 match_past는 공개 자료 참조 조회이며 코어의 case_id, 사진, 점수, 키를 받지 않습니다.</p>
+</li>
 </ul>
 <h3>AI 구현 요청</h3>
 <ul>
 <li>지정된 작업 한 건만 구현하세요.</li>
+<li>명세의 입출력과 변수명, 함수명을 유지하세요.</li>
+<li>내부 구현 방식은 담당자가 결정합니다.</li>
 <li>입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요.</li>
 <li>제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요.</li>
 <li>금지된 호출과 저장이 발생하지 않는지 확인하세요.</li>

@@ -17,9 +17,10 @@
     "record": "서버가 보관한 최신 상태",
     "account": "현재 로그인 계정",
     "owner": "서버 기록의 소유자",
-    "requestId": "전송을 시도하기 전에 발급한 요청 번호"
+    "requestId": "전송을 시도하기 전에 발급한 요청 번호",
+    "currentRegistration": "같은 사이트 서버 안에서만 사용하는 현재 등록 상태"
   },
-  "example": "",
+  "example": "서버는 현재 계정으로 원래 요청을 조회합니다. 보호 등록 접수증이 남아 있어도 해지됐다면 지금의 enabled는 false입니다. 서버에서만 읽는 currentRegistration은 응답에서 제외합니다.",
   "privacy": "사용이 허용된 가상 자료만 사용합니다. 서버는 로그인 계정을 직접 확인하고 탭의 승인 객체와 키를 받지 않습니다.",
   "incoming": [
     {
@@ -57,9 +58,10 @@
       "sender": "P15",
       "receiver": "P10",
       "fields": [
-        "reply"
+        "reply",
+        "currentRegistration"
       ],
-      "transfer": "같은 계정의 등록부 응답을 record로 사용"
+      "transfer": "서버 안에서만 원접수증과 현재 등록 상태를 대조. 소유자 정보는 응답에서 제외"
     }
   ],
   "outgoing": [
@@ -116,7 +118,7 @@
       "fields": [
         "code"
       ],
-      "transfer": "원번호 조회 이력의 history로만 사용. LOOKUP_FAILED 한 번만 재동의 가능"
+      "transfer": "처리 중에는 허용된 범위만 조회하고 장애 재시도와 분리"
     },
     {
       "sender": "P10",
@@ -133,13 +135,13 @@
   "neighbors": {
     "R08": "세션 대조와 읽기 도구 호출",
     "P08": "모의 신고 접수와 중복 방지",
-    "P09": "운영 상태 전이",
+    "P09": "원신고의 상태와 보완 요청 관리",
     "P15": "지문·보호 도구의 등록부 기록",
-    "D13": "접수증과 사건 카드 갱신",
+    "D13": "조사 결과와 미해결 사항 보고",
     "P13": "보호 알림 수신",
     "P14": "보호 해지 초안",
     "F01": "서비스 통합 시험",
-    "R11": "유실·복원 후 상태 조회 위임",
+    "R11": "세션 내 경과 확인과 장애 복구",
     "R09": "쓰기 직전 승인 소진과 전송"
   },
   "retest": [
@@ -360,9 +362,76 @@
           "description"
         ]
       }
+    },
+    {
+      "scenario": "원등록 접수증을 다시 읽어도 해지 상태 유지",
+      "input": {
+        "site": "VIDEO",
+        "available": true,
+        "record": {
+          "site": "VIDEO",
+          "registration": "Z1",
+          "requestId": "QP1",
+          "receiptId": "RP1",
+          "code": "RESOLVED",
+          "revision": 1,
+          "enabled": true
+        },
+        "account": "U1",
+        "owner": "U1",
+        "requestId": "QP1",
+        "currentRegistration": {
+          "site": "VIDEO",
+          "registration": "Z1",
+          "owner": "U1",
+          "enabled": false
+        }
+      },
+      "expected": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "requestId": "QP1",
+        "receiptId": "RP1",
+        "code": "RESOLVED",
+        "revision": 1,
+        "enabled": false
+      }
+    },
+    {
+      "scenario": "다른 계정의 등록 상태 차단",
+      "input": {
+        "site": "VIDEO",
+        "available": true,
+        "record": {
+          "site": "VIDEO",
+          "registration": "Z1",
+          "requestId": "QP1",
+          "receiptId": "RP1",
+          "code": "RESOLVED",
+          "revision": 1,
+          "enabled": true
+        },
+        "account": "U1",
+        "owner": "U1",
+        "requestId": "QP1",
+        "currentRegistration": {
+          "site": "VIDEO",
+          "registration": "Z1",
+          "owner": "OTHER",
+          "enabled": false
+        }
+      },
+      "expected": {
+        "code": "NOT_FOUND"
+      }
     }
   ],
-  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n",
+  "specification": {
+    "source": "이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다.",
+    "fixed": "명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다.",
+    "implementation": "세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다."
+  },
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n- 조사 결과와 신고 허가는 구분합니다. 후보 선별과 초안 작성은 위임받은 에이전트가 처리하고, 실제 제출은 사람이 한 건씩 승인합니다.\n- 신고 상태는 별도로 동의한 현재 세션에서만 제한적으로 확인합니다. 탭 종료 뒤에도 플랫폼 처리는 계속될 수 있습니다.\n- 사진 대조는 브라우저 안의 별도 도구입니다. 가상 사이트의 match_past는 공개 자료 참조 조회이며 코어의 case_id, 사진, 점수, 키를 받지 않습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n",
   "additional": "",
-  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+  "instructions": "지정된 작업 한 건만 구현하세요. 명세의 입출력과 변수명, 함수명을 유지하세요. 내부 구현 방식은 담당자가 결정합니다. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
 }

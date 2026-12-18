@@ -1,27 +1,30 @@
 {
   "id": "D10",
-  "title": "사용자가 선택한 대상 확정",
+  "title": "신고 초안을 준비할 대상 판정",
   "owner": "박준",
   "location": "사용자 브라우저",
   "folder": "desk/selection",
   "branch": "work/d10-selection",
-  "process": "흐린 미리보기와 위치, 공개 단서와 진술을 구분해 보여 줍니다. 화면의 후보 번호·버전과 실제 근거 목록을 대조합니다. 여러 건은 건별로 적용하고 모두 제외할 수 있습니다. 선택한 사유 한 가지를 type으로 전달합니다. previewRef는 /preview/서비스/글번호/버전 형식입니다. 불일치나 빈 화면은 보류합니다.",
-  "exclude": "신고 승인과 전송",
-  "acceptance": "선택하지 않은 후보와 근거에 없는 사유는 초안으로 넘기지 않습니다.",
-  "decision": "본인이 현재 버전과 사유를 골랐나요?",
-  "success": "선택한 위치와 사유",
-  "otherwise": "다시 확인",
+  "process": "현재 위치와 버전, 위임 범위, D09의 근거를 대조합니다. 지원 사유와 진술 목적에 맞는 한 가지로 초안을 준비합니다. 묶음은 자료와 허락 범위가 같은 경우에만 생성합니다. 근거가 달라지면 기존 승인도 폐기합니다. 미리보기는 선택적으로 열 수 있습니다.",
+  "exclude": "신고 전송과 피해 사실의 최종 확정",
+  "acceptance": "사유가 모호하거나 관련성이 약하면 보류 사유를 보고서에 남깁니다. 초안 준비는 전송 동의가 아닙니다.",
+  "decision": "조사 근거와 대상이 일치하나요?",
+  "success": "대상과 근거 묶음",
+  "otherwise": "보류 내역 전달",
   "meanings": {
     "candidate": "후보 번호",
     "version": "대상 자료의 현재 버전",
     "previewRef": "가상 미리보기의 서비스·글 번호·버전별 상대 주소",
-    "shown": "화면에서 확인한 후보 번호",
-    "seen": "사용자가 화면에서 본 버전",
-    "confirmed": "사용자가 직접 확인한 선택",
     "type": "이번에 고른 피해 사유",
-    "reasons": "사용할 수 있는 신고 사유"
+    "reasons": "사용할 수 있는 신고 사유",
+    "qualified": "현재 후보의 근거 충족 여부. 제출 승인과 별개",
+    "basisVersion": "근거를 확인한 시점의 글 버전",
+    "basisFor": "근거가 가리키는 후보",
+    "person": "사건 안의 당사자 참조",
+    "facts": "사유 분류 시험은 코드 목록, 초안 연결은 비어 있지 않은 동일 피해 식별값",
+    "evidenceVersion": "근거가 바뀔 때 증가하는 버전"
   },
-  "example": "",
+  "example": "qualified는 D09의 근거 판정입니다. 사용자의 승인은 D12에서만 발급합니다. previewRef는 탭에서 버전을 비교하는 위치 참조입니다. 피해자가 이미지를 열어야 생기는 값이 아닙니다.",
   "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
   "incoming": [
     {
@@ -32,17 +35,21 @@
         "candidate",
         "version"
       ],
-      "transfer": "화면에 보여 준 위치와 현재 버전을 대조"
+      "transfer": "대상과 최신 버전 확인"
     },
     {
       "sender": "D09",
       "receiver": "D10",
       "fields": [
         "reasons",
-        "candidate",
-        "version"
+        "basisFor",
+        "basisVersion",
+        "qualified",
+        "person",
+        "facts",
+        "evidenceVersion"
       ],
-      "transfer": "본인이 고른 사유가 목록 안에 있어야 함"
+      "transfer": "같은 글의 근거와 진술 범위가 확인된 경우에만 초안 준비"
     },
     {
       "sender": "P01",
@@ -61,9 +68,9 @@
         "site",
         "service",
         "type",
-        "confirmed"
+        "qualified"
       ],
-      "transfer": "확인한 위치와 사유로 양식 선택"
+      "transfer": "신고 근거와 지원 양식 대조. 승인과 구분"
     },
     {
       "sender": "D10",
@@ -83,9 +90,14 @@
         "caseId",
         "service",
         "postId",
-        "type"
+        "type",
+        "version",
+        "person",
+        "purpose",
+        "facts",
+        "evidenceVersion"
       ],
-      "transfer": "대상 키는 서비스/글번호이며 선택한 사유 한 가지로 답 버전 계산"
+      "transfer": "확인한 사실과 근거 버전별로 답 분배"
     },
     {
       "sender": "D10",
@@ -116,11 +128,11 @@
   ],
   "neighbors": {
     "D08": "후보 중복 제거",
-    "D09": "피해 근거와 사유 연결",
-    "P01": "가상 게시물과 미리보기 자료",
-    "P06": "신고 양식과 필수 항목 선택",
+    "D09": "게시물별 피해 근거 확인",
+    "P01": "가상 게시물과 작성 계정 연결",
+    "P06": "지원 양식과 필수 항목 결정",
     "P07": "신고 초안과 누락 검사",
-    "D11": "공통 질문과 대상별 답 분배",
+    "D11": "확인된 답 재사용과 누락 구분",
     "D12": "실제 본문과 목적지 건별 승인",
     "R09": "쓰기 직전 승인 소진과 전송"
   },
@@ -140,22 +152,29 @@
       "candidate": "string",
       "version": "integer",
       "previewRef": "string",
-      "shown": "string",
-      "seen": "integer",
-      "confirmed": "boolean",
       "type": "string",
       "reasons": [
         "string"
-      ]
+      ],
+      "qualified": "boolean",
+      "basisVersion": "integer",
+      "basisFor": "string",
+      "person": "string",
+      "facts": "string",
+      "evidenceVersion": "integer"
     },
     "output": {
       "caseId": "string",
       "site": "string",
       "type": "string",
-      "confirmed": "boolean",
       "service": "string",
       "postId": "string",
-      "version": "integer"
+      "version": "integer",
+      "qualified": "boolean",
+      "person": "string",
+      "facts": "string",
+      "evidenceVersion": "integer",
+      "purpose": "string"
     }
   },
   "tests": [
@@ -171,22 +190,29 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "caseId": "C6",
         "site": "SOCIAL",
         "type": "NCII",
-        "confirmed": true,
         "service": "PROFILE",
         "postId": "17",
-        "version": 2
+        "version": 2,
+        "qualified": true,
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1,
+        "purpose": "REPORT"
       }
     },
     {
@@ -201,13 +227,16 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 1,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 1,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
@@ -225,20 +254,23 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "IMPERSONATION",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
       }
     },
     {
-      "scenario": "선택 취소",
+      "scenario": "근거 철회",
       "input": {
         "key": [
           "C6",
@@ -249,20 +281,23 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": false,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": false,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
       }
     },
     {
-      "scenario": "화면 후보 교체",
+      "scenario": "근거의 후보 교체",
       "input": {
         "key": [
           "C6",
@@ -273,13 +308,16 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A2",
-        "seen": 2,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A2",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
@@ -297,23 +335,30 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "SYNTHETIC",
         "reasons": [
           "NCII",
           "SYNTHETIC"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "caseId": "C6",
         "site": "SOCIAL",
         "type": "SYNTHETIC",
-        "confirmed": true,
         "service": "PROFILE",
         "postId": "17",
-        "version": 2
+        "version": 2,
+        "qualified": true,
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1,
+        "purpose": "REPORT"
       }
     },
     {
@@ -328,13 +373,16 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PHOTO/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
@@ -352,13 +400,16 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": null,
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
       },
       "expected": {
         "state": "HOLD"
@@ -376,20 +427,83 @@
         "candidate": "A1",
         "version": 2,
         "previewRef": "/preview/PROFILE/17/2",
-        "shown": "A1",
-        "seen": 2,
-        "confirmed": true,
         "type": "NCII",
         "reasons": [
           "NCII"
-        ]
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "빈 묶음 차단",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "",
+        "evidenceVersion": 1
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "근거 철회 후 자동 작성 금지",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ],
+        "qualified": true,
+        "basisVersion": 2,
+        "basisFor": "A1",
+        "person": "U1",
+        "facts": "E1",
+        "evidenceVersion": 1,
+        "withdrawn": true
       },
       "expected": {
         "state": "HOLD"
       }
     }
   ],
-  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
-  "additional": "",
-  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+  "specification": {
+    "source": "이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다.",
+    "fixed": "명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다.",
+    "implementation": "세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다."
+  },
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n- 조사 결과와 신고 허가는 구분합니다. 후보 선별과 초안 작성은 위임받은 에이전트가 처리하고, 실제 제출은 사람이 한 건씩 승인합니다.\n- 신고 상태는 별도로 동의한 현재 세션에서만 제한적으로 확인합니다. 탭 종료 뒤에도 플랫폼 처리는 계속될 수 있습니다.\n- 사진 대조는 브라우저 안의 별도 도구입니다. 가상 사이트의 match_past는 공개 자료 참조 조회이며 코어의 case_id, 사진, 점수, 키를 받지 않습니다.\n\n",
+  "additional": "\n\n### 에이전트가 초안을 준비할 때\n\n| 피해 유형 | 확인할 사실 | 보류할 예 |\n|---|---|---|\n| 비동의 성적 이미지 | 당사자가 지목한 자료와 공개를 허락하지 않은 범위, 현재 게시물의 관계 | 일반 셀카만 비슷하거나 허락한 계정인지 모름 |\n| 합성물 | 본인이 설명한 변경 부분과 대상의 연결 또는 이미 지목한 합성본의 재게시 근거 | 단순 편집 표시만 있거나 변경 설명이 ‘모름’ |\n| 사칭 | 해당 인물임을 자처하는 공개 표현과 본인·대리 운영 권한에 대한 부인 | 동명이인, 팬 소개, 계정 탈취 의심 |\n\n제보와 공개 조회 결과, 사진 대조 단서를 구분합니다. 계정명은 선택 단서입니다. 현재 로그인 계정과의 관계는 플랫폼이 허용된 범위에서만 비교합니다. 본인이 지목했거나 실제 근거로 연결한 대상에만 진술을 적용합니다. 피해 자료가 없으면 주소·본문부터 조사합니다.\n\n여러 사유가 있으면 모두 보존합니다. 같은 글은 한 번에 한 사유만 준비합니다. 우선할 근거가 없고 선택에 따라 전송값이 바뀐다면 승인 화면에서 차이를 설명합니다. 지원하지 않는 양식은 안내로 남깁니다. 조사할 수 없는 건도 결과 보고서에 포함합니다.",
+  "instructions": "지정된 작업 한 건만 구현하세요. 명세의 입출력과 변수명, 함수명을 유지하세요. 내부 구현 방식은 담당자가 결정합니다. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
 }

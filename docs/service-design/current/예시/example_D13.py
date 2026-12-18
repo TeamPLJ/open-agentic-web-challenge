@@ -1,6 +1,33 @@
-"""가상 입력에 대한 계약 시험용 예시입니다."""
+"""가상 입력에 대한 계약 시험용 예시입니다.
+이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다. 명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다. 세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다."""
 from copy import deepcopy
 def solve(x):
+    if 'assessments' in x:
+        rows=[]
+        for item in x['assessments']:
+            key=item['key']
+            if key[0]!=x.get('caseId') or len(key)!=4:return {'state':'INVALID'}
+            target=key[2]+'/'+key[3]
+            reason=item.get('decision',{})
+            if reason.get('state')=='HOLD':outcome,code='HELD','INSUFFICIENT_EVIDENCE'
+            elif reason.get('qualified') is True and reason.get('basisFor')==item.get('candidate') and reason.get('basisVersion')==item.get('version'):
+                missing=item.get('form',{})
+                if missing.get('missing') and missing.get('target')==target:outcome,code='WAITING','MISSING_FIELDS'
+                elif 'form' in item:return {'state':'INVALID'}
+                else:outcome,code='READY','EVIDENCE_CHECKED'
+            else:return {'state':'INVALID'}
+            rows.append(dict(target=target,outcome=outcome,reasonCode=code))
+        x=dict(x,investigation=rows)
+
+    if 'investigation' in x:
+        counts={}; rows=[]
+        for item in x['investigation']:
+            status=item.get('outcome')
+            if status not in ('HELD','EXCLUDED','READY','WAITING','UNAVAILABLE'):return {'state':'INVALID'}
+            counts[status]=counts.get(status,0)+1
+            rows.append(dict(target=item['target'],outcome=status,reasonCode=item['reasonCode']))
+        return dict(report=dict(counts=counts,items=rows,receipts=[{k:r[k] for k in ('site','requestId','code','receiptId') if k in r} for r in x['entries']]),deletionVerified=False)
+
     entries=deepcopy(x['entries']); e=x.get('response')
     invalid={'state':'INVALID'}
     if x.get('state')=='REJECTED' or x.get('lookupCode') in ('NOT_FOUND','LOOKUP_FAILED'):

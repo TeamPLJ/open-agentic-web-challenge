@@ -1,5 +1,6 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P03　동영상 에이전트의 도구 선택 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P03　동영상 에이전트의 도구 선택</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P03">작업 목록</a><a href="dependencies.html#P03">선행 입력과 변경 영향</a><a href="작업별/P03.md" download>이슈 MD</a>　<a href="작업별/P03.json" download>AI용 JSON</a><a href="예시/example_P03.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>platform/video-agent</code>　　<strong>제안 브랜치</strong>　<code>work/p03-video-agent</code></p>
+<p><strong>명세 안내</strong>　이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다. 명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다. 세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다.</p>
 <blockquote>
 <p><strong>상황 예시　채널 전체를 찾아야 할까요, 영상 한 편만 열어야 할까요?</strong></p>
 <p>처음에는 사용자가 “demo 채널에 제 영상이 있어요”라고 했습니다. 잠시 뒤 “이 영상이에요”라며 52번 주소를 보냈습니다.</p>
@@ -25,9 +26,9 @@
 </thead>
 <tbody>
 <tr>
-<td>받음 · <a href="D06.html">D06</a> 조사 동작 한 개 계획</td>
-<td>site, action</td>
-<td>동영상 에이전트에 허용한 채널 또는 영상 위치 전달</td>
+<td>받음 · <a href="D06.html">D06</a> 조사할 단서와 다음 동작 결정</td>
+<td>site, action, alias, service, postId</td>
+<td>채널 조회 또는 단일 영상 인자 전달</td>
 </tr>
 <tr>
 <td>전달 · <a href="R07.html">R07</a> 위임 문맥과 도구 인자 필터</td>
@@ -198,25 +199,72 @@
 <p>작업별 예시의 모델 응답과 권한 값은 독립 시험용 가상 입력입니다.</p>
 <details><summary>공통 약속과 AI 구현 요청</summary>
 <ul>
-<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</li>
-<li>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</li>
-<li>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
-<li>사건 C6에서 U1은 미국의 성인 본인입니다.</li>
-<li>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</li>
-<li>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
-<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</li>
-<li>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</li>
-<li>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</li>
-<li>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
-<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</li>
-<li>해당 분기에 실제로 있는 값만 전달합니다.</li>
-<li>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
-<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</li>
-<li>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</li>
-<li>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
-<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</li>
-<li>키는 선택한 모델 제공자로만 직접 보냅니다.</li>
-<li>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
+<li>
+<p>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</p>
+</li>
+<li>
+<p>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</p>
+</li>
+<li>
+<p>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</p>
+</li>
+<li>
+<p>사건 C6에서 U1은 미국의 성인 본인입니다.</p>
+</li>
+<li>
+<p>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</p>
+</li>
+<li>
+<p>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</p>
+</li>
+<li>
+<p>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</p>
+</li>
+<li>
+<p>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</p>
+</li>
+<li>
+<p>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</p>
+</li>
+<li>
+<p>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</p>
+</li>
+<li>
+<p>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</p>
+</li>
+<li>
+<p>해당 분기에 실제로 있는 값만 전달합니다.</p>
+</li>
+<li>
+<p>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</p>
+</li>
+<li>
+<p>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</p>
+</li>
+<li>
+<p>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</p>
+</li>
+<li>
+<p>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</p>
+</li>
+<li>
+<p>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</p>
+</li>
+<li>
+<p>키는 선택한 모델 제공자로만 직접 보냅니다.</p>
+</li>
+<li>
+<p>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</p>
+</li>
+<li>
+<p>조사 결과와 신고 허가는 구분합니다. 후보 선별과 초안 작성은 위임받은 에이전트가 처리하고, 실제 제출은 사람이 한 건씩 승인합니다.</p>
+</li>
+<li>
+<p>신고 상태는 별도로 동의한 현재 세션에서만 제한적으로 확인합니다. 탭 종료 뒤에도 플랫폼 처리는 계속될 수 있습니다.</p>
+</li>
+<li>
+<p>사진 대조는 브라우저 안의 별도 도구입니다. 가상 사이트의 match_past는 공개 자료 참조 조회이며 코어의 case_id, 사진, 점수, 키를 받지 않습니다.</p>
+</li>
 </ul>
 <h3>가상 도구의 인자</h3>
 <div class="scroll"><table>
@@ -273,6 +321,8 @@
 <h3>AI 구현 요청</h3>
 <ul>
 <li>지정된 작업 한 건만 구현하세요.</li>
+<li>명세의 입출력과 변수명, 함수명을 유지하세요.</li>
+<li>내부 구현 방식은 담당자가 결정합니다.</li>
 <li>입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요.</li>
 <li>제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요.</li>
 <li>금지된 호출과 저장이 발생하지 않는지 확인하세요.</li>

@@ -1,5 +1,6 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P10　요청 소유자 상태 조회 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P10　요청 소유자 상태 조회</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P10">작업 목록</a><a href="dependencies.html#P10">선행 입력과 변경 영향</a><a href="작업별/P10.md" download>이슈 MD</a>　<a href="작업별/P10.json" download>AI용 JSON</a><a href="예시/example_P10.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　각 사이트 내부<br>
 <strong>구현 경로</strong>　<code>platform/status</code>　　<strong>제안 브랜치</strong>　<code>work/p10-status</code></p>
+<p><strong>명세 안내</strong>　이 명세는 AI가 팀 회의록을 바탕으로 작성했습니다. 명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다. 세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다.</p>
 <blockquote>
 <p><strong>상황 예시　같은 컴퓨터에서 다른 계정으로 사건 파일을 열었다면?</strong></p>
 <p>어제는 개인 계정으로 영상 신고를 보냈습니다. 오늘은 공용 컴퓨터에 다른 계정이 로그인된 채로 파일에서 같은 요청 번호를 불러왔습니다.</p>
@@ -15,6 +16,12 @@
 <p><a href="R08.html">R08</a> · <a href="P08.html">P08</a> · <a href="P09.html">P09</a> · <a href="P15.html">P15</a> → <strong>P10</strong> → <a href="D13.html">D13</a> · <a href="P13.html">P13</a> · <a href="P14.html">P14</a> · <a href="F01.html">F01</a> · <a href="R11.html">R11</a> · <a href="R09.html">R09</a></p>
 <p><strong>산출물</strong>　최신 상태<br>
 <strong>범위 밖</strong>　상태 전이와 신규 접수</p>
+<p><strong>구현할 때 확인할 점</strong></p>
+<ul>
+<li>서버는 현재 계정으로 원래 요청을 조회합니다.</li>
+<li>보호 등록 접수증이 남아 있어도 해지됐다면 지금의 <code>enabled</code>는 <code>false</code>입니다.</li>
+<li>서버에서만 읽는 <code>currentRegistration</code>은 응답에서 제외합니다.</li>
+</ul>
 <p><strong>앞뒤 작업과 주고받는 값</strong></p>
 <div class="scroll"><table>
 <thead>
@@ -36,17 +43,17 @@
 <td>운영 변경이 없다면 최초 기록으로 조회</td>
 </tr>
 <tr>
-<td>받음 · <a href="P09.html">P09</a> 운영 상태 전이</td>
+<td>받음 · <a href="P09.html">P09</a> 원신고의 상태와 보완 요청 관리</td>
 <td>site, requestId, code, revision, receiptId, service, postId, missing</td>
 <td>보완 중인 글의 위치와 필요한 항목 이름도 함께 저장</td>
 </tr>
 <tr>
 <td>받음 · <a href="P15.html">P15</a> 지문·보호 도구의 등록부 기록</td>
-<td>reply</td>
-<td>같은 계정의 등록부 응답을 record로 사용</td>
+<td>reply, currentRegistration</td>
+<td>서버 안에서만 원접수증과 현재 등록 상태를 대조. 소유자 정보는 응답에서 제외</td>
 </tr>
 <tr>
-<td>전달 · <a href="D13.html">D13</a> 접수증과 사건 카드 갱신</td>
+<td>전달 · <a href="D13.html">D13</a> 조사 결과와 미해결 사항 보고</td>
 <td>site, requestId, receiptId, code, revision, service, postId, missing</td>
 <td>성공은 response로, 미발견과 일시 장애는 code를 lookupCode로 사용</td>
 </tr>
@@ -66,9 +73,9 @@
 <td>원래 번호와 저장 상태를 복원 결과와 대조</td>
 </tr>
 <tr>
-<td>전달 · <a href="R11.html">R11</a> 유실·복원 후 상태 조회 위임</td>
+<td>전달 · <a href="R11.html">R11</a> 세션 내 경과 확인과 장애 복구</td>
 <td>code</td>
-<td>원번호 조회 이력의 history로만 사용. LOOKUP_FAILED 한 번만 재동의 가능</td>
+<td>처리 중에는 허용된 범위만 조회하고 장애 재시도와 분리</td>
 </tr>
 <tr>
 <td>전달 · <a href="R09.html">R09</a> 쓰기 직전 승인 소진과 전송</td>
@@ -111,6 +118,10 @@
 <tr>
 <td><code>requestId</code></td>
 <td>전송을 시도하기 전에 발급한 요청 번호</td>
+</tr>
+<tr>
+<td><code>currentRegistration</code></td>
+<td>같은 사이트 서버 안에서만 사용하는 현재 등록 상태</td>
 </tr>
 </tbody>
 </table></div>
@@ -281,28 +292,131 @@
   ]
 }
 </code></pre>
+<p><strong>9 · 원등록 접수증을 다시 읽어도 해지 상태 유지</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;record&quot;: {
+    &quot;site&quot;: &quot;VIDEO&quot;,
+    &quot;registration&quot;: &quot;Z1&quot;,
+    &quot;requestId&quot;: &quot;QP1&quot;,
+    &quot;receiptId&quot;: &quot;RP1&quot;,
+    &quot;code&quot;: &quot;RESOLVED&quot;,
+    &quot;revision&quot;: 1,
+    &quot;enabled&quot;: true
+  },
+  &quot;requestId&quot;: &quot;QP1&quot;,
+  &quot;currentRegistration&quot;: {
+    &quot;site&quot;: &quot;VIDEO&quot;,
+    &quot;registration&quot;: &quot;Z1&quot;,
+    &quot;owner&quot;: &quot;U1&quot;,
+    &quot;enabled&quot;: false
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;VIDEO&quot;,
+  &quot;registration&quot;: &quot;Z1&quot;,
+  &quot;requestId&quot;: &quot;QP1&quot;,
+  &quot;receiptId&quot;: &quot;RP1&quot;,
+  &quot;code&quot;: &quot;RESOLVED&quot;,
+  &quot;revision&quot;: 1,
+  &quot;enabled&quot;: false
+}
+</code></pre>
+<p><strong>10 · 다른 계정의 등록 상태 차단</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;record&quot;: {
+    &quot;site&quot;: &quot;VIDEO&quot;,
+    &quot;registration&quot;: &quot;Z1&quot;,
+    &quot;requestId&quot;: &quot;QP1&quot;,
+    &quot;receiptId&quot;: &quot;RP1&quot;,
+    &quot;code&quot;: &quot;RESOLVED&quot;,
+    &quot;revision&quot;: 1,
+    &quot;enabled&quot;: true
+  },
+  &quot;requestId&quot;: &quot;QP1&quot;,
+  &quot;currentRegistration&quot;: {
+    &quot;site&quot;: &quot;VIDEO&quot;,
+    &quot;registration&quot;: &quot;Z1&quot;,
+    &quot;owner&quot;: &quot;OTHER&quot;,
+    &quot;enabled&quot;: false
+  }
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;code&quot;: &quot;NOT_FOUND&quot;
+}
+</code></pre>
 </details><p><strong>변경 후 재시험</strong>　<a href="P10.html">P10</a> · <a href="D13.html">D13</a> · <a href="P13.html">P13</a> · <a href="P14.html">P14</a> · <a href="F01.html">F01</a> · <a href="R11.html">R11</a> · <a href="R09.html">R09</a></p>
 <details><summary>공통 약속과 AI 구현 요청</summary>
 <ul>
-<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</li>
-<li>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</li>
-<li>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
-<li>사건 C6에서 U1은 미국의 성인 본인입니다.</li>
-<li>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</li>
-<li>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
-<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</li>
-<li>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</li>
-<li>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</li>
-<li>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
-<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</li>
-<li>해당 분기에 실제로 있는 값만 전달합니다.</li>
-<li>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
-<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</li>
-<li>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</li>
-<li>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
-<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</li>
-<li>키는 선택한 모델 제공자로만 직접 보냅니다.</li>
-<li>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
+<li>
+<p>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</p>
+</li>
+<li>
+<p>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</p>
+</li>
+<li>
+<p>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</p>
+</li>
+<li>
+<p>사건 C6에서 U1은 미국의 성인 본인입니다.</p>
+</li>
+<li>
+<p>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</p>
+</li>
+<li>
+<p>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</p>
+</li>
+<li>
+<p>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</p>
+</li>
+<li>
+<p>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</p>
+</li>
+<li>
+<p>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</p>
+</li>
+<li>
+<p>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</p>
+</li>
+<li>
+<p>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</p>
+</li>
+<li>
+<p>해당 분기에 실제로 있는 값만 전달합니다.</p>
+</li>
+<li>
+<p>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</p>
+</li>
+<li>
+<p>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</p>
+</li>
+<li>
+<p>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</p>
+</li>
+<li>
+<p>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</p>
+</li>
+<li>
+<p>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</p>
+</li>
+<li>
+<p>키는 선택한 모델 제공자로만 직접 보냅니다.</p>
+</li>
+<li>
+<p>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</p>
+</li>
+<li>
+<p>조사 결과와 신고 허가는 구분합니다. 후보 선별과 초안 작성은 위임받은 에이전트가 처리하고, 실제 제출은 사람이 한 건씩 승인합니다.</p>
+</li>
+<li>
+<p>신고 상태는 별도로 동의한 현재 세션에서만 제한적으로 확인합니다. 탭 종료 뒤에도 플랫폼 처리는 계속될 수 있습니다.</p>
+</li>
+<li>
+<p>사진 대조는 브라우저 안의 별도 도구입니다. 가상 사이트의 match_past는 공개 자료 참조 조회이며 코어의 case_id, 사진, 점수, 키를 받지 않습니다.</p>
+</li>
 </ul>
 <h3>가상 도구의 인자</h3>
 <div class="scroll"><table>
@@ -359,6 +473,8 @@
 <h3>AI 구현 요청</h3>
 <ul>
 <li>지정된 작업 한 건만 구현하세요.</li>
+<li>명세의 입출력과 변수명, 함수명을 유지하세요.</li>
+<li>내부 구현 방식은 담당자가 결정합니다.</li>
 <li>입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요.</li>
 <li>제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요.</li>
 <li>금지된 호출과 저장이 발생하지 않는지 확인하세요.</li>
