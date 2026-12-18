@@ -2,6 +2,8 @@
 
 [@sbleeedu1-ai](https://github.com/sbleeedu1-ai) · [공모전 위키 발표 1–10쪽](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/얼굴-임베딩으로-옆얼굴-찾기와-합성-흔적-검사)
 
+> **이성빈 개인 실험**　공모전 팀 설계의 [사진 대조 기준](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EB%B8%8C%EB%9D%BC%EC%9A%B0%EC%A0%80-%EB%9F%B0%ED%83%80%EC%9E%84%EA%B3%BC-%ED%86%B5%ED%95%A9-%EC%BD%94%EC%96%B4-%EC%9E%91%EC%97%85#k04)과 [기준 코드](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/61fa171d2219cae60ccf8193f7e77b53a2904716)는 별도로 확인할 수 있습니다.
+
 **사진을 넣으면 파일 해시와 이미지 지문을 추출하고, 선택한 경우 얼굴 특징도 추출합니다.** 같은 사진을 잘라 올린 경우와 같은 사람을 옆에서 새로 찍은 경우를 따로 찾습니다. 얼굴이 보이지 않아도 사본 검색은 할 수 있습니다.
 
 - `sbleeedu1-ai/face-search-core`는 다른 화면에서 호출할 수 있는 브라우저용 코드입니다.
