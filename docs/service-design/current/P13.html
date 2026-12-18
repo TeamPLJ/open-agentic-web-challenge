@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P13　보호 알림 수신 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P13　보호 알림 수신</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P13">작업 목록</a><a href="dependencies.html#P13">선행 입력과 변경 영향</a><a href="작업별/P13.md" download>이슈 MD</a>　<a href="작업별/P13.json" download>AI용 JSON</a><a href="예시/example_P13.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>platform/notice</code>　　<strong>제안 브랜치</strong>　<code>work/p13-notice</code></p>
+<blockquote>
+<p><strong>상황 예시　보호 알림이 오면 해당 영상이 바로 신고되나요?</strong></p>
+<p>동영상 사이트에서 “51번 영상을 확인해 보세요”라는 알림이 왔습니다. 알림이 연결된 보호 등록은 여전히 유효하고 사용자는 알림 수신에 다시 동의했습니다.</p>
+<p>우선 51번의 공개 주소만 조사 후보로 넘깁니다. 영상을 열기 전에는 조회 권한을 확인합니다. 보호 해지를 신청하고 결과를 기다리는 중이라면 이 알림도 일단 보류합니다.</p>
+</blockquote>
 <p>사용자가 알림을 받기로 동의한 보호 등록이 지금도 유효한지 확인합니다.</p>
 <ul>
 <li><strong>알림을 받았을 때</strong>　<code>P10</code>에서 확인한 활성 등록 번호와 알림의 번호가 같고 새 수신 동의가 있어야 합니다. 해당 사이트의 공개 위치만 가져오고 다른 사이트의 위치는 버립니다.</li>

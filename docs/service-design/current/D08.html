@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D08　후보 중복 제거 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D08　후보 중복 제거</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D08">작업 목록</a><a href="dependencies.html#D08">선행 입력과 변경 영향</a><a href="작업별/D08.md" download>이슈 MD</a>　<a href="작업별/D08.json" download>AI용 JSON</a><a href="예시/example_D08.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/candidates</code>　　<strong>제안 브랜치</strong>　<code>work/d08-candidates</code></p>
+<blockquote>
+<p><strong>상황 예시　주소와 검색 결과가 같은 영상을 가리킨다면?</strong></p>
+<p>사용자가 준 주소에서 51번 영상을 찾았습니다. 이어서 ‘demo’ 채널을 검색했더니 목록에 51번 영상이 또 나왔습니다.</p>
+<p>같은 버전이면 후보는 한 건만 보여 줍니다. 그사이 게시자가 영상을 수정했다면 같은 후보 번호를 유지하되, 바뀐 내용을 사용자가 다시 확인하도록 표시합니다.</p>
+</blockquote>
 <p>같은 글을 여러 번 찾아도 후보 목록에는 한 번만 표시합니다. 글 내용이 바뀌면 같은 후보 번호로 다시 확인합니다.</p>
 <ul>
 <li><strong>조회 결과 검사</strong>　<code>active</code>가 <code>true</code>이고 결과가 <code>MATCH</code>여야 합니다. <code>SOCIAL</code>은 <code>PROFILE</code>과 <code>PHOTO</code>를, <code>VIDEO</code>는 <code>VIDEO</code>만 허용합니다.</li>

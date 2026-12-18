@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D16　위임 철회와 임시 자료 폐기 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D16　위임 철회와 임시 자료 폐기</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D16">작업 목록</a><a href="dependencies.html#D16">선행 입력과 변경 영향</a><a href="작업별/D16.md" download>이슈 MD</a>　<a href="작업별/D16.json" download>AI용 JSON</a><a href="예시/example_D16.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/revoke</code>　　<strong>제안 브랜치</strong>　<code>work/d16-revoke</code></p>
+<blockquote>
+<p><strong>상황 예시　찾아보던 중 마음이 바뀌어 동의를 철회했다면?</strong></p>
+<p>51번 신고는 이미 보냈고 52번은 승인만 해 둔 상태입니다. 사용자가 두 신고에 쓰던 위임을 철회합니다.</p>
+<p>브라우저는 해당 답과 남은 승인을 지워 52번을 보낼 수 없게 합니다. 이미 보낸 51번의 접수까지 취소되지는 않습니다. 원래 요청 번호는 이후 상태 확인에만 쓸 수 있습니다.</p>
+</blockquote>
 <p>사용자가 위임을 철회하거나 탭을 닫으면 임시 자료를 정리합니다.</p>
 <ul>
 <li><strong>폐기</strong>　해당 위임의 답과 사용하지 않은 승인, 기기에 남은 참조를 무효화합니다.</li>

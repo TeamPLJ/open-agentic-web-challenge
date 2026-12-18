@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>R11　유실·복원 후 상태 조회 위임 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>R11　유실·복원 후 상태 조회 위임</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#R11">작업 목록</a><a href="dependencies.html#R11">선행 입력과 변경 영향</a><a href="작업별/R11.md" download>이슈 MD</a>　<a href="작업별/R11.json" download>AI용 JSON</a><a href="예시/example_R11.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>runtime/recover</code>　　<strong>제안 브랜치</strong>　<code>work/r11-recover</code></p>
+<blockquote>
+<p><strong>상황 예시　어제 접수증을 못 받았는데 오늘 결과를 알 수 있나요?</strong></p>
+<p>저장한 사건 파일에서 동영상 사이트와 원래 요청 번호를 찾았습니다. 사용자가 신고할 때 쓴 계정으로 로그인한 뒤 그 번호의 상태 조회를 새로 허용합니다.</p>
+<p>이제 접수 여부만 물어봅니다. 조회 자체가 일시적으로 실패하면 같은 탭에서 다시 동의를 받아 한 번 더 확인할 수 있습니다. 이 과정에서 신고를 다시 보내지는 않습니다.</p>
+</blockquote>
 <p>응답을 받지 못했거나 사건을 다시 열었다면 원래 요청 번호로 처리 상태를 확인합니다.</p>
 <ul>
 <li><strong>조회 전</strong>　로그인과 새 <code>STATUS</code> 위임을 확인합니다. 탭에서 사건, 로그인 계정, 사이트, 요청 번호별로 이력을 관리합니다.</li>

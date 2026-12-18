@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P14　보호 해지 초안 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P14　보호 해지 초안</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P14">작업 목록</a><a href="dependencies.html#P14">선행 입력과 변경 영향</a><a href="작업별/P14.md" download>이슈 MD</a>　<a href="작업별/P14.json" download>AI용 JSON</a><a href="예시/example_P14.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>platform/cancel</code>　　<strong>제안 브랜치</strong>　<code>work/p14-cancel</code></p>
+<blockquote>
+<p><strong>상황 예시　보호 해지 버튼을 누른 뒤 연결이 끊겼다면?</strong></p>
+<p>동영상 사이트의 보호 등록을 해지하려고 본인 계정에서 승인까지 마쳤습니다. 그런데 응답이 오기 전에 인터넷 연결이 끊겼습니다.</p>
+<p>같은 해지를 다시 요청하지 않고 첫 해지 요청 번호로 상태를 확인합니다. 원래 등록 번호와 일치하고 보호 기능이 실제로 꺼졌다는 응답까지 와야 ‘해지 완료’로 표시합니다.</p>
+</blockquote>
 <p>보호를 등록했던 계정인지, 등록이 아직 유효한지 확인한 뒤 해지에 따로 동의받습니다.</p>
 <ul>
 <li><strong>처리 중</strong>　<code>pending</code>에는 현재 탭에서 같은 등록의 해지를 시도한 기록이 남습니다. 응답이 끊기면 원래 해지 번호로 결과를 조회합니다.</li>

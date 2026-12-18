@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D10　사용자가 선택한 대상 확정 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D10　사용자가 선택한 대상 확정</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D10">작업 목록</a><a href="dependencies.html#D10">선행 입력과 변경 영향</a><a href="작업별/D10.md" download>이슈 MD</a>　<a href="작업별/D10.json" download>AI용 JSON</a><a href="예시/example_D10.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/selection</code>　　<strong>제안 브랜치</strong>　<code>work/d10-selection</code></p>
+<blockquote>
+<p><strong>상황 예시　검색 결과 세 건 중 한 건만 내 피해와 관련 있다면?</strong></p>
+<p>흐린 미리보기와 게시물 위치를 확인하니 51번 영상만 신고하려던 영상입니다. 나머지 두 건은 제목만 비슷했습니다.</p>
+<p>51번과 해당 피해 사유만 고르면 그 한 건만 양식 작성으로 넘어갑니다. 여기서는 신고할 대상을 정합니다. 실제로 보낼지는 완성된 초안을 보고 다시 결정합니다.</p>
+</blockquote>
 <p>사용자가 각 게시물을 확인하고 신고할 대상을 직접 고릅니다. 모두 제외할 수도 있습니다.</p>
 <ul>
 <li><strong>화면에 표시할 내용</strong>　흐린 미리보기와 게시물 위치를 보여 줍니다. 공개 자료에서 확인한 내용과 사용자의 진술을 구분합니다.</li>

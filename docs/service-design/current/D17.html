@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D17　심사자가 사용할 공개 대화 시작점 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D17　심사자가 사용할 공개 대화 시작점</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D17">작업 목록</a><a href="dependencies.html#D17">선행 입력과 변경 영향</a><a href="작업별/D17.md" download>이슈 MD</a>　<a href="작업별/D17.json" download>AI용 JSON</a><a href="예시/example_D17.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/chat</code>　　<strong>제안 브랜치</strong>　<code>work/d17-chat</code></p>
+<blockquote>
+<p><strong>상황 예시　심사자가 처음 방문해서 어디서 시작할지 모른다면?</strong></p>
+<p>심사자가 새 브라우저에서 공개 주소를 열고 “동영상이 어디에 올라왔는지 찾고 싶어요”라고 입력합니다.</p>
+<p>팀 계정으로 로그인하지 않아도 대화를 시작하고 답을 볼 수 있어야 합니다. 모델 연결이 필요한 상황이라면 어디에서 설정할지 알려 줍니다. 이후 개인 접수함을 열 때는 해당 사이트의 로그인이 필요합니다.</p>
+</blockquote>
 <p>심사자가 새 브라우저에서 로그인 없이 대화를 시작할 수 있게 합니다.</p>
 <ul>
 <li><strong>입력과 설정</strong>　메시지를 입력하는 칸과 실행 버튼을 두고 모델 설정 화면으로 연결합니다.</li>

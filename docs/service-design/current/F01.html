@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>F01　서비스 통합 시험 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>F01　서비스 통합 시험</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#F01">작업 목록</a><a href="dependencies.html#F01">선행 입력과 변경 영향</a><a href="작업별/F01.md" download>이슈 MD</a>　<a href="작업별/F01.json" download>AI용 JSON</a><a href="예시/example_F01.py" download>예시 코드</a></div><p><strong>담당</strong>　팀 · 진행자 협의　　<strong>실행 위치</strong>　제출 후보 환경<br>
 <strong>구현 경로</strong>　<code>tests/journeys</code>　　<strong>제안 브랜치</strong>　<code>work/f01-journeys</code></p>
+<blockquote>
+<p><strong>상황 예시　두 건 중 하나만 승인했을 때 서버에도 한 건만 남을까요?</strong></p>
+<p>같은 배포본에서 영상 두 편을 선택하고 51번만 승인합니다. 서버가 신고를 저장한 직후 응답이 끊기도록 한 뒤, 사건 파일을 다시 열어 처리 상태를 조회합니다.</p>
+<p>화면과 서버 기록을 나란히 확인합니다. 51번의 접수증은 하나여야 하고, 승인하지 않은 52번은 서버에 접수 기록이 없어야 합니다. 화면에 한 건만 보여도 서버에 두 번 저장됐다면 시험 실패입니다.</p>
+</blockquote>
 <p>같은 배포 후보에서 접수부터 결과 확인까지 실행하고 사건 카드와 서버 기록을 대조합니다.</p>
 <ul>
 <li><strong>대상</strong>　사칭, 원본 유포, 합성물 피해와 여러 피해가 겹친 경우를 확인합니다.</li>

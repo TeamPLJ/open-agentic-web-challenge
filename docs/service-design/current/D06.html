@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D06　조사 동작 한 개 계획 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D06　조사 동작 한 개 계획</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D06">작업 목록</a><a href="dependencies.html#D06">선행 입력과 변경 영향</a><a href="작업별/D06.md" download>이슈 MD</a>　<a href="작업별/D06.json" download>AI용 JSON</a><a href="예시/example_D06.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/planner</code>　　<strong>제안 브랜치</strong>　<code>work/d06-planner</code></p>
+<blockquote>
+<p><strong>상황 예시　영상 주소는 없고 채널명만 기억한다면?</strong></p>
+<p>“demo 채널에서 봤는데 몇 번째 영상인지는 모르겠어요.” 사용자는 동영상 사이트의 계정 검색을 허용했고, 조회 한도도 남아 있습니다.</p>
+<p>우선 ‘demo’라는 채널을 찾는 도구 하나를 고릅니다. 영상 번호를 임의로 정하지 않고, 검색 결과를 받은 뒤 어느 영상을 확인할지 결정합니다.</p>
+</blockquote>
 <p>사용자가 제공한 단서와 위임 범위를 보고 다음에 할 일 하나를 고릅니다. 해당 사이트가 지원하는 기능과 남은 호출 한도를 먼저 확인합니다.</p>
 <ul>
 <li><strong>주소나 계정명</strong>　주소가 있으면 공개 글을 조회하고, 계정명만 있으면 계정을 검색합니다.</li>

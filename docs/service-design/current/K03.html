@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K03　사이트별 내부 대조 자료 연결 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>K03　사이트별 내부 대조 자료 연결</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#K03">작업 목록</a><a href="dependencies.html#K03">선행 입력과 변경 영향</a><a href="작업별/K03.md" download>이슈 MD</a>　<a href="작업별/K03.json" download>AI용 JSON</a><a href="예시/example_K03.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　각 사이트 내부<br>
 <strong>구현 경로</strong>　<code>match/resolve</code>　　<strong>제안 브랜치</strong>　<code>work/k03-resolve</code></p>
+<blockquote>
+<p><strong>상황 예시　두 사이트가 우연히 같은 번호로 사진을 관리한다면?</strong></p>
+<p>소셜미디어와 동영상 사이트에 모두 ‘T1’이라는 시험 자료가 있습니다. 사용자가 이번에 대조를 허용한 자료는 소셜미디어의 ‘T1’입니다.</p>
+<p>두 사이트의 자료는 이름만 같을 수 있습니다. 소셜미디어에서 준비한 자료인지, 평가한 버전과 맞는지 확인한 뒤 그 사이트 안에서만 대조합니다. 동영상 사이트의 ‘T1’과 바꿔 쓸 수 없습니다.</p>
+</blockquote>
 <p>해당 사이트에서 준비한 참조와 버전이 일치하는 항목만 내부 대조 작업에 연결합니다.</p>
 <ul>
 <li><strong>연결 전 확인</strong>　참조가 만료되지 않았는지 확인하고 출처, 사용 권한, 준비 상태를 검사합니다.</li>

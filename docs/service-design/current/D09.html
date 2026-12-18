@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D09　피해 근거와 사유 연결 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D09　피해 근거와 사유 연결</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D09">작업 목록</a><a href="dependencies.html#D09">선행 입력과 변경 영향</a><a href="작업별/D09.md" download>이슈 MD</a>　<a href="작업별/D09.json" download>AI용 JSON</a><a href="예시/example_D09.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/evidence</code>　　<strong>제안 브랜치</strong>　<code>work/d09-evidence</code></p>
+<blockquote>
+<p><strong>상황 예시　내 사진을 도용한 계정이 내 행세까지 한다면?</strong></p>
+<p>프로필 17번을 본 사용자가 “사진을 공개해도 된다고 한 적이 없고, 소개란에는 저인 것처럼 써 놨어요”라고 말합니다.</p>
+<p>사진 공개에 동의하지 않았다는 진술은 비동의 유포에, 거짓 소개는 사칭에 연결합니다. 나중에 신고 사유 하나를 고르더라도 같은 프로필에 관한 두 근거를 모두 남깁니다.</p>
+</blockquote>
 <p>사용자가 진술한 피해 사유와 그 근거를 후보별로 연결합니다.</p>
 <ul>
 <li><strong>근거 확인</strong>　후보 번호와 버전이 같은 진술만 씁니다. 사칭에는 허위 소개나 계정 도용을, 비동의 유포에는 본인 진술을, 합성에는 변경 설명을 연결합니다.</li>

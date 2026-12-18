@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>R05　브라우저에서 모델 응답과 내부 위임 실행 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>R05　브라우저에서 모델 응답과 내부 위임 실행</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#R05">작업 목록</a><a href="dependencies.html#R05">선행 입력과 변경 영향</a><a href="작업별/R05.md" download>이슈 MD</a>　<a href="작업별/R05.json" download>AI용 JSON</a><a href="예시/example_R05.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>runtime/engine</code>　　<strong>제안 브랜치</strong>　<code>work/r05-engine</code></p>
+<blockquote>
+<p><strong>상황 예시　채널 검색 결과가 비어 있어도 다음 단계로 넘어가나요?</strong></p>
+<p>피해자 데스크가 ‘demo’ 채널의 공개 영상 목록을 요청했습니다. 결과에 51번 영상이 있으면 모델은 그 영상을 확인하는 행동을 고를 수 있습니다.</p>
+<p>반대로 목록이 비었다면 열어 볼 영상 번호가 없습니다. 이때는 빈 결과를 바탕으로 다른 단서를 확인할 수 있는지 다시 계획합니다. 도구가 돌려준 값에 따라 다음 행동이 달라집니다.</p>
+</blockquote>
 <p>브라우저에서 네트워크 정의를 읽고, 모델이 도구 실행 결과를 바탕으로 다음 행동을 고르게 합니다.</p>
 <ul>
 <li><strong>시작</strong>　브라우저의 자바스크립트가 공개된 진입점과 지시문을 실행합니다. 모델이 고른 하위 에이전트가 직전 단계의 허용 목록에 있어야 합니다.</li>

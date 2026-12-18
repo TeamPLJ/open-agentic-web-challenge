@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>K02　본인 사진 준비와 품질 확인 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>K02　본인 사진 준비와 품질 확인</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#K02">작업 목록</a><a href="dependencies.html#K02">선행 입력과 변경 영향</a><a href="작업별/K02.md" download>이슈 MD</a>　<a href="작업별/K02.json" download>AI용 JSON</a><a href="예시/example_K02.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>match/face</code>　　<strong>제안 브랜치</strong>　<code>work/k02-face</code></p>
+<blockquote>
+<p><strong>상황 예시　본인 확인용으로 친구와 함께 찍은 사진을 골랐다면?</strong></p>
+<p>과거 게시물에서 내 얼굴을 찾으려고 사진 한 장을 골랐습니다. 기기에서 사진을 확인해 보니 얼굴이 두 개입니다.</p>
+<p>어느 쪽이 신청자인지 임의로 정하면 친구의 얼굴을 기준으로 찾을 수 있습니다. 그래서 두 사람이 함께 나온 사진은 대조에 쓰지 않습니다. 얼굴이 한 명만 나온 본인 사진을 준비해도 향후 보호에 쓰려면 별도 동의가 필요합니다.</p>
+</blockquote>
 <p>본인 사진의 장수와 얼굴 수, 품질을 기기에서 확인합니다. 조건에 맞는 사진만 사용합니다.</p>
 <ul>
 <li><strong>목적 확인</strong>　과거 게시물을 찾는 동의와 앞으로의 보호를 신청하는 동의를 구분합니다.</li>

@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P07　신고 초안과 누락 검사 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P07　신고 초안과 누락 검사</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P07">작업 목록</a><a href="dependencies.html#P07">선행 입력과 변경 영향</a><a href="작업별/P07.md" download>이슈 MD</a>　<a href="작업별/P07.json" download>AI용 JSON</a><a href="예시/example_P07.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>platform/draft</code>　　<strong>제안 브랜치</strong>　<code>work/p07-draft</code></p>
+<blockquote>
+<p><strong>상황 예시　장면의 시작 시각에 ‘00:75’를 입력하면 어떻게 되나요?</strong></p>
+<p>신고하려는 장면이 영상 시작 후 1분 15초에 나옵니다. 사용자가 초 단위로 세어 ‘00:75’라고 적었고 다른 필수 답은 모두 채웠습니다.</p>
+<p>초는 59까지만 적을 수 있어 이대로는 요청 번호가 나오지 않습니다. 시각을 ‘01:15’로 바로잡으면 초안에 요청 번호가 붙습니다. 아직 사이트에 보내기 전입니다.</p>
+</blockquote>
 <p>선택한 게시물과 양식에 맞춰 초안을 작성합니다. 필수 답을 모두 확인한 뒤에만 새 요청 번호를 발급합니다.</p>
 <ul>
 <li><strong>작성 전 확인</strong>　현재 대상과 버전을 대조합니다. 양식과 서비스가 다르면 즉시 중단합니다.</li>

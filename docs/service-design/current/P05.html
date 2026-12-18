@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P05　동영상 MCP 조회 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P05　동영상 MCP 조회</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P05">작업 목록</a><a href="dependencies.html#P05">선행 입력과 변경 영향</a><a href="작업별/P05.md" download>이슈 MD</a>　<a href="작업별/P05.json" download>AI용 JSON</a><a href="예시/example_P05.py" download>예시 코드</a></div><p><strong>담당</strong>　이성빈　　<strong>실행 위치</strong>　각 사이트 내부<br>
 <strong>구현 경로</strong>　<code>platform/video-mcp</code>　　<strong>제안 브랜치</strong>　<code>work/p05-video-mcp</code></p>
+<blockquote>
+<p><strong>상황 예시　영상 목록을 찾을 때 피해 설명까지 보내야 하나요?</strong></p>
+<p>사용자가 “demo 채널의 영상에서 12초쯤 제 사진이 보여요”라고 말했습니다. 동영상 사이트에 공개 목록을 요청할 때 필요한 단서는 ‘demo’입니다.</p>
+<p>채널 검색에서는 51번과 52번을 돌려줍니다. 사용자가 51번을 골라 상세 조회를 요청하면 그 한 편만 돌려줍니다. 12초라는 시각과 피해 설명은 브라우저에 남습니다.</p>
+</blockquote>
 <p>채널 별명을 받으면 영상 목록을, 영상 주소를 받으면 해당 영상 한 편만 돌려줍니다.</p>
 <ul>
 <li><strong>전송 범위</strong>　영상 속 시각과 피해 설명은 브라우저에 남겨 두고 서버에 보내지 않습니다.</li>

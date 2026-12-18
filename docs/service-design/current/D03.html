@@ -1,5 +1,10 @@
 <!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>D03　캡처에서 계정 단서 확인 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>D03　캡처에서 계정 단서 확인</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#D03">작업 목록</a><a href="dependencies.html#D03">선행 입력과 변경 영향</a><a href="작업별/D03.md" download>이슈 MD</a>　<a href="작업별/D03.json" download>AI용 JSON</a><a href="예시/example_D03.py" download>예시 코드</a></div><p><strong>담당</strong>　박준　　<strong>실행 위치</strong>　사용자 브라우저<br>
 <strong>구현 경로</strong>　<code>desk/capture</code>　　<strong>제안 브랜치</strong>　<code>work/d03-capture</code></p>
+<blockquote>
+<p><strong>상황 예시　캡처에서 읽은 계정명의 한 글자가 틀렸다면?</strong></p>
+<p>사용자는 게시물 주소를 모르지만 계정명이 보이는 화면을 캡처해 두었습니다. 캡처 속 ‘demo’를 기기가 ‘dem0’으로 읽었습니다.</p>
+<p>사용자가 마지막 글자를 숫자 0에서 알파벳 o로 고쳐 확인하면 검색에는 ‘demo’만 씁니다. 캡처에 함께 찍힌 대화 내용까지 검색어로 넘어가지는 않습니다.</p>
+</blockquote>
 <p>캡처에서 계정명을 읽어 후보를 보여 주고 사용자가 직접 확인하거나 고친 별명 하나만 씁니다.</p>
 <ul>
 <li><strong>처리 위치</strong>　이미지는 기기에서만 읽습니다. 독립 시험은 문자 인식(OCR)이 끝난 뒤부터 시작합니다.</li>
