@@ -1,8 +1,16 @@
-<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>R02　네트워크 정의와 내부 참조 검증 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>R02　네트워크 정의와 내부 참조 검증</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#R02">작업 목록</a><a href="dependencies.html#R02">선행 입력과 변경 영향</a><a href="작업별/R02.md" download>이슈 MD</a>　<a href="작업별/R02.json" download>AI용 JSON</a><a href="예시/example_R02.py" download>예시 코드</a></div><p><strong>정승희</strong> · 사용자 브라우저 · <code>runtime/network</code> · 제안 브랜치 <code>work/r02-network</code></p>
-<p>Neuro SAN HOCON의 의미를 유지한 완전 전개 JSON을 사용합니다. tools의 고유 이름·지시·허용 참조·입출력 스키마와 실제 front_man을 확인합니다. DESK 안에 Intake·Planner·Drafter·Normalizer를 둡니다.</p>
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>R02　네트워크 정의와 내부 참조 검증 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>R02　네트워크 정의와 내부 참조 검증</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#R02">작업 목록</a><a href="dependencies.html#R02">선행 입력과 변경 영향</a><a href="작업별/R02.md" download>이슈 MD</a>　<a href="작업별/R02.json" download>AI용 JSON</a><a href="예시/example_R02.py" download>예시 코드</a></div><p><strong>담당</strong>　정승희　　<strong>실행 위치</strong>　사용자 브라우저<br>
+<strong>구현 경로</strong>　<code>runtime/network</code>　　<strong>제안 브랜치</strong>　<code>work/r02-network</code></p>
+<p>공개한 네트워크 정의에서 진입점과 내부 참조가 실제로 연결되는지 검사합니다.</p>
+<ul>
+<li><strong>파일 형식</strong>　<code>Neuro</code> <code>SAN</code> <code>HOCON</code>의 의미를 유지하면서 참조를 모두 풀어 쓴 JSON을 사용합니다.</li>
+<li><strong>검사 대상</strong>　<code>tools</code>의 이름이 고유한지, 지시문과 허용 참조, 입출력 스키마가 유효한지 확인합니다. <code>front_man</code>이 실제 진입점을 가리켜야 합니다.</li>
+<li><strong>데스크 구성</strong>　<code>DESK</code>에는 <code>Intake</code>, <code>Planner</code>, <code>Drafter</code>, <code>Normalizer</code>를 둡니다.</li>
+</ul>
 <div class="chart"><svg id="diagram1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" style="max-width: 484.28125px;" viewBox="0 0 484.28125 439.765625" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#diagram1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#diagram1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#diagram1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#diagram1 .error-icon{fill:#552222;}#diagram1 .error-text{fill:#552222;stroke:#552222;}#diagram1 .edge-thickness-normal{stroke-width:1px;}#diagram1 .edge-thickness-thick{stroke-width:3.5px;}#diagram1 .edge-pattern-solid{stroke-dasharray:0;}#diagram1 .edge-thickness-invisible{stroke-width:0;fill:none;}#diagram1 .edge-pattern-dashed{stroke-dasharray:3;}#diagram1 .edge-pattern-dotted{stroke-dasharray:2;}#diagram1 .marker{fill:#666;stroke:#666;}#diagram1 .marker.cross{stroke:#666;}#diagram1 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#diagram1 p{margin:0;}#diagram1 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#diagram1 .cluster-label text{fill:#333;}#diagram1 .cluster-label span{color:#333;}#diagram1 .cluster-label span p{background-color:transparent;}#diagram1 .label text,#diagram1 span{fill:#000000;color:#000000;}#diagram1 .node rect,#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node polygon,#diagram1 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#diagram1 .rough-node .label text,#diagram1 .node .label text,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-anchor:middle;}#diagram1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#diagram1 .rough-node .label,#diagram1 .node .label,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-align:center;}#diagram1 .node.clickable{cursor:pointer;}#diagram1 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#diagram1 .arrowheadPath{fill:#333333;}#diagram1 .edgePaths .path{stroke:#666;stroke-width:1px;}#diagram1 .flowchart-link{stroke:#666;fill:none;}#diagram1 .edgeLabel{background-color:white;text-align:center;}#diagram1 .edgeLabel p{background-color:white;}#diagram1 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#diagram1 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#diagram1 .cluster text{fill:#333;}#diagram1 .cluster span{color:#333;}#diagram1 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#diagram1 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#diagram1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#diagram1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#diagram1 rect.text{fill:none;stroke-width:0;}#diagram1 .icon-shape,#diagram1 .image-shape{background-color:white;text-align:center;}#diagram1 .icon-shape p,#diagram1 .image-shape p{background-color:white;padding:2px;}#diagram1 .icon-shape .label rect,#diagram1 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#diagram1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#diagram1 .node .neo-node{stroke:#999;}#diagram1 [data-look="neo"].node rect,#diagram1 [data-look="neo"].cluster rect,#diagram1 [data-look="neo"].node polygon{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].swimlane.cluster rect{filter:none;}#diagram1 [data-look="neo"].node path{stroke:url(#diagram1-gradient);stroke-width:1px;}#diagram1 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#diagram1 [data-look="neo"].node circle{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node circle .state-start{fill:#000000;}#diagram1 [data-look="neo"].icon-shape .icon{fill:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="diagram1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="diagram1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="diagram1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M106.141,68L106.141,72.667C106.141,77.333,106.141,86.667,117.222,102.488C128.303,118.309,150.465,140.617,161.547,151.772L172.628,162.926" id="diagram1-L_A_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_A_B_0" data-points="W3sieCI6MTA2LjE0MDYyNSwieSI6Njh9LHsieCI6MTA2LjE0MDYyNSwieSI6OTZ9LHsieCI6MTc1LjQ0NzAwMzc2NjYwODY3LCJ5IjoxNjUuNzYzOTMzNzMzMzkxMzN9XQ==" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M352.281,80L352.281,82.667C352.281,85.333,352.281,90.667,341.2,104.488C330.119,118.309,307.956,140.617,296.875,151.772L285.794,162.926" id="diagram1-L_I_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_I_B_0" data-points="W3sieCI6MzUyLjI4MTI1LCJ5Ijo4MH0seyJ4IjozNTIuMjgxMjUsInkiOjk2fSx7IngiOjI4Mi45NzQ4NzEyMzMzOTEzNSwieSI6MTY1Ljc2MzkzMzczMzM5MTMzfV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M187.817,286.371L180.616,297.937C173.416,309.503,159.014,332.634,151.814,348.2C144.613,363.766,144.613,371.766,144.613,375.766L144.613,379.766" id="diagram1-L_B_C_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_C_0" data-points="W3sieCI6MTg3LjgxNjY0NDY2ODA3MjIsInkiOjI4Ni4zNzEzMzIxNjgwNzIyM30seyJ4IjoxNDQuNjEzMjgxMjUsInkiOjM1NS43NjU2MjV9LHsieCI6MTQ0LjYxMzI4MTI1LCJ5IjozODMuNzY1NjI1fV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M270.605,286.371L277.806,297.937C285.006,309.503,299.407,332.634,306.608,348.2C313.809,363.766,313.809,371.766,313.809,375.766L313.809,379.766" id="diagram1-L_B_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_E_0" data-points="W3sieCI6MjcwLjYwNTIzMDMzMTkyNzc3LCJ5IjoyODYuMzcxMzMyMTY4MDcyMjN9LHsieCI6MzEzLjgwODU5Mzc1LCJ5IjozNTUuNzY1NjI1fSx7IngiOjMxMy44MDg1OTM3NSwieSI6MzgzLjc2NTYyNX1d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_A_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_I_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(144.61328125, 355.765625)"><g class="label" data-id="L_B_C_0" transform="translate(-6.921875, -12)"><foreignObject width="13.84375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>예</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(313.80859375, 355.765625)"><g class="label" data-id="L_B_E_0" transform="translate(-20.765625, -12)"><foreignObject width="41.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>아니요</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="diagram1-flowchart-A-0" data-look="classic" transform="translate(106.140625, 44)"><rect class="basic label-container" style="" x="-98.140625" y="-24" width="196.28125" height="48"></rect><g class="label" style="" transform="translate(-74.140625, -12)"><rect></rect><foreignObject width="148.28125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>front · agents · tools</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-B-1" data-look="classic" transform="translate(229.2109375, 219.8828125)"><polygon points="107.8828125,0 215.765625,-107.8828125 107.8828125,-215.765625 0,-107.8828125" class="label-container" transform="translate(-107.3828125, 107.8828125)"></polygon><g class="label" style="" transform="translate(-83.8828125, -12)"><rect></rect><foreignObject width="167.765625" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>선언된 위임만 존재하나요?</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-I-2" data-look="classic" transform="translate(352.28125, 44)"><rect class="basic label-container" style="" x="-124" y="-36" width="248" height="72"></rect><g class="label" style="" transform="translate(-100, -24)"><rect></rect><foreignObject width="200" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel"><p>references · peers · resolved</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-C-5" data-look="classic" transform="translate(144.61328125, 407.765625)"><rect class="basic label-container" style="" x="-91.1015625" y="-24" width="182.203125" height="48"></rect><g class="label" style="" transform="translate(-67.1015625, -12)"><rect></rect><foreignObject width="134.203125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>진입점과 협력 사이트</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-E-7" data-look="classic" transform="translate(313.80859375, 407.765625)"><rect class="basic label-container" style="" x="-54.09375" y="-24" width="108.1875" height="48"></rect><g class="label" style="" transform="translate(-30.09375, -12)"><rect></rect><foreignObject width="60.1875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>정의 거절</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="diagram1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="diagram1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="diagram1-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></linearGradient></svg></div>
 <p><a href="R01.html">R01</a> · <a href="R03.html">R03</a> → <strong>R02</strong> → <a href="R05.html">R05</a> · <a href="D06.html">D06</a></p>
-<p><strong>산출물</strong>　진입점과 협력 사이트 · <strong>범위 밖</strong>　원격 정의 다운로드와 모델 호출</p>
+<p><strong>산출물</strong>　진입점과 협력 사이트<br>
+<strong>범위 밖</strong>　원격 정의 다운로드와 모델 호출</p>
+<p><strong>앞뒤 작업과 주고받는 값</strong></p>
 <div class="scroll"><table>
 <thead>
 <tr>
@@ -37,7 +45,32 @@
 <p><strong>자료와 권한</strong>　외부 정의를 신뢰하지 않습니다. 선택한 모델 제공자 외에는 키를 전달하지 않고 로그와 URL에도 남기지 않습니다.</p>
 <p><strong>완료 조건</strong>　미해결 include·환경 치환·중복·잘못된 진입점·미선언 참조·실행 코드가 있으면 모델 호출 0회입니다.</p>
 <p><strong>독립 시험</strong>　가상 자료로 매번 초기화합니다. 다른 담당자의 구현은 필요하지 않습니다.</p>
-<p><code>front</code> 공개 정의의 진입 에이전트 · <code>agents</code> 내부 에이전트 이름 목록 · <code>references</code> 정의에서 참조하는 에이전트와 도구 · <code>resolved</code> 로컬 참조와 환경 치환이 남지 않았는지 확인한 결과</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>입력 필드</th>
+<th>뜻</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>front</code></td>
+<td>공개 정의의 진입 에이전트</td>
+</tr>
+<tr>
+<td><code>agents</code></td>
+<td>내부 에이전트 이름 목록</td>
+</tr>
+<tr>
+<td><code>references</code></td>
+<td>정의에서 참조하는 에이전트와 도구</td>
+</tr>
+<tr>
+<td><code>resolved</code></td>
+<td>로컬 참조와 환경 치환이 남지 않았는지 확인한 결과</td>
+</tr>
+</tbody>
+</table></div>
 <details><summary>입출력 예시와 독립 시험</summary><p><strong>기본 예시의 자료형</strong></p>
 <pre><code class="language-json">{
   &quot;input&quot;: {
@@ -159,23 +192,78 @@
 </details><p><strong>변경 후 재시험</strong>　<a href="R02.html">R02</a> · <a href="R05.html">R05</a> · <a href="D06.html">D06</a></p>
 <p><a href="https://github.com/cognizant-ai-labs/agentic-web/blob/fd872b9221/docs/worldwide_agentic_web_mvp_spec.md">기술 규격</a> · <a href="https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md">검사 프로그램</a> · <a href="https://cognizant-agenticweb.devpost.com/updates/48335-office-hour-dec-17-summary-faq">심사 FAQ</a></p>
 <h3>브라우저 실행 계약</h3>
-<p><strong>팀 설계와 초기 연결 시험</strong>　박준은 D17의 공개 대화창·설정 화면·오류 표시를, 정승희는 R04의 연결과 R05·R06의 실행 및 제한을, 이성빈은 P02·P03의 플랫폼 도구와 응답을 맡습니다. 첫 공개 주소가 생기면 한 건을 끝까지 연결해 검사합니다. F02에서 같은 검사를 제출 버전으로 반복합니다.</p>
-<ol>
-<li><strong>공개 정의</strong>　제출 페이지에서 <code>agent-manifest.json</code>과 네트워크 정의를 찾을 수 있어야 합니다. <code>name</code>으로 네트워크를 구분하고 <code>front_man</code>은 내부 진입점, <code>hocon</code>은 공개 네트워크 JSON을 가리킵니다. 로컬 포함과 변수 치환을 끝내고 HTTPS·CORS·참조·도구 인자 형식을 검사합니다. 상대가 제공하는 코드를 실행하지 않습니다.</li>
-<li><strong>모델 연결</strong>　기본 시연은 팀이 비용을 부담하는 제한된 추론 주소로 브라우저가 직접 연결하는 안을 제안합니다. 제공자와 예산은 미정입니다. 기본 주소는 가상 자료만 받고 사용량과 시간 상한을 둡니다. 준비 전에는 설정 안내로 멈춥니다. 사용자 지정은 방문자가 입력한 OpenAI 호환 주소·모델·키를 씁니다. 키는 탭 안에서만 보관하고 해당 제공자에게만 직접 전달합니다. 두 모드 모두 호출자 설정을 하위 에이전트가 상속합니다. 설정 변경 시 이전 세션과 미사용 승인을 폐기합니다.</li>
-<li><strong>실행</strong>　새 브라우저에서 설정·입력·실행·답변 영역을 확인합니다. 모델에 공개 지시문과 허용 문맥을 전달하고 Intake에서 Planner로 위임합니다. 확인한 공개 별명으로 플랫폼 도구를 호출합니다. 등록된 사이트 동작은 이름과 인자 형식을 검증합니다. 결과를 다음 모델 판단에 반영해 추가 위임이나 최종 답변으로 연결합니다. 임의의 도구 이름이나 답변 속 명령은 실행하지 않습니다.</li>
-<li><strong>첫 연결의 합격 조건</strong>　공개 이름과 진입점, 스키마를 검증하고 심볼 사용 시 links.json을 함께 엽니다. 등록 동작은 이름·목적·JSON Schema·효과·처리기를 선언합니다. 사용자 확인 화면에서 쓰기 목적지와 실제 인자를 대조합니다. 공개 입력·실행·답변·오류 영역은 접근 가능한 이름으로 찾을 수 있어야 합니다. 팀 브라우저 시험에서는 각 영역을 data-testid 값 chat-input, chat-run, chat-reply, chat-error로 구별합니다. 이 이름은 팀 내부 선택입니다.</li>
-<li><strong>한도와 실패</strong>　매 단계에서 조합 깊이·에이전트 호출·원격 호출·동시 실행·경과 시간을 확인합니다. 순환·한도 초과·거절 시 해당 호출을 중지하고 이유를 표시합니다. 첫 응답 변경에 따른 행동 차이, 실제 도구 결과 뒤 두 번째 모델 요청, 방문자 키의 팀 서버 전송 0회를 기록합니다. 화면 자동 검사와 실제 제공자 호출 증거를 따로 남깁니다.</li>
-</ol>
-<p>공개 URL에서는 공식 저장소의 <code>node conformance/check_site.mjs &lt;제출할 HTTPS 주소&gt;</code>를 실행합니다. 작업별 예시의 모델 응답과 권한 값은 독립 시험용 가상 입력입니다.</p>
+<p><strong>팀 설계와 초기 연결 시험</strong></p>
+<ul>
+<li>박준은 D17의 공개 대화창·설정 화면·오류 표시를, 정승희는 R04의 연결과 R05·R06의 실행 및 제한을, 이성빈은 P02·P03의 플랫폼 도구와 응답을 맡습니다.</li>
+<li>첫 공개 주소가 생기면 한 건을 끝까지 연결해 검사합니다.</li>
+<li>F02에서 같은 검사를 제출 버전으로 반복합니다.</li>
+</ul>
+<p><strong>공개 정의</strong></p>
+<ul>
+<li>제출 페이지에서 <code>agent-manifest.json</code>과 네트워크 정의를 찾을 수 있어야 합니다.</li>
+<li><code>name</code>으로 네트워크를 구분하고 <code>front_man</code>은 내부 진입점, <code>hocon</code>은 공개 네트워크 JSON을 가리킵니다.</li>
+<li>로컬 포함과 변수 치환을 끝내고 HTTPS·CORS·참조·도구 인자 형식을 검사합니다.</li>
+<li>상대가 제공하는 코드를 실행하지 않습니다.</li>
+</ul>
+<p><strong>모델 연결</strong></p>
+<ul>
+<li>기본 시연은 팀이 비용을 부담하는 제한된 추론 주소로 브라우저가 직접 연결하는 안을 제안합니다.</li>
+<li>제공자와 예산은 미정입니다.</li>
+<li>기본 주소는 가상 자료만 받고 사용량과 시간 상한을 둡니다.</li>
+<li>준비 전에는 설정 안내로 멈춥니다.</li>
+<li>사용자 지정은 방문자가 입력한 OpenAI 호환 주소·모델·키를 씁니다.</li>
+<li>키는 탭 안에서만 보관하고 해당 제공자에게만 직접 전달합니다.</li>
+<li>두 모드 모두 호출자 설정을 하위 에이전트가 상속합니다.</li>
+<li>설정 변경 시 이전 세션과 미사용 승인을 폐기합니다.</li>
+</ul>
+<p><strong>실행</strong></p>
+<ul>
+<li>새 브라우저에서 설정·입력·실행·답변 영역을 확인합니다.</li>
+<li>모델에 공개 지시문과 허용 문맥을 전달하고 Intake에서 Planner로 위임합니다.</li>
+<li>확인한 공개 별명으로 플랫폼 도구를 호출합니다.</li>
+<li>등록된 사이트 동작은 이름과 인자 형식을 검증합니다.</li>
+<li>결과를 다음 모델 판단에 반영해 추가 위임이나 최종 답변으로 연결합니다.</li>
+<li>임의의 도구 이름이나 답변 속 명령은 실행하지 않습니다.</li>
+</ul>
+<p><strong>첫 연결의 합격 조건</strong></p>
+<ul>
+<li>공개 이름과 진입점, 스키마를 검증하고 심볼 사용 시 links.json을 함께 엽니다.</li>
+<li>등록 동작은 이름·목적·JSON Schema·효과·처리기를 선언합니다.</li>
+<li>사용자 확인 화면에서 쓰기 목적지와 실제 인자를 대조합니다.</li>
+<li>공개 입력·실행·답변·오류 영역은 접근 가능한 이름으로 찾을 수 있어야 합니다.</li>
+<li>팀 브라우저 시험에서는 각 영역을 data-testid 값 chat-input, chat-run, chat-reply, chat-error로 구별합니다.</li>
+<li>이 이름은 팀 내부 선택입니다.</li>
+</ul>
+<p><strong>한도와 실패</strong></p>
+<ul>
+<li>매 단계에서 조합 깊이·에이전트 호출·원격 호출·동시 실행·경과 시간을 확인합니다.</li>
+<li>순환·한도 초과·거절 시 해당 호출을 중지하고 이유를 표시합니다.</li>
+<li>첫 응답 변경에 따른 행동 차이, 실제 도구 결과 뒤 두 번째 모델 요청, 방문자 키의 팀 서버 전송 0회를 기록합니다.</li>
+<li>화면 자동 검사와 실제 제공자 호출 증거를 따로 남깁니다.</li>
+</ul>
+<p>공개 URL에서는 공식 저장소의 <code>node conformance/check_site.mjs &lt;제출할 HTTPS 주소&gt;</code>를 실행합니다.</p>
+<p>작업별 예시의 모델 응답과 권한 값은 독립 시험용 가상 입력입니다.</p>
 <details><summary>공통 약속과 AI 구현 요청</summary>
 <ul>
-<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
-<li>사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
-<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
-<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
-<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
-<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
+<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다.</li>
+<li>내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다.</li>
+<li>플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
+<li>사건 C6에서 U1은 미국의 성인 본인입니다.</li>
+<li>가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다.</li>
+<li>NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
+<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다.</li>
+<li>실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다.</li>
+<li>verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다.</li>
+<li>사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
+<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다.</li>
+<li>해당 분기에 실제로 있는 값만 전달합니다.</li>
+<li>전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
+<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다.</li>
+<li>본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다.</li>
+<li>읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
+<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다.</li>
+<li>키는 선택한 모델 제공자로만 직접 보냅니다.</li>
+<li>모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
 </ul>
 <h3>가상 도구의 인자</h3>
 <div class="scroll"><table>
@@ -230,5 +318,11 @@
 </tbody>
 </table></div>
 <h3>AI 구현 요청</h3>
-<p>지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요.</p>
+<ul>
+<li>지정된 작업 한 건만 구현하세요.</li>
+<li>입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요.</li>
+<li>제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요.</li>
+<li>금지된 호출과 저장이 발생하지 않는지 확인하세요.</li>
+<li>실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요.</li>
+</ul>
 </details></main><footer><a href="../index.html">서비스 설계</a><a href="tickets.html">담당별 작업</a><a href="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/피해-유형별-통합-접수와-에이전트-실행-설계">설계 위키 ↗</a><a href="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/통합-접수-세부-명세">개발 명세 위키 ↗</a></footer><script src="view.js"></script></body></html>
