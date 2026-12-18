@@ -79,7 +79,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
   <a href="#s1">01 이미지 접수</a><i>→</i><a href="#s2">02 특징값·지문 추출</a><i>→</i><a href="#s3">03 식별 레코드</a><i>→</i>
   <a href="#s4">04 대조</a><i>→</i><a class="off">05 URL 확인 (범위 밖)</a>
   <a href="#s5">실험 분석</a>
-  <a href="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B" target="_blank" rel="noopener" style="margin-left:auto">테스트 사진 고르기 ↗</a>
+  <a href="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B" target="_blank" rel="noopener" style="margin-left:auto">테스트 사진 고르기 ↗</a>
 </div>
 <div class="box" id="modelBox"><h2 style="font-size:17px">모델 준비 <span class="muted" style="font-weight:400">— 이 브라우저에서 직접 실행 (onnxruntime-web)</span></h2>
 <div id="modelList" class="mlist"></div>
@@ -138,7 +138,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <h3>주소로 일괄 대조</h3>
 <p class="muted">페이지에 있는 <b>모든 이미지</b>를 위키 4장 순서대로 판정합니다: <b>1차</b> PDQ 지문으로 접수한 사진과 같은 사진인지 → 아니면 <b>2차</b> 얼굴 대조.
 받는 주소는 GitHub 위키 · raw.githubusercontent.com · huggingface.co 뿐입니다 (SNS 자동 수집 제외 · 브라우저 CORS 규칙 안에서만). 이미지는 저장하지 않습니다.</p>
-<div class="row"><input type="url" id="batchUrl" value="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
+<div class="row"><input type="url" id="batchUrl" value="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
  style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
 <button id="batchBtn">주소 분석</button><button class="ghost" id="batchStop" hidden>중지</button></div>
 <div id="batchProg" class="muted"></div>
@@ -156,7 +156,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <div class="box" id="s5"><h2><span class="stage">분석</span>실험 분석 · 등록 방식 비교</h2>
 <p class="muted">데이터셋의 모든 이미지를 한 번씩 임베딩한 뒤, 각도 사진이 모두 있는 사람마다 <b>등록 방식</b>을 바꿔 가며 같은 데이터로 검색합니다.
 사건과 상관없이 돌아가며, 결과에는 점수와 이름표만 남고 임베딩은 끝나면 버립니다.</p>
-<div class="row"><input type="url" id="expUrl" value="https://github.com/TeamPLJ/team/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
+<div class="row"><input type="url" id="expUrl" value="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
  style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
 <button id="expBtn">실험 실행</button><button class="ghost" id="expSave" hidden>결과 JSON 저장</button></div>
 <div id="expProg" class="muted"></div>
