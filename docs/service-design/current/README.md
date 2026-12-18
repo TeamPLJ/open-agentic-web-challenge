@@ -9,6 +9,8 @@ ZIP을 푼 뒤 `docs/service-design/index.html`을 열면 전체 구조도와 �
 - **고정 사항**　명세에 정한 입력과 출력의 형식과 의미, 변수명과 함수명은 그대로 유지합니다.
 - **담당자 재량**　세부 구현 방식은 각 담당자가 필요에 따라 바꿀 수 있습니다.
 
+[전체 구조도](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%ED%94%BC%ED%95%B4-%EC%9C%A0%ED%98%95%EB%B3%84-%ED%86%B5%ED%95%A9-%EC%A0%91%EC%88%98%EC%99%80-%EC%97%90%EC%9D%B4%EC%A0%84%ED%8A%B8-%EC%8B%A4%ED%96%89-%EC%84%A4%EA%B3%84) · [HTML 설계 브랜치](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design) · [ZIP 다운로드](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)
+
 ## 혼자 시작하기
 
 1. 작업별/P07.md에서 설명을 읽습니다. 작업별/P07.json 한 장에는 앞뒤 조건과 시험이 들어 있습니다. 구현을 맡길 AI에는 필요한 작업 JSON만 줍니다. 연결을 맡길 때는 연결.json과 상대 작업 JSON도 줍니다.
