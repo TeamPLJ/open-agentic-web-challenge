@@ -1,0 +1,395 @@
+{
+  "id": "D10",
+  "title": "사용자가 선택한 대상 확정",
+  "owner": "박준",
+  "location": "사용자 브라우저",
+  "folder": "desk/selection",
+  "branch": "work/d10-selection",
+  "process": "흐린 미리보기와 위치, 공개 단서와 진술을 구분해 보여 줍니다. 화면의 후보 번호·버전과 실제 근거 목록을 대조합니다. 여러 건은 건별로 적용하고 모두 제외할 수 있습니다. 선택한 사유 한 가지를 type으로 전달합니다. previewRef는 /preview/서비스/글번호/버전 형식입니다. 불일치나 빈 화면은 보류합니다.",
+  "exclude": "신고 승인과 전송",
+  "acceptance": "선택하지 않은 후보와 근거에 없는 사유는 초안으로 넘기지 않습니다.",
+  "decision": "본인이 현재 버전과 사유를 골랐나요?",
+  "success": "선택한 위치와 사유",
+  "otherwise": "다시 확인",
+  "meanings": {
+    "candidate": "후보 번호",
+    "version": "대상 자료의 현재 버전",
+    "previewRef": "가상 미리보기의 서비스·글 번호·버전별 상대 주소",
+    "shown": "화면에서 확인한 후보 번호",
+    "seen": "사용자가 화면에서 본 버전",
+    "confirmed": "사용자가 직접 확인한 선택",
+    "type": "이번에 고른 피해 사유",
+    "reasons": "사용할 수 있는 신고 사유"
+  },
+  "example": "",
+  "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
+  "incoming": [
+    {
+      "sender": "D08",
+      "receiver": "D10",
+      "fields": [
+        "key",
+        "candidate",
+        "version"
+      ],
+      "transfer": "화면에 보여 준 위치와 현재 버전을 대조"
+    },
+    {
+      "sender": "D09",
+      "receiver": "D10",
+      "fields": [
+        "reasons",
+        "candidate",
+        "version"
+      ],
+      "transfer": "본인이 고른 사유가 목록 안에 있어야 함"
+    },
+    {
+      "sender": "P01",
+      "receiver": "D10",
+      "fields": [
+        "previewRef"
+      ],
+      "transfer": "서비스·번호·버전이 일치하는 가상 미리보기만 표시"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "D10",
+      "receiver": "P06",
+      "fields": [
+        "site",
+        "service",
+        "type",
+        "confirmed"
+      ],
+      "transfer": "확인한 위치와 사유로 양식 선택"
+    },
+    {
+      "sender": "D10",
+      "receiver": "P07",
+      "fields": [
+        "service",
+        "postId",
+        "type",
+        "version"
+      ],
+      "transfer": "최신 글 버전과 양식 서비스 일치 확인"
+    },
+    {
+      "sender": "D10",
+      "receiver": "D11",
+      "fields": [
+        "caseId",
+        "service",
+        "postId",
+        "type"
+      ],
+      "transfer": "대상 키는 서비스/글번호이며 선택한 사유 한 가지로 답 버전 계산"
+    },
+    {
+      "sender": "D10",
+      "receiver": "D12",
+      "fields": [
+        "caseId",
+        "site",
+        "service",
+        "postId",
+        "type",
+        "version"
+      ],
+      "transfer": "선택한 위치로 target 구성, type은 reason, version은 postVersion과 binding.version"
+    },
+    {
+      "sender": "D10",
+      "receiver": "R09",
+      "fields": [
+        "caseId",
+        "site",
+        "service",
+        "postId",
+        "type",
+        "version"
+      ],
+      "transfer": "현재 선택에서 current의 대상과 사유를 새로 구성"
+    }
+  ],
+  "neighbors": {
+    "D08": "후보 중복 제거",
+    "D09": "피해 근거와 사유 연결",
+    "P01": "가상 게시물과 미리보기 자료",
+    "P06": "신고 양식과 필수 항목 선택",
+    "P07": "신고 초안과 누락 검사",
+    "D11": "공통 질문과 대상별 답 분배",
+    "D12": "실제 본문과 목적지 건별 승인",
+    "R09": "쓰기 직전 승인 소진과 전송"
+  },
+  "retest": [
+    "D10",
+    "P06",
+    "P07",
+    "D11",
+    "D12",
+    "R09"
+  ],
+  "exampleTypes": {
+    "input": {
+      "key": [
+        "string"
+      ],
+      "candidate": "string",
+      "version": "integer",
+      "previewRef": "string",
+      "shown": "string",
+      "seen": "integer",
+      "confirmed": "boolean",
+      "type": "string",
+      "reasons": [
+        "string"
+      ]
+    },
+    "output": {
+      "caseId": "string",
+      "site": "string",
+      "type": "string",
+      "confirmed": "boolean",
+      "service": "string",
+      "postId": "string",
+      "version": "integer"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "caseId": "C6",
+        "site": "SOCIAL",
+        "type": "NCII",
+        "confirmed": true,
+        "service": "PROFILE",
+        "postId": "17",
+        "version": 2
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 1,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "경계",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "IMPERSONATION",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "선택 취소",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": false,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "화면 후보 교체",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A2",
+        "seen": 2,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "복합 사유 중 하나 선택",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "SYNTHETIC",
+        "reasons": [
+          "NCII",
+          "SYNTHETIC"
+        ]
+      },
+      "expected": {
+        "caseId": "C6",
+        "site": "SOCIAL",
+        "type": "SYNTHETIC",
+        "confirmed": true,
+        "service": "PROFILE",
+        "postId": "17",
+        "version": 2
+      }
+    },
+    {
+      "scenario": "다른 서비스 이미지",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PHOTO/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "빈 미리보기",
+      "input": {
+        "key": [
+          "C6",
+          "SOCIAL",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": null,
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "서비스와 사이트 불일치",
+      "input": {
+        "key": [
+          "C6",
+          "VIDEO",
+          "PROFILE",
+          "17"
+        ],
+        "candidate": "A1",
+        "version": 2,
+        "previewRef": "/preview/PROFILE/17/2",
+        "shown": "A1",
+        "seen": 2,
+        "confirmed": true,
+        "type": "NCII",
+        "reasons": [
+          "NCII"
+        ]
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

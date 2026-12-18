@@ -1,30 +1,24 @@
 # 피해 유형별 통합 접수 서비스 설계
 
-같은 피해가 여러 플랫폼에 퍼졌을 때 피해자가 같은 설명을 반복하지 않도록 설계했습니다. 공통 질문은 한 번만 하고, 게시물마다 다른 정보만 추가로 받습니다. 사용자는 신고할 내용을 건별로 확인하고 처리 결과를 한 화면에서 봅니다.
+같은 피해에 대한 설명은 한 번 받고, 각 글과 영상은 따로 승인합니다. 두 가상 플랫폼에서 받은 모의 접수증을 사건 카드 한 장에 모읍니다.
 
-## 설계안 열기
+## 브라우저에서 HTML 열기
 
-1. **[전체 설계 ZIP 다운로드](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)** 후 압축을 풉니다.
-2. 압축을 푼 폴더에서 `docs → service-design → index.html`을 더블클릭합니다. 설계 파일만 따로 받았다면 세 사람의 이름이 있는 폴더 옆의 `index.html`을 엽니다.
-3. 처음에는 세 안 중 하나를 골라 **피해 유형별 흐름 → 통합 접수 예시 → 전체 구조도** 순서로 살펴보세요. 브라우저만 있으면 됩니다.
+1. **[브랜치 ZIP 다운로드](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)** 후 압축을 풉니다.
+2. `docs → service-design → index.html`을 엽니다. 설치나 서버 없이 이용할 수 있습니다.
+3. 전체 구조도에서 번호를 누르면 구현 범위, 전달 필드, 독립 시험과 이슈용 MD·AI용 JSON이 열립니다. 의존성 화면에서는 변경한 작업의 앞뒤를 확인할 수 있습니다.
 
-## 세 안은 무엇이 다른가요?
+## GitHub에서 읽기
 
-피해를 접수하고 신고하는 과정은 같습니다. 기존 게시물에서 같은 사람의 얼굴을 찾을 때 쓸 기술이 달라, 제안자별로 설계안을 나눴습니다. 어떤 기술을 채택할지와 누가 어느 작업을 맡을지는 아직 정해지지 않았습니다.
+[위키 구조도와 서비스 흐름](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/피해-유형별-통합-접수와-에이전트-실행-설계) · [위키 담당별 명세](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/통합-접수-세부-명세) · [작업별 파일](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design/current/작업별) · [예시 실행 방법](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design/current)
 
-| 제안자 | 얼굴을 확인하는 방법 |
-|---|---|
-| 이성빈 | 정면과 좌우 사진을 함께 비교하고, 판단이 어려우면 한 번 더 확인합니다. |
-| 박준 | 브라우저에서 얼굴 특징을 추출합니다. 비교 방법과 기준이 정해질 때까지 일치 여부는 보류합니다. |
-| 정승희 | 두 모델이 모두 일치한다고 판단한 경우에만 후보로 표시합니다. |
+| 담당 | 영역 | 작업 |
+|---|---|---|
+| 박준 | 피해자 데스크 · 접수, 계획, 질문, 승인, 사건 카드 | D01–D17 |
+| 이성빈 | 소셜미디어·동영상 에이전트와 MCP, 가상 사이트와 신고 양식 | P01–P15 |
+| 정승희 | 브라우저 런타임과 공통 모델 연결, 통합 검색 코어 | R01–R11, K01–K05 |
+| 팀 | 통합 시험, 공모전 규격 확인, 제출과 시연 | F01–F03 |
 
-## 화면별 안내
+작업 번호와 브랜치명은 설계에 쓰는 제안입니다. 실제 이슈와 검토자, 기한은 별도로 정합니다. 예시 시험은 가상 입력을 사용합니다.
 
-| 화면 | 볼 수 있는 내용 |
-|---|---|
-| 피해 유형별 흐름 | 사칭, 원본 유포, 합성물 피해를 접수한 뒤 어떤 절차를 거치는지 |
-| 통합 접수 예시 | 여러 곳에 신고할 때 한 번만 묻는 질문과 게시물별로 묻는 질문 |
-| 전체 구조도 | 브라우저 안의 에이전트와 각 플랫폼 서버가 주고받는 요청과 응답 |
-| 역할별 분담 · 기능별 분담 | 개발 작업을 세 사람이 나누는 두 가지 방법 |
-| 티켓 의존성 | 각 작업에 필요한 정보가 어디에서 오고 결과가 어디로 넘어가는지 |
-| AI 인계용 명세 | 작업 한 건의 구현 범위, 입력과 출력, 예외 처리, 시험 방법을 담은 파일 |
+[12월 17일 설계안 비교 자료](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/d8bc5eb442f43aad51b5e9b63f420105d705ef48/docs/service-design)는 당시 버전에서 볼 수 있습니다.

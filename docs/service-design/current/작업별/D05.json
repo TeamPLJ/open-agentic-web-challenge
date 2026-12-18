@@ -1,0 +1,407 @@
+{
+  "id": "D05",
+  "title": "목적별 동의와 위임 발급",
+  "owner": "박준",
+  "location": "사용자 브라우저",
+  "folder": "desk/grants",
+  "branch": "work/d05-grants",
+  "process": "조회·신고·지문·과거 대조·보호·수신·해지·상태 확인을 분리합니다. 국문과 영문으로 처리 항목, 목적, 보관 기간, 거절 영향, 제공자와 국외 전송 여부를 안내합니다. 선택 항목은 기본 해제합니다. 위임 번호 grant는 탭이 새로 발급합니다. 현재 세션의 저장소에서 원본을 찾고 번호가 없거나 공백이면 중단합니다. STATUS는 문자열 번호 하나만 허용합니다.",
+  "exclude": "실제 전송 승인과 등록 해지",
+  "acceptance": "STATUS는 원래 사이트 한 곳과 요청 한 건으로만 새로 발급합니다. 거절해도 다른 목적의 동의는 남습니다.",
+  "decision": "선택한 범위가 유효한가요?",
+  "success": "목적별 위임",
+  "otherwise": "위임 미발급",
+  "meanings": {
+    "caseId": "사건 식별자",
+    "sites": "허용한 플랫폼 목록",
+    "grant": "탭이 발급한 위임 번호 문자열",
+    "purposes": "허가한 동작의 목적 목록",
+    "active": "위임 유효 여부"
+  },
+  "example": "G1은 C6에서 선택한 두 사이트의 공개 조회·계정 검색과 신고 위임입니다. 개별 쓰기는 다시 승인받습니다. STATUS는 새 G2에 원래 사이트 한 곳과 요청 한 건만 담습니다. 보관 종료 시점과 제공자·국외 전송 여부는 실제 설정으로 고지합니다.",
+  "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
+  "incoming": [
+    {
+      "sender": "D02",
+      "receiver": "D05",
+      "fields": [
+        "caseId",
+        "type",
+        "subject",
+        "region"
+      ],
+      "transfer": "당사자와 지역을 확인하고 허용 목적 제시"
+    },
+    {
+      "sender": "D15",
+      "receiver": "D05",
+      "fields": [
+        "caseId",
+        "requests"
+      ],
+      "transfer": "선택한 사이트와 번호 한 쌍만 새 STATUS 범위에 추가"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "D05",
+      "receiver": "D06",
+      "fields": [
+        "active",
+        "sites",
+        "purposes"
+      ],
+      "transfer": "위임과 지원 범위 교집합만 계획"
+    },
+    {
+      "sender": "D05",
+      "receiver": "R03",
+      "fields": [
+        "sites",
+        "active"
+      ],
+      "transfer": "출처별 동의 화면에서 목적 확인"
+    },
+    {
+      "sender": "D05",
+      "receiver": "R08",
+      "fields": [
+        "grant",
+        "caseId",
+        "sites",
+        "purposes",
+        "active",
+        "requestIds"
+      ],
+      "transfer": "탭에 보관한 전체 객체를 grantRecord로 대조"
+    },
+    {
+      "sender": "D05",
+      "receiver": "R11",
+      "fields": [
+        "grant",
+        "caseId",
+        "sites",
+        "purposes",
+        "active",
+        "requestIds"
+      ],
+      "transfer": "상태 확인 전용 원본을 newGrant로 사용"
+    },
+    {
+      "sender": "D05",
+      "receiver": "D12",
+      "fields": [
+        "grant",
+        "caseId",
+        "sites",
+        "purposes",
+        "requestIds",
+        "active"
+      ],
+      "transfer": "위임 원본 전체를 grantRecord로 대조하고 번호만 binding에 고정"
+    },
+    {
+      "sender": "D05",
+      "receiver": "D16",
+      "fields": [
+        "grant"
+      ],
+      "transfer": "철회할 위임과 현재 위임 대조"
+    },
+    {
+      "sender": "D05",
+      "receiver": "K01",
+      "fields": [
+        "active",
+        "purposes"
+      ],
+      "transfer": "HASH 목적을 처리 동의에 반영"
+    },
+    {
+      "sender": "D05",
+      "receiver": "K02",
+      "fields": [
+        "active",
+        "purposes"
+      ],
+      "transfer": "FACE_PAST와 PROTECT를 독립 확인"
+    },
+    {
+      "sender": "D05",
+      "receiver": "P11",
+      "fields": [
+        "purposes"
+      ],
+      "transfer": "HASH 동의만 사용"
+    },
+    {
+      "sender": "D05",
+      "receiver": "P12",
+      "fields": [
+        "purposes"
+      ],
+      "transfer": "PROTECT 동의만 사용"
+    },
+    {
+      "sender": "D05",
+      "receiver": "P13",
+      "fields": [
+        "purposes"
+      ],
+      "transfer": "NOTICE 수신 동의만 사용"
+    },
+    {
+      "sender": "D05",
+      "receiver": "P14",
+      "fields": [
+        "purposes"
+      ],
+      "transfer": "CANCEL 전용 권한만 사용"
+    },
+    {
+      "sender": "D05",
+      "receiver": "R09",
+      "fields": [
+        "grant",
+        "caseId",
+        "sites",
+        "purposes",
+        "requestIds",
+        "active"
+      ],
+      "transfer": "승인 이후 탭에서 다시 읽은 원본으로 목적·사이트·사건·철회 재검사"
+    }
+  ],
+  "neighbors": {
+    "D02": "피해 유형과 자격 판정",
+    "D15": "사건 파일 저장과 복원",
+    "D06": "조사 동작 한 개 계획",
+    "R03": "협력 사이트 동의와 정확한 이름 조회",
+    "R08": "세션 대조와 읽기 도구 호출",
+    "R11": "유실·복원 후 상태 조회 위임",
+    "D12": "실제 본문과 목적지 건별 승인",
+    "D16": "위임 철회와 임시 자료 폐기",
+    "K01": "사본 지문 준비와 해제",
+    "K02": "본인 사진 준비와 품질 확인",
+    "P11": "사본 지문 제출 초안",
+    "P12": "향후 보호 등록 초안",
+    "P13": "보호 알림 수신",
+    "P14": "보호 해지 초안",
+    "R09": "쓰기 직전 승인 소진과 전송"
+  },
+  "retest": [
+    "D05",
+    "D06",
+    "R03",
+    "R08",
+    "R11",
+    "D12",
+    "D16",
+    "K01",
+    "K02",
+    "P11",
+    "P12",
+    "P13",
+    "P14",
+    "R09"
+  ],
+  "exampleTypes": {
+    "input": {
+      "caseId": "string",
+      "sites": [
+        "string"
+      ],
+      "grant": "string",
+      "purposes": [
+        "string"
+      ],
+      "agree": "boolean"
+    },
+    "output": {
+      "caseId": "string",
+      "sites": [
+        "string"
+      ],
+      "grant": "string",
+      "purposes": [
+        "string"
+      ],
+      "active": "boolean",
+      "requestIds": "array"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "agree": true
+      },
+      "expected": {
+        "caseId": "C6",
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "active": true,
+        "requestIds": []
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "agree": false
+      },
+      "expected": {
+        "active": false
+      }
+    },
+    {
+      "scenario": "조회 번호 혼합",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "SOCIAL"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "STATUS"
+        ],
+        "agree": true,
+        "requestIds": [
+          "Q1",
+          "Q2"
+        ]
+      },
+      "expected": {
+        "active": false
+      }
+    },
+    {
+      "scenario": "빈 조회 번호",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "STATUS"
+        ],
+        "agree": true,
+        "requestIds": [
+          null
+        ]
+      },
+      "expected": {
+        "active": false
+      }
+    },
+    {
+      "scenario": "공백 사건",
+      "input": {
+        "caseId": " ",
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "agree": true
+      },
+      "expected": {
+        "active": false
+      }
+    },
+    {
+      "scenario": "일반 위임에 요청 번호 혼입",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "grant": "G1",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "agree": true,
+        "requestIds": [
+          "QV1"
+        ]
+      },
+      "expected": {
+        "active": false
+      }
+    },
+    {
+      "scenario": "조회 한 건 발급",
+      "input": {
+        "caseId": "C6",
+        "sites": [
+          "VIDEO"
+        ],
+        "grant": "G2",
+        "purposes": [
+          "STATUS"
+        ],
+        "agree": true,
+        "active": true,
+        "requestIds": [
+          "QV1"
+        ]
+      },
+      "expected": {
+        "caseId": "C6",
+        "sites": [
+          "VIDEO"
+        ],
+        "grant": "G2",
+        "active": true,
+        "purposes": [
+          "STATUS"
+        ],
+        "requestIds": [
+          "QV1"
+        ]
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

@@ -1,0 +1,230 @@
+{
+  "id": "K03",
+  "title": "사이트별 내부 대조 자료 연결",
+  "owner": "정승희",
+  "location": "각 사이트 내부",
+  "folder": "match/resolve",
+  "branch": "work/k03-resolve",
+  "process": "자기 사이트의 준비된 참조와 같은 버전의 항목을 내부 작업에 연결합니다. 만료·출처·권한·준비 여부를 검사합니다. K05의 modelVersion과 실행 환경의 installed가 같고 ready가 참이어야 합니다.",
+  "exclude": "다른 사이트 참조 조회와 점수 공개",
+  "acceptance": "별칭이 같아도 다른 사이트 자료는 연결할 수 없습니다. 내부 번호와 자료는 서버에만 둡니다.",
+  "decision": "사이트와 참조가 유효한가요?",
+  "success": "내부 작업",
+  "otherwise": "대조 보류",
+  "meanings": {
+    "site": "플랫폼 식별자",
+    "modelVersion": "사용을 허용한 모델 또는 지문 처리 모듈의 버전",
+    "installed": "현재 기기나 서버에 설치된 처리 모듈의 버전",
+    "module": "개별 평가할 모듈 이름"
+  },
+  "example": "T1과 일치하는 사이트 내부 별칭이 확인된 경우에만 검증된 글 버전을 J1에 연결합니다. job과 items는 내부 전용입니다. 얼굴 자료를 사이트 사이에서 공용 식별자로 공유하지 않습니다.",
+  "privacy": "이미지·모델·가중치의 사용과 표시 조건을 확인합니다. 원본·특징·점수는 외부에 공개하지 않습니다.",
+  "incoming": [
+    {
+      "sender": "R08",
+      "receiver": "K03",
+      "fields": [
+        "args"
+      ],
+      "transfer": "match_past의 ref로 사이트 내부 항목 확인"
+    },
+    {
+      "sender": "P01",
+      "receiver": "K03",
+      "fields": [
+        "rows"
+      ],
+      "transfer": "내부 사용이 가능한 글만 items로 선정"
+    },
+    {
+      "sender": "K05",
+      "receiver": "K03",
+      "fields": [
+        "module",
+        "ready",
+        "modelVersion"
+      ],
+      "transfer": "서버 버전이 같은 경우에만 내부 대조 허용"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "K03",
+      "receiver": "K04",
+      "fields": [
+        "site",
+        "items",
+        "job"
+      ],
+      "transfer": "내부 작업의 항목별 판정과 선택 여부 대조"
+    }
+  ],
+  "neighbors": {
+    "R08": "세션 대조와 읽기 도구 호출",
+    "P01": "가상 게시물과 미리보기 자료",
+    "K05": "모델 선정과 교체 평가",
+    "K04": "통합 대조와 위치 공개 판정"
+  },
+  "retest": [
+    "K03",
+    "K04"
+  ],
+  "exampleTypes": {
+    "input": {
+      "site": "string",
+      "refSite": "string",
+      "verified": "boolean",
+      "ready": "boolean",
+      "job": "string",
+      "items": [
+        {
+          "service": "string",
+          "postId": "string",
+          "version": "integer"
+        }
+      ],
+      "modelVersion": "string",
+      "installed": "string",
+      "module": "string"
+    },
+    "output": {
+      "site": "string",
+      "job": "string",
+      "items": [
+        {
+          "service": "string",
+          "postId": "string",
+          "version": "integer"
+        }
+      ]
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "site": "SOCIAL",
+        "refSite": "SOCIAL",
+        "verified": true,
+        "ready": true,
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ],
+        "modelVersion": "M1",
+        "installed": "M1",
+        "module": "FACE"
+      },
+      "expected": {
+        "site": "SOCIAL",
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ]
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "site": "SOCIAL",
+        "refSite": "VIDEO",
+        "verified": true,
+        "ready": true,
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ],
+        "modelVersion": "M1",
+        "installed": "M1",
+        "module": "FACE"
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "미준비",
+      "input": {
+        "site": "SOCIAL",
+        "refSite": "SOCIAL",
+        "verified": true,
+        "ready": false,
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ],
+        "modelVersion": "M1",
+        "installed": "M1",
+        "module": "FACE"
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "평가 버전 불일치 또는 누락",
+      "input": {
+        "site": "SOCIAL",
+        "refSite": "SOCIAL",
+        "verified": true,
+        "ready": true,
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ],
+        "modelVersion": "M2",
+        "installed": "M1",
+        "module": "FACE"
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    },
+    {
+      "scenario": "평가 버전 불일치 또는 누락",
+      "input": {
+        "site": "SOCIAL",
+        "refSite": "SOCIAL",
+        "verified": true,
+        "ready": true,
+        "job": "J1",
+        "items": [
+          {
+            "service": "PROFILE",
+            "postId": "17",
+            "version": 2
+          }
+        ],
+        "modelVersion": null,
+        "installed": "M1",
+        "module": "FACE"
+      },
+      "expected": {
+        "state": "HOLD"
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

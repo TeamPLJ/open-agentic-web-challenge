@@ -1,0 +1,394 @@
+{
+  "id": "P06",
+  "title": "신고 양식과 필수 항목 선택",
+  "owner": "이성빈",
+  "location": "사용자 브라우저",
+  "folder": "platform/forms",
+  "branch": "work/p06-forms",
+  "process": "지역·자격·서비스·피해 사유·위치를 대조하고 시연용 다섯 양식 중 하나를 고릅니다. 공통 칸과 대상별 칸을 나눕니다. F1은 US에서 본인이 intimate=true로 답한 경우만 엽니다. 누락·거절·KR의 프로필 이미지 피해는 직접 안내합니다. 같은 프로필의 사칭은 별개인 F2로 확인합니다.",
+  "exclude": "질문 통합과 사용자 답 저장",
+  "acceptance": "원본 영상에는 변경 설명을 요구하지 않습니다. 지원하지 않는 조합과 검색결과 제외는 안내로 끝냅니다.",
+  "decision": "적용 가능한 양식인가요?",
+  "success": "필수 질문 목록",
+  "otherwise": "직접 진행 안내",
+  "meanings": {
+    "site": "플랫폼 식별자",
+    "service": "플랫폼 안의 서비스",
+    "type": "이번에 고른 피해 사유",
+    "subject": "당사자 자격",
+    "region": "선택 지역",
+    "confirmed": "사용자가 직접 확인한 선택",
+    "intimate": "사적인 이미지인지 본인이 확인한 답 또는 미확인"
+  },
+  "example": "가상 양식 F1은 미국의 성인 본인과 사적인 이미지 조건을 확인합니다. F2는 프로필 사칭, I1과 I2는 사진 서비스의 이미지 피해와 사칭, Y1은 영상 피해입니다. KR·US 밖은 안내로 보냅니다. 실제 서비스의 접수 자격은 별도로 확인합니다.",
+  "privacy": "브라우저에서만 질문·답·동의와 등록 상태를 확인합니다. 초안 생성과 알림 수신만으로 서버에 쓰지 않습니다. 사용자 승인 뒤 런타임이 허용 필드만 전송합니다.",
+  "incoming": [
+    {
+      "sender": "D02",
+      "receiver": "P06",
+      "fields": [
+        "region",
+        "subject",
+        "intimate"
+      ],
+      "transfer": "본인 확인값만 사용하고 사유는 D10의 단일 선택 사용"
+    },
+    {
+      "sender": "D10",
+      "receiver": "P06",
+      "fields": [
+        "site",
+        "service",
+        "type",
+        "confirmed"
+      ],
+      "transfer": "확인한 위치와 사유로 양식 선택"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "P06",
+      "receiver": "D11",
+      "fields": [
+        "common",
+        "local"
+      ],
+      "transfer": "해당 위치의 targets 원소에 질문 목록 추가"
+    },
+    {
+      "sender": "P06",
+      "receiver": "P07",
+      "fields": [
+        "formId",
+        "common",
+        "local"
+      ],
+      "transfer": "common 다음 local 순으로 fields 생성"
+    }
+  ],
+  "neighbors": {
+    "D02": "피해 유형과 자격 판정",
+    "D10": "사용자가 선택한 대상 확정",
+    "D11": "공통 질문과 대상별 답 분배",
+    "P07": "신고 초안과 누락 검사"
+  },
+  "retest": [
+    "P06",
+    "D11",
+    "P07"
+  ],
+  "exampleTypes": {
+    "input": {
+      "site": "string",
+      "service": "string",
+      "type": "string",
+      "subject": "string",
+      "region": "string",
+      "confirmed": "boolean"
+    },
+    "output": {
+      "formId": "string",
+      "common": [
+        "string"
+      ],
+      "local": [
+        "string"
+      ]
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true
+      },
+      "expected": {
+        "formId": "Y1",
+        "common": [
+          "capacity",
+          "description"
+        ],
+        "local": [
+          "position",
+          "medium",
+          "timeRange"
+        ]
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "site": "SOCIAL",
+        "service": "VIDEO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "합성 영상",
+      "input": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "type": "SYNTHETIC",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true
+      },
+      "expected": {
+        "formId": "Y1",
+        "common": [
+          "capacity",
+          "description"
+        ],
+        "local": [
+          "position",
+          "medium",
+          "change",
+          "timeRange"
+        ]
+      }
+    },
+    {
+      "scenario": "F1 적용",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "formId": "F1",
+        "common": [
+          "capacity",
+          "kind",
+          "consent"
+        ],
+        "local": [
+          "ageAtCreation"
+        ]
+      }
+    },
+    {
+      "scenario": "F1 확인 전",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": false,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "F2 적용",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "IMPERSONATION",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "formId": "F2",
+        "common": [],
+        "local": [
+          "displayName",
+          "profile",
+          "capacity"
+        ]
+      }
+    },
+    {
+      "scenario": "F2 확인 전",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "IMPERSONATION",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": false,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "I1 적용",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PHOTO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "formId": "I1",
+        "common": [],
+        "local": [
+          "subject",
+          "relationship",
+          "position"
+        ]
+      }
+    },
+    {
+      "scenario": "I1 확인 전",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PHOTO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": false,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "I2 적용",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PHOTO",
+        "type": "IMPERSONATION",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "formId": "I2",
+        "common": [],
+        "local": [
+          "profile",
+          "userName",
+          "capacity"
+        ]
+      }
+    },
+    {
+      "scenario": "I2 확인 전",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PHOTO",
+        "type": "IMPERSONATION",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": false,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "Y1 적용",
+      "input": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "formId": "Y1",
+        "common": [
+          "capacity",
+          "description"
+        ],
+        "local": [
+          "position",
+          "medium",
+          "timeRange"
+        ]
+      }
+    },
+    {
+      "scenario": "Y1 확인 전",
+      "input": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": false,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "F1 자격 미충족",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "F1 자격 미충족",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "US",
+        "confirmed": true,
+        "intimate": false
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    },
+    {
+      "scenario": "F1 자격 미충족",
+      "input": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "type": "NCII",
+        "subject": "SELF_ADULT",
+        "region": "KR",
+        "confirmed": true,
+        "intimate": true
+      },
+      "expected": {
+        "state": "GUIDANCE"
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n### 양식별 필수 답\n\n| 서비스와 사유 | 같은 사실이면 공유 | 대상별로 확인 |\n|---|---|---|\n| PROFILE · F1 비동의·합성, 미국·사적 이미지 | capacity 본인 자격, kind 사유, consent 공개 동의 여부 | ageAtCreation 촬영 당시 성인 여부 |\n| PROFILE · F2 사칭 | 없음 | displayName 표시명, profile 대상 번호, capacity |\n| PHOTO · I1 비동의·합성 | 없음 | subject 대상, relationship 관계, position 위치 |\n| PHOTO · I2 사칭 | 없음 | profile 대상 번호, userName 계정명, capacity |\n| VIDEO · Y1 비동의·합성 | capacity, description 피해 설명 | position 위치, medium 영상 속 이미지·음성, 합성인 경우 change 변경 설명, timeRange 분·초 |\n\n같은 사건·사람·목적·사실·사유에서만 같은 의미의 답을 공유합니다. 가상 시험의 지역은 US와 KR입니다. 성인 본인 외에는 안내로 멈춥니다. 검색결과 제외·신분증·서명은 사용자가 직접 진행합니다. 이 표는 시연용 양식입니다.",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

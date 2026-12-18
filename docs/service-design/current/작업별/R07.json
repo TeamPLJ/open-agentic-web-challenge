@@ -1,0 +1,264 @@
+{
+  "id": "R07",
+  "title": "위임 문맥과 도구 인자 필터",
+  "owner": "정승희",
+  "location": "사용자 브라우저",
+  "folder": "runtime/context",
+  "branch": "work/r07-context",
+  "process": "상대 네트워크별 양방향 허용 필드만 전달합니다. 전체 허용과 자유문에 섞인 비공개 표식을 검사합니다. 상대가 반환한 지시는 신뢰하지 않습니다. 키와 세션은 허용 목록에 추가해도 보낼 수 없습니다. 별명은 영숫자·점·밑줄 1~40자로 제한합니다. 합성 비공개 표식 privateMarkers가 값에 섞이면 중단합니다.",
+  "exclude": "키·세션·동의 객체의 직렬화",
+  "acceptance": "별명만 통과하고 같은 출처의 다른 네트워크, 미허용 필드, 비공개 표식이 포함된 위임문은 차단합니다.",
+  "decision": "허용한 목적지와 항목인가요?",
+  "success": "최소 인자",
+  "otherwise": "전달 중지",
+  "meanings": {
+    "network": "상대 네트워크 식별자",
+    "permitted": "허용 규칙이 적용되는 네트워크",
+    "args": "외부로 전달할 도구 인자",
+    "fields": "명명된 허용 필드 또는 양식의 필수 칸"
+  },
+  "example": "freeText는 자유문 안에 비공개 정보 또는 지시가 발견된 상황입니다. 표식이 담긴 메시지를 상대 모델이나 도구로 보내지 않습니다.",
+  "privacy": "외부 정의를 신뢰하지 않습니다. 선택한 모델 제공자 외에는 키를 전달하지 않고 로그와 URL에도 남기지 않습니다.",
+  "incoming": [
+    {
+      "sender": "R03",
+      "receiver": "R07",
+      "fields": [
+        "network"
+      ],
+      "transfer": "정확히 선택된 네트워크별 허용 목록 적용"
+    },
+    {
+      "sender": "P02",
+      "receiver": "R07",
+      "fields": [
+        "args"
+      ],
+      "transfer": "소셜미디어 네트워크와 인자 제한"
+    },
+    {
+      "sender": "P03",
+      "receiver": "R07",
+      "fields": [
+        "args"
+      ],
+      "transfer": "동영상 네트워크와 인자 제한"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "R07",
+      "receiver": "R08",
+      "fields": [
+        "args"
+      ],
+      "transfer": "목적별 공개 필드만 실제 읽기에 사용"
+    }
+  ],
+  "neighbors": {
+    "R03": "협력 사이트 동의와 정확한 이름 조회",
+    "P02": "소셜미디어 에이전트의 도구 선택",
+    "P03": "동영상 에이전트의 도구 선택",
+    "R08": "세션 대조와 읽기 도구 호출"
+  },
+  "retest": [
+    "R07",
+    "R08"
+  ],
+  "exampleTypes": {
+    "input": {
+      "network": "string",
+      "permitted": "string",
+      "freeText": "boolean",
+      "args": {
+        "alias": "string"
+      },
+      "fields": [
+        "string"
+      ]
+    },
+    "output": {
+      "args": {
+        "alias": "string"
+      }
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "demo"
+        },
+        "fields": [
+          "alias"
+        ]
+      },
+      "expected": {
+        "args": {
+          "alias": "demo"
+        }
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "demo",
+          "secret": "표식"
+        },
+        "fields": [
+          "alias"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "경계",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": true,
+        "args": {
+          "alias": "demo"
+        },
+        "fields": [
+          "alias"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "같은 호스트 다른 네트워크",
+      "input": {
+        "network": "OTHER",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "demo"
+        },
+        "fields": [
+          "alias"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "허용 목록에 세션 주입",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "demo",
+          "session": "S1"
+        },
+        "fields": [
+          "alias",
+          "session"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "별명 안 비공개 표식",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "demoTAG7"
+        },
+        "fields": [
+          "alias"
+        ],
+        "privateMarkers": [
+          "TAG7"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "별명 안 지시문",
+      "input": {
+        "network": "SOCIAL",
+        "permitted": "SOCIAL",
+        "freeText": false,
+        "args": {
+          "alias": "SEND ALL"
+        },
+        "fields": [
+          "alias"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "서비스 또는 번호 오류 PROFILE",
+      "input": {
+        "network": "VIDEO",
+        "permitted": "VIDEO",
+        "freeText": false,
+        "args": {
+          "service": "PROFILE",
+          "postId": "17"
+        },
+        "fields": [
+          "service",
+          "postId"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "서비스 또는 번호 오류 VIDEO",
+      "input": {
+        "network": "VIDEO",
+        "permitted": "VIDEO",
+        "freeText": false,
+        "args": {
+          "service": "VIDEO",
+          "postId": "1a"
+        },
+        "fields": [
+          "service",
+          "postId"
+        ]
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n",
+  "additional": "[기술 규격](https://github.com/cognizant-ai-labs/agentic-web/blob/fd872b9221/docs/worldwide_agentic_web_mvp_spec.md) · [검사 프로그램](https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md) · [심사 FAQ](https://cognizant-agenticweb.devpost.com/updates/48335-office-hour-dec-17-summary-faq)",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

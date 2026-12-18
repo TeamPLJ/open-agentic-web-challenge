@@ -1,0 +1,266 @@
+{
+  "id": "D15",
+  "title": "사건 파일 저장과 복원",
+  "owner": "박준",
+  "location": "사용자 브라우저",
+  "folder": "desk/restore",
+  "branch": "work/d15-restore",
+  "process": "발송을 시도한 건만 파일 버전·사건 번호·사이트와 요청 번호 쌍으로 저장합니다. 불러오면 중복과 추가 필드를 거부합니다. 저장 입력은 D13의 caseId와 entries이며 출력은 file입니다. 복원 입력은 이 file 하나입니다. 탭 종료 전 사용자가 저장할 수 있게 유실 즉시 저장 버튼을 제공합니다. 저장하지 않은 파일을 자동 복구한다고 약속하지 않습니다.",
+  "exclude": "키·권한·답·승인 저장과 자동 조회",
+  "acceptance": "재개 직후 한도와 권한이 모두 0이고 미발송 답은 다시 확인합니다.",
+  "decision": "유효한 고유 요청 목록인가요?",
+  "success": "잠긴 사건 복원",
+  "otherwise": "파일 거절",
+  "meanings": {
+    "caseId": "사건 식별자",
+    "entries": "사건 카드에 누적된 응답"
+  },
+  "example": "파일 버전 1의 requests에는 시도한 사이트와 번호 쌍만 둡니다. 다른 탭에서는 파일을 신뢰하지 않고 서버가 현재 로그인 계정 소유 여부를 다시 확인합니다.",
+  "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
+  "incoming": [
+    {
+      "sender": "D01",
+      "receiver": "D15",
+      "fields": [
+        "route"
+      ],
+      "transfer": "RESTORE일 때만 로컬 파일 열기"
+    },
+    {
+      "sender": "D13",
+      "receiver": "D15",
+      "fields": [
+        "caseId",
+        "entries"
+      ],
+      "transfer": "시도한 건의 site와 requestId만 file.requests에 저장"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "D15",
+      "receiver": "D05",
+      "fields": [
+        "caseId",
+        "requests"
+      ],
+      "transfer": "선택한 사이트와 번호 한 쌍만 새 STATUS 범위에 추가"
+    },
+    {
+      "sender": "D15",
+      "receiver": "R11",
+      "fields": [
+        "caseId",
+        "requests"
+      ],
+      "transfer": "권한이 없는 복원 목록에서 한 쌍 선택"
+    },
+    {
+      "sender": "D15",
+      "receiver": "D13",
+      "fields": [
+        "caseId",
+        "requests"
+      ],
+      "transfer": "새 로그인 뒤 소유자가 확인된 번호만 attempts로 사용"
+    },
+    {
+      "sender": "D15",
+      "receiver": "D12",
+      "fields": [
+        "restored"
+      ],
+      "transfer": "복원 탭의 승인 금지"
+    },
+    {
+      "sender": "D15",
+      "receiver": "R06",
+      "fields": [
+        "remaining",
+        "restored"
+      ],
+      "transfer": "일반 호출 한도 0을 유지하고 새 STATUS는 별도 검사"
+    },
+    {
+      "sender": "D15",
+      "receiver": "R08",
+      "fields": [
+        "remaining",
+        "restored"
+      ],
+      "transfer": "복원 탭은 STATUS 외 읽기 금지"
+    },
+    {
+      "sender": "D15",
+      "receiver": "R09",
+      "fields": [
+        "remaining",
+        "restored"
+      ],
+      "transfer": "기존 권한과 쓰기 복원 금지"
+    }
+  ],
+  "neighbors": {
+    "D01": "사건 시작과 재개 선택",
+    "D13": "접수증과 사건 카드 갱신",
+    "D05": "목적별 동의와 위임 발급",
+    "R11": "유실·복원 후 상태 조회 위임",
+    "D12": "실제 본문과 목적지 건별 승인",
+    "R06": "실행 한도 다섯 가지와 순환 검사",
+    "R08": "세션 대조와 읽기 도구 호출",
+    "R09": "쓰기 직전 승인 소진과 전송"
+  },
+  "retest": [
+    "D15",
+    "D05",
+    "R11",
+    "D13",
+    "D12",
+    "R06",
+    "R08",
+    "R09"
+  ],
+  "exampleTypes": {
+    "input": {
+      "file": {
+        "version": "integer",
+        "caseId": "string",
+        "requests": [
+          {
+            "site": "string",
+            "requestId": "string"
+          }
+        ]
+      }
+    },
+    "output": {
+      "caseId": "string",
+      "requests": [
+        {
+          "site": "string",
+          "requestId": "string"
+        }
+      ],
+      "active": "boolean",
+      "remaining": "integer",
+      "restored": "boolean"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "file": {
+          "version": 1,
+          "caseId": "C6",
+          "requests": [
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "caseId": "C6",
+        "requests": [
+          {
+            "site": "VIDEO",
+            "requestId": "QV1"
+          }
+        ],
+        "active": false,
+        "remaining": 0,
+        "restored": true
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "file": {
+          "version": 1,
+          "caseId": "C6",
+          "requests": [
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            }
+          ],
+          "remaining": 2
+        }
+      },
+      "expected": {
+        "state": "INVALID"
+      }
+    },
+    {
+      "scenario": "중복 번호",
+      "input": {
+        "file": {
+          "version": 1,
+          "caseId": "C6",
+          "requests": [
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            },
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "INVALID"
+      }
+    },
+    {
+      "scenario": "미결 카드 최소 저장",
+      "input": {
+        "caseId": "C6",
+        "entries": [
+          {
+            "site": "VIDEO",
+            "requestId": "QV1",
+            "code": "UNKNOWN_OUTCOME",
+            "revision": 0
+          }
+        ]
+      },
+      "expected": {
+        "file": {
+          "version": 1,
+          "caseId": "C6",
+          "requests": [
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "scenario": "잘못된 파일 버전",
+      "input": {
+        "file": {
+          "version": true,
+          "caseId": "C6",
+          "requests": [
+            {
+              "site": "VIDEO",
+              "requestId": "QV1"
+            }
+          ]
+        }
+      },
+      "expected": {
+        "state": "INVALID"
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

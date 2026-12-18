@@ -1,0 +1,415 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>P06　신고 양식과 필수 항목 선택 · TeamPLJ</title><link rel="stylesheet" href="style.css"></head><body><header><a class="brand" href="../index.html">TeamPLJ　/　통합 접수</a><nav><a href="architecture.html">전체 구조도</a><a href="workflow.html">실행 순서</a><a href="service.html">서비스 흐름</a><a href="handoff.html">인계 흐름</a><a href="tickets.html">작업 51개</a><a href="dependencies.html">의존성</a><a href="tickets.html#K01">코어 작업</a><a href="tickets.html#branches">분업·브랜치</a><a href="tickets.html#ai">AI 인계</a></nav></header><main><div class="row"><h1>P06　신고 양식과 필수 항목 선택</h1><div><button data-zoom=".8" aria-label="축소">−</button> <button data-zoom="0">전체 보기</button> <button data-zoom="1.25" aria-label="확대">＋</button></div></div><div class="lineup"><a href="tickets.html#P06">작업 목록</a><a href="dependencies.html#P06">선행 입력과 변경 영향</a><a href="작업별/P06.md" download>이슈 MD</a>　<a href="작업별/P06.json" download>AI용 JSON</a><a href="예시/example_P06.py" download>예시 코드</a></div><p><strong>이성빈</strong> · 사용자 브라우저 · <code>platform/forms</code> · 제안 브랜치 <code>work/p06-forms</code></p>
+<p>지역·자격·서비스·피해 사유·위치를 대조하고 시연용 다섯 양식 중 하나를 고릅니다. 공통 칸과 대상별 칸을 나눕니다. F1은 US에서 본인이 intimate=true로 답한 경우만 엽니다. 누락·거절·KR의 프로필 이미지 피해는 직접 안내합니다. 같은 프로필의 사칭은 별개인 F2로 확인합니다.</p>
+<div class="chart"><svg id="diagram1" width="100%" xmlns="http://www.w3.org/2000/svg" class="flowchart" style="max-width: 475.484375px;" viewBox="0 0 475.484375 425.921875" role="graphics-document document" aria-roledescription="flowchart-v2"><style>#diagram1{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;fill:#000000;}@keyframes edge-animation-frame{from{stroke-dashoffset:0;}}@keyframes dash{to{stroke-dashoffset:0;}}#diagram1 .edge-animation-slow{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 50s linear infinite;stroke-linecap:round;}#diagram1 .edge-animation-fast{stroke-dasharray:9,5!important;stroke-dashoffset:900;animation:dash 20s linear infinite;stroke-linecap:round;}#diagram1 .error-icon{fill:#552222;}#diagram1 .error-text{fill:#552222;stroke:#552222;}#diagram1 .edge-thickness-normal{stroke-width:1px;}#diagram1 .edge-thickness-thick{stroke-width:3.5px;}#diagram1 .edge-pattern-solid{stroke-dasharray:0;}#diagram1 .edge-thickness-invisible{stroke-width:0;fill:none;}#diagram1 .edge-pattern-dashed{stroke-dasharray:3;}#diagram1 .edge-pattern-dotted{stroke-dasharray:2;}#diagram1 .marker{fill:#666;stroke:#666;}#diagram1 .marker.cross{stroke:#666;}#diagram1 svg{font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:16px;}#diagram1 p{margin:0;}#diagram1 .label{font-family:"trebuchet ms",verdana,arial,sans-serif;color:#000000;}#diagram1 .cluster-label text{fill:#333;}#diagram1 .cluster-label span{color:#333;}#diagram1 .cluster-label span p{background-color:transparent;}#diagram1 .label text,#diagram1 span{fill:#000000;color:#000000;}#diagram1 .node rect,#diagram1 .node circle,#diagram1 .node ellipse,#diagram1 .node polygon,#diagram1 .node path{fill:#eee;stroke:#999;stroke-width:1px;}#diagram1 .rough-node .label text,#diagram1 .node .label text,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-anchor:middle;}#diagram1 .node .katex path{fill:#000;stroke:#000;stroke-width:1px;}#diagram1 .rough-node .label,#diagram1 .node .label,#diagram1 .image-shape .label,#diagram1 .icon-shape .label{text-align:center;}#diagram1 .node.clickable{cursor:pointer;}#diagram1 .root .anchor path{fill:#666!important;stroke-width:0;stroke:#666;}#diagram1 .arrowheadPath{fill:#333333;}#diagram1 .edgePaths .path{stroke:#666;stroke-width:1px;}#diagram1 .flowchart-link{stroke:#666;fill:none;}#diagram1 .edgeLabel{background-color:white;text-align:center;}#diagram1 .edgeLabel p{background-color:white;}#diagram1 .edgeLabel rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .labelBkg{background-color:rgba(255, 255, 255, 0.5);}#diagram1 .cluster rect{fill:hsl(0, 0%, 98.9215686275%);stroke:#707070;stroke-width:1px;}#diagram1 .cluster text{fill:#333;}#diagram1 .cluster span{color:#333;}#diagram1 .node .collapsed-indicator{fill:#707070;stroke:none;opacity:0.6;}#diagram1 .node .collapsed-separator{stroke:#707070;stroke-width:0.75px;}#diagram1 div.mermaidTooltip{position:absolute;text-align:center;max-width:200px;padding:2px;font-family:"trebuchet ms",verdana,arial,sans-serif;font-size:12px;background:hsl(-160, 0%, 93.3333333333%);border:1px solid #707070;border-radius:2px;pointer-events:none;z-index:100;}#diagram1 .flowchartTitleText{text-anchor:middle;font-size:18px;fill:#000000;}#diagram1 rect.text{fill:none;stroke-width:0;}#diagram1 .icon-shape,#diagram1 .image-shape{background-color:white;text-align:center;}#diagram1 .icon-shape p,#diagram1 .image-shape p{background-color:white;padding:2px;}#diagram1 .icon-shape .label rect,#diagram1 .image-shape .label rect{opacity:0.5;background-color:white;fill:white;}#diagram1 .label-icon{display:inline-block;height:1em;overflow:visible;vertical-align:-0.125em;}#diagram1 .node .label-icon path{fill:currentColor;stroke:revert;stroke-width:revert;}#diagram1 .node .neo-node{stroke:#999;}#diagram1 [data-look="neo"].node rect,#diagram1 [data-look="neo"].cluster rect,#diagram1 [data-look="neo"].node polygon{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].swimlane.cluster rect{filter:none;}#diagram1 [data-look="neo"].node path{stroke:url(#diagram1-gradient);stroke-width:1px;}#diagram1 [data-look="neo"].node .outer-path{filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node .neo-line path{stroke:#999;filter:none;}#diagram1 [data-look="neo"].node circle{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].node circle .state-start{fill:#000000;}#diagram1 [data-look="neo"].icon-shape .icon{fill:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 [data-look="neo"].icon-shape .icon-neo path{stroke:url(#diagram1-gradient);filter:drop-shadow( 1px 2px 2px rgba(185,185,185,1));}#diagram1 :root{--mermaid-font-family:"trebuchet ms",verdana,arial,sans-serif;}</style><g><marker id="diagram1_flowchart-v2-pointEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 0 L 10 5 L 0 10 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="4.5" refY="5" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" orient="auto"><path d="M 0 5 L 10 10 L 10 0 z" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointEnd-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="11.5" refY="7" markerUnits="userSpaceOnUse" markerWidth="10.5" markerHeight="14" orient="auto"><path d="M 0 0 L 11.5 7 L 0 14 z" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-pointStart-margin" class="marker flowchart-v2" viewBox="0 0 11.5 14" refX="1" refY="7" markerUnits="userSpaceOnUse" markerWidth="11.5" markerHeight="14" orient="auto"><polygon points="0,7 11.5,14 11.5,0" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></polygon></marker><marker id="diagram1_flowchart-v2-circleEnd" class="marker flowchart-v2" viewBox="0 0 10 10" refX="11" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-1" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 1; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleEnd-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refY="5" refX="12.25" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-circleStart-margin" class="marker flowchart-v2" viewBox="0 0 10 10" refX="-2" refY="5" markerUnits="userSpaceOnUse" markerWidth="14" markerHeight="14" orient="auto"><circle cx="5" cy="5" r="5" class="arrowMarkerPath" style="stroke-width: 0; stroke-dasharray: 1, 0;"></circle></marker><marker id="diagram1_flowchart-v2-crossEnd" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="12" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossStart" class="marker cross flowchart-v2" viewBox="0 0 11 11" refX="-1" refY="5.2" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M 1,1 l 9,9 M 10,1 l -9,9" class="arrowMarkerPath" style="stroke-width: 2; stroke-dasharray: 1, 0;"></path></marker><marker id="diagram1_flowchart-v2-crossEnd-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="17.7" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5;"></path></marker><marker id="diagram1_flowchart-v2-crossStart-margin" class="marker cross flowchart-v2" viewBox="0 0 15 15" refX="-3.5" refY="7.5" markerUnits="userSpaceOnUse" markerWidth="12" markerHeight="12" orient="auto"><path d="M 1,1 L 14,14 M 1,14 L 14,1" class="arrowMarkerPath" style="stroke-width: 2.5; stroke-dasharray: 1, 0;"></path></marker><g class="root"><g class="clusters"></g><g class="edgePaths"><path d="M101.742,68L101.742,72.667C101.742,77.333,101.742,86.667,112.857,102.088C123.971,117.51,146.2,139.019,157.314,149.774L168.428,160.529" id="diagram1-L_A_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_A_B_0" data-points="W3sieCI6MTAxLjc0MjE4NzUsInkiOjY4fSx7IngiOjEwMS43NDIxODc1LCJ5Ijo5Nn0seyJ4IjoxNzEuMzAyODcxNjQwNjk1NTcsInkiOjE2My4zMTA0MDk2MDkzMDQ0M31d" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M343.484,80L343.484,82.667C343.484,85.333,343.484,90.667,332.37,104.088C321.256,117.51,299.027,139.019,287.913,149.774L276.798,160.529" id="diagram1-L_I_B_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_I_B_0" data-points="W3sieCI6MzQzLjQ4NDM3NSwieSI6ODB9LHsieCI6MzQzLjQ4NDM3NSwieSI6OTZ9LHsieCI6MjczLjkyMzY5MDg1OTMwNDQzLCJ5IjoxNjMuMzEwNDA5NjA5MzA0NDN9XQ==" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M183.27,274.578L176.103,285.802C168.936,297.026,154.603,319.474,147.436,334.698C140.27,349.922,140.27,357.922,140.27,361.922L140.27,365.922" id="diagram1-L_B_C_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_C_0" data-points="W3sieCI6MTgzLjI2OTYwOTgxNjkzOTA0LCJ5IjoyNzQuNTc4MjAzNTY2OTM5fSx7IngiOjE0MC4yNjk1MzEyNSwieSI6MzQxLjkyMTg3NX0seyJ4IjoxNDAuMjY5NTMxMjUsInkiOjM2OS45MjE4NzV9XQ==" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path><path d="M261.957,274.578L269.124,285.802C276.29,297.026,290.624,319.474,297.79,334.698C304.957,349.922,304.957,357.922,304.957,361.922L304.957,365.922" id="diagram1-L_B_E_0" class="edge-thickness-normal edge-pattern-solid edge-thickness-normal edge-pattern-solid flowchart-link" style=";" data-edge="true" data-et="edge" data-id="L_B_E_0" data-points="W3sieCI6MjYxLjk1Njk1MjY4MzA2MSwieSI6Mjc0LjU3ODIwMzU2NjkzOX0seyJ4IjozMDQuOTU3MDMxMjUsInkiOjM0MS45MjE4NzV9LHsieCI6MzA0Ljk1NzAzMTI1LCJ5IjozNjkuOTIxODc1fV0=" data-look="classic" marker-end="url(#diagram1_flowchart-v2-pointEnd)"></path></g><g class="edgeLabels"><g class="edgeLabel"><g class="label" data-id="L_A_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel"><g class="label" data-id="L_I_B_0" transform="translate(0, 0)"><foreignObject width="0" height="0"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(140.26953125, 341.921875)"><g class="label" data-id="L_B_C_0" transform="translate(-6.921875, -12)"><foreignObject width="13.84375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>예</p></span></div></foreignObject></g></g><g class="edgeLabel" transform="translate(304.95703125, 341.921875)"><g class="label" data-id="L_B_E_0" transform="translate(-20.765625, -12)"><foreignObject width="41.53125" height="24"><div xmlns="http://www.w3.org/1999/xhtml" class="labelBkg" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="edgeLabel"><p>아니요</p></span></div></foreignObject></g></g></g><g class="nodes"><g class="node default" id="diagram1-flowchart-A-0" data-look="classic" transform="translate(101.7421875, 44)"><rect class="basic label-container" style="" x="-93.7421875" y="-24" width="187.484375" height="48"></rect><g class="label" style="" transform="translate(-69.7421875, -12)"><rect></rect><foreignObject width="139.484375" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>site · service · type</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-B-1" data-look="classic" transform="translate(222.61328125, 212.9609375)"><polygon points="100.9609375,0 201.921875,-100.9609375 100.9609375,-201.921875 0,-100.9609375" class="label-container" transform="translate(-100.4609375, 100.9609375)"></polygon><g class="label" style="" transform="translate(-76.9609375, -12)"><rect></rect><foreignObject width="153.921875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>적용 가능한 양식인가요?</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-I-2" data-look="classic" transform="translate(343.484375, 44)"><rect class="basic label-container" style="" x="-124" y="-36" width="248" height="72"></rect><g class="label" style="" transform="translate(-100, -24)"><rect></rect><foreignObject width="200" height="48"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table; white-space: break-spaces; line-height: 1.5; max-width: 200px; text-align: center; width: 200px;"><span class="nodeLabel"><p>subject · region · confirmed</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-C-5" data-look="classic" transform="translate(140.26953125, 393.921875)"><rect class="basic label-container" style="" x="-70.34375" y="-24" width="140.6875" height="48"></rect><g class="label" style="" transform="translate(-46.34375, -12)"><rect></rect><foreignObject width="92.6875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>필수 질문 목록</p></span></div></foreignObject></g></g><g class="node default" id="diagram1-flowchart-E-7" data-look="classic" transform="translate(304.95703125, 393.921875)"><rect class="basic label-container" style="" x="-70.34375" y="-24" width="140.6875" height="48"></rect><g class="label" style="" transform="translate(-46.34375, -12)"><rect></rect><foreignObject width="92.6875" height="24"><div xmlns="http://www.w3.org/1999/xhtml" style="display: table-cell; white-space: nowrap; line-height: 1.5; max-width: 200px; text-align: center;"><span class="nodeLabel"><p>직접 진행 안내</p></span></div></foreignObject></g></g></g></g></g><defs><filter id="diagram1-drop-shadow" height="130%" width="130%"><feDropShadow dx="4" dy="4" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><defs><filter id="diagram1-drop-shadow-small" height="150%" width="150%"><feDropShadow dx="2" dy="2" stdDeviation="0" flood-opacity="0.06" flood-color="#000000"></feDropShadow></filter></defs><linearGradient id="diagram1-gradient" gradientUnits="objectBoundingBox" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="hsl(0, 0%, 83.3333333333%)" stop-opacity="1"></stop><stop offset="100%" stop-color="hsl(0, 0%, 88.9215686275%)" stop-opacity="1"></stop></linearGradient></svg></div>
+<p><a href="D02.html">D02</a> · <a href="D10.html">D10</a> → <strong>P06</strong> → <a href="D11.html">D11</a> · <a href="P07.html">P07</a></p>
+<p><strong>산출물</strong>　필수 질문 목록 · <strong>범위 밖</strong>　질문 통합과 사용자 답 저장</p>
+<p>가상 양식 F1은 미국의 성인 본인과 사적인 이미지 조건을 확인합니다. F2는 프로필 사칭, I1과 I2는 사진 서비스의 이미지 피해와 사칭, Y1은 영상 피해입니다. KR·US 밖은 안내로 보냅니다. 실제 서비스의 접수 자격은 별도로 확인합니다.</p>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>전달 방향</th>
+<th>필드</th>
+<th>사용하는 방법</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>받음 · <a href="D02.html">D02</a> 피해 유형과 자격 판정</td>
+<td>region, subject, intimate</td>
+<td>본인 확인값만 사용하고 사유는 D10의 단일 선택 사용</td>
+</tr>
+<tr>
+<td>받음 · <a href="D10.html">D10</a> 사용자가 선택한 대상 확정</td>
+<td>site, service, type, confirmed</td>
+<td>확인한 위치와 사유로 양식 선택</td>
+</tr>
+<tr>
+<td>전달 · <a href="D11.html">D11</a> 공통 질문과 대상별 답 분배</td>
+<td>common, local</td>
+<td>해당 위치의 targets 원소에 질문 목록 추가</td>
+</tr>
+<tr>
+<td>전달 · <a href="P07.html">P07</a> 신고 초안과 누락 검사</td>
+<td>formId, common, local</td>
+<td>common 다음 local 순으로 fields 생성</td>
+</tr>
+</tbody>
+</table></div>
+<p><strong>자료와 권한</strong>　브라우저에서만 질문·답·동의와 등록 상태를 확인합니다. 초안 생성과 알림 수신만으로 서버에 쓰지 않습니다. 사용자 승인 뒤 런타임이 허용 필드만 전송합니다.</p>
+<p><strong>완료 조건</strong>　원본 영상에는 변경 설명을 요구하지 않습니다. 지원하지 않는 조합과 검색결과 제외는 안내로 끝냅니다.</p>
+<p><strong>독립 시험</strong>　가상 자료로 매번 초기화합니다. 다른 담당자의 구현은 필요하지 않습니다.</p>
+<p><code>site</code> 플랫폼 식별자 · <code>service</code> 플랫폼 안의 서비스 · <code>type</code> 이번에 고른 피해 사유 · <code>subject</code> 당사자 자격 · <code>region</code> 선택 지역 · <code>confirmed</code> 사용자가 직접 확인한 선택 · <code>intimate</code> 사적인 이미지인지 본인이 확인한 답 또는 미확인</p>
+<details><summary>입출력 예시와 독립 시험</summary><p><strong>기본 예시의 자료형</strong></p>
+<pre><code class="language-json">{
+  &quot;input&quot;: {
+    &quot;site&quot;: &quot;string&quot;,
+    &quot;service&quot;: &quot;string&quot;,
+    &quot;type&quot;: &quot;string&quot;,
+    &quot;subject&quot;: &quot;string&quot;,
+    &quot;region&quot;: &quot;string&quot;,
+    &quot;confirmed&quot;: &quot;boolean&quot;
+  },
+  &quot;output&quot;: {
+    &quot;formId&quot;: &quot;string&quot;,
+    &quot;common&quot;: [
+      &quot;string&quot;
+    ],
+    &quot;local&quot;: [
+      &quot;string&quot;
+    ]
+  }
+}
+</code></pre>
+<p><strong>1 · 정상</strong>　아래 전체 입력으로 시작합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;VIDEO&quot;,
+  &quot;service&quot;: &quot;VIDEO&quot;,
+  &quot;type&quot;: &quot;NCII&quot;,
+  &quot;subject&quot;: &quot;SELF_ADULT&quot;,
+  &quot;region&quot;: &quot;US&quot;,
+  &quot;confirmed&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;Y1&quot;,
+  &quot;common&quot;: [
+    &quot;capacity&quot;,
+    &quot;description&quot;
+  ],
+  &quot;local&quot;: [
+    &quot;position&quot;,
+    &quot;medium&quot;,
+    &quot;timeRange&quot;
+  ]
+}
+</code></pre>
+<p><strong>2 · 예외</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>3 · 합성 영상</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;type&quot;: &quot;SYNTHETIC&quot;
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;Y1&quot;,
+  &quot;common&quot;: [
+    &quot;capacity&quot;,
+    &quot;description&quot;
+  ],
+  &quot;local&quot;: [
+    &quot;position&quot;,
+    &quot;medium&quot;,
+    &quot;change&quot;,
+    &quot;timeRange&quot;
+  ]
+}
+</code></pre>
+<p><strong>4 · F1 적용</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;F1&quot;,
+  &quot;common&quot;: [
+    &quot;capacity&quot;,
+    &quot;kind&quot;,
+    &quot;consent&quot;
+  ],
+  &quot;local&quot;: [
+    &quot;ageAtCreation&quot;
+  ]
+}
+</code></pre>
+<p><strong>5 · F1 확인 전</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;confirmed&quot;: false,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>6 · F2 적용</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;type&quot;: &quot;IMPERSONATION&quot;,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;F2&quot;,
+  &quot;common&quot;: [],
+  &quot;local&quot;: [
+    &quot;displayName&quot;,
+    &quot;profile&quot;,
+    &quot;capacity&quot;
+  ]
+}
+</code></pre>
+<p><strong>7 · F2 확인 전</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;type&quot;: &quot;IMPERSONATION&quot;,
+  &quot;confirmed&quot;: false,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>8 · I1 적용</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PHOTO&quot;,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;I1&quot;,
+  &quot;common&quot;: [],
+  &quot;local&quot;: [
+    &quot;subject&quot;,
+    &quot;relationship&quot;,
+    &quot;position&quot;
+  ]
+}
+</code></pre>
+<p><strong>9 · I1 확인 전</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PHOTO&quot;,
+  &quot;confirmed&quot;: false,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>10 · I2 적용</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PHOTO&quot;,
+  &quot;type&quot;: &quot;IMPERSONATION&quot;,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;I2&quot;,
+  &quot;common&quot;: [],
+  &quot;local&quot;: [
+    &quot;profile&quot;,
+    &quot;userName&quot;,
+    &quot;capacity&quot;
+  ]
+}
+</code></pre>
+<p><strong>11 · I2 확인 전</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PHOTO&quot;,
+  &quot;type&quot;: &quot;IMPERSONATION&quot;,
+  &quot;confirmed&quot;: false,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>12 · Y1 적용</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;formId&quot;: &quot;Y1&quot;,
+  &quot;common&quot;: [
+    &quot;capacity&quot;,
+    &quot;description&quot;
+  ],
+  &quot;local&quot;: [
+    &quot;position&quot;,
+    &quot;medium&quot;,
+    &quot;timeRange&quot;
+  ]
+}
+</code></pre>
+<p><strong>13 · Y1 확인 전</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;confirmed&quot;: false,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>14 · F1 자격 미충족</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>15 · F1 자격 미충족</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;intimate&quot;: false
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+<p><strong>16 · F1 자격 미충족</strong>　첫 입력에서 아래 최상위 값만 교체합니다.</p>
+<pre><code class="language-json">{
+  &quot;site&quot;: &quot;SOCIAL&quot;,
+  &quot;service&quot;: &quot;PROFILE&quot;,
+  &quot;region&quot;: &quot;KR&quot;,
+  &quot;intimate&quot;: true
+}
+</code></pre>
+<p>기대 결과</p>
+<pre><code class="language-json">{
+  &quot;state&quot;: &quot;GUIDANCE&quot;
+}
+</code></pre>
+</details><p><strong>변경 후 재시험</strong>　<a href="P06.html">P06</a> · <a href="D11.html">D11</a> · <a href="P07.html">P07</a></p>
+<h3>양식별 필수 답</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>서비스와 사유</th>
+<th>같은 사실이면 공유</th>
+<th>대상별로 확인</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PROFILE · F1 비동의·합성, 미국·사적 이미지</td>
+<td>capacity 본인 자격, kind 사유, consent 공개 동의 여부</td>
+<td>ageAtCreation 촬영 당시 성인 여부</td>
+</tr>
+<tr>
+<td>PROFILE · F2 사칭</td>
+<td>없음</td>
+<td>displayName 표시명, profile 대상 번호, capacity</td>
+</tr>
+<tr>
+<td>PHOTO · I1 비동의·합성</td>
+<td>없음</td>
+<td>subject 대상, relationship 관계, position 위치</td>
+</tr>
+<tr>
+<td>PHOTO · I2 사칭</td>
+<td>없음</td>
+<td>profile 대상 번호, userName 계정명, capacity</td>
+</tr>
+<tr>
+<td>VIDEO · Y1 비동의·합성</td>
+<td>capacity, description 피해 설명</td>
+<td>position 위치, medium 영상 속 이미지·음성, 합성인 경우 change 변경 설명, timeRange 분·초</td>
+</tr>
+</tbody>
+</table></div>
+<p>같은 사건·사람·목적·사실·사유에서만 같은 의미의 답을 공유합니다. 가상 시험의 지역은 US와 KR입니다. 성인 본인 외에는 안내로 멈춥니다. 검색결과 제외·신분증·서명은 사용자가 직접 진행합니다. 이 표는 시연용 양식입니다.</p>
+<details><summary>공통 약속과 AI 구현 요청</summary>
+<ul>
+<li>DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.</li>
+<li>사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.</li>
+<li>사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.</li>
+<li>인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.</li>
+<li>탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.</li>
+<li>동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.</li>
+</ul>
+<h3>가상 도구의 인자</h3>
+<div class="scroll"><table>
+<thead>
+<tr>
+<th>동작</th>
+<th>서버에 보내는 필드</th>
+<th>적용 범위</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>lookup_profile · 계정 검색</td>
+<td>alias</td>
+<td>두 사이트</td>
+</tr>
+<tr>
+<td>get_post_public · 공개 글</td>
+<td>service, postId</td>
+<td>두 사이트</td>
+</tr>
+<tr>
+<td>match_past · 과거 대조</td>
+<td>ref</td>
+<td>준비된 가상 자료, 별도 동의</td>
+</tr>
+<tr>
+<td>report · 신고</td>
+<td>postId, formId, category, requestId</td>
+<td>확인한 한 건</td>
+</tr>
+<tr>
+<td>submit_hash · 사본 지문</td>
+<td>kind, ref, requestId</td>
+<td>소셜미디어</td>
+</tr>
+<tr>
+<td>protect · 보호 등록</td>
+<td>kind, ref, requestId</td>
+<td>합성물은 두 곳, 사칭은 소셜미디어</td>
+</tr>
+<tr>
+<td>cancel · 해지</td>
+<td>kind, ref, requestId</td>
+<td>기존 등록 사이트</td>
+</tr>
+<tr>
+<td>report_status · 상태 확인</td>
+<td>requestId</td>
+<td>원래 사이트, 현재 계정</td>
+</tr>
+</tbody>
+</table></div>
+<h3>AI 구현 요청</h3>
+<p>지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요.</p>
+</details></main><footer><a href="../index.html">서비스 설계</a><a href="tickets.html">담당별 작업</a><a href="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/피해-유형별-통합-접수와-에이전트-실행-설계">설계 위키 ↗</a><a href="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/통합-접수-세부-명세">개발 명세 위키 ↗</a></footer><script src="view.js"></script></body></html>

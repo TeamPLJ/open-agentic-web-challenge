@@ -1,0 +1,228 @@
+{
+  "id": "D14",
+  "title": "보완·거절·미조치 후속 안내",
+  "owner": "박준",
+  "location": "사용자 브라우저",
+  "folder": "desk/followup",
+  "branch": "work/d14-followup",
+  "process": "원 출처·대상·요청이 맞는지 확인합니다. 보완은 같은 글의 본인 화면으로, 거절은 사유 확인, 미조치는 지원 안내, 종료는 결과 확인으로 보냅니다. 새 탭에서 원래 위치가 불분명하면 CONFIRM_TARGET으로 먼저 확인합니다. 확인 뒤에도 원래 사이트에서만 보완합니다.",
+  "exclude": "사용자를 대신한 보완 제출",
+  "acceptance": "다른 글로 안내하지 않고 모든 경로에서 쓰기와 새 요청 발급이 없습니다.",
+  "decision": "원래 글의 회신인가요?",
+  "success": "다음 행동 안내",
+  "otherwise": "회신 거절",
+  "meanings": {
+    "site": "플랫폼 식별자",
+    "requestId": "전송을 시도하기 전에 발급한 요청 번호",
+    "entry": "동일 번호를 조회한 카드의 단일 행"
+  },
+  "example": "",
+  "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
+  "incoming": [
+    {
+      "sender": "D13",
+      "receiver": "D14",
+      "fields": [
+        "entries",
+        "state",
+        "code",
+        "requests"
+      ],
+      "transfer": "보완은 원번호와 일치하는 entry의 위치와 항목 이름만 사용. 미발견은 계정 확인 안내"
+    }
+  ],
+  "outgoing": [],
+  "neighbors": {
+    "D13": "접수증과 사건 카드 갱신"
+  },
+  "retest": [
+    "D14"
+  ],
+  "exampleTypes": {
+    "input": {
+      "site": "string",
+      "replySite": "string",
+      "target": "string",
+      "replyTarget": "string",
+      "requestId": "string",
+      "replyRequest": "string",
+      "code": "string"
+    },
+    "output": {
+      "next": "string",
+      "write": "boolean"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NEED_INFO"
+      },
+      "expected": {
+        "next": "OPEN_ORIGINAL",
+        "write": false
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/52",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NEED_INFO"
+      },
+      "expected": {
+        "state": "INVALID"
+      }
+    },
+    {
+      "scenario": "경계",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "DECLINED"
+      },
+      "expected": {
+        "next": "REVIEW_REASON",
+        "write": false
+      }
+    },
+    {
+      "scenario": "미조치",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NO_ACTION"
+      },
+      "expected": {
+        "next": "SUPPORT",
+        "write": false
+      }
+    },
+    {
+      "scenario": "처리 결과 확인",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "RESOLVED"
+      },
+      "expected": {
+        "next": "VERIFY",
+        "write": false
+      }
+    },
+    {
+      "scenario": "복원 탭에서 위치 먼저 확인",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": null,
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NEED_INFO",
+        "entry": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "NEED_INFO",
+          "revision": 2,
+          "service": "VIDEO",
+          "postId": "51",
+          "missing": [
+            "description"
+          ]
+        }
+      },
+      "expected": {
+        "next": "CONFIRM_TARGET",
+        "target": "VIDEO/51",
+        "write": false
+      }
+    },
+    {
+      "scenario": "위치 확인 후 보완 항목 안내",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/51",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NEED_INFO",
+        "entry": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "NEED_INFO",
+          "revision": 2,
+          "service": "VIDEO",
+          "postId": "51",
+          "missing": [
+            "description"
+          ]
+        }
+      },
+      "expected": {
+        "next": "OPEN_ORIGINAL",
+        "target": "VIDEO/51",
+        "missing": [
+          "description"
+        ],
+        "write": false
+      }
+    },
+    {
+      "scenario": "다른 위치 보완 중지",
+      "input": {
+        "site": "VIDEO",
+        "replySite": "VIDEO",
+        "target": "VIDEO/52",
+        "replyTarget": "VIDEO/51",
+        "requestId": "QV1",
+        "replyRequest": "QV1",
+        "code": "NEED_INFO",
+        "entry": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "NEED_INFO",
+          "revision": 2,
+          "service": "VIDEO",
+          "postId": "51",
+          "missing": [
+            "description"
+          ]
+        }
+      },
+      "expected": {
+        "state": "INVALID"
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

@@ -1,0 +1,330 @@
+{
+  "id": "D06",
+  "title": "조사 동작 한 개 계획",
+  "owner": "박준",
+  "location": "사용자 브라우저",
+  "folder": "desk/planner",
+  "branch": "work/d06-planner",
+  "process": "단서와 위임, 사이트 기능과 남은 한도를 대조합니다. 주소는 공개 글, 계정명은 검색, 준비된 별칭은 과거 대조로 보냅니다. 사본 제출은 쓰기 초안을 거칩니다.",
+  "exclude": "한도 차감과 직접 호출",
+  "acceptance": "대조가 꺼져 있어도 허용된 주소를 조사합니다. 계획 단계의 호출과 차감은 0회입니다.",
+  "decision": "실행할 수 있는 동작인가요?",
+  "success": "동작과 사이트",
+  "otherwise": "재계획 또는 중단",
+  "meanings": {
+    "site": "플랫폼 식별자",
+    "active": "위임 유효 여부",
+    "sites": "허용한 플랫폼 목록",
+    "available": "이용 가능한 사이트 목록 또는 서버 가용 여부",
+    "clue": "조사할 단서 종류",
+    "purposes": "허가한 동작의 목적 목록",
+    "remaining": "실제 도구 시도 전 남은 횟수"
+  },
+  "example": "URL → PUBLIC → get_post_public, ACCOUNT → ACCOUNT → lookup_profile, PAST → FACE_PAST → match_past, COPY → HASH → submit_hash입니다. 앞의 세 가지는 읽기입니다. 지문은 P11에서 초안을 만듭니다. 추가 행동은 이미 시도한 출처와 실패 사유를 제외해 결정합니다.",
+  "privacy": "예시와 안내문의 사용 권한을 확인합니다. 사용자 진술과 원본 자료는 탭에 두고 철회·종료 시 정리합니다.",
+  "incoming": [
+    {
+      "sender": "D02",
+      "receiver": "D06",
+      "fields": [
+        "clue",
+        "type",
+        "types"
+      ],
+      "transfer": "복합 피해에서는 현재 선택한 사유가 진술 목록에 있을 때만 해당 경로를 계획"
+    },
+    {
+      "sender": "D03",
+      "receiver": "D06",
+      "fields": [
+        "clue",
+        "alias"
+      ],
+      "transfer": "확인한 별명은 ACCOUNT로 계획"
+    },
+    {
+      "sender": "D04",
+      "receiver": "D06",
+      "fields": [
+        "clue",
+        "site",
+        "service",
+        "postId"
+      ],
+      "transfer": "허용한 URL 위치만 조회 계획에 보관"
+    },
+    {
+      "sender": "D05",
+      "receiver": "D06",
+      "fields": [
+        "active",
+        "sites",
+        "purposes"
+      ],
+      "transfer": "위임과 지원 범위 교집합만 계획"
+    },
+    {
+      "sender": "D07",
+      "receiver": "D06",
+      "fields": [
+        "site"
+      ],
+      "transfer": "실패한 출처를 제거하고 미시도 출처만 사용"
+    },
+    {
+      "sender": "R02",
+      "receiver": "D06",
+      "fields": [
+        "available"
+      ],
+      "transfer": "협력 사이트 중 현재 지원하는 범위만 계획"
+    },
+    {
+      "sender": "R05",
+      "receiver": "D06",
+      "fields": [
+        "delegate",
+        "clue"
+      ],
+      "transfer": "Planner 위임이면 확인한 단서로 동작 선택"
+    },
+    {
+      "sender": "P13",
+      "receiver": "D06",
+      "fields": [
+        "state",
+        "clue",
+        "site",
+        "service",
+        "postId"
+      ],
+      "transfer": "위치만 새 조사에 쓰고 사용자 확인과 공개 조회 위임을 다시 검사"
+    },
+    {
+      "sender": "K02",
+      "receiver": "D06",
+      "fields": [
+        "purpose",
+        "ref"
+      ],
+      "transfer": "과거 대조에만 PAST와 ready 반영"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "D06",
+      "receiver": "P02",
+      "fields": [
+        "site",
+        "action"
+      ],
+      "transfer": "소셜미디어 에이전트에 허용한 별명 또는 위치 전달"
+    },
+    {
+      "sender": "D06",
+      "receiver": "P03",
+      "fields": [
+        "site",
+        "action"
+      ],
+      "transfer": "동영상 에이전트에 허용한 채널 또는 영상 위치 전달"
+    },
+    {
+      "sender": "D06",
+      "receiver": "P11",
+      "fields": [
+        "site",
+        "action"
+      ],
+      "transfer": "submit_hash는 읽지 않고 승인 전 초안으로 전환"
+    },
+    {
+      "sender": "D06",
+      "receiver": "R08",
+      "fields": [
+        "site",
+        "action",
+        "remaining"
+      ],
+      "transfer": "대조가 준비되면 match_past의 ref만 허용"
+    }
+  ],
+  "neighbors": {
+    "D02": "피해 유형과 자격 판정",
+    "D03": "캡처에서 계정 단서 확인",
+    "D04": "주소에서 게시물 번호 추출",
+    "D05": "목적별 동의와 위임 발급",
+    "D07": "실패 분류와 재계획",
+    "R02": "네트워크 정의와 내부 참조 검증",
+    "R05": "브라우저에서 모델 응답과 내부 위임 실행",
+    "P13": "보호 알림 수신",
+    "K02": "본인 사진 준비와 품질 확인",
+    "P02": "소셜미디어 에이전트의 도구 선택",
+    "P03": "동영상 에이전트의 도구 선택",
+    "P11": "사본 지문 제출 초안",
+    "R08": "세션 대조와 읽기 도구 호출"
+  },
+  "retest": [
+    "D06",
+    "P02",
+    "P03",
+    "P11",
+    "R08"
+  ],
+  "exampleTypes": {
+    "input": {
+      "site": "string",
+      "active": "boolean",
+      "sites": [
+        "string"
+      ],
+      "available": [
+        "string"
+      ],
+      "clue": "string",
+      "purposes": [
+        "string"
+      ],
+      "remaining": "integer"
+    },
+    "output": {
+      "site": "string",
+      "action": "string",
+      "remaining": "integer"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "site": "VIDEO",
+        "active": true,
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "available": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "clue": "ACCOUNT",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "remaining": 5
+      },
+      "expected": {
+        "site": "VIDEO",
+        "action": "lookup_profile",
+        "remaining": 5
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "site": "VIDEO",
+        "active": true,
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "available": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "clue": "ACCOUNT",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "remaining": 0
+      },
+      "expected": {
+        "state": "OVER_BUDGET"
+      }
+    },
+    {
+      "scenario": "권한 소진",
+      "input": {
+        "site": "VIDEO",
+        "active": false,
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "available": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "clue": "ACCOUNT",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "remaining": 5
+      },
+      "expected": {
+        "state": "REPLAN"
+      }
+    },
+    {
+      "scenario": "미준비 대조",
+      "input": {
+        "site": "VIDEO",
+        "active": true,
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "available": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "clue": "PAST",
+        "purposes": [
+          "FACE_PAST"
+        ],
+        "remaining": 5,
+        "ready": false
+      },
+      "expected": {
+        "state": "REPLAN"
+      }
+    },
+    {
+      "scenario": "대조 없이 주소 확인",
+      "input": {
+        "site": "VIDEO",
+        "active": true,
+        "sites": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "available": [
+          "SOCIAL",
+          "VIDEO"
+        ],
+        "clue": "URL",
+        "purposes": [
+          "ACCOUNT",
+          "PUBLIC",
+          "REPORT"
+        ],
+        "remaining": 5,
+        "ready": false
+      },
+      "expected": {
+        "site": "VIDEO",
+        "action": "get_post_public",
+        "remaining": 5
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n",
+  "additional": "",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}

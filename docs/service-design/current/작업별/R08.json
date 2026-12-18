@@ -1,0 +1,634 @@
+{
+  "id": "R08",
+  "title": "세션 대조와 읽기 도구 호출",
+  "owner": "정승희",
+  "location": "사용자 브라우저",
+  "folder": "runtime/read",
+  "branch": "work/r08-read",
+  "process": "매니페스트·탐색·실행 동의를 차례로 확인합니다. 사건·계정·세션·네트워크·동작·도구 인자를 대조합니다. 상태 조회는 실제 인자의 요청 번호가 해당 사이트의 새 위임과 일치해야 합니다. grantRecord는 D05의 위임 원본입니다. 공개 글·계정·대조·조회는 각각 PUBLIC·ACCOUNT·FACE_PAST·STATUS를 요구합니다. 조회는 statusReads만 소진하고 전송 직전에 spent에 위임 번호를 원자적으로 추가합니다. 공개 글은 서비스와 출처, ASCII 숫자 글 번호를 호출 전에 검사합니다. 복원한 탭은 별도의 STATUS만 가능합니다.",
+  "exclude": "쓰기 전송과 새 조회 권한 발급",
+  "acceptance": "영수증 조회 전 번호가 바뀌면 앞 검사가 참이어도 호출과 차감은 0회입니다. 허용한 시도만 한 번 차감합니다.",
+  "decision": "목적과 실제 인자가 일치하나요?",
+  "success": "읽기 한 번",
+  "otherwise": "호출 중단",
+  "meanings": {
+    "restored": "파일로 복원한 조회 전용 탭인지 여부",
+    "args": "외부로 전달할 도구 인자",
+    "remaining": "실제 도구 시도 전 남은 횟수",
+    "site": "플랫폼 식별자",
+    "caseId": "사건 식별자",
+    "grantRecord": "현재 탭에서 읽은 D05의 전체 위임 기록",
+    "discovery": "도구 목록 탐색 동의",
+    "active": "위임 유효 여부",
+    "spent": "현재 탭에서 이미 시도한 조회 위임 번호 목록"
+  },
+  "example": "manifest는 공개 정의 열기, discovery는 도구 탐색, execute는 실행 동의입니다. bound는 사건·로그인 계정·출처·세션·위임·계획과 허용 도구 일치를 브라우저가 검증한 결과입니다. 호출 직전 5에서 4로 줄고 실패해도 돌려주지 않습니다.",
+  "privacy": "외부 정의를 신뢰하지 않습니다. 선택한 모델 제공자 외에는 키를 전달하지 않고 로그와 URL에도 남기지 않습니다.",
+  "incoming": [
+    {
+      "sender": "D05",
+      "receiver": "R08",
+      "fields": [
+        "grant",
+        "caseId",
+        "sites",
+        "purposes",
+        "active",
+        "requestIds"
+      ],
+      "transfer": "탭에 보관한 전체 객체를 grantRecord로 대조"
+    },
+    {
+      "sender": "D06",
+      "receiver": "R08",
+      "fields": [
+        "site",
+        "action",
+        "remaining"
+      ],
+      "transfer": "대조가 준비되면 match_past의 ref만 허용"
+    },
+    {
+      "sender": "R06",
+      "receiver": "R08",
+      "fields": [
+        "remaining"
+      ],
+      "transfer": "이번 시도 직전 남은 읽기 한도"
+    },
+    {
+      "sender": "R07",
+      "receiver": "R08",
+      "fields": [
+        "args"
+      ],
+      "transfer": "목적별 공개 필드만 실제 읽기에 사용"
+    },
+    {
+      "sender": "R11",
+      "receiver": "R08",
+      "fields": [
+        "site",
+        "action",
+        "args",
+        "statusReads",
+        "retries"
+      ],
+      "transfer": "실제 조회 직전에 횟수를 탭 이력에 기록하고 일반 한도는 유지"
+    },
+    {
+      "sender": "D15",
+      "receiver": "R08",
+      "fields": [
+        "remaining",
+        "restored"
+      ],
+      "transfer": "복원 탭은 STATUS 외 읽기 금지"
+    },
+    {
+      "sender": "D16",
+      "receiver": "R08",
+      "fields": [
+        "active"
+      ],
+      "transfer": "철회한 위임으로 읽기 금지"
+    }
+  ],
+  "outgoing": [
+    {
+      "sender": "R08",
+      "receiver": "P04",
+      "fields": [
+        "args"
+      ],
+      "transfer": "alias 또는 service와 postId를 풀고 서버가 rows 준비"
+    },
+    {
+      "sender": "R08",
+      "receiver": "P05",
+      "fields": [
+        "args"
+      ],
+      "transfer": "선택한 동작 이름과 별명 또는 영상 번호를 사용"
+    },
+    {
+      "sender": "R08",
+      "receiver": "P10",
+      "fields": [
+        "args"
+      ],
+      "transfer": "요청 번호만 전송하고 로그인 계정과 사이트는 서버에서 확인"
+    },
+    {
+      "sender": "R08",
+      "receiver": "K03",
+      "fields": [
+        "args"
+      ],
+      "transfer": "match_past의 ref로 사이트 내부 항목 확인"
+    },
+    {
+      "sender": "R08",
+      "receiver": "R11",
+      "fields": [
+        "spent"
+      ],
+      "transfer": "조회 시작과 동시에 위임을 소진하고 탭의 사건·계정·사이트·요청별 이력을 진행 중으로 설정"
+    },
+    {
+      "sender": "R08",
+      "receiver": "D13",
+      "fields": [
+        "args"
+      ],
+      "transfer": "원번호와 현재 조회 사이트를 requests 한 쌍으로 보관해 미발견·장애에 사용"
+    }
+  ],
+  "neighbors": {
+    "D05": "목적별 동의와 위임 발급",
+    "D06": "조사 동작 한 개 계획",
+    "R06": "실행 한도 다섯 가지와 순환 검사",
+    "R07": "위임 문맥과 도구 인자 필터",
+    "R11": "유실·복원 후 상태 조회 위임",
+    "D15": "사건 파일 저장과 복원",
+    "D16": "위임 철회와 임시 자료 폐기",
+    "P04": "소셜미디어 MCP 조회",
+    "P05": "동영상 MCP 조회",
+    "P10": "요청 소유자 상태 조회",
+    "K03": "사이트별 내부 대조 자료 연결",
+    "D13": "접수증과 사건 카드 갱신"
+  },
+  "retest": [
+    "R08",
+    "P04",
+    "P05",
+    "P10",
+    "K03",
+    "R11",
+    "D13"
+  ],
+  "exampleTypes": {
+    "input": {
+      "restored": "boolean",
+      "action": "string",
+      "args": {
+        "alias": "string"
+      },
+      "remaining": "integer",
+      "site": "string",
+      "caseId": "string",
+      "grantRecord": {
+        "caseId": "string",
+        "sites": [
+          "string"
+        ],
+        "grant": "string",
+        "purposes": [
+          "string"
+        ],
+        "active": "boolean",
+        "requestIds": "array"
+      },
+      "manifest": "boolean",
+      "discovery": "boolean",
+      "execute": "boolean",
+      "bound": "boolean",
+      "active": "boolean",
+      "ready": "boolean"
+    },
+    "output": {
+      "args": {
+        "alias": "string"
+      },
+      "remaining": "integer",
+      "calls": "integer"
+    }
+  },
+  "tests": [
+    {
+      "scenario": "정상",
+      "input": {
+        "restored": false,
+        "action": "lookup_profile",
+        "args": {
+          "alias": "demo"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "args": {
+          "alias": "demo"
+        },
+        "remaining": 4,
+        "calls": 1
+      }
+    },
+    {
+      "scenario": "예외",
+      "input": {
+        "restored": false,
+        "action": "lookup_profile",
+        "args": {
+          "alias": "demo"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": false,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "지정된 번호만 조회",
+      "input": {
+        "restored": false,
+        "action": "report_status",
+        "args": {
+          "requestId": "QV1"
+        },
+        "remaining": 0,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "VIDEO"
+          ],
+          "grant": "G2",
+          "active": true,
+          "purposes": [
+            "STATUS"
+          ],
+          "requestIds": [
+            "QV1"
+          ]
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true,
+        "spent": [],
+        "statusReads": 1
+      },
+      "expected": {
+        "args": {
+          "requestId": "QV1"
+        },
+        "calls": 1,
+        "remaining": 0,
+        "statusReads": 0,
+        "spent": [
+          "G2"
+        ]
+      }
+    },
+    {
+      "scenario": "다른 번호로 교체",
+      "input": {
+        "restored": false,
+        "action": "report_status",
+        "args": {
+          "requestId": "QV2"
+        },
+        "remaining": 0,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "VIDEO"
+          ],
+          "grant": "G2",
+          "active": true,
+          "purposes": [
+            "STATUS"
+          ],
+          "requestIds": [
+            "QV1"
+          ]
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true,
+        "spent": [],
+        "statusReads": 1
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "상태 조회 위임 누락",
+      "input": {
+        "restored": false,
+        "action": "report_status",
+        "args": {
+          "requestId": "QV1"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "상태 조회로 얼굴 대조 금지",
+      "input": {
+        "restored": false,
+        "action": "match_past",
+        "args": {
+          "ref": "T1"
+        },
+        "remaining": 1,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "VIDEO"
+          ],
+          "grant": "G2",
+          "active": true,
+          "purposes": [
+            "STATUS"
+          ],
+          "requestIds": [
+            "QV1"
+          ]
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true,
+        "spent": [],
+        "statusReads": 1
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "소진한 위임",
+      "input": {
+        "restored": false,
+        "action": "report_status",
+        "args": {
+          "requestId": "QV1"
+        },
+        "remaining": 0,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "VIDEO"
+          ],
+          "grant": "G2",
+          "active": true,
+          "purposes": [
+            "STATUS"
+          ],
+          "requestIds": [
+            "QV1"
+          ]
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true,
+        "spent": [
+          "G2"
+        ],
+        "statusReads": 1
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "위임 원본 누락",
+      "input": {
+        "restored": false,
+        "action": "lookup_profile",
+        "args": {
+          "alias": "demo"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": null,
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "복원 직후 일반 조회 거절",
+      "input": {
+        "restored": true,
+        "action": "lookup_profile",
+        "args": {
+          "alias": "demo"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "서비스 또는 번호 오류 PROFILE",
+      "input": {
+        "restored": false,
+        "action": "get_post_public",
+        "args": {
+          "service": "PROFILE",
+          "postId": "17"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    },
+    {
+      "scenario": "서비스 또는 번호 오류 VIDEO",
+      "input": {
+        "restored": false,
+        "action": "get_post_public",
+        "args": {
+          "service": "VIDEO",
+          "postId": "1a"
+        },
+        "remaining": 5,
+        "site": "VIDEO",
+        "caseId": "C6",
+        "grantRecord": {
+          "caseId": "C6",
+          "sites": [
+            "SOCIAL",
+            "VIDEO"
+          ],
+          "grant": "G1",
+          "purposes": [
+            "ACCOUNT",
+            "PUBLIC",
+            "REPORT"
+          ],
+          "active": true,
+          "requestIds": []
+        },
+        "manifest": true,
+        "discovery": true,
+        "execute": true,
+        "bound": true,
+        "active": true,
+        "ready": true
+      },
+      "expected": {
+        "state": "STOP",
+        "calls": 0
+      }
+    }
+  ],
+  "contract": "### 공통 약속\n\n- DESK는 피해자 데스크, SOCIAL은 소셜미디어, VIDEO는 동영상 플랫폼입니다. 내부 에이전트와 두 플랫폼 에이전트는 방문자의 브라우저에서 실행합니다. 플랫폼 서버는 도구와 자기 사이트의 자료만 담당합니다.\n- 사건 C6에서 U1은 미국의 성인 본인입니다. 가상 채널 demo에 영상 51·52, 프로필 서비스에 글 17이 있습니다. NCII는 비동의 성적 이미지, SYNTHETIC은 합성물, IMPERSONATION은 사칭입니다.\n- 사례 JSON은 한 작업을 시험하는 함수의 입력입니다. 실제 서버로 보낼 항목은 아래 도구별 인자만 허용합니다. verified·ready·active·bound 등은 해당 모듈이 원본 상태와 권한을 대조해서 계산합니다. 사용자가 보낸 참·거짓을 신뢰하지 않습니다.\n- 인계 표는 정상과 예외에서 사용할 수 있는 필드를 함께 보여 줍니다. 해당 분기에 실제로 있는 값만 전달합니다. 전달 방법에 따라 중첩 객체를 구성하며, 화면의 예시값을 기본값으로 채우지 않습니다.\n- 탭은 사건·계정·출처·세션·위임·목적·동작·대상·글 버전·답 버전을 함께 확인합니다. 본문과 결합 조건을 바꿨다면 기존 승인을 폐기합니다. 읽기와 쓰기 모두 실제 시도 직전에 한 번 차감합니다.\n- 동의 철회와 종료 시 탭의 원본·파생 자료·답·승인을 폐기합니다. 키는 선택한 모델 제공자로만 직접 보냅니다. 모델이나 상대 사이트가 전달한 문장으로 동의와 권한을 변경할 수 없습니다.\n\n### 가상 도구의 인자\n\n| 동작 | 서버에 보내는 필드 | 적용 범위 |\n|---|---|---|\n| lookup_profile · 계정 검색 | alias | 두 사이트 |\n| get_post_public · 공개 글 | service, postId | 두 사이트 |\n| match_past · 과거 대조 | ref | 준비된 가상 자료, 별도 동의 |\n| report · 신고 | postId, formId, category, requestId | 확인한 한 건 |\n| submit_hash · 사본 지문 | kind, ref, requestId | 소셜미디어 |\n| protect · 보호 등록 | kind, ref, requestId | 합성물은 두 곳, 사칭은 소셜미디어 |\n| cancel · 해지 | kind, ref, requestId | 기존 등록 사이트 |\n| report_status · 상태 확인 | requestId | 원래 사이트, 현재 계정 |\n\n",
+  "additional": "[기술 규격](https://github.com/cognizant-ai-labs/agentic-web/blob/fd872b9221/docs/worldwide_agentic_web_mvp_spec.md) · [검사 프로그램](https://github.com/cognizant-ai-labs/agentic-web/blob/main/conformance/README.md) · [심사 FAQ](https://cognizant-agenticweb.devpost.com/updates/48335-office-hour-dec-17-summary-faq)",
+  "instructions": "지정된 작업 한 건만 구현하세요. 입력을 누가 검증하는지 먼저 설명하고 다른 작업은 예시로 대체하세요. 제공된 기대값은 바꾸지 말고 정상·실패·경계 시험과 새 반례를 실행하세요. 금지된 호출과 저장이 발생하지 않는지 확인하세요. 실제로 실행한 시험과 연결 후에만 확인 가능한 항목을 구분해 보고하세요."
+}
