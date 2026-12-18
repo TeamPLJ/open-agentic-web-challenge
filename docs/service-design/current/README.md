@@ -1,6 +1,8 @@
 # 통합 접수 설계
 
-[서비스 설계](../index.html)에서 담당별 작업과 전체 구조를 볼 수 있습니다.
+[위키에서 담당별 작업 보기](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/통합-접수-세부-명세) · [작업별 MD와 JSON](작업별) · [HTML ZIP 받기](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)
+
+ZIP을 푼 뒤 `docs/service-design/index.html`을 열면 전체 구조도와 작업 의존성을 볼 수 있습니다.
 
 ## 혼자 시작하기
 

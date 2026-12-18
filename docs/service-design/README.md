@@ -20,5 +20,3 @@
 | 팀 | 통합 시험, 공모전 규격 확인, 제출과 시연 | F01–F03 |
 
 작업 번호와 브랜치명은 설계에 쓰는 제안입니다. 실제 이슈와 검토자, 기한은 별도로 정합니다. 예시 시험은 가상 입력을 사용합니다.
-
-[12월 17일 설계안 비교 자료](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/d8bc5eb442f43aad51b5e9b63f420105d705ef48/docs/service-design)는 당시 버전에서 볼 수 있습니다.
