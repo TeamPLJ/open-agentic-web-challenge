@@ -10,7 +10,10 @@ import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl,
 import { evaluate, identify } from "./experiment.js";
 import * as models from "./models.js";
 
-export const TH = { lvface: 0.3, adaface: 0.3 };   // 임시값 — 실험 분석에서 측정한 값으로 바꿀 것
+// 테스트 데이터셋 67장 실험(2026-12-18)으로 정한 값: 두 모델 모두 타인 최고 점수(0.306 / 0.457)보다 낮지만
+// 둘 다 넘어야 '후보'라서 타인 484건 중 후보 0건 · 사람 확인 4건, 본인 28건 중 후보 24 · 사람 확인 2 · 놓침 2
+export const TH = { auraface: 0.31, sface: 0.40 };
+export const TH_PROVISIONAL = false;
 export const CASE_TTL_SEC = 3600, MAX_BYTES = 10 * 1024 * 1024;
 
 const log = new AuditLog();
@@ -19,14 +22,14 @@ const jobs = new Map(), exps = new Map();
 const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
 setInterval(() => vault.purgeExpired(), 5000);
 
-export const verdictOf = (lv, ada) => {
-  const a = lv >= TH.lvface, b = ada >= TH.adaface;
+export const verdictOf = (sa, sb) => {
+  const a = sa >= TH.auraface, b = sb >= TH.sface;
   return a && b ? "candidate" : (a || b ? "human_review" : "no_match");
 };
 
 export async function health() {
   await log.ready;
-  return { ok: models.ready(), models: models.status(), th_lvface: TH.lvface, th_adaface: TH.adaface,
+  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_provisional: TH_PROVISIONAL,
            sign_public_key: log.publicHex, sign_algorithm: log.algName, runtime: "브라우저 (서버 없음)" };
 }
 
@@ -63,11 +66,11 @@ export async function intake(cid, blob, fileName = "image") {
     if (q.passed) {
       const f = faces[0];
       const pdq = pdqHash(img);   // 02 이미지 지문
-      const rec = await vault.addRecord(cid, f.lvface, f.adaface, pdq.hex);   // 03 암호화 레코드
+      const rec = await vault.addRecord(cid, f.auraface, f.sface, pdq.hex);   // 03 암호화 레코드
       const ctHash = await sha256hex(rec.ct);
       Object.assign(result, {
         crop: await toDataUrl(f.aligned), det_score: Math.round(f.det_score * 1000) / 1000, bbox: f.bbox,
-        lvface: Array.from(f.lvface, v => Math.round(v * 1e4) / 1e4), adaface: Array.from(f.adaface, v => Math.round(v * 1e4) / 1e4),
+        auraface: Array.from(f.auraface, v => Math.round(v * 1e4) / 1e4), sface: Array.from(f.sface, v => Math.round(v * 1e4) / 1e4),
         pdq, record: { id: rec.id, cipher_bytes: rec.ct.byteLength, cipher_sha256: ctHash },
       });
       await log.append(cid, "사진 접수", { "레코드": rec.id, "품질": "통과", "제거한 메타데이터": before.exif_tags.length + before.other.length,
@@ -114,18 +117,18 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     const faces = await extract(img);
     const fl = [];
     for (const f of faces) {
-      const lv = dot(m.lv, f.lvface), ada = dot(m.ada, f.adaface);
+      const sa = dot(m.a, f.auraface), sb = dot(m.b, f.sface);
       fl.push({ bbox: f.bbox, det_score: Math.round(f.det_score * 1000) / 1000, crop: withCrops ? await toDataUrl(f.aligned) : undefined,
-                lvface: Math.round(lv * 1e4) / 1e4, adaface: Math.round(ada * 1e4) / 1e4, verdict: verdictOf(lv, ada) });
+                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb) });
       f.aligned.data.fill(0);
     }
-    fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.lvface + b.adaface) - (a.lvface + a.adaface)));
+    fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.auraface + b.sface) - (a.auraface + a.sface)));
     const item = { pdq_distance: dist, face_count: fl.length, faces: fl.slice(0, 5) };
     if (dist !== null && dist <= PDQ_SAME) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
     else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, reason: "2차 얼굴 대조" });
     else Object.assign(item, { verdict: "no_face", reason: "얼굴을 찾지 못함" });
     return item;
-  } finally { img.data.fill(0); img = null; m.lv.fill(0); m.ada.fill(0); }
+  } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); }
 }
 
 // ---------------------------------------------------------------- 04 주소로 일괄 대조
@@ -159,7 +162,7 @@ async function runBatch(jid, cid, url) {
 }
 
 export async function startBatch(cid, { url }) {
-  await vault.matcher(cid).then(m => { m.lv.fill(0); m.ada.fill(0); });   // 템플릿이 있는지 먼저 확인
+  await vault.matcher(cid).then(m => { m.a.fill(0); m.b.fill(0); });   // 템플릿이 있는지 먼저 확인
   needModels();
   for (const j of jobs.values()) if (j.case === cid && ["starting", "running"].includes(j.status)) throw new Error("이미 일괄 대조가 진행 중입니다");
   normalizePageUrl(url);
@@ -209,12 +212,12 @@ async function runExperiment(jid, url) {
         if (!faces.length) skipped.push({ label, person, pose, reason: "얼굴을 찾지 못함" });
         else {
           const f = faces.reduce((a, b) => ((b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]) > (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]) ? b : a));
-          items.push({ url: link, label, person, pose, lvface: f.lvface, adaface: f.adaface });
+          items.push({ url: link, label, person, pose, auraface: f.auraface, sface: f.sface });
         }
       } catch (e) { if (job.cancel) throw e; skipped.push({ label, person, pose, reason: e.message }); }
       job.done = i + 1;
     }
-    const result = evaluate(items, TH.lvface, TH.adaface);
+    const result = evaluate(items, TH.auraface, TH.sface);
     Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
                             images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });
     items = null;   // 임베딩 버림
@@ -259,7 +262,7 @@ export async function embedFiles(files) {
     for (let i = 0; i < faces.length; i++) {
       const face = faces[i];
       items.push({ file: f.name, face: i, bbox: face.bbox, det_score: Math.round(face.det_score * 1000) / 1000, crop: await toDataUrl(face.aligned),
-                   lvface: Array.from(face.lvface, v => Math.round(v * 1e4) / 1e4), adaface: Array.from(face.adaface, v => Math.round(v * 1e4) / 1e4) });
+                   auraface: Array.from(face.auraface, v => Math.round(v * 1e4) / 1e4), sface: Array.from(face.sface, v => Math.round(v * 1e4) / 1e4) });
     }
   }
   return { items };

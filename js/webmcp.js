@@ -84,7 +84,7 @@ function makeImpl(hooks) {
       const st = models.status();
       return { ready: models.ready(), runtime: "브라우저 (서버 없음 · onnxruntime-web)",
                models: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, { label: v.label, loaded: v.loaded }])),
-               thresholds: { lvface: svc.TH.lvface, adaface: svc.TH.adaface } };
+               thresholds: { auraface: svc.TH.auraface, sface: svc.TH.sface } };
     },
     async face_case_create(input, { signal }) {
       if (!hooks.requestConsent) return { error: "이 화면에서는 동의를 받을 수 없습니다" };
@@ -121,7 +121,7 @@ function makeImpl(hooks) {
       const items = st.items.slice().sort((a, b) => order[a.verdict] - order[b.verdict])
         .slice(0, input.max_results)
         .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, reason: it.reason || "", pdq_distance: it.pdq_distance ?? null,
-                      lvface: it.faces && it.faces[0] ? it.faces[0].lvface : null, adaface: it.faces && it.faces[0] ? it.faces[0].adaface : null,
+                      auraface: it.faces && it.faces[0] ? it.faces[0].auraface : null, sface: it.faces && it.faces[0] ? it.faces[0].sface : null,
                       face_count: it.face_count || 0 }));
       return { status: st.status, total: st.total, counts: st.counts, items, ...(st.error ? { error_detail: st.error } : {}) };
     },

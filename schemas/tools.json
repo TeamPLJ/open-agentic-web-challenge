@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
   "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "$defs": {
     "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
     "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },
@@ -14,17 +14,17 @@
       "properties": {
         "bbox": { "type": "array", "items": { "type": "integer" }, "minItems": 4, "maxItems": 4 },
         "det_score": { "type": "number" },
-        "lvface": { "type": "number", "description": "LVFace-B 코사인 유사도" },
-        "adaface": { "type": "number", "description": "AdaFace R100 코사인 유사도" },
+        "auraface": { "type": "number", "description": "AuraFace 코사인 유사도" },
+        "sface": { "type": "number", "description": "SFace 코사인 유사도" },
         "verdict": { "$ref": "#/$defs/verdict" }
       },
-      "required": ["bbox", "lvface", "adaface", "verdict"]
+      "required": ["bbox", "auraface", "sface", "verdict"]
     }
   },
   "tools": [
     {
       "name": "face_models_status",
-      "description": "얼굴 모델 3개(SCRFD-10GF, LVFace-B, AdaFace R100)가 이 브라우저에 준비됐는지와 판정 임계값을 확인한다. 다른 도구를 쓰기 전에 먼저 부른다.",
+      "description": "얼굴 모델 3개(YuNet, AuraFace, SFace)가 이 브라우저에 준비됐는지와 판정 임계값을 확인한다. 다른 도구를 쓰기 전에 먼저 부른다.",
       "annotations": { "readOnlyHint": true },
       "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
       "outputSchema": {
@@ -33,7 +33,7 @@
           "properties": {
             "ready": { "type": "boolean" },
             "models": { "type": "object", "additionalProperties": { "type": "object", "properties": { "label": { "type": "string" }, "loaded": { "type": "boolean" } } } },
-            "thresholds": { "type": "object", "properties": { "lvface": { "type": "number" }, "adaface": { "type": "number" } } },
+            "thresholds": { "type": "object", "properties": { "auraface": { "type": "number" }, "sface": { "type": "number" } } },
             "runtime": { "type": "string" }
           },
           "required": ["ready", "models", "thresholds"]
@@ -153,7 +153,7 @@
             "counts": { "type": ["object", "null"] },
             "items": { "type": "array", "items": { "type": "object", "properties": {
               "url": { "type": "string" }, "label": { "type": "string" }, "verdict": { "$ref": "#/$defs/verdict" }, "reason": { "type": "string" },
-              "pdq_distance": { "type": ["integer", "null"] }, "lvface": { "type": ["number", "null"] }, "adaface": { "type": ["number", "null"] }, "face_count": { "type": "integer" }
+              "pdq_distance": { "type": ["integer", "null"] }, "auraface": { "type": ["number", "null"] }, "sface": { "type": ["number", "null"] }, "face_count": { "type": "integer" }
             }, "required": ["url", "verdict"] } }
           },
           "required": ["status", "total", "items"]

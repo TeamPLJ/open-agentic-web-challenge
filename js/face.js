@@ -1,68 +1,78 @@
-// 02-1 얼굴 찾기(SCRFD-10GF) → 5점 정렬(112×112) → 02-2 임베딩 2종(LVFace-B, AdaFace R100)
-// 파이썬 scrfd.py · face_embedding.py 와 같은 계산
+// 02-1 얼굴 찾기(YuNet) → 5점 정렬(112×112) → 02-2 임베딩 2종(AuraFace, SFace)
+// OpenCV cv2.FaceDetectorYN · cv2.FaceRecognizerSF, insightface ArcFace 와 같은 계산 (tools/make_reference.py 로 확인)
 import { padConstant, meanColor, resizeLinear, warpAffine } from "./imgops.js";
 import * as models from "./models.js";
 
 export const ARCFACE_DST = [[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]];
-const DET_SIZE = 640, DET_THRESH = 0.5, NMS_THRESH = 0.4, MIN_DET_SCORE = 0.6;
+// 점수 0.6 · 겹침 0.3 — OpenCV FaceDetectorYN 기본값과 같음
+const DET_SIZE = 640, DET_THRESH = 0.6, NMS_THRESH = 0.3, TOP_K = 5000, MIN_DET_SCORE = 0.6;
+const YUNET_STRIDES = [8, 16, 32];
 
-// ---------------------------------------------------------------- SCRFD 전처리·후처리
-/** 비율 유지 축소 → 640×640 왼쪽 위에 붙임 → (x−127.5)/128, RGB, NCHW */
-export function scrfdInput(img) {
+// ---------------------------------------------------------------- YuNet 전처리·후처리
+/** 비율 유지 축소 → 640×640 왼쪽 위에 붙임(나머지 0) → BGR, 0~255 그대로(정규화 없음), NCHW */
+export function yunetInput(img) {
   const ratio = img.h / img.w;
   let nw, nh;
   if (ratio > 1) { nh = DET_SIZE; nw = Math.trunc(DET_SIZE / ratio); } else { nw = DET_SIZE; nh = Math.trunc(DET_SIZE * ratio); }
   const scale = nh / img.h;
   const small = resizeLinear(img, nw, nh);
-  const plane = DET_SIZE * DET_SIZE, x = new Float32Array(3 * plane).fill((0 - 127.5) / 128);
+  const plane = DET_SIZE * DET_SIZE, x = new Float32Array(3 * plane);
   for (let y = 0; y < nh; y++) for (let xx = 0; xx < nw; xx++) {
     const s = (y * nw + xx) * 3, d = y * DET_SIZE + xx;
-    x[d] = (small.data[s] - 127.5) / 128; x[plane + d] = (small.data[s + 1] - 127.5) / 128; x[2 * plane + d] = (small.data[s + 2] - 127.5) / 128;
+    x[d] = small.data[s + 2]; x[plane + d] = small.data[s + 1]; x[2 * plane + d] = small.data[s];   // RGB → BGR
   }
   return { tensor: { data: x, dims: [1, 3, DET_SIZE, DET_SIZE] }, scale };
 }
 
-/** 모델 출력 9개(점수 3 · 상자 3 · 5점 3) → 원본 좌표의 얼굴 목록 */
-export function scrfdDecode(outs, scale) {
-  const fmc = 3, strides = [8, 16, 32], A = 2;
-  let cand = [];
-  strides.forEach((stride, i) => {
-    const scores = outs[i], bbox = outs[i + fmc], kps = outs[i + 2 * fmc];
-    const fw = DET_SIZE / stride;
-    const n = scores.length;
-    for (let j = 0; j < n; j++) {
-      const s = scores[j];
-      if (s < DET_THRESH) continue;
-      const cell = Math.floor(j / A), cx = (cell % fw) * stride, cy = Math.floor(cell / fw) * stride;
-      const b = [cx - bbox[j * 4] * stride, cy - bbox[j * 4 + 1] * stride, cx + bbox[j * 4 + 2] * stride, cy + bbox[j * 4 + 3] * stride];
+const clamp01 = v => Math.min(Math.max(v, 0), 1);
+
+/** 이름별 출력 12개(cls·obj·bbox·kps × stride 8·16·32) → 원본 좌표의 얼굴 목록. OpenCV FaceDetectorYN::postProcess 와 같음 */
+export function yunetDecode(out, scale, scoreThresh = DET_THRESH) {
+  const cand = [];
+  for (const s of YUNET_STRIDES) {
+    const cls = out[`cls_${s}`], obj = out[`obj_${s}`], bbox = out[`bbox_${s}`], kps = out[`kps_${s}`];
+    if (!cls || !obj || !bbox || !kps) throw new Error(`YuNet 출력 ${s} 이(가) 없습니다 (face_detection_yunet_2023mar.onnx 가 필요합니다)`);
+    const cols = DET_SIZE / s, rows = DET_SIZE / s;
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+      const idx = r * cols + c;
+      const score = Math.fround(Math.sqrt(clamp01(cls[idx]) * clamp01(obj[idx])));
+      if (score < scoreThresh) continue;
+      const cx = (c + bbox[idx * 4]) * s, cy = (r + bbox[idx * 4 + 1]) * s;
+      const w = Math.exp(bbox[idx * 4 + 2]) * s, h = Math.exp(bbox[idx * 4 + 3]) * s;
+      const x1 = cx - w / 2, y1 = cy - h / 2;
       const k = [];
-      for (let p = 0; p < 5; p++) k.push([cx + kps[j * 10 + p * 2] * stride, cy + kps[j * 10 + p * 2 + 1] * stride]);
-      cand.push({ box: b.map(v => v / scale), score: s, kps: k.map(([u, v]) => [u / scale, v / scale]) });
+      for (let n = 0; n < 5; n++) k.push([(kps[idx * 10 + 2 * n] + c) * s, (kps[idx * 10 + 2 * n + 1] + r) * s]);
+      cand.push({ x1, y1, w, h, score, kps: k });
     }
-  });
-  cand.sort((a, b) => b.score - a.score);
-  const keep = [];
-  const area = b => (b[2] - b[0] + 1) * (b[3] - b[1] + 1);
-  for (const c of cand) {
-    let ok = true;
-    for (const k of keep) {
-      const iw = Math.max(0, Math.min(c.box[2], k.box[2]) - Math.max(c.box[0], k.box[0]) + 1);
-      const ih = Math.max(0, Math.min(c.box[3], k.box[3]) - Math.max(c.box[1], k.box[1]) + 1);
-      const inter = iw * ih;
-      if (inter / (area(c.box) + area(k.box) - inter) > NMS_THRESH) { ok = false; break; }
-    }
-    if (ok) keep.push(c);
   }
-  return keep;
+  // cv::dnn::NMSBoxes 와 같게: 정수로 자른 상자(Rect2i)로 겹침 계산, 점수 높은 순, 겹침 > 0.3 이면 버림
+  const order = cand.map((c, i) => i).sort((a, b) => cand[b].score - cand[a].score).slice(0, TOP_K);
+  const keep = [];
+  const rect = c => [Math.trunc(c.x1), Math.trunc(c.y1), Math.trunc(c.w), Math.trunc(c.h)];
+  const iou = (a, b) => {
+    const iw = Math.min(a[0] + a[2], b[0] + b[2]) - Math.max(a[0], b[0]);
+    const ih = Math.min(a[1] + a[3], b[1] + b[3]) - Math.max(a[1], b[1]);
+    if (iw <= 0 || ih <= 0) return 0;
+    const inter = iw * ih;
+    return inter / (a[2] * a[3] + b[2] * b[3] - inter);
+  };
+  for (const i of order) {
+    const ri = rect(cand[i]);
+    if (keep.every(j => iou(ri, rect(cand[j])) <= NMS_THRESH)) keep.push(i);
+  }
+  return keep.map(i => {
+    const c = cand[i];
+    return { box: [c.x1 / scale, c.y1 / scale, (c.x1 + c.w) / scale, (c.y1 + c.h) / scale], score: c.score,
+             kps: c.kps.map(([u, v]) => [u / scale, v / scale]) };
+  });
 }
 
 async function detectRaw(img) {
-  const { tensor, scale } = scrfdInput(img);
+  const { tensor, scale } = yunetInput(img);
   const inName = (await models.inputNames("det"))[0];
   const r = await models.run("det", { [inName]: tensor });
-  const outs = r.order.map(k => r.outputs[k].data);
-  if (outs.length !== 9) throw new Error("SCRFD 출력이 9개가 아닙니다 (5점이 있는 det_10g.onnx 가 필요합니다)");
-  return scrfdDecode(outs, scale);
+  const out = Object.fromEntries(r.order.map(k => [k, r.outputs[k].data]));
+  return yunetDecode(out, scale);
 }
 
 // ---------------------------------------------------------------- 정렬
@@ -107,13 +117,11 @@ export async function detectAndAlign(img) {
 }
 
 // ---------------------------------------------------------------- 임베딩
-function faceTensor(aligned, bgr) {
+/** 정렬된 112×112 RGB → NCHW 텐서. (값 − mean) / std */
+function faceTensor(aligned, mean, std) {
   const plane = 112 * 112, x = new Float32Array(3 * plane);
-  for (let i = 0; i < plane; i++) {
-    const r = aligned.data[i * 3], g = aligned.data[i * 3 + 1], b = aligned.data[i * 3 + 2];
-    const c = bgr ? [b, g, r] : [r, g, b];
-    for (let k = 0; k < 3; k++) x[k * plane + i] = (c[k] / 255 - 0.5) / 0.5;
-  }
+  for (let i = 0; i < plane; i++)
+    for (let k = 0; k < 3; k++) x[k * plane + i] = (aligned.data[i * 3 + k] - mean) / std;
   return { data: x, dims: [1, 3, 112, 112] };
 }
 export function l2norm(v) {
@@ -121,23 +129,23 @@ export function l2norm(v) {
   const n = Math.sqrt(s) || 1;
   return Float32Array.from(v, x => x / n);
 }
-async function embedWith(name, aligned, bgr) {
+async function embedWith(name, tensor) {
   const inName = (await models.inputNames(name))[0];
-  const r = await models.run(name, { [inName]: faceTensor(aligned, bgr) });
-  return l2norm(r.outputs[r.order[0]].data.subarray(0, 512));
+  const r = await models.run(name, { [inName]: tensor });
+  return l2norm(r.outputs[r.order[0]].data);
 }
-/** LVFace-B: RGB 입력 (bytedance/LVFace inference_onnx.py 와 같음) */
-export const embedLVFace = aligned => embedWith("lvface", aligned, false);
-/** AdaFace R100: BGR 입력 (mk-minchul/AdaFace inference.py 와 같음) */
-export const embedAdaFace = aligned => embedWith("adaface", aligned, true);
+/** AuraFace v1 (512차원): RGB, (x − 127.5) / 127.5 — insightface ArcFaceONNX 와 같음 */
+export const embedAuraFace = aligned => embedWith("auraface", faceTensor(aligned, 127.5, 127.5));
+/** SFace (128차원): RGB, 0~255 그대로 (정규화는 모델 안에 있음) — cv2.FaceRecognizerSF.feature 와 같음 */
+export const embedSFace = aligned => embedWith("sface", faceTensor(aligned, 0, 1));
 
 /** 이미지 속 모든 얼굴 → 두 모델 임베딩 (탐지 점수 0.6 미만은 버림) */
 export async function extract(img) {
   const out = [];
   for (const f of await detectAndAlign(img)) {
     if (f.det_score < MIN_DET_SCORE) continue;
-    out.push({ bbox: f.bbox, det_score: f.det_score, aligned: f.aligned,
-               lvface: await embedLVFace(f.aligned), adaface: await embedAdaFace(f.aligned) });
+    out.push({ bbox: f.bbox, kps: f.kps, det_score: f.det_score, aligned: f.aligned,
+               auraface: await embedAuraFace(f.aligned), sface: await embedSFace(f.aligned) });
   }
   return out;
 }

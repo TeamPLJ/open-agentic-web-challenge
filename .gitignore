@@ -20,7 +20,7 @@ dist/
 build/
 *.log
 
-# 모델 가중치 (비상업 연구용 — 올리지 않음)
+# 모델 가중치 (파일이 커서 올리지 않음 — licenses/MODELS.md 의 주소에서 받음)
 models/
 *.onnx
 *.ckpt

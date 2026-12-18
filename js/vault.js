@@ -98,14 +98,15 @@ export class CaseVault {
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: enc.encode(cid) }, c.key, ct));
   }
 
-  /** 임베딩 2종 + 지문 → 사건 키로 암호화한 레코드 */
-  async addRecord(cid, lv, ada, pdqHex) {
+  /** 임베딩 2종(차원이 서로 다름: AuraFace 512 · SFace 128) + 지문 → 사건 키로 암호화한 레코드 */
+  async addRecord(cid, a, b, pdqHex) {
     const c = this.get(cid);
-    const f = new Float32Array(lv.length + ada.length); f.set(lv); f.set(ada, lv.length);
+    if (c.records.length && (c.records[0].dimA !== a.length || c.records[0].dimB !== b.length)) throw new Error("임베딩 차원이 앞의 레코드와 다릅니다");
+    const f = new Float32Array(a.length + b.length); f.set(a); f.set(b, a.length);
     const plain = new Uint8Array(f.byteLength + 32); plain.set(new Uint8Array(f.buffer)); plain.set(unhex(pdqHex), f.byteLength);
     const { iv, ct } = await this._enc(c, cid, plain);
     plain.fill(0); f.fill(0);
-    const rec = { id: c.records.length + 1, iv, ct, dim: lv.length };
+    const rec = { id: c.records.length + 1, iv, ct, dimA: a.length, dimB: b.length };
     c.records.push(rec);
     return rec;
   }
@@ -113,18 +114,20 @@ export class CaseVault {
   async buildTemplate(cid) {
     const c = this.get(cid);
     if (c.records.length < 2) throw new Error("품질 확인을 통과한 사진이 2장 이상 필요합니다");
-    const dim = c.records[0].dim, lv = new Float64Array(dim), ada = new Float64Array(dim);
+    const { dimA, dimB } = c.records[0], sa = new Float64Array(dimA), sb = new Float64Array(dimB);
     for (const r of c.records) {
       const raw = await this._dec(c, cid, r.iv, r.ct);
       const v = new Float32Array(raw.buffer.slice(0, raw.byteLength - 32));
-      for (let i = 0; i < dim; i++) { lv[i] += v[i]; ada[i] += v[dim + i]; }
-      raw.fill(0);
+      for (let i = 0; i < dimA; i++) sa[i] += v[i];
+      for (let i = 0; i < dimB; i++) sb[i] += v[dimA + i];
+      raw.fill(0); v.fill(0);
     }
     const unit = a => { let s = 0; for (const x of a) s += x * x; const n = Math.sqrt(s) || 1; return Float32Array.from(a, x => x / n); };
-    const t = new Float32Array(2 * dim); t.set(unit(lv)); t.set(unit(ada), dim);
+    const t = new Float32Array(dimA + dimB); t.set(unit(sa)); t.set(unit(sb), dimA);
+    sa.fill(0); sb.fill(0);
     const { iv, ct } = await this._enc(c, cid, new Uint8Array(t.buffer));
     t.fill(0);
-    c.template = { iv, ct, dim, n: c.records.length };
+    c.template = { iv, ct, dimA, dimB, n: c.records.length };
     return c.template;
   }
 
@@ -135,7 +138,7 @@ export class CaseVault {
     const t = c.template, v = new Float32Array((await this._dec(c, cid, t.iv, t.ct)).buffer);
     const pdqs = [];
     for (const r of c.records) { const raw = await this._dec(c, cid, r.iv, r.ct); pdqs.push(hex(raw.subarray(raw.byteLength - 32))); raw.fill(0); }
-    return { lv: v.subarray(0, t.dim), ada: v.subarray(t.dim), pdqs };
+    return { a: v.subarray(0, t.dimA), b: v.subarray(t.dimA, t.dimA + t.dimB), pdqs };
   }
 
   info(cid) {
@@ -144,7 +147,7 @@ export class CaseVault {
       case_id: cid, algorithm: "AES-256-GCM (사건별 키 · 꺼낼 수 없는 키)", where: "이 브라우저 탭의 메모리",
       expires_in: Math.max(0, Math.round((c.expires - Date.now()) / 1000)),
       records: c.records.map(r => ({ id: r.id, cipher_bytes: r.ct.byteLength, cipher_preview_hex: hex(r.ct.subarray(0, 16)) })),
-      template: c.template ? { from_records: c.template.n, dims: [c.template.dim, c.template.dim], cipher_bytes: c.template.ct.byteLength,
+      template: c.template ? { from_records: c.template.n, dims: [c.template.dimA, c.template.dimB], cipher_bytes: c.template.ct.byteLength,
                                cipher_preview_hex: hex(c.template.ct.subarray(0, 24)) } : null,
     };
   }

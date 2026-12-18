@@ -2,8 +2,9 @@
 <html lang="ko"><meta charset="utf-8"><title>브라우저 결과 확인 (개발용)</title>
 <style>body{font:14px/1.6 system-ui,sans-serif;margin:24px;color:#142940}table{border-collapse:collapse}td,th{border-bottom:1px solid #e3e8ee;padding:4px 10px;text-align:left}
 .ok{color:#0b7a6f;font-weight:700}.no{color:#a93226;font-weight:700}pre{background:#f4f6f8;padding:10px;border-radius:8px;white-space:pre-wrap}</style>
-<h1>브라우저 결과 확인 — 파이썬 시연 코드와 같은 값이 나오는지</h1>
-<p>tools/prepare.bat 이 만든 reference.json (파이썬 결과)과, 같은 사진을 이 브라우저(onnxruntime-web)로 계산한 결과를 비교합니다. 개발용 페이지입니다.</p>
+<h1>브라우저 결과 확인 — OpenCV 기준값과 같은 값이 나오는지</h1>
+<p>tools/prepare.bat 이 만든 reference.json (OpenCV <code>FaceDetectorYN</code>·<code>FaceRecognizerSF</code>, onnxruntime AuraFace 결과)과, 같은 사진을 이 브라우저(onnxruntime-web)로 계산한 결과를 비교합니다. 개발용 페이지입니다.<br>
+기준: 얼굴 수 같음 · 상자와 5점 차이 1px 안팎 · AuraFace·SFace 일치도(코사인) 0.999 이상</p>
 <div id="st">준비 중…</div>
 <table id="tb"></table>
 <pre id="result"></pre>
@@ -11,17 +12,16 @@
 import * as models from "../js/models.js";
 import { decodeImage } from "../js/imgops.js";
 import { extract, dot } from "../js/face.js";
-import { pdqHash, hamming } from "../js/pdq.js";
 const $ = id => document.getElementById(id);
 const t0 = performance.now();
+const maxDiff = (a, b) => Math.max(...a.map((v, i) => Math.abs(v - b[i])));
 try {
   $("st").textContent = "모델 불러오는 중…";
   await models.autoLoad();
   if (!models.ready()) throw new Error("모델을 찾지 못했습니다: " + JSON.stringify(models.status()));
   const tLoad = performance.now() - t0;
   const ref = await (await fetch("reference.json", { cache: "no-store" })).json();
-  const rows = [], summary = { images: 0, lv_min: 1, ada_min: 1, bbox_max: 0, pdq_max: 0, face_count_mismatch: 0, ms_per_image: 0, load_ms: Math.round(tLoad),
-                               adaface_export_cos_min: ref.adaface_export_cos_min };
+  const rows = [], summary = { images: 0, opencv: ref.opencv, auraface_min: 1, sface_min: 1, bbox_max: 0, kps_max: 0, face_count_mismatch: 0, ms_per_image: 0, load_ms: Math.round(tLoad) };
   let tSum = 0;
   for (const [name, r] of Object.entries(ref.images)) {
     $("st").textContent = name + " 계산 중…";
@@ -31,20 +31,24 @@ try {
     const img = await decodeImage(await res.blob());
     const faces = await extract(img);
     tSum += performance.now() - t1;
-    const p = pdqHash(img), pd = hamming(p.hex, r.pdq);
-    summary.images++; summary.pdq_max = Math.max(summary.pdq_max, pd);
+    summary.images++;
     if (faces.length !== r.faces.length) summary.face_count_mismatch++;
     if (faces.length && r.faces.length) {
       const a = faces[0], b = r.faces[0];
-      const lv = dot(a.lvface, b.lvface), ada = dot(a.adaface, b.adaface), bd = Math.max(...a.bbox.map((v, i) => Math.abs(v - b.bbox[i])));
-      summary.lv_min = Math.min(summary.lv_min, lv); summary.ada_min = Math.min(summary.ada_min, ada); summary.bbox_max = Math.max(summary.bbox_max, bd);
-      rows.push(`<tr><td>${name}</td><td>${faces.length}/${r.faces.length}</td><td>${bd}px</td><td class="${lv > 0.999 ? "ok" : "no"}">${lv.toFixed(6)}</td><td class="${ada > 0.999 ? "ok" : "no"}">${ada.toFixed(6)}</td><td>${pd}</td></tr>`);
-    } else rows.push(`<tr><td>${name}</td><td class="no">${faces.length}/${r.faces.length}</td><td colspan=4>얼굴 수 다름</td></tr>`);
-    $("tb").innerHTML = `<tr><th>사진</th><th>얼굴 수 (브라우저/파이썬)</th><th>상자 차이</th><th>LVFace 일치도</th><th>AdaFace 일치도</th><th>PDQ 거리</th></tr>` + rows.join("");
+      const sa = dot(a.auraface, b.auraface), sb = dot(a.sface, b.sface);
+      const bd = maxDiff(a.bbox, b.bbox), kd = maxDiff(a.kps.flat(), b.kps.flat());
+      summary.auraface_min = Math.min(summary.auraface_min, sa); summary.sface_min = Math.min(summary.sface_min, sb);
+      summary.bbox_max = Math.max(summary.bbox_max, bd); summary.kps_max = Math.max(summary.kps_max, kd);
+      rows.push(`<tr><td>${name}</td><td>${faces.length}/${r.faces.length}</td><td>${bd.toFixed(2)}px</td><td>${kd.toFixed(3)}px</td>
+        <td>${a.det_score.toFixed(4)} / ${b.det_score.toFixed(4)}</td>
+        <td class="${sa >= 0.999 ? "ok" : "no"}">${sa.toFixed(6)}</td><td class="${sb >= 0.999 ? "ok" : "no"}">${sb.toFixed(6)}</td></tr>`);
+    } else rows.push(`<tr><td>${name}</td><td class="no">${faces.length}/${r.faces.length}</td><td colspan=5>얼굴 수 다름</td></tr>`);
+    $("tb").innerHTML = `<tr><th>사진</th><th>얼굴 수 (브라우저/OpenCV)</th><th>상자 차이</th><th>5점 차이</th><th>탐지 점수 (브라우저/OpenCV)</th><th>AuraFace 일치도</th><th>SFace 일치도</th></tr>` + rows.join("");
   }
   summary.ms_per_image = Math.round(tSum / Math.max(1, summary.images));
-  summary.pass = summary.lv_min > 0.999 && summary.ada_min > 0.999 && summary.pdq_max <= 2 && !summary.face_count_mismatch;
-  $("st").innerHTML = summary.pass ? `<span class="ok">✓ 파이썬과 같은 결과</span>` : `<span class="no">✗ 차이 있음</span>`;
+  // 상자는 브라우저가 정수로 자르므로 1px 미만 차이가 남
+  summary.pass = summary.auraface_min >= 0.999 && summary.sface_min >= 0.999 && summary.bbox_max <= 1.5 && summary.kps_max <= 1 && !summary.face_count_mismatch;
+  $("st").innerHTML = summary.pass ? `<span class="ok">✓ OpenCV 와 같은 결과</span>` : `<span class="no">✗ 차이 있음</span>`;
   $("result").textContent = "RESULT " + JSON.stringify(summary);
 } catch (e) { $("st").innerHTML = `<span class="no">⚠ ${e.message}</span>`; $("result").textContent = "RESULT " + JSON.stringify({ error: e.message }); }
 </script>

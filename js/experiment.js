@@ -7,7 +7,7 @@ import { dot } from "./face.js";
 const POSE = { Img_33: "정면", Img_23: "사선 −45°", Img_43: "사선 +45°", Img_13: "옆얼굴 −90°", Img_53: "옆얼굴 +90°" };
 const ENROLL = ["정면", "사선 −45°", "사선 +45°"], PROFILE = ["옆얼굴 −90°", "옆얼굴 +90°"];
 export const STRATEGIES = [["front", "정면 한 장"], ["mean3", "세 장의 특징 평균"], ["each3", "세 장과 각각 비교"]];
-export const MODELS = [["lvface", "LVFace-B"], ["adaface", "AdaFace R100"], ["both", "두 모델 평균"]];
+export const MODELS = [["auraface", "AuraFace"], ["sface", "SFace"], ["both", "두 모델 평균"]];
 const TOP_K = 3;
 
 /** 주소 → [사람, 사진 종류] */
@@ -25,12 +25,12 @@ export function identify(url) {
   return [parts.length > 1 ? parts[parts.length - 2] : "?", "기타"];
 }
 
-const score = (model, a, b) => model === "both" ? (dot(a.lvface, b.lvface) + dot(a.adaface, b.adaface)) / 2 : dot(a[model], b[model]);
+const score = (model, a, b) => model === "both" ? (dot(a.auraface, b.auraface) + dot(a.sface, b.sface)) / 2 : dot(a[model], b[model]);
 const unit = v => { let s = 0; for (const x of v) s += x * x; const n = Math.sqrt(s) || 1; return Float32Array.from(v, x => x / n); };
 const meanOf = vs => { const m = new Float64Array(vs[0].length); for (const v of vs) for (let i = 0; i < m.length; i++) m[i] += v[i] / vs.length; return unit(m); };
 function templates(enroll, strategy) {
   if (strategy === "front") return enroll.filter(e => e.pose === "정면");
-  if (strategy === "mean3") return [{ lvface: meanOf(enroll.map(e => e.lvface)), adaface: meanOf(enroll.map(e => e.adaface)) }];
+  if (strategy === "mean3") return [{ auraface: meanOf(enroll.map(e => e.auraface)), sface: meanOf(enroll.map(e => e.sface)) }];
   return enroll;
 }
 const match = (model, tpl, x) => Math.max(...tpl.map(t => score(model, t, x)));
@@ -41,8 +41,8 @@ function quantile(a, q) {   // numpy 기본(linear)
   return s[lo] + (s[hi] - s[lo]) * (pos - lo);
 }
 
-/** items: [{url, label, person, pose, lvface, adaface}] (얼굴이 하나 잡힌 이미지만) */
-export function evaluate(items, thLv = 0.3, thAda = 0.3) {
+/** items: [{url, label, person, pose, auraface, sface}] (얼굴이 하나 잡힌 이미지만) */
+export function evaluate(items, thA = 0.31, thB = 0.40) {
   const byPerson = new Map();
   for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
   const subjects = [...byPerson.keys()].filter(p => ENROLL.every(e => byPerson.get(p).some(i => i.pose === e))).sort();
@@ -86,10 +86,10 @@ export function evaluate(items, thLv = 0.3, thAda = 0.3) {
       if (x.person === p && ENROLL.includes(x.pose)) continue;
       const same = x.person === p, sc = {};
       for (const [m] of MODELS) { sc[m] = match(m, tpl, x); (same ? genuine : impostor)[m].push(sc[m]); }
-      const a = sc.lvface >= thLv, b = sc.adaface >= thAda;
+      const a = sc.auraface >= thA, b = sc.sface >= thB;
       const v = a && b ? "candidate" : (a || b ? "human_review" : "no_match");
       verdicts[same ? "genuine" : "impostor"][v]++;
-      if (same) genDetail.push({ person: p, pose: x.pose, lvface: r4(sc.lvface), adaface: r4(sc.adaface), verdict: v });
+      if (same) genDetail.push({ person: p, pose: x.pose, auraface: r4(sc.auraface), sface: r4(sc.sface), verdict: v });
     }
   }
   function stats(g, im, th) {
@@ -110,9 +110,9 @@ export function evaluate(items, thLv = 0.3, thAda = 0.3) {
       genuine: g.map(r4), impostor: im.map(r4),
     };
   }
-  const thOf = { lvface: thLv, adaface: thAda };
+  const thOf = { auraface: thA, sface: thB };
   const exp2 = {}; for (const [m] of MODELS) exp2[m] = stats(genuine[m], impostor[m], thOf[m]);
 
   return { subjects, top_k: TOP_K, strategies: STRATEGIES.map(([id, name]) => ({ id, name })), models: MODELS.map(([id, name]) => ({ id, name })),
-           exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { lvface: thLv, adaface: thAda } };
+           exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { auraface: thA, sface: thB } };
 }

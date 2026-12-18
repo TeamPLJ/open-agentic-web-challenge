@@ -103,9 +103,9 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 
 <!-- 02 -->
 <div class="box" id="s2" hidden><h2><span class="stage">02</span>특징값·지문 추출</h2>
-<div class="flow"><span>SCRFD-10GF 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>LVFace-B 512차원</span><span>AdaFace R100 512차원</span>
+<div class="flow"><span>YuNet 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>AuraFace 512차원</span><span>SFace 128차원</span>
 <i>＋</i><span>PDQ 방식 이미지 지문 256비트</span></div>
-<p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (512칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. 오른쪽 격자는 사진 전체의 지문 256비트입니다.</p>
+<p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (AuraFace 512칸 · SFace 128칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. 오른쪽 격자는 사진 전체의 지문 256비트입니다.</p>
 <div id="embList"></div>
 <div id="pairBox" hidden><h3>얼굴 임베딩과 이미지 지문은 무엇이 다른가</h3>
 <p class="muted">지문은 <b>같은 사진</b>을 찾는 용도(거리 0에 가까울수록 같은 사진, 30 이하를 같은 사진으로 봄 · 회전·반전한 사진도 일괄 대조에서 잡음)이고, 임베딩은 <b>같은 사람의 다른 사진</b>을 찾는 용도(1에 가까울수록 같은 사람)입니다.</p>
@@ -149,7 +149,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <p class="muted" style="margin-top:8px">03에서 만든 템플릿과 처음 보는 사진 속 얼굴을 비교합니다. 두 모델이 모두 임계값을 넘으면 <span class="verdict candidate">후보</span>, 한 모델만 넘으면 <span class="verdict human_review">사람 확인</span>, 둘 다 못 넘으면 <span class="verdict no_match">불일치</span>. 비교 사진은 저장되지 않습니다.</p>
 <div class="row"><input type="file" id="targets" accept="image/*" multiple><button id="previewBtn">미리 대조</button><span id="previewMsg" class="muted"></span></div>
 <div id="rank"></div>
-<div id="scatterBox" hidden><h3>임베딩 분포 (LVFace-B, 512차원 → 2차원)</h3><div id="scatter"></div><div id="legend" class="legend"></div></div>
+<div id="scatterBox" hidden><h3>임베딩 분포 (AuraFace, 512차원 → 2차원)</h3><div id="scatter"></div><div id="legend" class="legend"></div></div>
 </details>
 
 <!-- 실험 분석 -->
@@ -174,7 +174,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
     <h3 class="xtitle" id="x3title"></h3><div id="x3table"></div><p class="muted" id="x3skip" style="margin-top:8px"></p></div>
 </div></div>
 
-<footer>교육·연구용 시연입니다. 서버 없이 HTTPS 정적 호스팅만으로 동작하고, 기능은 WebMCP 도구로도 공개됩니다(입력·출력 정의: <a href="schemas/tools.json" target="_blank">schemas/tools.json</a>). LVFace · AdaFace 가중치는 비상업 연구용이며 사이트와 함께 배포하지 않습니다. PDQ 지문은 공개 알고리즘을 옮긴 참고 구현입니다.</footer>
+<footer>교육·연구용 시연입니다. 서버 없이 HTTPS 정적 호스팅만으로 동작하고, 기능은 WebMCP 도구로도 공개됩니다(입력·출력 정의: <a href="schemas/tools.json" target="_blank">schemas/tools.json</a>). YuNet(MIT) · AuraFace · SFace(Apache-2.0) 모델은 상업적으로도 쓸 수 있는 라이선스이며, 파일이 커서 저장소에는 넣지 않습니다(<a href="licenses/MODELS.md" target="_blank">licenses/MODELS.md</a>). PDQ 지문은 공개 알고리즘을 옮긴 참고 구현입니다.</footer>
 </main>
 
 <script type="module">
@@ -189,7 +189,8 @@ const meanUnit = vs => { const m = vs[0].map((_, d) => vs.reduce((a, v) => a + v
 const hamming = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } } return d; };
 const VLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "불일치"};
 const PALETTE = ["#0b7a6f","#c0392b","#2e6fb7","#d68910","#7d3c98","#1e8449","#b9446c","#5d6d7e"];
-let TH = {lvface: 0.3, adaface: 0.3};
+let TH = {auraface: 0.31, sface: 0.40};
+const MLABEL = {auraface: "AuraFace", sface: "SFace"};
 let caseId = null, accepted = [], vaultTimer = null, recordDone = false;
 
 // 예전 서버 주소(/api/...)를 그대로 두고, 요청을 이 탭 안의 서비스 함수로 바로 보냄 (네트워크로 나가지 않음)
@@ -221,10 +222,10 @@ models.onStatus(st => {
   showHealth();
 });
 async function showHealth() {
-  const h = await api("/api/health"); TH = {lvface: h.th_lvface, adaface: h.th_adaface};
+  const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface};
   $("sigAlg").textContent = h.sign_algorithm;
-  $("health").textContent = (h.ok ? "✓ 모델 3개 준비됨 — 아래 01부터 진행하세요" : "모델 파일 3개(det_10g · LVFace-B · AdaFace)를 불러와야 시작할 수 있습니다") +
-    ` · 04 판정 임계값 LVFace ${TH.lvface} / AdaFace ${TH.adaface}` + (TH.lvface === 0.3 && TH.adaface === 0.3 ? " (임시값)" : "") +
+  $("health").textContent = (h.ok ? "✓ 모델 3개 준비됨 — 아래 01부터 진행하세요" : "모델 파일 3개(YuNet · AuraFace · SFace)를 불러와야 시작할 수 있습니다") +
+    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface}` + (h.th_provisional ? " (임시값)" : "") +
     ` · 기록 서명 공개키 ${h.sign_public_key.slice(0, 16)}…`;
 }
 $("modelFiles").onchange = async () => {
@@ -293,7 +294,7 @@ function renderEmb() {
   $("s2").hidden = false;
   $("embList").innerHTML = accepted.map((r, k) => `<div class="card"><div class="t">${esc(r.file)}<span class="muted">레코드 ${r.record.id} · 탐지 ${r.det_score}</span></div>
     <div class="emb"><img src="${r.crop}" alt="">
-      <div>${["lvface", "adaface"].map(m => `<div><span class="tag">${m === "lvface" ? "LVFace-B" : "AdaFace R100"}</span>
+      <div>${["auraface", "sface"].map(m => `<div><span class="tag">${MLABEL[m]}</span>
         <span class="muted">${r[m].length}차원 · 길이 ${norm(r[m]).toFixed(3)}</span></div>
         <canvas class="bar" data-k="${k}" data-m="${m}" width="${r[m].length}" height="1"></canvas>
         <div class="vals">[${r[m].slice(0, 8).map(v => v.toFixed(3)).join(", ")}, … ${r[m].length - 8}개 더]</div>`).join("")}</div>
@@ -306,9 +307,9 @@ function renderEmb() {
     for (let i = 0; i < accepted.length; i++) for (let j = i + 1; j < accepted.length; j++) {
       const a = accepted[i], b = accepted[j], hd = hamming(a.pdq.hex, b.pdq.hex);
       rows.push(`<tr><td>${esc(a.file)}</td><td>${esc(b.file)}</td><td>${hd} <span class="muted">${hd <= 30 ? "같은 사진" : "다른 사진"}</span></td>
-        <td>${dot(a.lvface, b.lvface).toFixed(3)}</td><td>${dot(a.adaface, b.adaface).toFixed(3)}</td></tr>`);
+        <td>${dot(a.auraface, b.auraface).toFixed(3)}</td><td>${dot(a.sface, b.sface).toFixed(3)}</td></tr>`);
     }
-    $("pairs").innerHTML = `<table class="pairs"><tr><th>사진 A</th><th>사진 B</th><th>PDQ 지문 거리 (0~256)</th><th>LVFace 유사도</th><th>AdaFace 유사도</th></tr>${rows.join("")}</table>`;
+    $("pairs").innerHTML = `<table class="pairs"><tr><th>사진 A</th><th>사진 B</th><th>PDQ 지문 거리 (0~256)</th><th>AuraFace 유사도</th><th>SFace 유사도</th></tr>${rows.join("")}</table>`;
   }
 }
 function drawBar(c, v) {
@@ -336,9 +337,9 @@ $("recordBtn").onclick = async () => {
 async function showTemplate() {
   $("tplView").hidden = false;
   $("tplFaces").innerHTML = accepted.map(r => `<img src="${r.crop}" title="${esc(r.file)}" alt="">`).join("");
-  $("tplBars").innerHTML = ["lvface", "adaface"].map(m => `<div style="margin-top:8px"><span class="tag">${m === "lvface" ? "LVFace-B" : "AdaFace R100"} 템플릿</span>
-    <span class="muted">512차원 · 길이 1.000</span><canvas class="bar" data-t="${m}" width="512" height="1"></canvas><div class="vals" id="tv_${m}"></div></div>`).join("");
-  ["lvface", "adaface"].forEach(m => { const t = meanUnit(accepted.map(r => r[m]));
+  $("tplBars").innerHTML = ["auraface", "sface"].map(m => `<div style="margin-top:8px"><span class="tag">${MLABEL[m]} 템플릿</span>
+    <span class="muted">${accepted[0][m].length}차원 · 길이 1.000</span><canvas class="bar" data-t="${m}" width="${accepted[0][m].length}" height="1"></canvas><div class="vals" id="tv_${m}"></div></div>`).join("");
+  ["auraface", "sface"].forEach(m => { const t = meanUnit(accepted.map(r => r[m]));
     drawBar($("tplBars").querySelector(`canvas[data-t="${m}"]`), t);
     $("tv_" + m).textContent = `[${t.slice(0, 8).map(v => v.toFixed(3)).join(", ")}, … ${t.length - 8}개 더]`; });
   const S = 112, acc = new Float32Array(S * S * 3), tmp = document.createElement("canvas"); tmp.width = tmp.height = S; const t = tmp.getContext("2d");
@@ -423,12 +424,12 @@ $("previewBtn").onclick = async () => {
     const fd = new FormData(); files.forEach(f => fd.append("files", f));
     const j = await api("/api/embed", {method: "POST", body: fd});
     const faces = j.items.filter(i => i.face !== null);
-    const T = {lvface: meanUnit(accepted.map(r => r.lvface)), adaface: meanUnit(accepted.map(r => r.adaface))};
-    const rows = faces.map(f => { const lv = dot(T.lvface, f.lvface), ada = dot(T.adaface, f.adaface);
-      const v = lv >= TH.lvface && ada >= TH.adaface ? "candidate" : (lv >= TH.lvface || ada >= TH.adaface ? "human_review" : "no_match");
-      return {f, lv, ada, v}; }).sort((a, b) => (b.lv + b.ada) - (a.lv + a.ada));
-    $("rank").innerHTML = rows.length ? `<div class="rank"><span></span><span class="h">비교 얼굴</span><span class="h">LVFace</span><span class="h">AdaFace</span><span class="h">판정</span>` +
-      rows.map(x => `<img src="${x.f.crop}" alt=""><span>${esc(x.f.file)}${countFaces(j.items, x.f.file) > 1 ? ` #${x.f.face + 1}` : ""}</span><span>${x.lv.toFixed(3)}</span><span>${x.ada.toFixed(3)}</span><span class="verdict ${x.v}">${VLABEL[x.v]}</span>`).join("") + `</div>` : "";
+    const T = {auraface: meanUnit(accepted.map(r => r.auraface)), sface: meanUnit(accepted.map(r => r.sface))};
+    const rows = faces.map(f => { const sa = dot(T.auraface, f.auraface), sb = dot(T.sface, f.sface);
+      const v = sa >= TH.auraface && sb >= TH.sface ? "candidate" : (sa >= TH.auraface || sb >= TH.sface ? "human_review" : "no_match");
+      return {f, sa, sb, v}; }).sort((a, b) => (b.sa + b.sb) - (a.sa + a.sb));
+    $("rank").innerHTML = rows.length ? `<div class="rank"><span></span><span class="h">비교 얼굴</span><span class="h">AuraFace</span><span class="h">SFace</span><span class="h">판정</span>` +
+      rows.map(x => `<img src="${x.f.crop}" alt=""><span>${esc(x.f.file)}${countFaces(j.items, x.f.file) > 1 ? ` #${x.f.face + 1}` : ""}</span><span>${x.sa.toFixed(3)}</span><span>${x.sb.toFixed(3)}</span><span class="verdict ${x.v}">${VLABEL[x.v]}</span>`).join("") + `</div>` : "";
     drawScatter(faces);
     const miss = j.items.filter(i => i.face === null).map(i => i.file);
     $("previewMsg").textContent = `얼굴 ${faces.length}개 비교` + (miss.length ? ` · 얼굴 없음: ${miss.join(", ")}` : "");
@@ -479,15 +480,15 @@ function renderBatch() {
   $("batchFilter").querySelectorAll("button").forEach(b => b.onclick = () => { batch.filter = b.dataset.f; renderBatch(); });
   const rows = batch.items.filter(it => batch.filter === "all" || it.verdict === batch.filter)
     .sort((a, b) => (order[a.verdict] - order[b.verdict]) || (same(b) - same(a)) || (score(b) - score(a)));
-  $("batchList").innerHTML = `<div class="brow h"><span></span><span>이미지 (누르면 원본)</span><span>LVFace</span><span>AdaFace</span><span>지문 거리</span><span>판정</span></div>` +
+  $("batchList").innerHTML = `<div class="brow h"><span></span><span>이미지 (누르면 원본)</span><span>AuraFace</span><span>SFace</span><span>지문 거리</span><span>판정</span></div>` +
     rows.map(it => { const f = (it.faces || [])[0];
       return `<div class="brow">${f ? `<img src="${f.crop}" alt="">` : `<span class="ph"></span>`}
         <span class="lbl"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.label)}</a><br><span class="why">${esc(it.reason || "")}${it.face_count > 1 ? ` · 얼굴 ${it.face_count}개 중 가장 비슷한 얼굴` : ""}</span></span>
-        <span>${f ? f.lvface.toFixed(3) : "–"}</span><span>${f ? f.adaface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span>
+        <span>${f ? f.auraface.toFixed(3) : "–"}</span><span>${f ? f.sface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span>
         <span class="verdict ${it.verdict}">${BLABEL[it.verdict]}</span></div>`; }).join("");
 }
 const same = it => it.pdq_distance != null && it.pdq_distance <= 30 ? 1 : 0;
-const score = it => it.faces && it.faces[0] ? it.faces[0].lvface + it.faces[0].adaface : -9;
+const score = it => it.faces && it.faces[0] ? it.faces[0].auraface + it.faces[0].sface : -9;
 
 
 // ---------------- 실험 분석
@@ -555,12 +556,12 @@ function renderExp() {
     ${cur ? `<td>오탐 ${(cur.far * 100).toFixed(2)}% · 놓침 ${(cur.frr * 100).toFixed(1)}%</td>` : ""}</tr></table>`;
   // 실험 3
   const V = R.verdicts, g = V.genuine, im = V.impostor, gt = g.candidate + g.human_review + g.no_match, it = im.candidate + im.human_review + im.no_match;
-  $("x3th").textContent = `LVFace ${R.thresholds.lvface} · AdaFace ${R.thresholds.adaface}`;
+  $("x3th").textContent = `AuraFace ${R.thresholds.auraface} · SFace ${R.thresholds.sface}`;
   $("x3title").textContent = `본인 ${gt}건 중 ${g.candidate + g.human_review}건을 찾았고, 타인 ${it}건 중 ${im.candidate + im.human_review}건이 잘못 걸렸습니다`;
   $("x3table").innerHTML = `<table class="xt"><tr><th></th><th>후보 (두 모델 통과)</th><th>사람 확인 (한 모델만)</th><th>불일치</th></tr>
     <tr><td><b>본인 사진</b></td><td>${g.candidate}</td><td>${g.human_review}</td><td>${g.no_match}${g.no_match ? " ← 놓침" : ""}</td></tr>
     <tr><td><b>타인 사진</b></td><td>${im.candidate}${im.candidate ? " ← 오탐" : ""}</td><td>${im.human_review}${im.human_review ? " ← 사람이 걸러야 함" : ""}</td><td>${im.no_match}</td></tr></table>
-    <details style="margin-top:8px"><summary class="muted">본인 사진별 점수</summary><table class="xt"><tr><th>사람</th><th>사진</th><th>LVFace</th><th>AdaFace</th><th>판정</th></tr>${R.genuine_detail.map(d => `<tr><td>${esc(d.person)}</td><td>${esc(d.pose)}</td><td>${d.lvface.toFixed(3)}</td><td>${d.adaface.toFixed(3)}</td><td><span class="verdict ${d.verdict}">${VLABEL[d.verdict]}</span></td></tr>`).join("")}</table></details>`;
+    <details style="margin-top:8px"><summary class="muted">본인 사진별 점수</summary><table class="xt"><tr><th>사람</th><th>사진</th><th>AuraFace</th><th>SFace</th><th>판정</th></tr>${R.genuine_detail.map(d => `<tr><td>${esc(d.person)}</td><td>${esc(d.pose)}</td><td>${d.auraface.toFixed(3)}</td><td>${d.sface.toFixed(3)}</td><td><span class="verdict ${d.verdict}">${VLABEL[d.verdict]}</span></td></tr>`).join("")}</table></details>`;
   $("x3skip").textContent = R.skipped.length ? `분석에서 빠진 이미지 ${R.skipped.length}장: ` + R.skipped.map(s => `${s.label} (${s.reason})`).join(", ") : "모든 이미지에서 얼굴을 찾았습니다.";
 }
 function drawStrip(M) {
@@ -597,9 +598,9 @@ function pca2(M) {   // 행렬 M (N x D) → 2차원 좌표 (그람 행렬 거�
   return M.map((_, i) => comps.map(c => c.v[i] * Math.sqrt(c.lam)));
 }
 function drawScatter(faces) {
-  const pts = [...accepted.map(r => ({label: r.file, who: "본인 (접수 사진)", v: r.lvface, kind: "self"})),
-               ...faces.map(f => ({label: f.file, who: person(f.file), v: f.lvface, kind: "cmp"}))];
-  pts.push({label: "템플릿", who: "본인 (접수 사진)", v: meanUnit(accepted.map(r => r.lvface)), kind: "tpl"});
+  const pts = [...accepted.map(r => ({label: r.file, who: "본인 (접수 사진)", v: r.auraface, kind: "self"})),
+               ...faces.map(f => ({label: f.file, who: person(f.file), v: f.auraface, kind: "cmp"}))];
+  pts.push({label: "템플릿", who: "본인 (접수 사진)", v: meanUnit(accepted.map(r => r.auraface)), kind: "tpl"});
   if (pts.length < 3) return;
   const P = pca2(pts.map(p => p.v)), groups = [...new Set(pts.map(p => p.who))];
   const col = w => w === "본인 (접수 사진)" ? "#0b7a6f" : PALETTE[(groups.indexOf(w)) % PALETTE.length + 1] || "#5d6d7e";

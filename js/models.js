@@ -2,12 +2,12 @@
 //   1) 이 브라우저에 저장해 둔 사본 (OPFS, 다음 방문 때 다시 고를 필요 없음)
 //   2) 사이트와 같은 곳에 올려 둔 models/ 폴더 (HTTPS 정적 호스팅)
 //   3) 사용자가 고른 내 컴퓨터의 파일
-// 가중치는 비상업 연구용이라 저장소·공개 사이트에 올리지 않는 것이 기본값
+// 세 모델 모두 상업적으로 쓸 수 있는 라이선스(MIT · Apache-2.0)지만, 파일이 커서 저장소에는 넣지 않음 (licenses/MODELS.md)
 
 export const MODEL_DEFS = {
-  det:     { label: "SCRFD-10GF (얼굴 찾기)", match: /(det|scrfd)/i, files: ["det_10g.onnx"] },
-  lvface:  { label: "LVFace-B (주 임베딩)",  match: /lvface/i,      files: ["LVFace-B_Glint360K.onnx", "lvface.onnx"] },
-  adaface: { label: "AdaFace R100 (교차 확인)", match: /adaface/i,  files: ["adaface_ir101_webface12m.onnx", "adaface.onnx"] },
+  det:      { label: "YuNet (얼굴 찾기)",       match: /yunet/i,          files: ["face_detection_yunet_2023mar.onnx", "yunet.onnx"] },
+  auraface: { label: "AuraFace (주 임베딩)",    match: /auraface|glintr/i, files: ["auraface_glintr100.onnx", "glintr100.onnx", "auraface.onnx"] },
+  sface:    { label: "SFace (교차 확인)",       match: /sface/i,          files: ["face_recognition_sface_2021dec.onnx", "sface.onnx"] },
 };
 const MODEL_DIRS = ["../models/", "../../models/"];   // js/ 폴더 기준: 사이트의 models/ → 한 단계 위 models/
 const OPFS_DIR = "face-models";
@@ -111,8 +111,8 @@ export async function loadFromFiles(files, { save = true } = {}) {
   const used = [];
   for (const f of files) {
     const name = Object.keys(MODEL_DEFS).find(k => MODEL_DEFS[k].match.test(f.name));
-    if (!name) { used.push({ file: f.name, error: "어느 모델인지 알 수 없는 이름입니다 (det / lvface / adaface 가 이름에 있어야 함)" }); continue; }
-    if (!/\.onnx$/i.test(f.name)) { used.push({ file: f.name, error: ".onnx 파일만 됩니다 (AdaFace .ckpt 는 tools 의 변환 도구로 바꾸세요)" }); continue; }
+    if (!name) { used.push({ file: f.name, error: "어느 모델인지 알 수 없는 이름입니다 (yunet / auraface·glintr / sface 가 이름에 있어야 함)" }); continue; }
+    if (!/\.onnx$/i.test(f.name)) { used.push({ file: f.name, error: ".onnx 파일만 됩니다" }); continue; }
     try {
       await loadBytes(name, await f.arrayBuffer(), "내 컴퓨터에서 고른 파일", f.name);
       if (save) await opfsWrite(name, f).catch(() => {});
