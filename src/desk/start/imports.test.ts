@@ -3,7 +3,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
 
-test("D01 sources import nothing outside src/d01, so reach no file system or external tool", () => {
+test("D01 sources import nothing outside src/desk/start, so reach no file system or external tool", () => {
   const directory = new URL("./", import.meta.url);
   const sources = readdirSync(directory, { recursive: true, encoding: "utf8" })
     .map((name) => name.replaceAll("\\", "/"))
