@@ -6,11 +6,16 @@
     "node": ">=22.18"
   },
   "scripts": {
+    "build": "node scripts/build-ocr.ts",
     "typecheck": "tsc",
     "test": "node --test \"src/**/*.test.ts\""
   },
   "devDependencies": {
     "@types/node": "^24",
     "typescript": "^5.9"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
+    "tesseract.js": "7.0.0"
   }
 }

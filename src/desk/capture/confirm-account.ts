@@ -14,7 +14,7 @@ export type Retry = { state: "RETRY"; released: false };
 
 const ACCOUNT_NAME = /^[A-Za-z0-9_.]{1,30}$/;
 
-function retry(): Retry {
+export function retry(): Retry {
   return { state: "RETRY", released: false };
 }
 
