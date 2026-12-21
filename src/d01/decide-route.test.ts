@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { decideRoute } from "./decide-route.ts";
 
-/** A stand-in for ticket 02 that counts how often a case id is asked for. */
+/** A fake case id source that counts how often a case id is asked for. */
 function fakeCaseIds(caseId: string | undefined = "C6") {
   const fake = {
     calls: 0,

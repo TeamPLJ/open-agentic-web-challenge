@@ -1,6 +1,6 @@
 import type { ObtainCaseId, StartResult } from "./contract.ts";
 
-/** Ticket 01. `input` is untrusted: it carries `resume` and `start`. */
+/** `input` is untrusted: it carries `resume` and `start`. */
 export function decideRoute(input: unknown, obtainCaseId: ObtainCaseId): StartResult {
   if (typeof input !== "object" || input === null) {
     throw new TypeError("Invalid input: expected an object.");

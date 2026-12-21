@@ -1,21 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { fullStorage, memoryStorage } from "./fake-storage.ts";
 import { startDesk } from "./start-desk.ts";
-
-function memoryStorage() {
-  const saved = new Map<string, string>();
-  return {
-    saved,
-    getItem: (key: string) => saved.get(key) ?? null,
-    setItem: (key: string, value: string) => void saved.set(key, value),
-  };
-}
 
 test("a start signal opens a consultation with the issued case id and saves it", () => {
   const storage = memoryStorage();
   const input = { resume: false, start: true, issued: "C6" };
 
-  assert.deepStrictEqual(startDesk(input, storage, () => "C6"), { route: "INTAKE", caseId: "C6" });
+  assert.deepStrictEqual(startDesk(input, storage, () => input.issued), { route: "INTAKE", caseId: "C6" });
   assert.deepStrictEqual([...storage.saved.values()], ["C6"]);
 });
 
@@ -39,14 +31,8 @@ test("starting twice keeps the same case id", () => {
 
 test("a failed write leaves the desk waiting with nothing saved", () => {
   const storage = memoryStorage();
-  const full = {
-    getItem: storage.getItem,
-    setItem: () => {
-      throw new DOMException("storage is full", "QuotaExceededError");
-    },
-  };
 
-  assert.deepStrictEqual(startDesk({ start: true }, full), { route: "WAIT" });
+  assert.deepStrictEqual(startDesk({ start: true }, fullStorage(storage)), { route: "WAIT" });
   assert.equal(storage.saved.size, 0);
 });
 
