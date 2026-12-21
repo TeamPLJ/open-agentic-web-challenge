@@ -1,3 +1,5 @@
+import { autoLookupAllowed, type SessionScope } from "./session-scope.ts";
+
 /** The seven consent items. "lookup" is one item that allows two purposes. */
 export type Consents = {
   lookup: boolean;
@@ -18,6 +20,11 @@ export type IssueInput = {
   purposes: Purpose[];
   consents?: Partial<Consents>;
   requestIds?: unknown[];
+  /** Same-tab auto-check window. Absent or null means no auto-check was granted. */
+  sessionScope?: SessionScope | null;
+  sameTab?: boolean;
+  session?: string;
+  now?: number;
   /** Output only. Any value sent here is ignored and recomputed. */
   active?: unknown;
 };
@@ -71,6 +78,13 @@ export function issueGrant(input: IssueInput): Grant {
 
   const requestIds = requestIdsFor(input, purposes);
   if (requestIds === null) return rejected();
+
+  if (input.sessionScope != null) {
+    const { sessionScope, now, sameTab, session } = input;
+    if (now === undefined || !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "")) {
+      return rejected();
+    }
+  }
 
   return {
     caseId: input.caseId,

@@ -226,3 +226,89 @@ test("a request id sent with STATUS unconsented is rejected, not issued as a gen
   });
   assert.deepStrictEqual(issueGrant(input), rejected);
 });
+
+/** Auto-check scope for the same tab and session, with time values in whole seconds since issuance. */
+const sameTabScope = { remaining: 3, nextAt: 15, expires: 60, interval: 10, session: "S1" };
+
+test("spec example 8: a same-tab auto-check with time and count left is issued", () => {
+  const input = baseInput({
+    sites: ["SOCIAL"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: ["Q1"],
+    sessionScope: sameTabScope,
+    sameTab: true,
+    session: "S1",
+    now: 20,
+  });
+  assert.equal(issueGrant(input).active, true);
+});
+
+test("an auto-check whose expiry has passed (now >= expires) is rejected", () => {
+  const input = baseInput({
+    sessionScope: sameTabScope,
+    sameTab: true,
+    session: "S1",
+    now: 60,
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("an auto-check with no lookups left (remaining 0) is rejected", () => {
+  const input = baseInput({
+    sessionScope: { ...sameTabScope, remaining: 0 },
+    sameTab: true,
+    session: "S1",
+    now: 20,
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a lookup before the next allowed time (now < nextAt) is rejected", () => {
+  const input = baseInput({
+    sessionScope: { ...sameTabScope, nextAt: 25 },
+    sameTab: true,
+    session: "S1",
+    now: 20,
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("an auto-check outside the same tab is rejected", () => {
+  const input = baseInput({
+    sessionScope: sameTabScope,
+    sameTab: false,
+    session: "S1",
+    now: 20,
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("an auto-check from another session is rejected", () => {
+  const input = baseInput({
+    sessionScope: sameTabScope,
+    sameTab: true,
+    session: "S2",
+    now: 20,
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("an auto-check with no time given is rejected, not treated as open", () => {
+  const input = baseInput({
+    sessionScope: sameTabScope,
+    sameTab: true,
+    session: "S1",
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a STATUS-only grant with no auto-check is valid without any session fields (example 7)", () => {
+  const input = baseInput({
+    sites: ["SOCIAL"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: ["Q1"],
+  });
+  assert.equal(issueGrant(input).active, true);
+});
