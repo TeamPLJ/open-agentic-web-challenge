@@ -4,7 +4,7 @@ import { checkAddress } from "./check-address.ts";
 
 const invalid = { state: "INVALID" };
 
-// Spec cases (.scratch/D04/spec.md, 명세 시험 1–4).
+// Spec cases (D04 spec, 명세 시험 1–4).
 
 test("1: a profile post address keeps site, service and postId and drops the query", () => {
   assert.deepStrictEqual(checkAddress("https://social.example/PROFILE/17?x=1"), {
