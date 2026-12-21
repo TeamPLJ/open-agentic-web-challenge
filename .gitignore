@@ -19,3 +19,6 @@ __pycache__/
 dist/
 build/
 *.log
+
+# 로컬 이슈와 작업 메모 (커밋 제외)
+.scratch/
