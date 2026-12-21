@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discardGrant, type TabGrantState } from "./discard-grant.ts";
+import { externalImports, recordGlobalIo } from "./io-guard.ts";
 import { issueGrant } from "./issue-grant.ts";
 
 /** A tab that holds an issued grant plus the material derived from it. */
@@ -70,4 +71,12 @@ test("discard does not mutate the state it was given", () => {
   assert.equal(tab.issued.grant, "G1");
   assert.equal(tab.issued.active, true);
   assert.equal(tab.derived.length, 1);
+});
+
+test("discarding touches no storage or network global and loads no I/O module", () => {
+  const calls = recordGlobalIo(() => {
+    discardGrant(issuedTab());
+  });
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(externalImports(new URL("./discard-grant.ts", import.meta.url)), []);
 });
