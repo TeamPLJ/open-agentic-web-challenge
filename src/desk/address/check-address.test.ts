@@ -103,6 +103,12 @@ test("13: ./ and ../ are judged on the cleaned path, backslashes count as slashe
     service: "PROFILE",
     postId: "17",
   });
+  assert.deepStrictEqual(checkAddress("https://social.example/PROFILE/x/../17"), {
+    clue: "URL",
+    site: "SOCIAL",
+    service: "PROFILE",
+    postId: "17",
+  });
 });
 
 test("14: percent-encoded digits, fullwidth digits and matrix params in the post number are rejected", () => {

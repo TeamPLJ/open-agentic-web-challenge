@@ -23,14 +23,14 @@ export type AddressResult = AddressClue | AddressRejection;
 
 const invalid = (): AddressRejection => ({ state: "INVALID" });
 
+const MAX_INPUT_LENGTH = 2048;
+const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+
 /**
  * The D04 test boundary. `url` is untrusted: a non-string throws a TypeError,
  * while any address outside the allow list gets { state: "INVALID" }. Query and
  * fragment are dropped. It reads and writes nothing external.
  */
-const MAX_INPUT_LENGTH = 2048;
-const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
-
 export function checkAddress(url: unknown): AddressResult {
   if (typeof url !== "string") throw new TypeError("Invalid input: url must be a string.");
   if (url.length > MAX_INPUT_LENGTH) return invalid();
