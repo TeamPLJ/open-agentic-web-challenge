@@ -14,10 +14,14 @@ export type Retry = { state: "RETRY"; released: false };
 
 const ACCOUNT_NAME = /^[A-Za-z0-9_.]{1,30}$/;
 
+function retry(): Retry {
+  return { state: "RETRY", released: false };
+}
+
 /** The account name rule, shared by the candidate shown and the value the user confirms. */
-function toAlias(value: string): string | undefined {
-  const alias = value.replace(/^@/, "");
-  return ACCOUNT_NAME.test(alias) ? alias : undefined;
+function parseAccountName(value: string): string | undefined {
+  const name = value.replace(/^@/, "");
+  return ACCOUNT_NAME.test(name) ? name : undefined;
 }
 
 /**
@@ -26,17 +30,19 @@ function toAlias(value: string): string | undefined {
  */
 export function pickCandidate(ocr: string): { candidate: string } | Retry {
   for (const line of ocr.split("\n")) {
-    const candidate = toAlias(line.trim());
+    const candidate = parseAccountName(line.trim());
     if (candidate !== undefined) return { candidate };
   }
-  return { state: "RETRY", released: false };
+  return retry();
 }
 
 export function confirmAccount({ ocr, confirmed, edited }: ConfirmInput): Confirmed | Review | Retry {
-  if (ocr.trim() === "") return { state: "RETRY", released: false };
+  // Only a blank read retries here. What a read says never changes the result,
+  // so a read with no candidate still releases a name the user confirmed.
+  if (ocr.trim() === "") return retry();
   if (confirmed !== true) return { state: "REVIEW", released: false };
 
-  const alias = toAlias(edited);
+  const alias = parseAccountName(edited);
   if (alias === undefined) return { state: "REVIEW", released: false };
 
   return { clue: "ACCOUNT", alias, released: true };
