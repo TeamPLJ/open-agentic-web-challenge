@@ -28,8 +28,12 @@ const invalid = (): AddressRejection => ({ state: "INVALID" });
  * while any address outside the allow list gets { state: "INVALID" }. Query and
  * fragment are dropped. It reads and writes nothing external.
  */
+const MAX_INPUT_LENGTH = 2048;
+const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+
 export function checkAddress(url: unknown): AddressResult {
   if (typeof url !== "string") throw new TypeError("Invalid input: url must be a string.");
+  if (url.length > MAX_INPUT_LENGTH) return invalid();
 
   let parsed: URL;
   try {
@@ -37,6 +41,11 @@ export function checkAddress(url: unknown): AddressResult {
   } catch {
     return invalid();
   }
+
+  if (parsed.protocol !== "https:") return invalid();
+  if (parsed.username !== "" || parsed.password !== "") return invalid();
+  // The parser already drops the default :443, so any remaining port is another server.
+  if (parsed.port !== "") return invalid();
 
   const entry = ALLOWED.find((item) => item.host === parsed.hostname);
   if (!entry) return invalid();
@@ -47,7 +56,7 @@ export function checkAddress(url: unknown): AddressResult {
 
   const services: readonly string[] = entry.services;
   if (!services.includes(service)) return invalid();
-  if (!/^[0-9]+$/.test(postId)) return invalid();
+  if (!POST_ID_PATTERN.test(postId)) return invalid();
 
   return { clue: "URL", site: entry.site, service: service as AddressClue["service"], postId };
 }
