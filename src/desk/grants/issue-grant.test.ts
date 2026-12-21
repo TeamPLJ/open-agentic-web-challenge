@@ -361,3 +361,11 @@ test("an auto-check with no current account given is rejected", () => {
   assert.equal(input.account, undefined);
   assert.deepStrictEqual(issueGrant(input), rejected);
 });
+
+test("a grant number on the revoked list is never issued as active", () => {
+  assert.deepStrictEqual(issueGrant(baseInput({ revoked: ["G1"] })), rejected);
+});
+
+test("a revoked list that does not name this grant does not block it", () => {
+  assert.equal(issueGrant(baseInput({ revoked: ["G0"] })).active, true);
+});

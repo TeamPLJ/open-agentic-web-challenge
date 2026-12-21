@@ -29,6 +29,8 @@ export type IssueInput = {
   now?: number;
   /** Output only. Any value sent here is ignored and recomputed. */
   active?: unknown;
+  /** Grant numbers already discarded in this tab. A listed number is never issued again. */
+  revoked?: string[];
 };
 
 export type Grant = {
@@ -73,6 +75,7 @@ function consentedPurposes(consents: Partial<Consents> | undefined): Set<Purpose
 export function issueGrant(input: IssueInput): Grant {
   if (typeof input.caseId !== "string" || input.caseId.trim() === "") return rejected();
   if (!Array.isArray(input.sites) || input.sites.length === 0) return rejected();
+  if (input.revoked?.includes(input.grant)) return rejected();
 
   const allowed = consentedPurposes(input.consents);
   const purposes = input.purposes.filter((purpose) => allowed.has(purpose));
