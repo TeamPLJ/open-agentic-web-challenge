@@ -132,3 +132,97 @@ test("issuing reads nothing, writes nothing and makes no external call", () => {
     globalThis.fetch = original;
   }
 });
+
+const statusOnly = { statusCheck: true };
+
+test("spec example 7: one STATUS request id on one site is issued with that id", () => {
+  assert.deepStrictEqual(
+    issueGrant(
+      baseInput({
+        sites: ["SOCIAL"],
+        purposes: ["STATUS"],
+        consents: statusOnly,
+        requestIds: ["Q1"],
+      }),
+    ),
+    {
+      caseId: "C6",
+      sites: ["SOCIAL"],
+      grant: "G1",
+      purposes: ["STATUS"],
+      active: true,
+      requestIds: ["Q1"],
+    },
+  );
+});
+
+test("spec example 3: two STATUS request ids are rejected", () => {
+  const input = baseInput({
+    sites: ["SOCIAL"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: ["Q1", "Q2"],
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("spec example 4: a null request id list is rejected for STATUS", () => {
+  const input = baseInput({
+    sites: ["SOCIAL"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: null as unknown as unknown[],
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a STATUS grant with no request ids at all is rejected", () => {
+  const input = baseInput({ sites: ["SOCIAL"], purposes: ["STATUS"], consents: statusOnly });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a null request id inside the list is rejected for STATUS", () => {
+  const input = baseInput({
+    sites: ["SOCIAL"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: [null],
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a blank or whitespace-only STATUS request id is rejected", () => {
+  for (const id of ["", "   "]) {
+    const input = baseInput({
+      sites: ["SOCIAL"],
+      purposes: ["STATUS"],
+      consents: statusOnly,
+      requestIds: [id],
+    });
+    assert.deepStrictEqual(issueGrant(input), rejected, JSON.stringify(id));
+  }
+});
+
+test("a STATUS grant over two sites is rejected: it is issued for one original site only", () => {
+  const input = baseInput({
+    sites: ["SOCIAL", "VIDEO"],
+    purposes: ["STATUS"],
+    consents: statusOnly,
+    requestIds: ["Q1"],
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("spec example 6: request ids mixed into a general grant are rejected", () => {
+  const input = baseInput({ requestIds: ["Q1"] });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});
+
+test("a request id sent with STATUS unconsented is rejected, not issued as a general grant", () => {
+  const input = baseInput({
+    purposes: ["STATUS", "REPORT"],
+    consents: { report: true },
+    requestIds: ["Q1"],
+  });
+  assert.deepStrictEqual(issueGrant(input), rejected);
+});

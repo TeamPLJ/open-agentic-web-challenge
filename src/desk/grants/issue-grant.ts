@@ -69,12 +69,34 @@ export function issueGrant(input: IssueInput): Grant {
   const purposes = input.purposes.filter((purpose) => allowed.has(purpose));
   if (purposes.length === 0) return rejected();
 
+  const requestIds = requestIdsFor(input, purposes);
+  if (requestIds === null) return rejected();
+
   return {
     caseId: input.caseId,
     sites: [...input.sites],
     grant: input.grant,
     purposes,
     active: true,
-    requestIds: [],
+    requestIds,
   };
+}
+
+/**
+ * The STATUS request-id rule. A STATUS grant needs exactly one non-blank request id
+ * and exactly one original site. Any other grant must carry no request ids.
+ * Returns null when the grant must be rejected.
+ */
+function requestIdsFor(input: IssueInput, purposes: Purpose[]): string[] | null {
+  const ids = input.requestIds ?? [];
+  if (!Array.isArray(ids)) return null;
+
+  if (!purposes.includes("STATUS")) {
+    return ids.length === 0 ? [] : null;
+  }
+
+  if (input.sites.length !== 1 || ids.length !== 1) return null;
+  const [id] = ids;
+  if (typeof id !== "string" || id.trim() === "") return null;
+  return [id];
 }
