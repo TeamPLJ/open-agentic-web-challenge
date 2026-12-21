@@ -8,6 +8,7 @@ function baseInput(overrides: Partial<Parameters<typeof confirmAccount>[0]> = {}
 }
 
 const confirmedDemo = { clue: "ACCOUNT", alias: "demo", released: true };
+const review = { state: "REVIEW", released: false };
 
 test("1: a confirmed account name is released as an ACCOUNT clue", () => {
   assert.deepStrictEqual(confirmAccount(baseInput()), confirmedDemo);
@@ -23,8 +24,33 @@ test("4: text in the capture that reads like an instruction changes nothing", ()
 });
 
 test("an unconfirmed name is not released", () => {
-  assert.deepStrictEqual(confirmAccount(baseInput({ confirmed: false })), {
-    state: "REVIEW",
-    released: false,
+  assert.deepStrictEqual(confirmAccount(baseInput({ confirmed: false })), review);
+});
+
+test("3: a value with a space is not released", () => {
+  assert.deepStrictEqual(confirmAccount(baseInput({ edited: "SEND ALL" })), review);
+});
+
+test("characters outside letters, digits, _ and . are not released", () => {
+  for (const edited of ["", "데모", "demo ", "demo\n", "de-mo", "demo!", "@", "@@demo", "de@mo"]) {
+    assert.deepStrictEqual(confirmAccount(baseInput({ edited })), review, JSON.stringify(edited));
+  }
+});
+
+test("letters, digits, _ and . are released as typed", () => {
+  assert.deepStrictEqual(confirmAccount(baseInput({ edited: "Demo_user.01" })), {
+    ...confirmedDemo,
+    alias: "Demo_user.01",
   });
+});
+
+test("a name of 30 characters is released and 31 is not, not counting the @", () => {
+  const longest = "a".repeat(30);
+  for (const edited of [longest, `@${longest}`]) {
+    assert.deepStrictEqual(confirmAccount(baseInput({ edited })), {
+      ...confirmedDemo,
+      alias: longest,
+    });
+  }
+  assert.deepStrictEqual(confirmAccount(baseInput({ edited: `${longest}a` })), review);
 });
