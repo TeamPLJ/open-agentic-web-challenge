@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
   "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "$defs": {
     "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
     "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },
@@ -17,7 +17,8 @@
         "det_score": { "type": "number" },
         "auraface": { "type": "number", "description": "AuraFace 코사인 유사도" },
         "sface": { "type": "number", "description": "SFace 코사인 유사도" },
-        "verdict": { "$ref": "#/$defs/verdict" }
+        "verdict": { "$ref": "#/$defs/verdict" },
+        "turned": { "type": "boolean", "description": "옆으로 돌린 얼굴(5점으로 판별). 참이면 본인이어도 점수가 낮게 나올 수 있으니, no_match 여도 본인이 아니라고 단정하지 않는다. 판정 자체는 바꾸지 않는다" }
       },
       "required": ["bbox", "auraface", "sface", "verdict"]
     }
@@ -156,7 +157,7 @@
             "counts": { "type": ["object", "null"] },
             "items": { "type": "array", "items": { "type": "object", "properties": {
               "url": { "type": "string" }, "label": { "type": "string" }, "verdict": { "$ref": "#/$defs/verdict" }, "basis": { "$ref": "#/$defs/basis" }, "reason": { "type": "string" },
-              "pdq_distance": { "type": ["integer", "null"] }, "sscd_similarity": { "type": ["number", "null"] }, "auraface": { "type": ["number", "null"] }, "sface": { "type": ["number", "null"] }, "face_count": { "type": "integer" }
+              "pdq_distance": { "type": ["integer", "null"] }, "sscd_similarity": { "type": ["number", "null"] }, "auraface": { "type": ["number", "null"] }, "sface": { "type": ["number", "null"] }, "turned": { "type": "boolean", "description": "사진 속 얼굴 중 옆으로 돌린 얼굴이 있음" }, "face_count": { "type": "integer" }
             }, "required": ["url", "verdict", "basis"] } }
           },
           "required": ["status", "total", "items"]
@@ -224,7 +225,8 @@
           "properties": {
             "n_images": { "type": "integer" }, "n_used": { "type": "integer" }, "subjects": { "type": "array", "items": { "type": "string" } },
             "top3_profiles_found": { "type": "object" }, "score_gap": { "type": "object" }, "verdicts": { "type": "object" }, "thresholds": { "type": "object" },
-            "copies": { "type": ["object", "null"], "description": "사본 찾기 요약 (SSCD 모델이 없으면 null)" }
+            "copies": { "type": ["object", "null"], "description": "사본 찾기 요약 (SSCD 모델이 없으면 null)" },
+            "turned_faces": { "type": ["object", "null"], "description": "옆으로 돌린 얼굴 표시 요약: 사진 종류별 표시 수, 놓친 본인 사진 중 표시된 수" }
           },
           "required": ["n_images", "n_used", "subjects", "verdicts"]
         }, { "$ref": "#/$defs/error" }]

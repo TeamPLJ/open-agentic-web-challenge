@@ -8,14 +8,18 @@ import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
 import { sscdDescriptor } from "./sscd.js";
 import { AuditLog, CaseVault, sha256hex } from "./vault.js";
 import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
-import { evaluate, evaluateCopies, identify, COPY_VARIANTS } from "./experiment.js";
+import { evaluate, evaluateCopies, identify, isTurned, COPY_VARIANTS } from "./experiment.js";
 import * as models from "./models.js";
 
 // 테스트 데이터셋 67장 실험(2026-12-18)으로 정한 값: 두 모델 모두 타인 최고 점수(0.306 / 0.457)보다 낮지만
 // 둘 다 넘어야 '후보'라서 타인 484건 중 후보 0건 · 사람 확인 4건, 본인 28건 중 후보 24 · 사람 확인 2 · 놓침 2
 // SSCD 0.75: 공식 저장소 값(DISC2021 정밀도 90%). 같은 67장 실험 4(2026-12-21)에서 다른 사람 22,572쌍 중 0.75 이상 0쌍(최고 0.733),
 // 가운데 70% 자르기 51/67 · 여백 15% 13/67 을 찾음 (PDQ 는 둘 다 0)
-export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75 };
+export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75,
+  // 옆으로 돌린 얼굴 표시 (실험 5, 2026-12-21): 코끝이 두 눈 가운데에서 눈 사이 거리의 0.35배 이상 벗어나거나, 눈 사이가 눈~입 거리의 0.6배 이하.
+  // 67장에서 정면·조명·미소·셀카·얼굴 크롭 35장은 0장, ±90° 16장은 16장, ±45° 16장은 14장 표시.
+  // 판정은 바꾸지 않음: 놓친 옆얼굴(점수 0.069/0.246 등)이 다른 사람 옆얼굴 점수(최고 0.303/0.457)보다 낮아 점수로 구하면 타인 '사람 확인'이 4건→140건이 됨
+  turned: { offset: 0.35, ratio: 0.6 } };
 export const TH_PROVISIONAL = false;
 export const CASE_TTL_SEC = 3600, MAX_BYTES = 10 * 1024 * 1024;
 
@@ -133,7 +137,7 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     for (const f of faces) {
       const sa = dot(m.a, f.auraface), sb = dot(m.b, f.sface);
       fl.push({ bbox: f.bbox, det_score: Math.round(f.det_score * 1000) / 1000, crop: withCrops ? await toDataUrl(f.aligned) : undefined,
-                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb) });
+                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb), turned: isTurned(f.pose, TH.turned) });
       f.aligned.data.fill(0);
     }
     fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.auraface + b.sface) - (a.auraface + a.sface)));
@@ -141,7 +145,8 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     // basis = 판정 근거 종류 (K04 가 지문 단서와 얼굴 단서를 나눌 때 씀): pdq · sscd = 접수 사진의 사본, face = 얼굴 교차 대조, none = 근거 없음
     if (pdqSame) Object.assign(item, { verdict: "candidate", basis: "pdq", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
     else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", basis: "sscd", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
-    else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face", reason: "2차 얼굴 대조" });
+    else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face",
+      reason: "2차 얼굴 대조" + (fl[0].verdict === "no_match" && fl.some(f => f.turned) ? " · 옆으로 돌린 얼굴이라 본인이어도 점수가 낮게 나올 수 있음" : "") });
     else Object.assign(item, { verdict: "no_face", basis: "none", reason: "얼굴을 찾지 못함" });
     return item;
   } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }
@@ -248,12 +253,12 @@ async function runExperiment(jid, url) {
         if (!faces.length) skipped.push({ label, person, pose, reason: "얼굴을 찾지 못함" });
         else {
           const f = faces.reduce((a, b) => ((b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]) > (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]) ? b : a));
-          items.push({ url: link, label, person, pose, auraface: f.auraface, sface: f.sface });
+          items.push({ url: link, label, person, pose, auraface: f.auraface, sface: f.sface, facePose: f.pose });
         }
       } catch (e) { if (job.cancel) throw e; skipped.push({ label, person, pose, reason: e.message }); }
       job.done = i + 1;
     }
-    const result = evaluate(items, TH.auraface, TH.sface);
+    const result = evaluate(items, TH.auraface, TH.sface, TH.turned);
     result.copies = copies && copies.length > 1 ? evaluateCopies(copies, TH.sscd, PDQ_SAME) : null;
     Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
                             images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });

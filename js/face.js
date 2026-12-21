@@ -91,6 +91,19 @@ export function similarityTransform(src, dst) {
   return [a, -b, mdx - (a * msx - b * msy), b, a, mdy - (b * msx + a * msy)];
 }
 
+/** 5점(두 눈 · 코끝 · 두 입꼬리) → 얼굴 방향 점수 (사진이 기울어져도 같은 값)
+ *  nose_offset: 코끝이 두 눈 가운데에서 눈 사이 거리의 몇 배만큼 옆으로 갔나 (정면 0 근처, 옆얼굴일수록 큼, 부호는 방향)
+ *  eye_ratio  : 눈 사이 거리 ÷ 눈 가운데~입 가운데 거리 (정면 1 안팎, 옆얼굴일수록 작음) */
+export function facePose(kps) {
+  const [le, re, no, lm, rm] = kps;
+  const ex = re[0] - le[0], ey = re[1] - le[1], ed = Math.hypot(ex, ey) || 1e-6;
+  const mx = (le[0] + re[0]) / 2, my = (le[1] + re[1]) / 2;
+  const mmx = (lm[0] + rm[0]) / 2, mmy = (lm[1] + rm[1]) / 2;
+  const nose_offset = ((no[0] - mx) * ex + (no[1] - my) * ey) / (ed * ed);
+  const eye_ratio = ed / (Math.hypot(mmx - mx, mmy - my) || 1e-6);
+  return { nose_offset, eye_ratio };
+}
+
 export function normCrop(img, kps) {
   return warpAffine(img, similarityTransform(kps, ARCFACE_DST), 112, 112);
 }
@@ -144,7 +157,7 @@ export async function extract(img) {
   const out = [];
   for (const f of await detectAndAlign(img)) {
     if (f.det_score < MIN_DET_SCORE) continue;
-    out.push({ bbox: f.bbox, kps: f.kps, det_score: f.det_score, aligned: f.aligned,
+    out.push({ bbox: f.bbox, kps: f.kps, det_score: f.det_score, aligned: f.aligned, pose: facePose(f.kps),
                auraface: await embedAuraFace(f.aligned), sface: await embedSFace(f.aligned) });
   }
   return out;

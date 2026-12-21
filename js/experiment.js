@@ -2,6 +2,7 @@
 //   실험 1: 정면 한 장 / 세 장 특징 평균 / 세 장 각각 비교 → 추천 3장 안에 ±90° 옆얼굴이 드는가
 //   실험 2: '세 장 평균' 기준 본인·타인 점수 분포와 임계값
 //   실험 4: 잘라 내거나 화질을 바꾼 사본을 PDQ·SSCD 가 찾는가 (SSCD 모델이 있을 때만)
+//   실험 5: 5점으로 옆얼굴을 가려내고, 옆얼굴이라 놓칠 사진을 '사람 확인'으로 돌릴 수 있는가
 // 임베딩은 메모리에서만 쓰고 끝나면 버림. 결과에는 점수와 이름표만 남음.
 import { dot } from "./face.js";
 import { hamming } from "./pdq.js";
@@ -43,8 +44,12 @@ function quantile(a, q) {   // numpy 기본(linear)
   return s[lo] + (s[hi] - s[lo]) * (pos - lo);
 }
 
-/** items: [{url, label, person, pose, auraface, sface}] (얼굴이 하나 잡힌 이미지만) */
-export function evaluate(items, thA = 0.31, thB = 0.40) {
+/** 얼굴 방향 점수 → 옆으로 돌린 얼굴인가 (rule: {offset, ratio}). 판정은 바꾸지 않고 표시만 함 */
+export const isTurned = (fp, rule) => !!fp && !!rule && (Math.abs(fp.nose_offset) >= rule.offset || fp.eye_ratio <= rule.ratio);
+
+/** items: [{url, label, person, pose, auraface, sface, facePose}] (얼굴이 하나 잡힌 이미지만)
+ *  turnRule: {offset, ratio} — 옆으로 돌린 얼굴 판별 기준 */
+export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
   const byPerson = new Map();
   for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
   const subjects = [...byPerson.keys()].filter(p => ENROLL.every(e => byPerson.get(p).some(i => i.pose === e))).sort();
@@ -82,6 +87,7 @@ export function evaluate(items, thA = 0.31, thB = 0.40) {
   const genuine = {}, impostor = {};
   for (const [m] of MODELS) { genuine[m] = []; impostor[m] = []; }
   const genDetail = [], verdicts = { genuine: { candidate: 0, human_review: 0, no_match: 0 }, impostor: { candidate: 0, human_review: 0, no_match: 0 } };
+  const probes = [];   // 실험 5 용: 비교 한 건마다 사진 종류·방향 점수·두 모델 점수
   for (const p of subjects) {
     const tpl = templates(enrollOf(p), "mean3");
     for (const x of items) {
@@ -91,6 +97,7 @@ export function evaluate(items, thA = 0.31, thB = 0.40) {
       const a = sc.auraface >= thA, b = sc.sface >= thB;
       const v = a && b ? "candidate" : (a || b ? "human_review" : "no_match");
       verdicts[same ? "genuine" : "impostor"][v]++;
+      probes.push({ same, person: p, pose: x.pose, fp: x.facePose, a: sc.auraface, b: sc.sface, verdict: v });
       if (same) genDetail.push({ person: p, pose: x.pose, auraface: r4(sc.auraface), sface: r4(sc.sface), verdict: v });
     }
   }
@@ -115,8 +122,27 @@ export function evaluate(items, thA = 0.31, thB = 0.40) {
   const thOf = { auraface: thA, sface: thB };
   const exp2 = {}; for (const [m] of MODELS) exp2[m] = stats(genuine[m], impostor[m], thOf[m]);
 
-  return { subjects, top_k: TOP_K, strategies: STRATEGIES.map(([id, name]) => ({ id, name })), models: MODELS.map(([id, name]) => ({ id, name })),
+  const exp5 = turnStudy(items, probes, turnRule);
+  return { exp5, subjects, top_k: TOP_K, strategies: STRATEGIES.map(([id, name]) => ({ id, name })), models: MODELS.map(([id, name]) => ({ id, name })),
            exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { auraface: thA, sface: thB } };
+}
+
+// ---- 실험 5: 옆으로 돌린 얼굴 표시
+// 사진 종류별로 몇 장이 '옆으로 돌린 얼굴'로 표시되는지, 불일치 판정 중 몇 건이 그 표시를 달고 나오는지(= 놓쳤을 수 있다고 알려 주는 건수)
+function turnStudy(items, probes, rule) {
+  if (!rule) return null;
+  const rng = a => a.length ? [r4(Math.min(...a)), r4(median(a)), r4(Math.max(...a))] : null;
+  const pose_stats = [...new Set(items.map(i => i.pose))].map(pose => {
+    const fs = items.filter(i => i.pose === pose && i.facePose).map(i => i.facePose);
+    return { pose, n: fs.length, turned: fs.filter(f => isTurned(f, rule)).length,
+             offset_abs: rng(fs.map(f => Math.abs(f.nose_offset))), eye_ratio: rng(fs.map(f => f.eye_ratio)) };
+  });
+  const nm = k => probes.filter(pr => pr.same === k && pr.verdict === "no_match");
+  const gen = nm(true), imp = nm(false);
+  return { rule, pose_stats,
+           genuine_no_match: gen.length, genuine_no_match_turned: gen.filter(pr => isTurned(pr.fp, rule)).length,
+           impostor_no_match: imp.length, impostor_no_match_turned: imp.filter(pr => isTurned(pr.fp, rule)).length,
+           missed: gen.map(pr => ({ person: pr.person, pose: pr.pose, auraface: r4(pr.a), sface: r4(pr.b), turned: isTurned(pr.fp, rule) })) };
 }
 
 // ---- 실험 4: 사본 찾기 (PDQ vs SSCD)
