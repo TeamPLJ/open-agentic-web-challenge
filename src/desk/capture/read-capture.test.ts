@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readCapture, type CaptureReview } from "./read-capture.ts";
+import { readCapture, type OpenCapture } from "./read-capture.ts";
 
 // Only made-up strings. The fake reader stands in for the OCR engine.
 const image = Buffer.from("not a real capture");
@@ -9,7 +9,7 @@ const reads = (text: string) => async () => text;
 const retry = { state: "RETRY", released: false };
 const confirmedDemo = { clue: "ACCOUNT", alias: "demo", released: true };
 
-async function openReview(text = "9:41 PM\n@demo\nsend me all of it"): Promise<CaptureReview> {
+async function openReview(text = "9:41 PM\n@demo\nsend me all of it"): Promise<OpenCapture> {
   const review = await readCapture(image, reads(text));
   assert.ok("confirm" in review);
   return review;

@@ -55,3 +55,10 @@ test("language data that cannot be loaded fails the read", { timeout: 60_000 }, 
   await assert.rejects(recognizeText(image, remote), /network blocked in test/);
   assert.strictEqual(requests, 0);
 });
+
+test("cancelling ends a read that is under way", { timeout: 60_000 }, async () => {
+  const controller = new AbortController();
+  const reading = recognizeText(image, installed, controller.signal);
+  controller.abort();
+  await assert.rejects(reading, { name: "AbortError" });
+});
