@@ -24,6 +24,8 @@ export type IssueInput = {
   sessionScope?: SessionScope | null;
   sameTab?: boolean;
   session?: string;
+  /** The current account. An auto-check made for a different account is refused. */
+  account?: string;
   now?: number;
   /** Output only. Any value sent here is ignored and recomputed. */
   active?: unknown;
@@ -80,8 +82,11 @@ export function issueGrant(input: IssueInput): Grant {
   if (requestIds === null) return rejected();
 
   if (input.sessionScope != null) {
-    const { sessionScope, now, sameTab, session } = input;
-    if (now === undefined || !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "")) {
+    const { sessionScope, now, sameTab, session, account } = input;
+    if (
+      now === undefined ||
+      !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "", account ?? "")
+    ) {
       return rejected();
     }
   }

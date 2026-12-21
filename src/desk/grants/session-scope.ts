@@ -13,6 +13,8 @@ export type SessionScope = {
   interval: number;
   /** The session that the auto-check belongs to. */
   session: string;
+  /** The account that granted the auto-check. A different current account ends it. */
+  account: string;
 };
 
 /**
@@ -24,11 +26,13 @@ export function autoLookupAllowed(
   now: number,
   sameTab: boolean,
   session: string,
+  account: string,
 ): boolean {
   const countsAndTimes = [scope.remaining, scope.nextAt, scope.expires, scope.interval, now];
   if (!countsAndTimes.every((value) => Number.isInteger(value))) return false;
   if (sameTab !== true) return false;
   if (typeof session !== "string" || session.trim() === "" || session !== scope.session) return false;
+  if (typeof account !== "string" || account.trim() === "" || account !== scope.account) return false;
   if (now >= scope.expires) return false;
   if (scope.remaining <= 0) return false;
   if (now < scope.nextAt) return false;
@@ -40,6 +44,7 @@ export type LookupRequest = {
   now: number;
   sameTab: boolean;
   session: string;
+  account: string;
 };
 
 export type LookupResult = {
@@ -53,8 +58,8 @@ export type LookupResult = {
  * the next allowed time becomes "this lookup time + interval". Pure: it returns the
  * new scope and does not store it.
  */
-export function admitLookup({ scope, now, sameTab, session }: LookupRequest): LookupResult {
-  if (!autoLookupAllowed(scope, now, sameTab, session)) {
+export function admitLookup({ scope, now, sameTab, session, account }: LookupRequest): LookupResult {
+  if (!autoLookupAllowed(scope, now, sameTab, session, account)) {
     return { admitted: false, scope: { ...scope } };
   }
   return {
