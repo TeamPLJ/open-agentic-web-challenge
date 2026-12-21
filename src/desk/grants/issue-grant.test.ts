@@ -95,6 +95,26 @@ test("the input active value is ignored and recomputed", () => {
   assert.equal(issueGrant(baseInput({ active: false })).active, true);
 });
 
+test("a rejected result does not share arrays with the next rejection", () => {
+  const first = issueGrant(baseInput({ caseId: " " }));
+  first.purposes.push("REPORT");
+  first.sites.push("SOCIAL");
+  first.requestIds.push("Q1");
+  assert.deepStrictEqual(issueGrant(baseInput({ caseId: " " })), rejected);
+});
+
+test("a missing or non-text caseId or sites list is rejected, not thrown", () => {
+  const malformed = [
+    { caseId: null },
+    { caseId: undefined },
+    { sites: null },
+    { sites: undefined },
+  ] as unknown as Partial<IssueInput>[];
+  for (const overrides of malformed) {
+    assert.deepStrictEqual(issueGrant(baseInput(overrides)), rejected, JSON.stringify(overrides));
+  }
+});
+
 test("issuing reads nothing, writes nothing and makes no external call", () => {
   const original = globalThis.fetch;
   let calls = 0;

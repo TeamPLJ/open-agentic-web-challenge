@@ -41,14 +41,10 @@ const PURPOSES_BY_CONSENT: Record<keyof Consents, Purpose[]> = {
   statusCheck: ["STATUS"],
 };
 
-const REJECTED: Grant = {
-  caseId: "",
-  sites: [],
-  grant: "",
-  purposes: [],
-  active: false,
-  requestIds: [],
-};
+/** A fresh rejected result each time, so callers never share arrays between rejections. */
+function rejected(): Grant {
+  return { caseId: "", sites: [], grant: "", purposes: [], active: false, requestIds: [] };
+}
 
 /** The purposes the victim has consented to, with "lookup" expanded to both of its purposes. */
 function consentedPurposes(consents: Partial<Consents> | undefined): Set<Purpose> {
@@ -66,12 +62,12 @@ function consentedPurposes(consents: Partial<Consents> | undefined): Set<Purpose
  * external call. The result is always recomputed; any `active` in the input is ignored.
  */
 export function issueGrant(input: IssueInput): Grant {
-  if (input.caseId.trim() === "") return { ...REJECTED };
-  if (input.sites.length === 0) return { ...REJECTED };
+  if (typeof input.caseId !== "string" || input.caseId.trim() === "") return rejected();
+  if (!Array.isArray(input.sites) || input.sites.length === 0) return rejected();
 
   const allowed = consentedPurposes(input.consents);
   const purposes = input.purposes.filter((purpose) => allowed.has(purpose));
-  if (purposes.length === 0) return { ...REJECTED };
+  if (purposes.length === 0) return rejected();
 
   return {
     caseId: input.caseId,
