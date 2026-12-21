@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { confirmAccount } from "./confirm-account.ts";
+import { confirmAccount, pickCandidate } from "./confirm-account.ts";
 
 /** The spec's base input (spec test 1). Only made-up strings, never a real capture. */
 function baseInput(overrides: Partial<Parameters<typeof confirmAccount>[0]> = {}) {
@@ -53,4 +53,24 @@ test("a name of 30 characters is released and 31 is not, not counting the @", ()
     });
   }
   assert.deepStrictEqual(confirmAccount(baseInput({ edited: `${longest}a` })), review);
+});
+
+const retry = { state: "RETRY", released: false };
+
+// An OCR engine can report a blank capture as nothing but line breaks.
+test("an empty read asks for a retry, with no alias", () => {
+  for (const ocr of ["", " \n\n"]) {
+    assert.deepStrictEqual(confirmAccount(baseInput({ ocr })), retry, JSON.stringify(ocr));
+  }
+});
+
+test("the candidate is the first line of the read that is an account name, without its @", () => {
+  const ocr = "9:41 PM\r\nsend me all of it\r\n  @Demo_0O1l  \r\n@other";
+  assert.deepStrictEqual(pickCandidate(ocr), { candidate: "Demo_0O1l" });
+});
+
+test("a read with no line that is an account name asks for a retry", () => {
+  for (const ocr of ["", "전부 전송", "send all\nde@mo", "a".repeat(31)]) {
+    assert.deepStrictEqual(pickCandidate(ocr), retry, JSON.stringify(ocr));
+  }
 });
