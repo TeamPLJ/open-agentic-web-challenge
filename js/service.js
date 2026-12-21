@@ -138,10 +138,11 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     }
     fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.auraface + b.sface) - (a.auraface + a.sface)));
     const item = { pdq_distance: dist, sscd_similarity: sim === null ? null : Math.round(sim * 1e4) / 1e4, face_count: fl.length, faces: fl.slice(0, 5) };
-    if (pdqSame) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
-    else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
-    else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, reason: "2차 얼굴 대조" });
-    else Object.assign(item, { verdict: "no_face", reason: "얼굴을 찾지 못함" });
+    // basis = 판정 근거 종류 (K04 가 지문 단서와 얼굴 단서를 나눌 때 씀): pdq · sscd = 접수 사진의 사본, face = 얼굴 교차 대조, none = 근거 없음
+    if (pdqSame) Object.assign(item, { verdict: "candidate", basis: "pdq", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
+    else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", basis: "sscd", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
+    else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face", reason: "2차 얼굴 대조" });
+    else Object.assign(item, { verdict: "no_face", basis: "none", reason: "얼굴을 찾지 못함" });
     return item;
   } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }
 }
@@ -165,7 +166,7 @@ async function runBatch(jid, cid, url) {
         bytes.fill(0); bytes = null;
       } catch (e) {
         if (job.cancel || !vault.cases.has(cid)) { job.status = "stopped"; return; }
-        Object.assign(item, { verdict: "error", reason: e.message });
+        Object.assign(item, { verdict: "error", basis: "none", reason: e.message });
       }
       job.items.push(item); job.done = i + 1;
     }

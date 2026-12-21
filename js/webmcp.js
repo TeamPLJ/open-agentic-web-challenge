@@ -110,7 +110,7 @@ function makeImpl(hooks) {
       let bytes = await imageFromInput(input);
       const r = await svc.compareBytes(input.case_id, bytes, { withCrops: false });
       bytes.fill(0);
-      return { verdict: r.verdict, reason: r.reason, pdq_distance: r.pdq_distance, sscd_similarity: r.sscd_similarity, face_count: r.face_count,
+      return { verdict: r.verdict, basis: r.basis, reason: r.reason, pdq_distance: r.pdq_distance, sscd_similarity: r.sscd_similarity, face_count: r.face_count,
                faces: r.faces.map(({ crop, ...f }) => f) };
     },
     async face_batch_compare(input, { signal }) {
@@ -120,7 +120,7 @@ function makeImpl(hooks) {
       const order = { candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4 };
       const items = st.items.slice().sort((a, b) => order[a.verdict] - order[b.verdict])
         .slice(0, input.max_results)
-        .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, reason: it.reason || "", pdq_distance: it.pdq_distance ?? null, sscd_similarity: it.sscd_similarity ?? null,
+        .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, basis: it.basis || "none", reason: it.reason || "", pdq_distance: it.pdq_distance ?? null, sscd_similarity: it.sscd_similarity ?? null,
                       auraface: it.faces && it.faces[0] ? it.faces[0].auraface : null, sface: it.faces && it.faces[0] ? it.faces[0].sface : null,
                       face_count: it.face_count || 0 }));
       return { status: st.status, total: st.total, counts: st.counts, items, ...(st.error ? { error_detail: st.error } : {}) };

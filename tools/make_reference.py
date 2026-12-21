@@ -6,6 +6,7 @@
   AuraFace  : onnxruntime (insightface ArcFace 와 같은 전처리)
   SSCD      : onnxruntime + Pillow (공식 예시와 같은 전처리: 사진 전체를 BILINEAR 320×320 → ImageNet 정규화)
               models/ 에 sscd_disc_mixup_fp32.onnx 가 있을 때만
+  PDQ       : pdqhash (Meta 공식 C++ 구현의 파이썬 바인딩, 설치돼 있을 때만) — 원본과 회전·반전 8가지
 tools/check.html 이 같은 사진을 브라우저에서 계산해 이 값과 비교함. 개발용 도구입니다 (사이트 실행에는 필요 없음).
 사진은 face/ 폴더(앱 폴더 또는 한 단계 위)에서 읽음. 결과 파일에는 테스트 얼굴의 임베딩이 들어 있으니 올리지 마세요(.gitignore 로 막혀 있음).
 """
@@ -23,6 +24,19 @@ OUT = os.path.join(os.path.dirname(__file__), "reference.json")
 SIZE = 640
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
+
+
+def pdq_ref(path):
+    """공식 PDQ: 256비트(0/1 목록) · 품질 · 회전·반전 8가지. pdqhash 가 없으면 None"""
+    try:
+        import pdqhash
+    except ImportError:
+        return None
+    with Image.open(path) as im:
+        rgb = np.ascontiguousarray(np.asarray(ImageOps.exif_transpose(im).convert("RGB")))
+    bits, quality = pdqhash.compute(rgb)
+    dihedral, _ = pdqhash.compute_dihedral(rgb)
+    return {"bits": [int(b) for b in bits], "quality": int(quality), "dihedral": [[int(b) for b in v] for v in dihedral]}
 
 
 def sscd_vec(sess, path):
@@ -83,7 +97,7 @@ def main():
                           "kps": row[4:14].reshape(5, 2).tolist(), "det_score": float(row[14]),
                           "auraface": (a / np.linalg.norm(a)).round(6).tolist(), "sface": (s / np.linalg.norm(s)).round(6).tolist()})
         ref[os.path.basename(f)] = {"w": img.shape[1], "h": img.shape[0], "faces": items,
-                                    "sscd": sscd_vec(sscd, f).round(6).tolist() if sscd else None}
+                                    "sscd": sscd_vec(sscd, f).round(6).tolist() if sscd else None, "pdq": pdq_ref(f)}
         print(os.path.basename(f), "얼굴", len(items), [round(i["det_score"], 3) for i in items])
     json.dump({"images": ref, "opencv": cv2.__version__}, open(OUT, "w", encoding="utf-8"), ensure_ascii=False)
     print("저장:", OUT)
