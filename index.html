@@ -48,7 +48,7 @@ svg{width:100%;max-width:620px;height:auto;background:#fafbfc;border-radius:10px
 .legend{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:13px;margin-top:6px}.legend i{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:5px;vertical-align:-1px}
 .bar-wrap{height:8px;background:#e9edf1;border-radius:4px;overflow:hidden;margin:6px 0}#batchBar{height:100%;width:0;background:#0b7a6f;transition:width .3s}
 .fbtn{background:#eef1f4;color:#4b5c6b;padding:6px 12px;font-size:13px}.fbtn.on{background:#12344a;color:#fff}
-.brow{display:grid;grid-template-columns:56px minmax(0,1fr) 70px 70px 80px 92px;gap:6px 12px;align-items:center;font-size:13.5px;padding:7px 0;border-bottom:1px solid #eef2f5}
+.brow{display:grid;grid-template-columns:56px minmax(0,1fr) 66px 66px 62px 62px 92px;gap:6px 12px;align-items:center;font-size:13.5px;padding:7px 0;border-bottom:1px solid #eef2f5}
 .brow img,.brow .ph{width:56px;height:56px;border-radius:7px;border:1px solid #dae5ec;background:#f0f3f6}
 .brow .lbl a{color:#142940;text-decoration:none;font-weight:600;overflow-wrap:anywhere}.brow .lbl a:hover{text-decoration:underline}
 .brow .why{font-size:12px;color:#5b6f80}.brow.h{font-size:12px;color:#738293;font-weight:600}
@@ -83,7 +83,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 </div>
 <div class="box" id="modelBox"><h2 style="font-size:17px">모델 준비 <span class="muted" style="font-weight:400">— 이 브라우저에서 직접 실행 (onnxruntime-web)</span></h2>
 <div id="modelList" class="mlist"></div>
-<div class="row"><label class="filebtn">모델 파일 고르기 (.onnx 3개)<input type="file" id="modelFiles" accept=".onnx" multiple hidden></label>
+<div class="row"><label class="filebtn">모델 파일 고르기 (.onnx 3~4개)<input type="file" id="modelFiles" accept=".onnx" multiple hidden></label>
 <label class="muted" style="font-size:13px"><input type="checkbox" id="modelSave" checked> 이 브라우저에 저장해 다음에 다시 고르지 않기</label>
 <button class="ghost" id="modelClear" style="padding:6px 12px;font-size:13px">저장한 모델 지우기</button></div>
 <div id="health" class="muted">모델을 찾는 중…</div>
@@ -104,11 +104,11 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <!-- 02 -->
 <div class="box" id="s2" hidden><h2><span class="stage">02</span>특징값·지문 추출</h2>
 <div class="flow"><span>YuNet 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>AuraFace 512차원</span><span>SFace 128차원</span>
-<i>＋</i><span>PDQ 방식 이미지 지문 256비트</span></div>
-<p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (AuraFace 512칸 · SFace 128칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. 오른쪽 격자는 사진 전체의 지문 256비트입니다.</p>
+<i>＋</i><span>PDQ 이미지 지문 256비트</span><span>SSCD 사본 지문 512차원 (선택)</span></div>
+<p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (AuraFace 512칸 · SFace 128칸 · SSCD 512칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. SSCD 띠와 오른쪽 격자는 얼굴이 아니라 <b>사진 전체</b>의 지문입니다.</p>
 <div id="embList"></div>
 <div id="pairBox" hidden><h3>얼굴 임베딩과 이미지 지문은 무엇이 다른가</h3>
-<p class="muted">지문은 <b>같은 사진</b>을 찾는 용도(거리 0에 가까울수록 같은 사진, 30 이하를 같은 사진으로 봄 · 회전·반전한 사진도 일괄 대조에서 잡음)이고, 임베딩은 <b>같은 사람의 다른 사진</b>을 찾는 용도(1에 가까울수록 같은 사람)입니다.</p>
+<p class="muted">지문은 <b>같은 사진</b>을 찾는 용도입니다. PDQ 는 거리 0에 가까울수록 같은 사진(30 이하를 같은 사진으로 봄 · 회전·반전한 사진도 일괄 대조에서 잡음)이고, SSCD 는 <b>일부를 잘라 내거나 크기·화질을 바꾼 사본</b>까지 잡습니다(1에 가까울수록 같은 사진). 임베딩은 <b>같은 사람의 다른 사진</b>을 찾는 용도(1에 가까울수록 같은 사람)입니다.</p>
 <div id="pairs" style="overflow:auto"></div></div></div>
 
 <!-- 03 -->
@@ -136,7 +136,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <!-- 04 미리보기 -->
 <details class="preview" id="s4" open><summary>04 대조 <span class="muted" style="font-weight:400">— 03에서 만든 템플릿으로 다른 이미지 속 얼굴 찾기</span></summary>
 <h3>주소로 일괄 대조</h3>
-<p class="muted">페이지에 있는 <b>모든 이미지</b>를 위키 4장 순서대로 판정합니다: <b>1차</b> PDQ 지문으로 접수한 사진과 같은 사진인지 → 아니면 <b>2차</b> 얼굴 대조.
+<p class="muted">페이지에 있는 <b>모든 이미지</b>를 위키 4장 순서대로 판정합니다: <b>1차</b> 지문으로 접수한 사진의 사본인지(PDQ: 그대로·회전·반전 → SSCD: 잘라 내거나 화질을 바꾼 사본) → 아니면 <b>2차</b> 얼굴 대조.
 받는 주소는 GitHub 위키 · raw.githubusercontent.com · huggingface.co 뿐입니다 (SNS 자동 수집 제외 · 브라우저 CORS 규칙 안에서만). 이미지는 저장하지 않습니다.</p>
 <div class="row"><input type="url" id="batchUrl" value="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
  style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
@@ -172,9 +172,11 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
     <div id="x2plot"></div><div id="x2stats" style="overflow:auto"></div></div>
   <div class="xcard"><div class="xhead"><span>실험 3 · 지금 기준의 교차 판정</span><span id="x3th"></span></div>
     <h3 class="xtitle" id="x3title"></h3><div id="x3table"></div><p class="muted" id="x3skip" style="margin-top:8px"></p></div>
+  <div class="xcard" id="x4card" hidden><div class="xhead"><span>실험 4 · 잘라 내거나 화질을 바꾼 사본 찾기</span><span id="x4th"></span></div>
+    <h3 class="xtitle" id="x4title"></h3><p class="muted" id="x4sub"></p><div id="x4table" style="overflow:auto"></div><p class="muted" id="x4note" style="margin-top:8px"></p></div>
 </div></div>
 
-<footer>교육·연구용 시연입니다. 서버 없이 HTTPS 정적 호스팅만으로 동작하고, 기능은 WebMCP 도구로도 공개됩니다(입력·출력 정의: <a href="schemas/tools.json" target="_blank">schemas/tools.json</a>). YuNet(MIT) · AuraFace · SFace(Apache-2.0) 모델은 상업적으로도 쓸 수 있는 라이선스이며, 파일이 커서 저장소에는 넣지 않습니다(<a href="licenses/MODELS.md" target="_blank">licenses/MODELS.md</a>). PDQ 지문은 공개 알고리즘을 옮긴 참고 구현입니다.</footer>
+<footer>교육·연구용 시연입니다. 서버 없이 HTTPS 정적 호스팅만으로 동작하고, 기능은 WebMCP 도구로도 공개됩니다(입력·출력 정의: <a href="schemas/tools.json" target="_blank">schemas/tools.json</a>). YuNet · SSCD(MIT) · AuraFace · SFace(Apache-2.0) 모델은 상업적으로도 쓸 수 있는 라이선스이며, 파일이 커서 저장소에는 넣지 않습니다(<a href="licenses/MODELS.md" target="_blank">licenses/MODELS.md</a>). PDQ 지문은 공개 알고리즘을 옮긴 참고 구현입니다.</footer>
 </main>
 
 <script type="module">
@@ -189,8 +191,8 @@ const meanUnit = vs => { const m = vs[0].map((_, d) => vs.reduce((a, v) => a + v
 const hamming = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } } return d; };
 const VLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "불일치"};
 const PALETTE = ["#0b7a6f","#c0392b","#2e6fb7","#d68910","#7d3c98","#1e8449","#b9446c","#5d6d7e"];
-let TH = {auraface: 0.31, sface: 0.40};
-const MLABEL = {auraface: "AuraFace", sface: "SFace"};
+let TH = {auraface: 0.31, sface: 0.40, sscd: 0.75};
+const MLABEL = {auraface: "AuraFace", sface: "SFace", sscd: "SSCD 사본 지문"};
 let caseId = null, accepted = [], vaultTimer = null, recordDone = false;
 
 // 예전 서버 주소(/api/...)를 그대로 두고, 요청을 이 탭 안의 서비스 함수로 바로 보냄 (네트워크로 나가지 않음)
@@ -218,14 +220,15 @@ async function api(url, opt = {}) {
 const mb = n => n ? (n / 1048576).toFixed(0) + "MB" : "";
 models.onStatus(st => {
   $("modelList").innerHTML = Object.values(st).map(v => `<span>${esc(v.label)}${v.file ? ` <span class="muted">· ${esc(v.file)} ${mb(v.bytes)}</span>` : ""}</span>
-    <span class="st ${v.loaded ? "pass" : (v.error ? "fail" : "warn")}">${v.loaded ? "✓ 준비됨" : (v.error ? "✗ " + esc(v.error) : "… 없음")}</span>`).join("");
+    <span class="st ${v.loaded ? "pass" : (v.error ? "fail" : "warn")}">${v.loaded ? "✓ 준비됨" : (v.error ? "✗ " + esc(v.error) : (v.loading ? "… 불러오는 중" : (v.optional ? "– 없음 (없으면 PDQ 지문만 씀)" : "… 없음")))}</span>`).join("");
   showHealth();
 });
 async function showHealth() {
-  const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface};
+  const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface, sscd: h.th_sscd};
+  const sscdOn = h.models.sscd && h.models.sscd.loaded, sscdWait = h.models.sscd && h.models.sscd.loading;
   $("sigAlg").textContent = h.sign_algorithm;
-  $("health").textContent = (h.ok ? "✓ 모델 3개 준비됨 — 아래 01부터 진행하세요" : "모델 파일 3개(YuNet · AuraFace · SFace)를 불러와야 시작할 수 있습니다") +
-    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface}` + (h.th_provisional ? " (임시값)" : "") +
+  $("health").textContent = (h.ok ? `✓ 필수 모델 3개 준비됨${sscdOn ? " + SSCD 사본 지문" : (sscdWait ? " (SSCD 사본 지문 불러오는 중…)" : " (SSCD 없이 PDQ 지문만 씀)")} — 아래 01부터 진행하세요` : "모델 파일 3개(YuNet · AuraFace · SFace)를 불러와야 시작할 수 있습니다 (SSCD 는 선택)") +
+    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface}` + (h.th_provisional ? " (임시값)" : "") + (sscdOn ? ` · 사본 SSCD ${TH.sscd}` : "") +
     ` · 기록 서명 공개키 ${h.sign_public_key.slice(0, 16)}…`;
 }
 $("modelFiles").onchange = async () => {
@@ -294,7 +297,7 @@ function renderEmb() {
   $("s2").hidden = false;
   $("embList").innerHTML = accepted.map((r, k) => `<div class="card"><div class="t">${esc(r.file)}<span class="muted">레코드 ${r.record.id} · 탐지 ${r.det_score}</span></div>
     <div class="emb"><img src="${r.crop}" alt="">
-      <div>${["auraface", "sface"].map(m => `<div><span class="tag">${MLABEL[m]}</span>
+      <div>${["auraface", "sface", "sscd"].filter(m => r[m]).map(m => `<div><span class="tag">${MLABEL[m]}</span>
         <span class="muted">${r[m].length}차원 · 길이 ${norm(r[m]).toFixed(3)}</span></div>
         <canvas class="bar" data-k="${k}" data-m="${m}" width="${r[m].length}" height="1"></canvas>
         <div class="vals">[${r[m].slice(0, 8).map(v => v.toFixed(3)).join(", ")}, … ${r[m].length - 8}개 더]</div>`).join("")}</div>
@@ -305,11 +308,12 @@ function renderEmb() {
   if (accepted.length >= 2) {
     $("pairBox").hidden = false; const rows = [];
     for (let i = 0; i < accepted.length; i++) for (let j = i + 1; j < accepted.length; j++) {
-      const a = accepted[i], b = accepted[j], hd = hamming(a.pdq.hex, b.pdq.hex);
+      const a = accepted[i], b = accepted[j], hd = hamming(a.pdq.hex, b.pdq.hex), sc = a.sscd && b.sscd ? dot(a.sscd, b.sscd) : null;
       rows.push(`<tr><td>${esc(a.file)}</td><td>${esc(b.file)}</td><td>${hd} <span class="muted">${hd <= 30 ? "같은 사진" : "다른 사진"}</span></td>
+        <td>${sc === null ? "–" : `${sc.toFixed(3)} <span class="muted">${sc >= TH.sscd ? "같은 사진" : "다른 사진"}</span>`}</td>
         <td>${dot(a.auraface, b.auraface).toFixed(3)}</td><td>${dot(a.sface, b.sface).toFixed(3)}</td></tr>`);
     }
-    $("pairs").innerHTML = `<table class="pairs"><tr><th>사진 A</th><th>사진 B</th><th>PDQ 지문 거리 (0~256)</th><th>AuraFace 유사도</th><th>SFace 유사도</th></tr>${rows.join("")}</table>`;
+    $("pairs").innerHTML = `<table class="pairs"><tr><th>사진 A</th><th>사진 B</th><th>PDQ 지문 거리 (0~256)</th><th>SSCD 유사도</th><th>AuraFace 유사도</th><th>SFace 유사도</th></tr>${rows.join("")}</table>`;
   }
 }
 function drawBar(c, v) {
@@ -480,14 +484,14 @@ function renderBatch() {
   $("batchFilter").querySelectorAll("button").forEach(b => b.onclick = () => { batch.filter = b.dataset.f; renderBatch(); });
   const rows = batch.items.filter(it => batch.filter === "all" || it.verdict === batch.filter)
     .sort((a, b) => (order[a.verdict] - order[b.verdict]) || (same(b) - same(a)) || (score(b) - score(a)));
-  $("batchList").innerHTML = `<div class="brow h"><span></span><span>이미지 (누르면 원본)</span><span>AuraFace</span><span>SFace</span><span>지문 거리</span><span>판정</span></div>` +
+  $("batchList").innerHTML = `<div class="brow h"><span></span><span>이미지 (누르면 원본)</span><span>AuraFace</span><span>SFace</span><span>PDQ 거리</span><span>SSCD</span><span>판정</span></div>` +
     rows.map(it => { const f = (it.faces || [])[0];
       return `<div class="brow">${f ? `<img src="${f.crop}" alt="">` : `<span class="ph"></span>`}
         <span class="lbl"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.label)}</a><br><span class="why">${esc(it.reason || "")}${it.face_count > 1 ? ` · 얼굴 ${it.face_count}개 중 가장 비슷한 얼굴` : ""}</span></span>
-        <span>${f ? f.auraface.toFixed(3) : "–"}</span><span>${f ? f.sface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span>
+        <span>${f ? f.auraface.toFixed(3) : "–"}</span><span>${f ? f.sface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span><span>${it.sscd_similarity != null ? it.sscd_similarity.toFixed(3) : "–"}</span>
         <span class="verdict ${it.verdict}">${BLABEL[it.verdict]}</span></div>`; }).join("");
 }
-const same = it => it.pdq_distance != null && it.pdq_distance <= 30 ? 1 : 0;
+const same = it => (it.pdq_distance != null && it.pdq_distance <= 30) || (it.sscd_similarity != null && it.sscd_similarity >= TH.sscd) ? 1 : 0;
 const score = it => it.faces && it.faces[0] ? it.faces[0].auraface + it.faces[0].sface : -9;
 
 
@@ -562,7 +566,22 @@ function renderExp() {
     <tr><td><b>본인 사진</b></td><td>${g.candidate}</td><td>${g.human_review}</td><td>${g.no_match}${g.no_match ? " ← 놓침" : ""}</td></tr>
     <tr><td><b>타인 사진</b></td><td>${im.candidate}${im.candidate ? " ← 오탐" : ""}</td><td>${im.human_review}${im.human_review ? " ← 사람이 걸러야 함" : ""}</td><td>${im.no_match}</td></tr></table>
     <details style="margin-top:8px"><summary class="muted">본인 사진별 점수</summary><table class="xt"><tr><th>사람</th><th>사진</th><th>AuraFace</th><th>SFace</th><th>판정</th></tr>${R.genuine_detail.map(d => `<tr><td>${esc(d.person)}</td><td>${esc(d.pose)}</td><td>${d.auraface.toFixed(3)}</td><td>${d.sface.toFixed(3)}</td><td><span class="verdict ${d.verdict}">${VLABEL[d.verdict]}</span></td></tr>`).join("")}</table></details>`;
+  renderCopies(R.copies);
   $("x3skip").textContent = R.skipped.length ? `분석에서 빠진 이미지 ${R.skipped.length}장: ` + R.skipped.map(s => `${s.label} (${s.reason})`).join(", ") : "모든 이미지에서 얼굴을 찾았습니다.";
+}
+function renderCopies(C) {
+  $("x4card").hidden = !C; if (!C) return;
+  const pdq = C.variants.reduce((a, v) => a + v.pdq_found, 0), sscd = C.variants.reduce((a, v) => a + v.sscd_found, 0), tot = C.variants.reduce((a, v) => a + v.n, 0);
+  $("x4th").textContent = `SSCD 임계값 ${C.threshold} · PDQ 거리 30 이하`;
+  $("x4title").textContent = `사본 ${tot}장 중 PDQ 는 ${pdq}장, SSCD 는 ${sscd}장을 같은 사진으로 찾았습니다`;
+  $("x4sub").textContent = `사진 ${C.n_images}장마다 사본 ${C.variants.length}가지를 만들어 원본과 비교했습니다. 사본이 아닌 쌍(다른 사람 ${C.other_n}쌍 · 같은 사람의 다른 사진 ${C.same_n}쌍)이 임계값을 넘으면 오탐입니다.`;
+  $("x4table").innerHTML = `<table class="xt"><tr><th>사본 종류</th><th>PDQ 가 찾음</th><th>SSCD 가 찾음</th><th>SSCD 최저</th><th>SSCD 중앙값</th></tr>${C.variants.map(v =>
+    `<tr><td>${esc(v.name)}</td><td>${v.pdq_found} / ${v.n}</td><td><b>${v.sscd_found} / ${v.n}</b></td><td>${v.sscd_min.toFixed(3)}</td><td>${v.sscd_median.toFixed(3)}</td></tr>`).join("")}
+    <tr><td>사본이 아닌 쌍 — 다른 사람</td><td colspan="2">임계값을 넘은 쌍 <b>${C.other_over}</b> / ${C.other_n}</td><td colspan="2">최고 ${C.other_max ?? "–"}</td></tr>
+    <tr><td>사본이 아닌 쌍 — 같은 사람의 다른 사진</td><td colspan="2">임계값을 넘은 쌍 <b>${C.same_over}</b> / ${C.same_n}</td><td colspan="2">최고 ${C.same_max ?? "–"}</td></tr></table>`;
+  const t = (x, k) => x ? `${k} 최고 ${x.score.toFixed(3)}: ${x.a} ↔ ${x.b}` : "";
+  $("x4note").textContent = `사본 최저 ${C.copy_min.toFixed(3)}. ` + [t(C.other_top, "다른 사람"), t(C.same_top, "같은 사람")].filter(Boolean).join(" · ") +
+    ". 원본끼리 이미 같은 사진이거나 같은 사람의 얼굴 크롭인 쌍은 사본 관계를 알 수 없어 뺐습니다.";
 }
 function drawStrip(M) {
   const W = 900, H = 150, L = 40, Rr = 20, x0 = Math.min(-0.2, ...M.impostor), x1 = 1;

@@ -1,18 +1,21 @@
 // 시연 기능 묶음 — 예전 server.py 의 API 와 같은 입력·출력을 브라우저 안에서 그대로 처리
 // 화면(index.html)과 에이전트 도구(webmcp.js)가 모두 이 함수들을 부름 → 기능은 하나, 입구는 둘
-import { decodeImage, encodePng, toDataUrl } from "./imgops.js";
+import { decodeImage, encodePng, toDataUrl, crop, padConstant, resizeArea, reencodeJpeg } from "./imgops.js";
 import { readMetadata } from "./metadata.js";
 import { qualityCheck } from "./quality.js";
 import { extract, dot } from "./face.js";
 import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
+import { sscdDescriptor } from "./sscd.js";
 import { AuditLog, CaseVault, sha256hex } from "./vault.js";
 import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
-import { evaluate, identify } from "./experiment.js";
+import { evaluate, evaluateCopies, identify, COPY_VARIANTS } from "./experiment.js";
 import * as models from "./models.js";
 
 // 테스트 데이터셋 67장 실험(2026-12-18)으로 정한 값: 두 모델 모두 타인 최고 점수(0.306 / 0.457)보다 낮지만
 // 둘 다 넘어야 '후보'라서 타인 484건 중 후보 0건 · 사람 확인 4건, 본인 28건 중 후보 24 · 사람 확인 2 · 놓침 2
-export const TH = { auraface: 0.31, sface: 0.40 };
+// SSCD 0.75: 공식 저장소 값(DISC2021 정밀도 90%). 같은 67장 실험 4(2026-12-21)에서 다른 사람 22,572쌍 중 0.75 이상 0쌍(최고 0.733),
+// 가운데 70% 자르기 51/67 · 여백 15% 13/67 을 찾음 (PDQ 는 둘 다 0)
+export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75 };
 export const TH_PROVISIONAL = false;
 export const CASE_TTL_SEC = 3600, MAX_BYTES = 10 * 1024 * 1024;
 
@@ -29,7 +32,7 @@ export const verdictOf = (sa, sb) => {
 
 export async function health() {
   await log.ready;
-  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_provisional: TH_PROVISIONAL,
+  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_sscd: TH.sscd, th_provisional: TH_PROVISIONAL,
            sign_public_key: log.publicHex, sign_algorithm: log.algName, runtime: "브라우저 (서버 없음)" };
 }
 
@@ -65,15 +68,19 @@ export async function intake(cid, blob, fileName = "image") {
     const result = { file: fileName, accepted: q.passed, steps };
     if (q.passed) {
       const f = faces[0];
-      const pdq = pdqHash(img);   // 02 이미지 지문
-      const rec = await vault.addRecord(cid, f.auraface, f.sface, pdq.hex);   // 03 암호화 레코드
+      const pdq = pdqHash(img);   // 02 이미지 지문 1: PDQ (그대로 복사·회전·반전한 사본)
+      const sscd = await sscdDescriptor(img);   // 02 이미지 지문 2: SSCD (잘라 내거나 화질을 바꾼 사본, 모델이 없으면 null)
+      const rec = await vault.addRecord(cid, f.auraface, f.sface, pdq.hex, sscd);   // 03 암호화 레코드
       const ctHash = await sha256hex(rec.ct);
       Object.assign(result, {
         crop: await toDataUrl(f.aligned), det_score: Math.round(f.det_score * 1000) / 1000, bbox: f.bbox,
         auraface: Array.from(f.auraface, v => Math.round(v * 1e4) / 1e4), sface: Array.from(f.sface, v => Math.round(v * 1e4) / 1e4),
-        pdq, record: { id: rec.id, cipher_bytes: rec.ct.byteLength, cipher_sha256: ctHash },
+        pdq, sscd: sscd ? Array.from(sscd, v => Math.round(v * 1e4) / 1e4) : null,
+        record: { id: rec.id, cipher_bytes: rec.ct.byteLength, cipher_sha256: ctHash },
       });
+      if (sscd) sscd.fill(0);
       await log.append(cid, "사진 접수", { "레코드": rec.id, "품질": "통과", "제거한 메타데이터": before.exif_tags.length + before.other.length,
+                                          "사본 지문": sscd ? "PDQ + SSCD" : "PDQ",
                                           "암호문 SHA-256": ctHash.slice(0, 16) + "…", "원본": "파기" });
     } else {
       await log.append(cid, "사진 거절", { "사유": q.checks.filter(c => c.status === "fail").map(c => c.item), "원본": "파기" });
@@ -107,13 +114,20 @@ export async function destroy(cid, reason = "사용자 요청") {
 // ---------------------------------------------------------------- 04 대조 (사진 한 장)
 const ORDER = { candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4 };
 
-/** 이미지 → 1차 PDQ 지문 · 2차 얼굴 대조 (일괄 대조와 에이전트 도구가 같이 씀) */
+/** 이미지 → 1차 사본 지문(PDQ → SSCD) · 2차 얼굴 대조 (일괄 대조와 에이전트 도구가 같이 씀) */
 export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
   needModels();
   const m = await vault.matcher(cid);
   let img = await decodeImage(new Blob([bytes]));
   try {
     const [dist, how] = m.pdqs.length ? pdqMatch(pdqVariants(img), m.pdqs) : [null, null];
+    const pdqSame = dist !== null && dist <= PDQ_SAME;
+    let sim = null;   // PDQ 로 이미 같은 사진이면 SSCD 는 건너뜀
+    if (!pdqSame && m.sscds.length && models.has("sscd")) {
+      const d = await sscdDescriptor(img);
+      sim = Math.max(...m.sscds.map(s => dot(s, d)));
+      d.fill(0);
+    }
     const faces = await extract(img);
     const fl = [];
     for (const f of faces) {
@@ -123,12 +137,13 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
       f.aligned.data.fill(0);
     }
     fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.auraface + b.sface) - (a.auraface + a.sface)));
-    const item = { pdq_distance: dist, face_count: fl.length, faces: fl.slice(0, 5) };
-    if (dist !== null && dist <= PDQ_SAME) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
+    const item = { pdq_distance: dist, sscd_similarity: sim === null ? null : Math.round(sim * 1e4) / 1e4, face_count: fl.length, faces: fl.slice(0, 5) };
+    if (pdqSame) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
+    else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
     else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, reason: "2차 얼굴 대조" });
     else Object.assign(item, { verdict: "no_face", reason: "얼굴을 찾지 못함" });
     return item;
-  } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); }
+  } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }
 }
 
 // ---------------------------------------------------------------- 04 주소로 일괄 대조
@@ -162,7 +177,7 @@ async function runBatch(jid, cid, url) {
 }
 
 export async function startBatch(cid, { url }) {
-  await vault.matcher(cid).then(m => { m.a.fill(0); m.b.fill(0); });   // 템플릿이 있는지 먼저 확인
+  await vault.matcher(cid).then(m => { m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); });   // 템플릿이 있는지 먼저 확인
   needModels();
   for (const j of jobs.values()) if (j.case === cid && ["starting", "running"].includes(j.status)) throw new Error("이미 일괄 대조가 진행 중입니다");
   normalizePageUrl(url);
@@ -194,6 +209,24 @@ export async function waitBatch(cid, jid, signal) {
 }
 
 // ---------------------------------------------------------------- 실험 분석
+// 실험 4 의 사본 만들기 (experiment.js COPY_VARIANTS 와 같은 순서)
+const COPY_MAKERS = {
+  crop70: img => crop(img, img.w * 0.15, img.h * 0.15, img.w * 0.7, img.h * 0.7),
+  crop50: img => crop(img, img.w * 0.25, img.h * 0.25, img.w * 0.5, img.h * 0.5),
+  corner60: img => crop(img, 0, 0, img.w * 0.6, img.h * 0.6),
+  small_jpeg: img => reencodeJpeg(resizeArea(img, Math.max(1, Math.round(img.w / 2)), Math.max(1, Math.round(img.h / 2))), 0.5),
+  border: img => padConstant(img, Math.round(Math.max(img.w, img.h) * 0.15), [255, 255, 255]),
+};
+async function copyProbe(img) {
+  const pdq = pdqHash(img).hex, row = { sscd: await sscdDescriptor(img), pdq, vars: {} };
+  for (const [id] of COPY_VARIANTS) {
+    const v = await COPY_MAKERS[id](img);
+    row.vars[id] = { sscd: await sscdDescriptor(v), pdq_distance: pdqMatch(pdqVariants(v), [pdq])[0] };
+    v.data.fill(0);
+  }
+  return row;
+}
+
 async function runExperiment(jid, url) {
   const job = exps.get(jid);
   try {
@@ -201,14 +234,16 @@ async function runExperiment(jid, url) {
     const links = extractImageLinks(text, rawUrl);
     if (!links.length) throw new FetchError("페이지에서 이미지 링크를 찾지 못했습니다");
     Object.assign(job, { total: links.length, status: "running" });
-    let items = []; const skipped = [];
+    let items = [], copies = models.has("sscd") ? [] : null; const skipped = [];
     for (let i = 0; i < links.length; i++) {
       if (job.cancel) throw new Error("중지됨");
       const link = links[i], label = shortLabel(link), [person, pose] = identify(link);
       try {
         let bytes = await fetchImage(link, job.ctrl.signal);
         let img = await decodeImage(new Blob([bytes])); bytes = null;
-        const faces = await extract(img); img = null;
+        const faces = await extract(img);
+        if (copies) copies.push({ label, person, pose, ...(await copyProbe(img)) });
+        img.data.fill(0); img = null;
         if (!faces.length) skipped.push({ label, person, pose, reason: "얼굴을 찾지 못함" });
         else {
           const f = faces.reduce((a, b) => ((b.bbox[2] - b.bbox[0]) * (b.bbox[3] - b.bbox[1]) > (a.bbox[2] - a.bbox[0]) * (a.bbox[3] - a.bbox[1]) ? b : a));
@@ -218,9 +253,12 @@ async function runExperiment(jid, url) {
       job.done = i + 1;
     }
     const result = evaluate(items, TH.auraface, TH.sface);
+    result.copies = copies && copies.length > 1 ? evaluateCopies(copies, TH.sscd, PDQ_SAME) : null;
     Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
                             images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });
-    items = null;   // 임베딩 버림
+    items = null;   // 임베딩·지문 버림
+    if (copies) for (const r of copies) { r.sscd.fill(0); for (const v of Object.values(r.vars)) v.sscd.fill(0); }
+    copies = null;
     Object.assign(job, { status: "done", result });
   } catch (e) { Object.assign(job, { status: "error", error: e.message }); }
 }

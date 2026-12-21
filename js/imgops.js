@@ -184,6 +184,22 @@ export function warpAffine(img, M, ow, oh) {
   return { w: ow, h: oh, c, data: out };
 }
 
+/** 사각형 부분만 잘라 냄 (좌표는 정수로 내림) */
+export function crop(img, x, y, cw, ch) {
+  const { w, c, data } = img;
+  x = Math.trunc(x); y = Math.trunc(y); cw = Math.trunc(cw); ch = Math.trunc(ch);
+  const out = new Uint8Array(cw * ch * c);
+  for (let r = 0; r < ch; r++) out.set(data.subarray(((y + r) * w + x) * c, ((y + r) * w + x + cw) * c), r * cw * c);
+  return { w: cw, h: ch, c, data: out };
+}
+
+/** JPEG 로 다시 저장했다가 읽기 (게시물로 다시 올릴 때처럼 화질이 떨어진 사본 만들기) */
+export async function reencodeJpeg(img, quality) {
+  const cv = new OffscreenCanvas(img.w, img.h);
+  cv.getContext("2d").putImageData(new ImageData(toRGBA(img), img.w, img.h), 0, 0);
+  return decodeImage(await cv.convertToBlob({ type: "image/jpeg", quality }));
+}
+
 /** 둘레에 단색 여백 붙이기 (cv2.copyMakeBorder BORDER_CONSTANT) */
 export function padConstant(img, pad, color) {
   const { w, h, c, data } = img, nw = w + 2 * pad, nh = h + 2 * pad;

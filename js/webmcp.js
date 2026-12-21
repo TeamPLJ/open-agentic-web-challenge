@@ -83,8 +83,8 @@ function makeImpl(hooks) {
     async face_models_status() {
       const st = models.status();
       return { ready: models.ready(), runtime: "브라우저 (서버 없음 · onnxruntime-web)",
-               models: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, { label: v.label, loaded: v.loaded }])),
-               thresholds: { auraface: svc.TH.auraface, sface: svc.TH.sface } };
+               models: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, { label: v.label, loaded: v.loaded, optional: v.optional }])),
+               thresholds: { auraface: svc.TH.auraface, sface: svc.TH.sface, sscd: svc.TH.sscd } };
     },
     async face_case_create(input, { signal }) {
       if (!hooks.requestConsent) return { error: "이 화면에서는 동의를 받을 수 없습니다" };
@@ -110,7 +110,7 @@ function makeImpl(hooks) {
       let bytes = await imageFromInput(input);
       const r = await svc.compareBytes(input.case_id, bytes, { withCrops: false });
       bytes.fill(0);
-      return { verdict: r.verdict, reason: r.reason, pdq_distance: r.pdq_distance, face_count: r.face_count,
+      return { verdict: r.verdict, reason: r.reason, pdq_distance: r.pdq_distance, sscd_similarity: r.sscd_similarity, face_count: r.face_count,
                faces: r.faces.map(({ crop, ...f }) => f) };
     },
     async face_batch_compare(input, { signal }) {
@@ -120,7 +120,7 @@ function makeImpl(hooks) {
       const order = { candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4 };
       const items = st.items.slice().sort((a, b) => order[a.verdict] - order[b.verdict])
         .slice(0, input.max_results)
-        .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, reason: it.reason || "", pdq_distance: it.pdq_distance ?? null,
+        .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, reason: it.reason || "", pdq_distance: it.pdq_distance ?? null, sscd_similarity: it.sscd_similarity ?? null,
                       auraface: it.faces && it.faces[0] ? it.faces[0].auraface : null, sface: it.faces && it.faces[0] ? it.faces[0].sface : null,
                       face_count: it.face_count || 0 }));
       return { status: st.status, total: st.total, counts: st.counts, items, ...(st.error ? { error_detail: st.error } : {}) };
@@ -147,8 +147,12 @@ function makeImpl(hooks) {
         found[m.id] = Object.fromEntries(R.strategies.map(s => [s.id, `${R.exp1[m.id][s.id].hits}/${R.exp1[m.id][s.id].total}`]));
         const x = R.exp2[m.id]; gap[m.id] = x ? { genuine_min: x.genuine_min, impostor_max: x.impostor_max, gap: x.gap } : null;
       }
+      const C = R.copies;
       return { n_images: R.n_images, n_used: R.n_used, subjects: R.subjects, top3_profiles_found: found, score_gap: gap,
-               verdicts: R.verdicts, thresholds: R.thresholds };
+               verdicts: R.verdicts, thresholds: R.thresholds,
+               copies: C ? { threshold: C.threshold, copy_min: C.copy_min, other_max: C.other_max, same_max: C.same_max,
+                             false_copies: { other: `${C.other_over}/${C.other_n}`, same_person: `${C.same_over}/${C.same_n}` },
+                             found: Object.fromEntries(C.variants.map(v => [v.id, { pdq: `${v.pdq_found}/${v.n}`, sscd: `${v.sscd_found}/${v.n}` }])) } : null };
     },
   };
 }
