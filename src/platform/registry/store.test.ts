@@ -4,6 +4,7 @@ import { Library, type Session } from '../fixtures/catalog.ts'
 import { Inbox } from '../inbox/store.ts'
 import { prepareHash } from '../hash/index.ts'
 import { prepareEnrollment } from '../enroll/index.ts'
+import { cancellationFromDesk, confirmationFromDesk } from '../cancel/desk.ts'
 import { prepareCancellation, confirmCancellation } from '../cancel/index.ts'
 
 const viewer: Session = { identity: 'VIEWER', epoch: 1 }
@@ -90,4 +91,36 @@ test('P15 scopes reference access and prevents collisions with P08 in both direc
   assert.deepEqual(db.submitReference(viewer, 'PROTECT', { ...protect, requestId: 'QR1' }), conflict)
   assert.equal(db.status(guest, 'QP1').code, 'PENDING')
   assert.equal(db.status(viewer, 'QP1').code, 'RESOLVED')
+})
+
+test('P15 treats a new hash request number separately from a replay of the same number', () => {
+  const db = new Inbox(new Library('SOCIAL'))
+  const first = db.submitReference(viewer, 'HASH', hash)
+  const second = db.submitReference(viewer, 'HASH', { ...hash, requestId: 'QH2' })
+  assert.ok('reply' in first && 'reply' in second && first.stored === 1 && second.stored === 1)
+  assert.notEqual(second.reply.receiptId, first.reply.receiptId)
+  assert.deepEqual(db.status(viewer, 'QH2'), second.reply)
+  assert.deepEqual(db.submitReference(viewer, 'HASH', hash), { reply: first.reply, stored: 0 })
+})
+
+test('P15 rejects a Frame registration in Weave and P14 recovers after a lost Frame reply', () => {
+  const weave = new Inbox(new Library('SOCIAL'))
+  const frame = new Inbox(new Library('VIDEO'))
+  const initial = frame.submitReference(viewer, 'PROTECT', protect)
+  assert.ok('reply' in initial && 'registration' in initial.reply)
+  const { receiptId, registration, requestId, site } = initial.reply
+  const scope = { caseId: 'C6', account: 'U1', session: 'S1', site, registration, receiptId, requestId }
+  const authority = { scope, active: true, purpose: 'CANCEL', grant: 'GC' } as const
+  const cancel = cancellationFromDesk(scope, frame.status(viewer, requestId), authority, true, false, () => 'QC1')
+  assert.ok('requestId' in cancel)
+  const attempt = { caseId: 'C6', account: 'U1', site, purpose: 'CANCEL', target: registration,
+    requestId: cancel.requestId }
+  assert.deepEqual(weave.submitReference(viewer, 'CANCEL', cancel), { ...absent, stored: 0 })
+  assert.deepEqual(weave.status(viewer, 'QC1'), absent)
+  assert.deepEqual(frame.status(viewer, requestId), initial.reply)
+  // Deliberately drop the response. Only the recorded attempt and a fresh lookup may close it.
+  frame.submitReference(viewer, 'CANCEL', cancel)
+  assert.deepEqual(confirmationFromDesk(scope, attempt, null), { state: 'STOP' })
+  assert.deepEqual(confirmationFromDesk(scope, attempt, frame.status(viewer, requestId)), { state: 'STOP' })
+  assert.deepEqual(confirmationFromDesk(scope, attempt, frame.status(viewer, 'QC1')), { state: 'CLOSED' })
 })
