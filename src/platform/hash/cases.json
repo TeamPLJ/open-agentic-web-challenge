@@ -1,0 +1,60 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "site": "SOCIAL",
+      "purpose": "HASH",
+      "type": "NCII",
+      "consented": true,
+      "ref": "H1",
+      "issued": "QH1"
+    },
+    "expected": {
+      "kind": "HASH",
+      "ref": "H1",
+      "requestId": "QH1"
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "site": "VIDEO",
+      "purpose": "HASH",
+      "type": "NCII",
+      "consented": true,
+      "ref": "H1",
+      "issued": "QH1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "site": "SOCIAL",
+      "purpose": "HASH",
+      "type": "IMPERSONATION",
+      "consented": true,
+      "ref": "H1",
+      "issued": "QH1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "위임 구분",
+    "input": {
+      "site": "SOCIAL",
+      "purpose": "FACE_PAST",
+      "type": "NCII",
+      "consented": true,
+      "ref": "H1",
+      "issued": "QH1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  }
+]
