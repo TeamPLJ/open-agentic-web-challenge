@@ -221,6 +221,7 @@ export function socialPage({
       saved: 'No saved posts yet',
       following: 'You’re not following anyone yet',
       liked: 'No liked posts yet',
+      channel: 'No public posts',
       post: 'Post not found',
     }[page] ?? 'No results found') +
     '</b><a href="#home">Back to home</a></div>'

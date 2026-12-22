@@ -47,6 +47,11 @@ export function openStatus(root, { site, alias, epoch }) {
   const input = form.elements.requestId
   const output = form.querySelector('[role=status]')
   const button = form.querySelector('button')
+  const changed = 'Your session changed. Reopen report status and try again.'
+  const denied = 'We couldn’t verify access. Check your account and reopen report status.'
+  function showMessage(text) {
+    if (active()) output.textContent = text
+  }
   input.focus()
   input.oninput = () => { output.textContent = '' }
   form.onsubmit = async event => {
@@ -58,25 +63,26 @@ export function openStatus(root, { site, alias, epoch }) {
     try {
       const options = { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000) }
       const view = await fetch(localPath('/work/status-context'), options)
+      if (view.status === 403) return showMessage(denied)
       const tag = view.headers.get('etag')
       if (!view.ok || !tag) throw Error()
       const current = await view.json()
       if (!active()) return
-      if (current.site !== site || current.role !== 'VIEWER' || current.epoch !== epoch || current.alias !== alias)
-        throw Error()
+      if (current.site !== site || !Number.isSafeInteger(current.epoch) ||
+          typeof current.alias !== 'string' || !current.alias || !current.role) throw Error()
+      if (current.role !== 'VIEWER') return showMessage(denied)
+      if (current.epoch !== epoch || current.alias !== alias) return showMessage(changed)
       const response = await fetch(localPath('/work/status'), {
         ...options, method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': tag },
         body: JSON.stringify({ requestId }),
       })
-      if (response.status === 412) {
-        if (active()) output.textContent = 'Session changed. Reopen this window to check again.'
-        return
-      }
+      if (response.status === 403) return showMessage(denied)
+      if (response.status === 412) return showMessage(changed)
       if (!response.ok) throw Error()
       const html = summary(await response.json(), site, requestId)
       if (active()) output.innerHTML = html
     } catch {
-      if (active()) output.textContent = 'Status unavailable. Try again later.'
+      showMessage('We couldn’t check your report. Try again later with the same request ID.')
     } finally {
       input.readOnly = button.disabled = false
       if (active()) output.scrollIntoView({ block: 'nearest' })

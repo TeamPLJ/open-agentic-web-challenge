@@ -84,7 +84,9 @@ export function openQueue(root) {
         body: JSON.stringify({ receiptId, revision, transition, missing }),
       })
       if (response.status === 403 || response.status === 412) {
-        if (active()) root.textContent = 'Not applied. Check your account and reopen reports.'
+        if (active()) root.textContent = response.status === 412
+          ? 'Not applied. Your account or the post list changed. Reopen reports to review the latest details.'
+          : 'Not applied. Check your moderator access and reopen reports.'
         return
       }
       if (!response.ok) throw Error()

@@ -6,6 +6,8 @@ import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
 import { required, services } from '../forms/index.ts'
 import { refused, type WriteResult, type Receipt } from '../receipts.ts'
+import { Registry } from '../registry/store.ts'
+import { readArgs, type Action } from '../registry/index.ts'
 import { accept } from './index.ts'
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
@@ -14,9 +16,11 @@ const key = (account: string, requestId: string) => JSON.stringify([account, req
 // One instance per local site. Request IDs are scoped to the authenticated account.
 export class Inbox {
   readonly #db: Library
+  readonly #registry: Registry
   readonly #entries = new Map<string, Entry>()
   constructor(db: Library) {
     this.#db = db
+    this.#registry = new Registry(db.site)
   }
   get size() {
     return this.#entries.size
@@ -28,6 +32,7 @@ export class Inbox {
   status(session: Session, requestId: string): Lookup {
     const { role, account } = accounts[session.identity]
     if (role !== 'VIEWER') return { code: 'NOT_FOUND' }
+    if (this.#registry.has(account, requestId)) return this.#registry.status(account, requestId)
     const entry = this.#entries.get(key(account, requestId))
     return status({
       site: this.#db.site, account, requestId, available: true,
@@ -63,11 +68,20 @@ export class Inbox {
     }
     return next
   }
+  // Site-internal tool dispatch only. The selected tool and login come from the server.
+  submitReference(session: Session, action: Action, input: unknown) {
+    const actor = accounts[session.identity]
+    const args = readArgs(input)
+    if (actor?.role !== 'VIEWER' || !args || args.kind !== action) return refused()
+    if (this.#entries.has(key(actor.account, args.requestId))) return refused('CONFLICT')
+    return this.#registry.submit(actor.account, args)
+  }
   submit(session: Session, body: unknown): WriteResult {
     const actor = accounts[session.identity]
     if (actor?.role !== 'VIEWER' || !report(body)) return refused()
     const { account } = actor
     const site = this.#db.site
+    if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
     const id = key(account, body.requestId)
     const previous = this.#entries.get(id) ?? null
     // No await or external callbacks between lookup and the single commit. The

@@ -2,7 +2,7 @@
 
 [이슈 #44](https://github.com/TeamPLJ/open-agentic-web-challenge/issues/44) · [공유 명세와 사례 4건](https://github.com/TeamPLJ/open-agentic-web-challenge/blob/bc3298ab6552bd2d67c4aa9ea7112180ce40bb22/docs/service-design/current/작업별/P11.json) · [독립 입력](cases.json)
 
-Weave에 올라온 사진을 신고한 사람이 같은 사진의 재유포를 걱정해 사본 지문 제출도 요청하는 상황입니다. 신고와 지문 제출은 동의를 따로 받습니다. 여기서는 가상 사본을 가리키는 짧은 번호로 사용자가 승인할 내용을 준비합니다.
+Weave에 올라온 사진의 재유포가 걱정되면 신고나 [향후 보호 등록](../enroll/README.md) 없이도 사본 지문 제출만 신청할 수 있습니다. 여러 조치를 함께 신청할 때도 각각 동의와 승인을 받습니다. 여기서는 가상 사본을 가리키는 짧은 번호로 사용자가 승인할 내용을 준비합니다.
 
 ```mermaid
 flowchart TD
