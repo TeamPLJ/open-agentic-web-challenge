@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { planNextAction, type PlanInput } from "../planner/plan-next-action.ts";
 import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { dedupCandidate, type DedupInput, type DedupListInput } from "./dedup-candidate.ts";
 
@@ -339,4 +340,54 @@ test("judging a list leaves the input unchanged, returns new rows and does no I/
   assert.notStrictEqual(result.rows, input.rows);
   assert.notStrictEqual(result.rows[0], input.rows[0]);
   assert.notStrictEqual(result.rows[0]?.key, input.rows[0]?.key);
+});
+
+/** What the caller hands D06 to follow up on one candidate: the stored rows and its number. */
+function followUp(rows: PlanInput["candidates"], candidateRef: string): PlanInput {
+  return {
+    site: "SOCIAL",
+    active: true,
+    sites: ["SOCIAL"],
+    available: ["SOCIAL"],
+    clue: "URL",
+    purposes: ["PUBLIC"],
+    remaining: 5,
+    caseId: "C6",
+    candidates: rows,
+    candidateRef,
+  };
+}
+
+/** The plan for the post in `service` numbered 17. */
+function planFor(service: string) {
+  return { site: "SOCIAL", action: "get_post_public", remaining: 5, service, postId: "17" };
+}
+
+test("a single post's verdict, put into rows, is the target D06 plans for", () => {
+  const result = dedupCandidate(baseInput());
+  assert.ok("candidate" in result);
+  const rows = [{ key: result.key, candidate: result.candidate, version: result.version }];
+  assert.deepStrictEqual(planNextAction(followUp(rows, result.candidate)), planFor("PROFILE"));
+});
+
+test("each number from a list plans its own post, with no I/O and nothing changed", () => {
+  const input = listInput({ posts: [LISTED, { ...LISTED, service: "PHOTO" }] });
+  const snapshot = structuredClone(input);
+  const calls = recordGlobalIo(() => {
+    const listed = dedupCandidate(input);
+    assert.ok("rows" in listed);
+    const rows = structuredClone(listed.rows);
+    assert.deepStrictEqual(planNextAction(followUp(listed.rows, "A1")), planFor("PROFILE"));
+    assert.deepStrictEqual(planNextAction(followUp(listed.rows, "A2")), planFor("PHOTO"));
+    assert.deepStrictEqual(listed.rows, rows);
+  });
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(input, snapshot);
+});
+
+test("another case's number plans nothing", () => {
+  const other = { key: ["C7", "SOCIAL", "PHOTO", "17"], candidate: "B1", version: 1 };
+  const listed = dedupCandidate(listInput({ rows: [other] }));
+  assert.ok("rows" in listed);
+  assert.deepStrictEqual(planNextAction(followUp(listed.rows, "B1")), { state: "REPLAN" });
 });

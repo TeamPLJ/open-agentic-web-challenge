@@ -131,8 +131,23 @@ function judgeList(caseId: string, input: Record<string, unknown>, storedRows: r
 
 /**
  * Gives looked-up posts their candidate numbers. Pure: it neither calls a tool
- * nor stores a row. A list comes back with the `rows` to store; for one post the
- * caller puts the result back into `rows`.
+ * nor stores a row.
+ *
+ * The caller's part:
+ * - `active` and `code` are worked out from the source state. They are only
+ *   checked here, and prove no permission.
+ * - Make the new numbers (`issued`, `issuedList`). Never pass on a value from a
+ *   lookup response or from user input.
+ * - A list comes back with the `rows` to store. For one post, put the result into
+ *   `rows`: replace the row with the same `key` or append one, without `review`.
+ * - Once a result says `review: true`, keep the mark until the user has looked,
+ *   even if a later result in the same list says `false`.
+ * - Keep where a post was found, and a photo match's `signal`, in tab memory,
+ *   linked to the candidate number. Neither is stored in a row.
+ * - `rows` is derived data: discard it on withdrawal or at the end of the case,
+ *   and recover it if it is damaged (every call holds until then).
+ * - To follow up on a candidate, hand D06 `rows` as `candidates` and its number
+ *   as `candidateRef`.
  */
 export function dedupCandidate(input: Readonly<DedupInput>): DedupResult;
 export function dedupCandidate(input: Readonly<DedupListInput>): DedupListResult;
