@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { externalImports, recordGlobalIo } from "./io-guard.ts";
 import { issueGrant, type IssueInput } from "./issue-grant.ts";
 
 /** Spec example 1 input, with the spec's `agree: true` mapped to the consent map. */
@@ -368,4 +369,25 @@ test("a grant number on the revoked list is never issued as active", () => {
 
 test("a revoked list that does not name this grant does not block it", () => {
   assert.equal(issueGrant(baseInput({ revoked: ["G0"] })).active, true);
+});
+
+test("issuing touches no storage or network global and loads no I/O module", () => {
+  const calls = recordGlobalIo(() => {
+    issueGrant(baseInput());
+    issueGrant(
+      baseInput({
+        sites: ["SOCIAL"],
+        purposes: ["STATUS"],
+        consents: statusOnly,
+        requestIds: ["Q1"],
+        sessionScope: sameTabScope,
+        sameTab: true,
+        session: "S1",
+        account: "U1",
+        now: 20,
+      }),
+    );
+  });
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(externalImports(new URL("./issue-grant.ts", import.meta.url)), []);
 });
