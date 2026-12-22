@@ -10,12 +10,12 @@ function reasonInput(overrides: Record<string, unknown> = {}) {
 const HOLD = { state: "HOLD" };
 
 /** The reason result for the base post. */
-function found(...reasons: string[]) {
+function expectedResult(...reasons: string[]) {
   return { candidate: "A1", version: 2, reasons };
 }
 
 test("case 1: no consent on the same candidate and version is NCII", () => {
-  assert.deepStrictEqual(checkEvidence(reasonInput()), found("NCII"));
+  assert.deepStrictEqual(checkEvidence(reasonInput()), expectedResult("NCII"));
 });
 
 const cases: [string, Record<string, unknown>, unknown][] = [
@@ -23,30 +23,30 @@ const cases: [string, Record<string, unknown>, unknown][] = [
   [
     "case 3: two reasons are both kept, in the order of the facts",
     { facts: ["FALSE_BIO", "CHANGE_DESCRIPTION"] },
-    found("IMPERSONATION", "SYNTHETIC"),
+    expectedResult("IMPERSONATION", "SYNTHETIC"),
   ],
   ["case 4: a basis for another candidate is HOLD", { basisFor: "A2" }, HOLD],
   [
     "case 5: only the reasons the victim named are kept",
     { facts: ["FALSE_BIO", "NO_CONSENT"], types: ["NCII"] },
-    found("NCII"),
+    expectedResult("NCII"),
   ],
   [
     "unknown codes, FALSE_ACCOUNT included, are ignored and repeats are dropped",
     { facts: ["FALSE_ACCOUNT", "NO_CONSENT", "toString", 7, "NO_CONSENT"] },
-    found("NCII"),
+    expectedResult("NCII"),
   ],
   ["FALSE_ACCOUNT alone is HOLD", { facts: ["FALSE_ACCOUNT"] }, HOLD],
   ["no named reason among those found is HOLD", { types: ["SYNTHETIC"] }, HOLD],
   ["types that is not a list is HOLD", { types: "NCII" }, HOLD],
-  ["no conflict is allowed", { conflict: false }, found("NCII")],
+  ["no conflict is allowed", { conflict: false }, expectedResult("NCII")],
   ["a conflict is HOLD", { conflict: true }, HOLD],
   ["a conflict that is not a boolean is HOLD", { conflict: null }, HOLD],
-  ["relation OTHER keeps the reasons", { relation: "OTHER" }, found("NCII")],
+  ["relation OTHER keeps the reasons", { relation: "OTHER" }, expectedResult("NCII")],
   [
     "a suspected account takeover drops impersonation only",
     { relation: "COMPROMISED", facts: ["FALSE_BIO", "NO_CONSENT"] },
-    found("NCII"),
+    expectedResult("NCII"),
   ],
   ["relation AUTHORIZED is HOLD", { relation: "AUTHORIZED" }, HOLD],
   ["an unknown relation is HOLD", { relation: "???" }, HOLD],
