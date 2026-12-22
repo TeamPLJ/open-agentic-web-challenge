@@ -1,0 +1,361 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": true
+    },
+    "expected": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": false,
+      "synthetic": true
+    },
+    "expected": {
+      "state": "HOLD",
+      "rows": []
+    }
+  },
+  {
+    "scenario": "실제 자료 제외",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": false
+    },
+    "expected": {
+      "state": "HOLD",
+      "rows": []
+    }
+  },
+  {
+    "scenario": "미리보기 PROFILE",
+    "input": {
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "preview": {
+        "service": "PROFILE",
+        "postId": "17",
+        "version": 2
+      }
+    },
+    "expected": {
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        }
+      ],
+      "previewRef": "/preview/PROFILE/17/2"
+    }
+  },
+  {
+    "scenario": "미리보기 PHOTO",
+    "input": {
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "preview": {
+        "service": "PHOTO",
+        "postId": "17",
+        "version": 2
+      }
+    },
+    "expected": {
+      "rows": [
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ],
+      "previewRef": "/preview/PHOTO/17/2"
+    }
+  },
+  {
+    "scenario": "지나간 버전 지우기",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "preview": {
+        "service": "VIDEO",
+        "postId": "51",
+        "version": 2,
+        "alias": "demo"
+      }
+    },
+    "expected": {
+      "rows": [],
+      "previewRef": null
+    }
+  },
+  {
+    "scenario": "표시 권한 철회",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": false,
+      "synthetic": true,
+      "preview": {
+        "service": "VIDEO",
+        "postId": "51",
+        "version": 1,
+        "alias": "demo"
+      }
+    },
+    "expected": {
+      "state": "HOLD",
+      "rows": [],
+      "previewRef": null
+    }
+  },
+  {
+    "scenario": "가상 작성자 시연",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "site": "VIDEO",
+      "role": "AUTHOR",
+      "attachment": {
+        "service": "VIDEO",
+        "postId": "53",
+        "version": 1,
+        "fixture": "clip53"
+      },
+      "allowedFixtures": [
+        "clip53"
+      ],
+      "authorSession": {
+        "account": "WRITER",
+        "site": "VIDEO",
+        "alias": "demo"
+      }
+    },
+    "expected": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "53",
+          "version": 1,
+          "alias": "demo",
+          "author": "WRITER",
+          "fixture": "clip53"
+        }
+      ]
+    }
+  },
+  {
+    "scenario": "조회자 작성 불가",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "site": "VIDEO",
+      "role": "VIEWER",
+      "attachment": {
+        "service": "VIDEO",
+        "postId": "53",
+        "version": 1,
+        "fixture": "clip53"
+      },
+      "allowedFixtures": [
+        "clip53"
+      ],
+      "authorSession": {
+        "account": "WRITER",
+        "site": "VIDEO",
+        "alias": "demo"
+      }
+    },
+    "expected": {
+      "state": "HOLD",
+      "rows": []
+    }
+  },
+  {
+    "scenario": "미허용 자료 첨부",
+    "input": {
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "allowed": true,
+      "synthetic": true,
+      "site": "VIDEO",
+      "role": "AUTHOR",
+      "attachment": {
+        "service": "VIDEO",
+        "postId": "53",
+        "version": 1,
+        "fixture": "clip53"
+      },
+      "allowedFixtures": [],
+      "authorSession": {
+        "account": "WRITER",
+        "site": "VIDEO",
+        "alias": "demo"
+      }
+    },
+    "expected": {
+      "state": "HOLD",
+      "rows": []
+    }
+  }
+]

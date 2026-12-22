@@ -1,0 +1,112 @@
+// These are the local demonstration logins. Neither role nor author is supplied by the visitor.
+export const demoAccounts = [
+  { id: 'VIEWER', role: 'VIEWER', alias: 'visitor' },
+  { id: 'GUEST', role: 'VIEWER', alias: 'guest' },
+  { id: 'AUTHOR', role: 'AUTHOR', alias: 'demo' },
+  { id: 'STUDIO', role: 'AUTHOR', alias: 'orbit' },
+  { id: 'OPERATOR', role: 'OPERATOR', alias: 'mod' },
+]
+const exact = (x, keys) =>
+  !!x &&
+  typeof x === 'object' &&
+  !Array.isArray(x) &&
+  Object.keys(x).length === keys.length &&
+  keys.every((k) => Object.hasOwn(x, k))
+const positive = (n) => Number.isSafeInteger(n) && n > 0
+const text = (s, max) => typeof s === 'string' && s.trim().length > 0 && s.length <= max
+const contextKeys = ['site', 'role', 'alias', 'epoch', 'revision', 'posts']
+const position = ['service', 'postId', 'caption']
+const post = [...position, 'version', 'alias', 'displayName', 'bio', 'tag', 'age', 'metric', 'previewRef']
+const choice = [...position, 'thumbnail']
+const forSite = (keys, video) => (video ? [...keys, 'duration'] : keys)
+const coordinates = (x) => positive(x.epoch) && positive(x.revision)
+
+export function readChange(raw) {
+  try {
+    const x = JSON.parse(raw)
+    if (exact(x, ['epoch', 'revision']) && coordinates(x)) return x
+  } catch {}
+  return null
+}
+export function checkView(data, site, withChoices) {
+  const operator = withChoices && data?.role === 'OPERATOR'
+  const keys = withChoices ? [...contextKeys, 'choices'] : contextKeys
+  if (operator) keys.push('privatePosts')
+  const video = site === 'VIDEO'
+  const invalid = () => {
+    throw Error('Inconsistent local platform view')
+  }
+  if (
+    (!video && site !== 'SOCIAL') ||
+    !exact(data, keys) ||
+    data.site !== site ||
+    !coordinates(data) ||
+    typeof data.role !== 'string' ||
+    !demoAccounts.some(a => a.role === data.role && a.alias === data.alias) ||
+    !Array.isArray(data.posts)
+  )
+    return invalid()
+  if (withChoices && (!Array.isArray(data.choices) || (data.role !== 'AUTHOR' && data.choices.length)))
+    return invalid()
+  const seen = new Set()
+  function target(x, keys) {
+    if (
+      !exact(x, forSite(keys, video)) ||
+      (video
+        ? x.service !== 'VIDEO' || !positive(x.duration)
+        : x.service !== 'PROFILE' && x.service !== 'PHOTO') ||
+      typeof x.postId !== 'string' ||
+      !/^(0|[1-9]\d{0,17})$/.test(x.postId) ||
+      !text(x.caption, 300)
+    )
+      return invalid()
+    const id = x.service + '/' + x.postId
+    if (seen.has(id)) return invalid()
+    seen.add(id)
+    return id
+  }
+  for (const x of data.posts) {
+    const id = target(x, post)
+    if (
+      !positive(x.version) ||
+      !text(x.alias, 30) ||
+      !/^[a-zA-Z0-9_.]+$/.test(x.alias) ||
+      !text(x.displayName, 64) ||
+      !text(x.bio, 300) ||
+      !text(x.tag, 50) ||
+      !text(x.age, 50) ||
+      !Number.isSafeInteger(x.metric) ||
+      x.metric < 0 ||
+      (x.previewRef !== null && x.previewRef !== '/preview/' + id + '/' + x.version)
+    )
+      return invalid()
+  }
+  if (operator) {
+    if (!Array.isArray(data.privatePosts)) return invalid()
+    for (const x of data.privatePosts) {
+      if (
+        !exact(x, ['service', 'postId', 'version']) ||
+        (video ? x.service !== 'VIDEO' : !['PROFILE', 'PHOTO'].includes(x.service)) ||
+        typeof x.postId !== 'string' || !/^(0|[1-9]\d{0,17})$/.test(x.postId) ||
+        !positive(x.version)
+      ) return invalid()
+      const id = x.service + '/' + x.postId
+      if (seen.has(id)) return invalid()
+      seen.add(id)
+    }
+  }
+  if (withChoices)
+    for (const x of data.choices) {
+      const id = target(x, choice)
+      if (x.thumbnail !== '/choice/' + id + '/' + data.epoch) return invalid()
+    }
+  return data
+}
+export async function siteResponse(response, site) {
+  if (
+    response.status !== 200 ||
+    response.headers.get('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/json'
+  )
+    throw Error('Local site response')
+  return checkView(await response.json(), site, true)
+}
