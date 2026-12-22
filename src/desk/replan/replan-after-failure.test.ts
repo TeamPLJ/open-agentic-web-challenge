@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { planNextAction } from "../planner/plan-next-action.ts";
 import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { replanAfterFailure, type ReplanInput } from "./replan-after-failure.ts";
 
@@ -108,4 +109,20 @@ test("replanning leaves the input unchanged and does no I/O", () => {
 
 test("the module imports nothing outside the project", () => {
   assert.deepStrictEqual(externalImports(new URL("./replan-after-failure.ts", import.meta.url)), []);
+});
+
+test("after a denial, the replanned site is planned by planNextAction", () => {
+  const sites = ["SOCIAL", "VIDEO"];
+  const result = replanAfterFailure(baseInput({ allowed: sites }));
+  assert.ok(result.state === "REPLAN");
+  const plan = planNextAction({
+    site: result.site,
+    active: true,
+    sites,
+    available: sites,
+    clue: "ACCOUNT",
+    purposes: ["ACCOUNT"],
+    remaining: 1,
+  });
+  assert.deepStrictEqual(plan, { site: "VIDEO", action: "lookup_profile", remaining: 1 });
 });
