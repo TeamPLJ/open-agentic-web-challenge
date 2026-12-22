@@ -109,12 +109,21 @@ function readAndApply(input: unknown): UpdateResult {
  * sends anything. Input it cannot read is INVALID.
  *
  * The caller's part:
- * - Work out `accountVerified`, `attempts` and `sites` from their sources.
+ * - Work out `accountVerified`, `attempts` and `sites` from their sources. Check
+ *   that a restored request number is this account's before putting it in
+ *   `attempts`.
  * - Pass the `entries` of this case only: an entry has no `caseId`.
  * - Build `waiting`, and take a target off once it is sent.
- * - Count as received only entries with a `receiptId`. RESOLVED does not confirm
- *   a deletion.
- * - Discard the card on withdrawal or at the end of the case.
+ * - A card restored with no `entries` keeps no number after a failed lookup: keep
+ *   the number the case file already holds.
+ * - For a report, leave a target D10 holds out of `assessments` and put it in
+ *   `investigation` as HELD / DRAFT_NOT_READY.
+ * - Put every other exclusion or hold in `investigation` (form guidance, answers
+ *   in conflict, a post the statement excepts, a private or deleted post), and
+ *   leave `form` off when nothing is missing.
+ * - Count as received only entries or receipts with a `receiptId`. RESOLVED does
+ *   not confirm a deletion.
+ * - Discard the card and the report on withdrawal or at the end of the case.
  */
 export function updateCard(input: unknown): UpdateResult {
   try {
