@@ -1,13 +1,15 @@
 import { isRecord } from "../eligibility/check-eligibility.ts";
 import { isFilled, mergeEntry, readEntries, readList, readPair, readReceipt, samePair } from "./entry.ts";
 import type { Entry, Pair } from "./entry.ts";
+import { reportCase } from "./report.ts";
+import type { ReportOutput } from "./report.ts";
 
 /** The card as it was before this result. */
 type Card = { caseId: string; entries: Entry[]; attempts: Pair[]; sites: string[]; waiting: string[] };
 
 type CardOutput = { caseId: string; entries: Entry[]; waiting: string[]; deletionVerified: false };
 
-export type UpdateResult = CardOutput | { state: "INVALID" };
+export type UpdateResult = CardOutput | ReportOutput | { state: "INVALID" };
 
 const INVALID = { state: "INVALID" } as const;
 
@@ -55,6 +57,7 @@ function applyResponse(card: Card, response: unknown): UpdateResult {
  */
 export function updateCard(input: unknown): UpdateResult {
   if (!isRecord(input)) return INVALID;
+  if (input.investigation !== undefined || input.assessments !== undefined) return reportCase(input);
   const card = readCard(input);
   if (!card) return INVALID;
   // A response comes alone: with a `state` or a `lookupCode` there would be two results.
