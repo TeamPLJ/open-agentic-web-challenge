@@ -24,15 +24,12 @@ export interface Candidate {
   version?: number;
 }
 
-/** The next action, with only the arguments the input really had. */
-export interface Plan {
-  site: string;
-  action: "lookup_profile" | "get_post_public" | "match_past";
-  remaining: number;
-  alias?: string;
-  service?: string;
-  postId?: string;
-}
+/** A public lookup delegates the method. Only a local past match names an action. */
+export type Plan = { site: string; remaining: number } & (
+  | { purpose: "ACCOUNT"; alias?: string }
+  | { purpose: "PUBLIC"; service?: string; postId?: string }
+  | { action: "match_past" }
+);
 
 /** Why no action was planned. */
 export interface Stop {
@@ -79,8 +76,8 @@ function findTarget(input: Readonly<PlanInput>): { service: string; postId: stri
 }
 
 /**
- * Chooses the next virtual tool and its arguments. Pure: it neither calls the tool
- * nor spends `remaining`.
+ * Plans one investigation without making a call or spending the budget.
+ * An incomplete target must be resolved before asking a platform to propose a tool.
  */
 export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   if (!isWellFormed(input)) return { state: "REPLAN" };
@@ -102,11 +99,11 @@ export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   if (input.clue === "URL") {
     return {
       site,
-      action: "get_post_public",
+      purpose: "PUBLIC",
       remaining,
       ...(service !== undefined && { service }),
       ...(postId !== undefined && { postId }),
     };
   }
-  return { site, action: "lookup_profile", remaining, ...(input.alias !== undefined && { alias: input.alias }) };
+  return { site, purpose: "ACCOUNT", remaining, ...(input.alias !== undefined && { alias: input.alias }) };
 }

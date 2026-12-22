@@ -121,8 +121,9 @@ test("after a denial, the replanned site is planned by planNextAction", () => {
     sites,
     available: sites,
     clue: "ACCOUNT",
+    alias: "demo",
     purposes: ["ACCOUNT"],
     remaining: 1,
   });
-  assert.deepStrictEqual(plan, { site: "VIDEO", action: "lookup_profile", remaining: 1 });
+  assert.deepStrictEqual(plan, { site: "VIDEO", purpose: "ACCOUNT", alias: "demo", remaining: 1 });
 });

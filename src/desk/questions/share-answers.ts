@@ -58,7 +58,7 @@ const HOLD = { state: "HOLD" } as const;
  */
 
 /** A string with something besides whitespace. It is kept and compared untrimmed. */
-function isFilled(value: unknown): value is string {
+export function isFilled(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
