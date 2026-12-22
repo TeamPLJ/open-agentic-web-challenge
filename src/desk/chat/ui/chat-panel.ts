@@ -6,13 +6,22 @@ export const chatPanel: Panel = (session, redraw) => {
   const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
   const log = element('[data-testid="chat-reply"]');
 
+  // A message sent before a clear changes nothing on the screen when it comes back.
+  let cleared = 0;
+  form.addEventListener("reset", () => {
+    cleared += 1;
+    button.disabled = false;
+  });
+
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
     const message = input.value;
+    const startedAt = cleared;
     button.disabled = true;
     const sent = session.send(message);
     redraw();
     await sent;
+    if (cleared !== startedAt) return;
     button.disabled = false;
     // A message that stopped stays in the box, to be changed and sent again.
     if (!session.view().error && input.value === message) input.value = "";

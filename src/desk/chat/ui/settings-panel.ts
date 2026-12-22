@@ -25,11 +25,21 @@ export const settingsPanel: Panel = (session, redraw) => {
     ...(mode.value === "BYOK" && name.value.trim() && { model: name.value.trim() }),
   });
 
+  // A save started before a clear changes nothing on the screen when it comes back.
+  let cleared = 0;
+  form.addEventListener("reset", () => {
+    cleared += 1;
+    button.disabled = false;
+    keyLine.textContent = "";
+  });
+
   async function save(): Promise<void> {
+    const startedAt = cleared;
     button.disabled = true;
     const saved = session.saveSettings(settings());
     redraw();
     await saved;
+    if (cleared !== startedAt) return;
     button.disabled = false;
     redraw();
   }
@@ -56,6 +66,8 @@ export const settingsPanel: Panel = (session, redraw) => {
   });
 
   return (view) => {
+    // A cleared form is back on its first mode.
+    showOwn();
     const text = status(view.model);
     if (line.textContent !== text) line.textContent = text;
   };

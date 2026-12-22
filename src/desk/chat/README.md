@@ -14,3 +14,9 @@ R04·R05는 아직 연결하지 않았어요. `ui/fake-router.ts`와 `ui/fake-ag
 
 - `settings.provider`는 모델의 base URL로 해석해요(예: `https://api.example.com/v1`).
 - 키는 설정에 싣지 않고 `configureModel({ settings, readKey })`의 `readKey()`로 읽어요. 키를 저장하면 화면이 같은 설정으로 `configureModel`을 다시 불러요.
+
+## 자료 지우기
+
+"Withdraw", "End session", 뒤로 가기 복원(`pageshow`의 `persisted`)에서 `clear()`가 실행돼요. 대화, 답변, 보고서, 설정, 키를 지우고, 그 뒤에 도착한 답은 버려요. 제공자 쪽 사본은 지워지지 않아요.
+
+R04 담당자: `clear()` 전에 받은 `readKey`는 그 뒤에 키를 돌려주지 않아요. 키를 따로 복사해 두지 말아 주세요.

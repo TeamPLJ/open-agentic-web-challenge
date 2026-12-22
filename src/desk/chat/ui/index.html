@@ -45,14 +45,18 @@
 
       <form id="chat-form">
         <label for="chat-message">Message</label>
-        <p id="chat-notice">Your message is sent to an external AI model.</p>
+        <p id="chat-notice">Your message is sent to an external AI model and is kept under that provider's retention policy. This is a demo: use made-up information only.</p>
         <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="chat-notice" rows="4" autocomplete="off"></textarea>
         <button type="submit" data-testid="chat-run" data-agent-check="send">Send</button>
       </form>
     </section>
 
     <section id="retention" aria-label="Your data">
-      <!-- Ticket 05: retention notice and clear controls -->
+      <h2>Your data</h2>
+      <p id="retention-notice">Withdraw or end the session to clear the messages, replies, report and key from this tab. Neither one, nor closing the tab, deletes copies held by your model provider.</p>
+      <button type="button" id="withdraw" aria-describedby="retention-notice">Withdraw</button>
+      <button type="button" id="end-session" aria-describedby="retention-notice">End session</button>
+      <p id="clear-status" role="status"></p>
     </section>
 
     <section id="case-report" aria-label="Case report">

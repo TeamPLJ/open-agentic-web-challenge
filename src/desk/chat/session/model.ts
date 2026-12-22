@@ -21,18 +21,21 @@ export async function saveSettings(store: ChatStore, settings: unknown): Promise
   // What R04 answered before is not true of the new settings.
   store.view.model = null;
   store.settings = output.settings;
+  const { epoch } = store;
   try {
     const answer: unknown = await store.deps.configureModel({
       settings: { ...output.settings },
-      readKey: () => store.key,
+      // After a clear this reader is spent, even once another key is saved.
+      readKey: () => (store.epoch === epoch ? store.key : undefined),
     });
+    if (store.epoch !== epoch) return;
     if (!isPlainRecord(answer)) return showState(store, { state: "STOP" });
     const { route, ready, state } = answer;
     if (typeof route !== "string" || typeof ready !== "boolean") return showState(store, { state: "STOP" });
     store.view.model = { route, ready };
     if (state !== undefined || !ready) showState(store, { state: state ?? "SETUP" });
   } catch {
-    showCallFailure(store);
+    if (store.epoch === epoch) showCallFailure(store);
   }
 }
 

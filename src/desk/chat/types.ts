@@ -72,6 +72,8 @@ export type ChatView = {
 export type ChatStore = {
   deps: ChatDependencies;
   view: ChatView;
+  /** How many times the tab was cleared. */
+  epoch: number;
   /** Kept in memory only. */
   key?: string;
   /** The settings last given to R04. */

@@ -1,4 +1,4 @@
-import { clear } from "./session/clear.ts";
+import { clear, emptyView } from "./session/clear.ts";
 import { saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
 import { showReport } from "./session/show-report.ts";
@@ -7,7 +7,7 @@ import type { ChatDependencies, ChatSession, ChatStore } from "./types.ts";
 
 /** One open chat. Every action lives in its own file under `session/`. */
 export function createChatSession(deps: ChatDependencies): ChatSession {
-  const store: ChatStore = { deps, view: { replies: [], error: null, report: null, model: null } };
+  const store: ChatStore = { deps, epoch: 0, view: emptyView() };
   return {
     send: (message) => send(store, message),
     showState: (result) => showState(store, result),

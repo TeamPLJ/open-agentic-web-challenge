@@ -9,8 +9,10 @@ export async function send(store: ChatStore, message: string): Promise<void> {
   const output = handleChat({ public: true, start: true, message });
   if (!("agent" in output)) return showState(store, { state: "STOP" });
   if (store.view.model?.ready === false) return showState(store, { state: "SETUP" });
+  const { epoch } = store;
   try {
     const result = await store.deps.runAgent(output);
+    if (store.epoch !== epoch) return;
     if (!isPlainRecord(result)) return showState(store, { state: "STOP" });
     const { reply, state, code } = result;
     if (state !== undefined) return showState(store, { state, code });
@@ -18,6 +20,6 @@ export async function send(store: ChatStore, message: string): Promise<void> {
     if ("display" in shown && typeof shown.display === "string") store.view.replies.push(shown.display);
     else showState(store, { state: "STOP" });
   } catch {
-    showCallFailure(store);
+    if (store.epoch === epoch) showCallFailure(store);
   }
 }
