@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
+import { report } from '../draft/index.ts'
+import { sameReport } from './index.ts'
 import { Inbox } from './store.ts'
 
 // The local session route runs after createSite's host, origin and cookie checks.
@@ -15,6 +17,10 @@ export function attachInbox(db: Library) {
     views.set(session, { epoch: session.epoch, revision: db.revision, tag: value })
     return value
   }
+  // A stale tag may only retrieve an acknowledgement for an identical delivery
+  // previously accepted under that tag in this login. It can never reach submit.
+  const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
+  const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
   return async (req: Req, res: Res, path: string, session: Session) => {
     if (req.method === 'GET' && path === '/work/context') {
       res.setHeader('ETag', tag(session))
@@ -23,11 +29,24 @@ export function attachInbox(db: Library) {
     }
     if (req.method !== 'POST' || path !== '/work/report') return fail(res, 404)
     if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
-    const expected = tag(session)
-    if (req.headers['if-match'] !== expected) return fail(res, 412)
+    const expected = req.headers['if-match']
+    const epoch = session.epoch
+    if (!expected) return changed(res)
     const data = await body(req)
-    if (tag(session) !== expected) return fail(res, 412)
+    if (session.epoch !== epoch) return changed(res)
+    const prior = delivered.get(session)
+    const tags = prior?.epoch === epoch ? prior.tags : new Map<string, string>()
+    if (expected !== tag(session)) {
+      if (!report(data) || tags.get(data.requestId) !== expected) return changed(res)
+      const entry = inbox.original(accounts[session.identity].account, data.requestId)
+      if (!entry || !sameReport(entry.body, data)) return changed(res)
+      return json(res, 200, entry.reply)
+    }
     const result = inbox.submit(session, data)
+    if (result.stored === 1) {
+      tags.set(result.reply.requestId, expected)
+      delivered.set(session, { epoch, tags })
+    }
     return json(res, 200, 'reply' in result ? result.reply : result)
   }
 }
