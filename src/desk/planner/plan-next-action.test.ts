@@ -17,24 +17,24 @@ function baseInput(overrides: Partial<PlanInput> = {}): PlanInput {
   };
 }
 
-test("case 1: an ACCOUNT clue plans lookup_profile without inventing an alias", () => {
+test("case 1: an ACCOUNT clue plans an account lookup without inventing an alias", () => {
   const plan = planNextAction(baseInput());
-  assert.deepStrictEqual(plan, { site: "VIDEO", action: "lookup_profile", remaining: 5 });
+  assert.deepStrictEqual(plan, { site: "VIDEO", purpose: "ACCOUNT", remaining: 5 });
   assert.equal("alias" in plan, false);
 });
 
 test("case 6: the confirmed alias is passed along", () => {
   assert.deepStrictEqual(planNextAction(baseInput({ alias: "demo" })), {
     alias: "demo",
-    action: "lookup_profile",
+    purpose: "ACCOUNT",
     site: "VIDEO",
     remaining: 5,
   });
 });
 
-test("case 7: a URL clue plans get_post_public with service and postId", () => {
+test("case 7: a URL clue plans a public lookup with service and postId", () => {
   assert.deepStrictEqual(planNextAction(baseInput({ clue: "URL", service: "VIDEO", postId: "51" })), {
-    action: "get_post_public",
+    purpose: "PUBLIC",
     service: "VIDEO",
     postId: "51",
     site: "VIDEO",
@@ -44,7 +44,7 @@ test("case 7: a URL clue plans get_post_public with service and postId", () => {
 
 test("a URL clue without service or postId carries no default for them", () => {
   const plan = planNextAction(baseInput({ clue: "URL" }));
-  assert.deepStrictEqual(plan, { site: "VIDEO", action: "get_post_public", remaining: 5 });
+  assert.deepStrictEqual(plan, { site: "VIDEO", purpose: "PUBLIC", remaining: 5 });
 });
 
 test("case 2: no remaining attempts is OVER_BUDGET", () => {
@@ -127,7 +127,7 @@ test("case 4: a PAST clue that is not ready is REPLAN", () => {
 test("case 5: a URL clue is planned even when the face match is not ready", () => {
   assert.deepStrictEqual(planNextAction(baseInput({ clue: "URL", ready: false })), {
     site: "VIDEO",
-    action: "get_post_public",
+    purpose: "PUBLIC",
     remaining: 5,
   });
 });
@@ -160,7 +160,7 @@ function candidateInput(overrides: Partial<PlanInput> = {}): PlanInput {
 }
 
 test("case 8: a listed candidateRef takes service and postId from its key", () => {
-  const expected = { site: "VIDEO", action: "get_post_public", service: "VIDEO", postId: "51", remaining: 5 };
+  const expected = { site: "VIDEO", purpose: "PUBLIC", service: "VIDEO", postId: "51", remaining: 5 };
   assert.deepStrictEqual(planNextAction(candidateInput()), expected);
   assert.deepStrictEqual(planNextAction(candidateInput({ service: "PHOTO", postId: "99" })), expected);
 });
