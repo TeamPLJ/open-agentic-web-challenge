@@ -79,6 +79,9 @@ test("invalid plans and unavailable authority stop before the proposal", async (
     { ...agent, tools: [{ ...agent.tools[0], tools: ["protect"] }] },
   ]) assert.deepEqual(await invoke(goal, { agent: broken }), { code: "UNSUPPORTED", reason: "DEFINITION" });
   assert.deepEqual(await invoke(goal, { available: ["submit_hash"] }), { code: "UNSUPPORTED", reason: "NO_TOOL" });
+  const noTool = { code: "UNSUPPORTED", reason: "NO_TOOL" };
+  assert.deepEqual(await invoke(plan(), { available: ["get_post_public"] }), noTool);
+  assert.deepEqual(await invoke(plan({ clue: "URL", ...video }), { available: ["lookup_profile"] }), noTool);
   assert.equal(calls, 0);
 });
 
@@ -101,11 +104,9 @@ test("a later target or withdrawal invalidates a pending channel proposal", asyn
   assert.deepEqual(await pending, { code: "DENIED" });
 });
 
-test("a declined selection, an unlisted tool and a model failure have different results", async () => {
+test("a declined selection and a model failure have different results", async () => {
   assert.deepEqual(await selectVideoTool(plan(), runtime({ propose: async () => null })),
     { code: "UNSUPPORTED", reason: "NO_PROPOSAL" });
-  assert.deepEqual(await selectVideoTool(plan(), runtime({ available: ["get_post_public"] })),
-    { code: "INVALID_PROPOSAL" });
   assert.deepEqual(await selectVideoTool(plan(), runtime({ propose: async () => { throw Error("offline"); } })),
     { code: "MODEL_FAILED" });
 });

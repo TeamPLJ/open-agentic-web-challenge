@@ -3,7 +3,8 @@ import { exact, record, type Row, type Site } from '../common.ts'
 import { body, fail, json, type Req, type Res } from './http.ts'
 import type { Context, Extension } from './site.ts'
 
-const versions = ['2025-11-25', '2025-06-18', '2025-03-26']
+// This endpoint processes one message per request. 2025-03-26 requires batch support.
+const versions = ['2025-11-25', '2025-06-18']
 type Outcome = { code: string }
 type Options = {
   site: Site

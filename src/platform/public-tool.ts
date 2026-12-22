@@ -82,7 +82,8 @@ export async function selectPublicTool<S extends Service>(
   const agent = readAgent(agentName, runtime);
   if (!agent) return { code: "UNSUPPORTED", reason: "DEFINITION" };
   const { instructions, tools } = agent;
-  if (!tools.length) return { code: "UNSUPPORTED", reason: "NO_TOOL" };
+  const required = "alias" in target ? "lookup_profile" : "get_post_public";
+  if (!tools.includes(required)) return { code: "UNSUPPORTED", reason: "NO_TOOL" };
 
   let proposal: unknown;
   try {

@@ -25,6 +25,10 @@ AI가 팀 회의록을 바탕으로 작성한 명세입니다. 명세에 정한 
 
 [Weave 공개 조회 서버 P04](src/platform/social-mcp/README.md)와 [Frame 영상 조회 서버 P05](src/platform/video-mcp/README.md)에서 도구를 직접 호출하고 공개 상태 변경 전후의 결과를 확인할 수 있습니다.
 
+## 신고 양식 선택
+
+[P06의 다섯 양식](src/platform/forms/README.md)에서 D02가 확인한 자격과 D10이 선택한 사유에 따라 D11에 넘길 질문이 어떻게 달라지는지 확인할 수 있습니다.
+
 ## HTML 공유본 열기
 
 [별도 설계 브랜치](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design)에서 [ZIP 파일](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)을 내려받습니다. 압축을 풀고 `docs/service-design/index.html`을 열면 구조도의 작업 번호를 누르거나 의존성 화면에서 변경 영향을 확인할 수 있습니다.

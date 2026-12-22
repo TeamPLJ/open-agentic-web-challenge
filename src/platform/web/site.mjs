@@ -485,13 +485,17 @@ async function mutate(path, data, after) {
     })
     if (seq !== generation) return
     if (!res.ok) {
+      let message = 'Couldn’t complete this action. Check the post and your permissions.'
+      if (res.status === 409) {
+        const conflict = await res.json().catch(() => null)
+        if (conflict?.error === 'POST_DELETED') message = 'This post has already been deleted.'
+        else if (conflict?.error === 'POST_CHANGED')
+          message = 'This post changed. Review the latest version before trying again.'
+        else if (conflict?.error === 'CHANGED') message = 'Your account changed. Try again with the current account.'
+      }
+      if (seq !== generation) return
       await refresh()
-      if (state)
-        notify(
-          res.status === 409
-            ? 'Your account changed. Try again with the current account.'
-            : 'Couldn’t complete this action. Check the post and your permissions.',
-        )
+      if (state) notify(message)
       return
     }
     const next = await siteResponse(res, document.body.dataset.site)

@@ -79,7 +79,10 @@ test('P04 read-only MCP on the P01 Weave server', async t => {
     assert.ok(db.moderate(session, { ...post, version: 2 }, 'PRIVATE'))
     assert.deepEqual((await get()).result.structuredContent, { code: 'EMPTY' })
     const account = (await call('lookup_profile', { alias: 'tide' })).result.structuredContent
-    assert.equal(account.posts?.some((p: { postId: string }) => p.postId === '17') ?? false, false)
+    assert.equal(account.code, 'MATCH')
+    assert.equal(account.site, 'SOCIAL')
+    assert.deepEqual(account.posts.map(({ service, postId }: { service: string; postId: string }) =>
+      [service, postId]), [['PHOTO', '19']])
     const profile = await call('get_post_public', { ...post, service: 'PROFILE' })
     assert.equal(profile.result.structuredContent.alias, 'demo')
     assert.ok(db.moderate(session, { ...post, version: 3 }, 'PUBLIC'))

@@ -21,7 +21,11 @@ test('only the selected channel can publish its own allowed film once', () => {
   assert.doesNotMatch(JSON.stringify(state), /WRITER|fixture|polar|author|internalTest/)
   assert.equal(db.preview(p).previewRef, '/preview/VIDEO/53/1')
   assert.equal(db.moderate(author, p, 'PRIVATE'), false)
+  const snapshot = db.find(p)!
   assert.ok(db.moderate(operator, p, 'REVISE'))
+  assert.equal(snapshot.version, 1)
+  assert.equal(db.find(p)?.version, 2)
+  assert.equal(db.moderate(operator, snapshot, 'DELETE'), false)
   assert.equal(db.preview(p).previewRef, null)
   const latest = { ...p, version: 2 }
   assert.equal(db.moderate(operator, p, 'PRIVATE'), false)
@@ -55,10 +59,12 @@ for (const service of ['PROFILE', 'PHOTO', 'VIDEO'] as const) {
     for (const step of [0, 1]) {
       const current = { ...id, version: id.version + step }
       const previous = db.state(viewer).posts[index]
+      const preview = db.preview(current).rows[0]
       assert.ok(db.moderate(operator, current, 'REVISE'))
       const version = current.version + 1
       const next = db.state(viewer).posts[index]
       assert.notEqual(next.caption, previous.caption)
+      assert.equal(preview.version, current.version)
       assert.equal(db.preview(current).previewRef, null)
       assert.ok(next.previewRef)
       assert.deepEqual(db.rows(), before.map((row, i) => i === index ? { ...row, version } : row))

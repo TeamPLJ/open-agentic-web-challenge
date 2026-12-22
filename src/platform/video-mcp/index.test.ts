@@ -38,14 +38,24 @@ test('never copy timestamps, internal fields or another video’s length', () =>
   assert.deepEqual(solve({ ...single, rows }), { site: 'VIDEO', code: 'MATCH', posts: [row] })
 })
 
-test('missing, ambiguous and invalid records are distinct from an absent video', () => {
+test('missing, ambiguous and invalid records are lookup failures', () => {
   for (const rows of [null, [row, row], [{ ...row, duration: 0 }], [{ ...row, version: -1 }],
     [{ ...row, duration: '60' }], [{ ...row, duration: 3.5 }]]) {
     assert.deepEqual(solve({ ...single, rows }), { code: 'LOOKUP_FAILED' })
   }
+})
+
+test('D07 stops on the original video URL when the video is absent', () => {
   const result = solve({ ...single, rows: [{ ...row, service: 'PHOTO' }] })
   assert.deepEqual(result, { code: 'EMPTY' })
-  assert.deepEqual(replanAfterFailure({ code: result.code, remaining: 1, allowed: ['VIDEO', 'SOCIAL'], tried: ['VIDEO'] }),
+  assert.deepEqual(replanAfterFailure({ code: result.code, remaining: 1, allowed: ['VIDEO'], tried: ['VIDEO'] }),
+    { state: 'STOP', calls: 0 })
+})
+
+test('D07 may try Weave for an account authorized on both sites', () => {
+  const { code } = solve({ ...channel, rows: [] })
+  assert.equal(code, 'EMPTY')
+  assert.deepEqual(replanAfterFailure({ code, remaining: 1, allowed: ['VIDEO', 'SOCIAL'], tried: ['VIDEO'] }),
     { state: 'REPLAN', site: 'SOCIAL' })
 })
 

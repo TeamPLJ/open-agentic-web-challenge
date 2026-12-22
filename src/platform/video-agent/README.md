@@ -10,7 +10,7 @@
 | 제안 요청의 target | `{ alias: "demo" }` | `{ service: "VIDEO", postId: "52" }` |
 | 허용되는 제안 예 | `{ action: "lookup_profile", args: { alias: "demo" } }` | `{ action: "get_post_public", args: { service: "VIDEO", postId: "52" } }` |
 
-채널명과 영상 위치를 섞거나 시각·피해자 답변을 붙이면 중단한다. 사본 지문 제출과 사칭 보호는 제공하지 않는다. 공개 조회에서 쓰기 작업은 모두 제외한다.
+채널에는 `lookup_profile`, 영상에는 `get_post_public`이 필요하다. 필요한 도구가 없으면 모델을 호출하기 전에 `UNSUPPORTED`와 `NO_TOOL`을 반환한다. 채널명과 영상 위치를 섞거나 시각·피해자 답변을 붙이면 중단한다. 사본 지문 제출과 사칭 보호는 제공하지 않는다. 공개 조회에서 쓰기 작업은 모두 제외한다.
 
 ## 연결할 때
 
