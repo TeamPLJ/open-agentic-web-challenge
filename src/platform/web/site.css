@@ -654,3 +654,23 @@ dialog header button {
   max-width: 100%;
   justify-content: center;
 }
+
+.account-list .report-link, .review-list button, .review-list summary {
+  color: var(--action);
+  font-weight: 650;
+  cursor: pointer;
+}
+.review-list { padding: 18px 22px; overflow-wrap: anywhere; }
+.queue-head, .decisions { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.review-list p, .review-list small { color: var(--muted); margin: 6px 0; font-size: 13px; }
+.review-list small { display: block; font-size: 11px; }
+.review-list form { margin-top: 14px; border: 1px solid var(--line); padding: 14px; border-radius: 14px; }
+.review-list span { background: var(--soft); padding: 4px 9px; border-radius: 12px; font-size: 13px; }
+.review-list details { margin: 14px 0; }
+.review-list fieldset { border: 0; margin: 12px 0; padding: 0; }
+.review-list label { display: flex; gap: 9px; padding: 5px; align-items: center; }
+.review-list input { accent-color: var(--action); width: 16px; height: 16px; }
+.review-list button { min-height: 36px; padding: 6px 9px; border-radius: 10px; background: var(--soft); font-size: 13px; }
+.review-list button:hover { box-shadow: inset 0 0 0 1px var(--action); }
+.review-list button:disabled { opacity: .5; cursor: default; }
+.review-list [role=status] { color: var(--action); }

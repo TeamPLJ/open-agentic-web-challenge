@@ -60,7 +60,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     if (get && route === '/') {
       return serve(res, asset(site.toLowerCase() + '.html'), 'text/html; charset=utf-8')
     }
-    if (get && /^\/(site|icons|social|video|session|watch|view)\.(mjs|css)$/.test(route))
+    if (get && /^\/(site|icons|social|video|session|watch|view|moderation)\.(mjs|css)$/.test(route))
       return serve(res, asset(route.slice(1)), route.endsWith('.css') ? 'text/css' : 'text/javascript')
     if (route === '/favicon.ico') {
       res.writeHead(204)

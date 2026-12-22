@@ -27,6 +27,20 @@ export function attachInbox(db: Library) {
       const { site, alias, role, posts, epoch, revision } = db.state(session)
       return json(res, 200, { site, alias, role, posts, epoch, revision })
     }
+    if (req.method === 'GET' && path === '/work/queue') {
+      const queue = inbox.queue(session)
+      if (!queue) return fail(res, 403)
+      res.setHeader('ETag', tag(session))
+      return json(res, 200, { queue })
+    }
+    if (req.method === 'POST' && path === '/work/transition') {
+      if (accounts[session.identity].role !== 'OPERATOR') return fail(res, 403)
+      const expected = req.headers['if-match']
+      if (expected !== tag(session)) return changed(res)
+      const data = await body(req)
+      if (expected !== tag(session)) return changed(res)
+      return json(res, 200, inbox.change(session, data))
+    }
     if (req.method !== 'POST' || path !== '/work/report') return fail(res, 404)
     if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
     const expected = req.headers['if-match']

@@ -61,23 +61,27 @@ test('same account replays the first receipt even after deletion, without aliasi
   assert.equal(inbox.size, 1)
 })
 
-test('mock P09 results release only their original unresolved target once', () => {
+test('P09 transitions release only their original unresolved target once', () => {
   for (const code of ['RESOLVED', 'DECLINED', 'NO_ACTION'] as const) {
     const inbox = new Inbox(new Library('VIDEO'))
     const first = inbox.submit(viewer, body)
     assert.equal(first.stored, 1)
     assert.equal(inbox.submit(guest, body).stored, 1)
-    const update = { site: 'VIDEO', requestId: 'Q1', revision: 2, code: 'NEED_INFO' } as const
-    assert.equal(inbox.applyStatus('U1', { ...update, site: 'SOCIAL' }), false)
-    assert.equal(inbox.applyStatus('U1', { ...update, code, revision: 3 }), false)
-    assert.ok(inbox.applyStatus('U1', update))
+    const receiptId = first.reply.receiptId
+    const update = (revision: number, transition: string) =>
+      inbox.change(mod, { receiptId, revision, transition, missing: transition === 'NEED_INFO' ? ['timeRange'] : [] })
+    const request = { receiptId, revision: 1, transition: code, missing: [] }
+    assert.equal(inbox.change(mod, { ...request, site: 'SOCIAL' }).code, 'INVALID')
+    assert.equal(update(2, code).code, 'INVALID')
+    assert.equal(update(1, 'NEED_INFO').code, 'NEED_INFO')
     assert.deepEqual(inbox.submit(viewer, next), busy)
-    assert.equal(inbox.applyStatus('U1', { ...update, code, revision: 3 }), false)
-    assert.ok(inbox.applyStatus('U1', { ...update, code: 'PENDING', revision: 3 }))
-    assert.ok(inbox.applyStatus('U1', { ...update, code, revision: 4 }))
+    assert.equal(update(2, code).code, 'INVALID')
+    assert.equal(update(2, 'PENDING').code, 'PENDING')
+    assert.equal(update(3, code).code, code)
+    assert.deepEqual(inbox.original('U1', 'Q1')?.history.map(x => x.code), ['PENDING', 'NEED_INFO', 'PENDING'])
     assert.deepEqual(inbox.submit(viewer, body), { reply: first.reply, stored: 0 })
     assert.equal(inbox.submit(viewer, next).stored, 1)
-    assert.equal(inbox.applyStatus('U1', { ...update, code, revision: 5 }), false)
+    assert.equal(update(4, code).code, 'INVALID')
     assert.deepEqual(inbox.submit(viewer, { ...body, requestId: 'Q3' }), busy)
     assert.deepEqual(inbox.submit(guest, next), busy)
   }

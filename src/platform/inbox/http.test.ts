@@ -140,3 +140,42 @@ test('Weave receives both 17s through its session while MCP only lists reads', a
   assert.equal(rpc.status, 200)
   assert.deepEqual(rpc.result.result.tools.map((v: { name: string }) => v.name), ['lookup_profile', 'get_post_public'])
 })
+
+test('P09 queue and changes require the current moderator and the exact receipt revision', async t => {
+  const { send, context } = await start(t)
+  const viewer = await context()
+  const first = (await send('work/report', data, viewer)).result
+  const ask = { receiptId: first.receiptId, transition: 'NEED_INFO', missing: ['description'], revision: 1 }
+  assert.equal((await send('work/queue', undefined, viewer)).status, 403)
+  assert.equal((await send('work/transition', ask, viewer)).status, 403)
+  await send('role', { identity: 'OPERATOR', epoch: 1 }, viewer)
+  const list = await send('work/queue', undefined, viewer)
+  const mod = { cookie: viewer.cookie, 'if-match': list.headers.etag }
+  assert.deepEqual(list.result.queue, [{
+    receiptId: first.receiptId, revision: 1, code: 'PENDING', service: 'VIDEO', postId: '51',
+    formId: 'Y1', category: 'NCII', fields: ['capacity', 'description', 'position', 'medium', 'timeRange'], missing: [],
+  }])
+  assert.equal((await send('work/transition', ask, viewer)).status, 412)
+  const change = (patch: object) => send('work/transition', { ...ask, ...patch }, mod)
+  for (const patch of [
+    { postId: '52' }, { authorized: true }, { missing: ['change'] }, { receiptId: 'other' }, { owner: 'U1' },
+    { missing: [] }, { transition: 'RESOLVED' }, { missing: ['description', 'description'] },
+  ]) assert.deepEqual((await change(patch)).result, { code: 'INVALID' })
+  const concurrent = await Promise.all([change({}), change({})])
+  assert.deepEqual(concurrent.map(x => x.result.code).sort(), ['INVALID', 'NEED_INFO'])
+  assert.deepEqual(concurrent.find(x => x.result.code === 'NEED_INFO')?.result,
+    { ...first, revision: 2, code: 'NEED_INFO', postId: '51', service: 'VIDEO', missing: ['description'] })
+  assert.equal((await change({ transition: 'RESOLVED', missing: [], revision: 2 })).result.code, 'INVALID')
+  const resume = { ...ask, transition: 'PENDING', revision: 2, missing: [] }
+  const abandoned = await send('work/transition', resume, mod, async () => {
+    await send('role', { identity: 'GUEST', epoch: 2 }, mod)
+  })
+  assert.equal(abandoned.status, 412)
+  await send('role', { identity: 'OPERATOR', epoch: 3 }, mod)
+  const current = await context()
+  assert.deepEqual((await send('work/transition', resume, current)).result, { ...first, revision: 3 })
+  assert.deepEqual((await send('work/transition', { ...resume, transition: 'RESOLVED', revision: 3 }, current)).result,
+    { ...first, revision: 4, code: 'RESOLVED' })
+  assert.deepEqual((await send('work/queue', undefined, current)).result.queue[0],
+    { ...list.result.queue[0], revision: 4, code: 'RESOLVED' })
+})
