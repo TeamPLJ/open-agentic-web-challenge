@@ -1,9 +1,9 @@
+import { OUTCOMES } from "../../card/report.ts";
+import { isOneOf } from "../../card/entry.ts";
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import { handleChat } from "../handle-chat.ts";
 import type { ChatStore, Report, ReportView } from "../types.ts";
 import { showState } from "./show-state.ts";
-
-const OUTCOMES = ["EXCLUDED", "HELD", "READY", "WAITING", "UNAVAILABLE"];
 
 const hasStrings = (value: unknown, keys: string[]) =>
   isPlainRecord(value) && keys.every((key) => typeof value[key] === "string");
@@ -13,7 +13,7 @@ function isReadable({ items, receipts }: Report): boolean {
   return (
     Array.isArray(items) &&
     Array.isArray(receipts) &&
-    items.every((item) => hasStrings(item, ["target", "outcome", "reasonCode"]) && OUTCOMES.includes(item.outcome)) &&
+    items.every((item) => hasStrings(item, ["target", "outcome", "reasonCode"]) && isOneOf(OUTCOMES, item.outcome)) &&
     receipts.every((receipt) => hasStrings(receipt, ["site", "requestId", "code"]))
   );
 }

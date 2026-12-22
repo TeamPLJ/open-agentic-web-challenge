@@ -4,7 +4,7 @@ import { isFilled } from "../questions/share-answers.ts";
 import { invalid, isOneOf, isTarget, readEntries, readList, readName } from "./entry.ts";
 import type { Entry, Invalid } from "./entry.ts";
 
-const OUTCOMES = ["HELD", "EXCLUDED", "READY", "WAITING", "UNAVAILABLE"] as const;
+export const OUTCOMES = ["HELD", "EXCLUDED", "READY", "WAITING", "UNAVAILABLE"] as const;
 
 type Outcome = (typeof OUTCOMES)[number];
 

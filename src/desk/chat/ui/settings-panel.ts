@@ -1,9 +1,10 @@
+import { stopText } from "../messages.ts";
 import type { ChatView } from "../types.ts";
 import { element, type Panel } from "./panel.ts";
 
 function status(model: ChatView["model"]): string {
   if (!model) return "No model settings saved yet.";
-  return model.ready ? `Model ready (route: ${model.route}).` : "Set up a model to continue.";
+  return model.ready ? `Model ready (route: ${model.route}).` : stopText("SETUP");
 }
 
 export const settingsPanel: Panel = (session, redraw) => {
@@ -25,6 +26,10 @@ export const settingsPanel: Panel = (session, redraw) => {
     ...(mode.value === "BYOK" && name.value.trim() && { model: name.value.trim() }),
   });
 
+  const showKey = (text: string) => {
+    if (keyLine.textContent !== text) keyLine.textContent = text;
+  };
+
   // A save started before a clear changes nothing on the screen when it comes back.
   let cleared = 0;
   form.addEventListener("reset", () => {
@@ -33,10 +38,10 @@ export const settingsPanel: Panel = (session, redraw) => {
     keyLine.textContent = "";
   });
 
-  async function save(): Promise<void> {
+  /** Shows the screen while R04 is asked, and again once it has answered. */
+  async function wait(saved: Promise<void>): Promise<void> {
     const startedAt = cleared;
     button.disabled = true;
-    const saved = session.saveSettings(settings());
     redraw();
     await saved;
     if (cleared !== startedAt) return;
@@ -52,22 +57,24 @@ export const settingsPanel: Panel = (session, redraw) => {
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    void save();
+    void wait(session.saveSettings(settings()));
   });
 
   keyForm.addEventListener("submit", (event) => {
     event.preventDefault();
     const entered = key.value.trim() !== "";
-    session.saveKey(key.value);
+    const asked = session.saveKey(key.value);
     key.value = "";
-    keyLine.textContent = entered ? "Key held in this tab." : "No key held.";
-    // R04 was asked before it could read this key, so it is asked again.
-    if (session.view().model) void save();
+    if (!entered) showKey("No key held.");
+    void wait(asked);
   });
 
   return (view) => {
     // A cleared form is back on its first mode.
     showOwn();
+    // The session drops a key when the provider changes, so the line follows it.
+    if (view.keyHeld) showKey("Key held in this tab.");
+    else if (keyLine.textContent === "Key held in this tab.") showKey("No key held.");
     const text = status(view.model);
     if (line.textContent !== text) line.textContent = text;
   };

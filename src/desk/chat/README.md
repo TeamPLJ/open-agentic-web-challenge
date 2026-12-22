@@ -13,7 +13,8 @@ R04·R05는 아직 연결하지 않았어요. `ui/fake-router.ts`와 `ui/fake-ag
 ## R04 담당자와 확인할 것
 
 - `settings.provider`는 모델의 base URL로 해석해요(예: `https://api.example.com/v1`).
-- 키는 설정에 싣지 않고 `configureModel({ settings, readKey })`의 `readKey()`로 읽어요. 키를 저장하면 화면이 같은 설정으로 `configureModel`을 다시 불러요.
+- 키는 설정에 싣지 않고 `configureModel({ settings, readKey })`의 `readKey()`로 읽어요. 설정을 저장한 뒤 키를 저장하면, R04가 아직 답하지 않았어도 세션이 같은 설정으로 `configureModel`을 다시 불러요. 답은 마지막 호출의 것만 써요.
+- `provider`가 바뀌면 저장된 키를 버려요. 그 전에 받은 `readKey`는 그 뒤에 새 키를 돌려주지 않아요. 같은 `provider`를 다시 저장하면 키는 남고, `provider`가 없는 저장(`DEFAULT` 등)을 거쳐도 다음 `provider`를 직전 것과 비교해요.
 
 ## 자료 지우기
 

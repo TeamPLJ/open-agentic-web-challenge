@@ -68,3 +68,17 @@ test("a view is a copy", async () => {
   session.view().replies.push("made up");
   assert.deepStrictEqual(session.view().replies, []);
 });
+
+test("a reply counts as taken even when another action puts up an error meanwhile", async () => {
+  let answer!: (value: unknown) => void;
+  const { session } = open(() => new Promise((resolve) => (answer = resolve)));
+  const sent = session.send("hello");
+  session.showState({ state: "REPLAN" });
+  answer({ reply: "ok" });
+  assert.strictEqual(await sent, true);
+});
+
+test("a message that stopped is not taken", async () => {
+  const { session } = open(() => ({ state: "CYCLE" }));
+  assert.strictEqual(await session.send("hello"), false);
+});

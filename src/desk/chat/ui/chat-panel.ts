@@ -20,11 +20,11 @@ export const chatPanel: Panel = (session, redraw) => {
     button.disabled = true;
     const sent = session.send(message);
     redraw();
-    await sent;
+    const taken = await sent;
     if (cleared !== startedAt) return;
     button.disabled = false;
-    // A message that stopped stays in the box, to be changed and sent again.
-    if (!session.view().error && input.value === message) input.value = "";
+    // A message that was not answered stays in the box, to be changed and sent again.
+    if (taken && input.value === message) input.value = "";
     redraw();
   });
 

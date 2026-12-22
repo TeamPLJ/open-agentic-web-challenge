@@ -4,7 +4,7 @@ import { createChatSession } from "./session.ts";
 import type { ConfigureModel, ModelRoute, RunAgent } from "./types.ts";
 
 const BYOK = { mode: "BYOK", provider: "https://model.example/v1", model: "demo" };
-const EMPTY = { replies: [], error: null, report: null, model: null };
+const EMPTY = { replies: [], error: null, report: null, model: null, keyHeld: false };
 const REPORT = {
   counts: { READY: 1 },
   items: [{ target: "post-marker", outcome: "READY", reasonCode: "MATCH" }],

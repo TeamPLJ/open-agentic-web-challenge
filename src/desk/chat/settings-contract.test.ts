@@ -43,3 +43,21 @@ test("settings that are not public stop", () => {
   assert.deepStrictEqual(handleChat({ public: false, settings: { mode: "DEFAULT" } }), STOP);
   assert.deepStrictEqual(handleChat({ public: "true", settings: { mode: "DEFAULT" } }), STOP);
 });
+
+for (const provider of [
+  "https://user:password@model.example/v1",
+  "https://user@model.example",
+  "https://:password@model.example",
+  " https://user:password@model.example",
+  "https:user:password@model.example",
+  "user:password@model.example/v1",
+]) {
+  test(`a provider address with a user in it stops: ${JSON.stringify(provider)}`, () => {
+    assert.deepStrictEqual(handleChat({ public: true, settings: { mode: "BYOK", provider } }), STOP);
+  });
+}
+
+test("an @ after the host of a provider address is not a user", () => {
+  const settings = { mode: "BYOK", provider: "https://model.example/v1/@latest?to=a@b" };
+  assert.deepStrictEqual(handleChat({ public: true, settings }), { settings });
+});

@@ -1,15 +1,13 @@
 /** Names shared by the chat contract, the session and the screen (D17). */
 
+import type { ReportOutput } from "../card/report.ts";
+
 export type Stop = { state: "STOP"; calls: 0 };
 
 export type Settings = { mode: "DEFAULT" | "BYOK"; provider?: string; model?: string };
 
 /** The report D13 makes. It is shown as received. */
-export type Report = {
-  counts: Record<string, number>;
-  items: { target: string; outcome: string; reasonCode: string }[];
-  receipts: { site: string; requestId: string; code: string; receiptId?: string }[];
-};
+export type Report = ReportOutput["report"];
 
 type Item = Report["items"][number];
 type Receipt = Report["receipts"][number];
@@ -59,13 +57,14 @@ export type ChatDependencies = { runAgent: RunAgent; configureModel: ConfigureMo
 /** Why the last action stopped: the code value and the English text for it. */
 export type StopNotice = { display: string; code?: string; text: string };
 
-/** Everything the screen draws. The key is never part of it. */
+/** Everything the screen draws. The key is never part of it, only whether one is held. */
 export type ChatView = {
   replies: string[];
   error: StopNotice | null;
   report: ReportView | null;
   /** `route` and `ready` as R04 last answered them. */
   model: Pick<ModelRoute, "route" | "ready"> | null;
+  keyHeld: boolean;
 };
 
 /** What the session actions share. */
@@ -74,17 +73,28 @@ export type ChatStore = {
   view: ChatView;
   /** How many times the tab was cleared. */
   epoch: number;
+  /** How many times settings were given to R04. */
+  saves: number;
+  /** Whether R04 still has to answer the last of them. */
+  saving: boolean;
   /** Kept in memory only. */
   key?: string;
+  /** The provider last saved. The key is not carried to another one. */
+  provider?: string;
+  /** How many times the provider changed. A reader given before a change is spent. */
+  moves: number;
+  /** How many times the settings changed. An answer to a message sent before is not used. */
+  changes: number;
   /** The settings last given to R04. */
   settings?: Settings;
 };
 
 export type ChatSession = {
-  send(message: string): Promise<void>;
+  /** Whether a reply was shown. If not, the message is still the visitor's to send. */
+  send(message: string): Promise<boolean>;
   showState(result: { state: unknown; code?: unknown }): void;
   saveSettings(settings: unknown): Promise<void>;
-  saveKey(key: string): void;
+  saveKey(key: string): Promise<void>;
   showReport(input: unknown): void;
   clear(): void;
   view(): ChatView;

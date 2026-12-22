@@ -21,6 +21,6 @@ export const lifecycle: Panel = (session, redraw) => {
 
   return (view) => {
     // Once something is held again, the line is no longer true.
-    if (view.replies.length || view.error || view.report || view.model) status.textContent = "";
+    if (view.replies.length || view.error || view.report || view.model || view.keyHeld) status.textContent = "";
   };
 };
