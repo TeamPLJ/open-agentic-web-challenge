@@ -1,5 +1,11 @@
 // These are the local demonstration logins. Neither role nor author is supplied by the visitor.
-const accounts = { VIEWER: ['visitor', 'guest'], AUTHOR: ['demo', 'orbit'], OPERATOR: ['mod'] }
+export const demoAccounts = [
+  { id: 'VIEWER', role: 'VIEWER', alias: 'visitor' },
+  { id: 'GUEST', role: 'VIEWER', alias: 'guest' },
+  { id: 'AUTHOR', role: 'AUTHOR', alias: 'demo' },
+  { id: 'STUDIO', role: 'AUTHOR', alias: 'orbit' },
+  { id: 'OPERATOR', role: 'OPERATOR', alias: 'mod' },
+]
 const exact = (x, keys) =>
   !!x &&
   typeof x === 'object' &&
@@ -33,8 +39,7 @@ export function checkView(data, site, withChoices) {
     data.site !== site ||
     !coordinates(data) ||
     typeof data.role !== 'string' ||
-    !Object.hasOwn(accounts, data.role) ||
-    !accounts[data.role].includes(data.alias) ||
+    !demoAccounts.some(a => a.role === data.role && a.alias === data.alias) ||
     !Array.isArray(data.posts)
   )
     return invalid()

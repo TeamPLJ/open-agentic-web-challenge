@@ -415,9 +415,6 @@ video {
   .sandbox {
     display: none;
   }
-  .roles button {
-    padding: 4px 10px;
-  }
 }
 @media (max-width: 820px) {
   .top .create {
@@ -584,9 +581,6 @@ video {
   }
   .bottom a {
     font-size: 10px;
-  }
-  .roles button {
-    padding: 5px 7px;
   }
 }
 

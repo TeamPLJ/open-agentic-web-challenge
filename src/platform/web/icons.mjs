@@ -56,6 +56,7 @@ export const esc = (v) =>
   )
 export function avatar(alias, size = 38) {
   const [a, b, symbol] = {
+    guest: ['#38b9aa', '#136562', '◇'],
     demo: ['#ffbd62', '#ed6860', '✳'],
     orbit: ['#9598ff', '#48368b', '◎'],
     noon: ['#ffc77d', '#e05f46', '✿'],

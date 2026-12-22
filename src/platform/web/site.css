@@ -135,29 +135,6 @@ svg,
   border-radius: 50%;
   background: var(--accent);
 }
-.roles {
-  display: inline-flex;
-  gap: 1px;
-  padding: 3px;
-  border-radius: 24px;
-  background: var(--soft);
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-}
-.roles button {
-  padding: 5px 12px;
-  border-radius: 22px;
-  color: var(--muted);
-  min-height: 30px;
-}
-.roles button:hover {
-  color: var(--ink);
-}
-.roles button[aria-pressed='true'] {
-  color: var(--bg);
-  background: var(--ink);
-}
 .search {
   display: flex;
   align-items: center;
@@ -396,12 +373,6 @@ dialog header button {
     width: 29px;
     height: 29px;
   }
-  .roles {
-    font-size: 12px;
-  }
-  .roles button {
-    padding: 5px 9px;
-  }
   .search {
     height: 36px;
     padding: 0 10px;
@@ -564,9 +535,6 @@ dialog header button {
   :root {
     scroll-padding-block: 115px 82px;
   }
-  .roles button {
-    min-height: 32px;
-  }
 }
 .sr {
   position: absolute;
@@ -606,11 +574,44 @@ dialog header button {
 }
 
 @media (max-width: 359px) {
-  .top .roles button {
-    padding-inline: 5px;
-    font-size: 11px;
-  }
   .top .search {
     padding-inline: 7px;
   }
+}
+
+.account-list {
+  padding: 12px;
+}
+.account-list button {
+  width: 100%;
+  gap: 13px;
+  justify-content: flex-start;
+  text-align: left;
+  border-radius: 14px;
+  padding: 10px 12px;
+}
+.account-list button:hover,
+.account-list button[aria-current="true"] {
+  background: var(--soft);
+}
+.account-list small {
+  display: block;
+  color: var(--muted);
+  font-size: 13px;
+}
+.current-account {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: var(--action);
+  font-weight: 650;
+  font-size: 13px;
+}
+.account-list p {
+  margin: 12px 10px 6px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
 }

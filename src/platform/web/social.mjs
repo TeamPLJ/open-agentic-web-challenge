@@ -9,7 +9,7 @@ export function socialPage({
   local,
   key,
   brand,
-  roleSwitch,
+  accountAttrs,
   badge,
   composeButton,
   operator,
@@ -49,7 +49,7 @@ export function socialPage({
   const recent = state.posts.slice().sort((a, b) => Number(b.age === 'Just now') - Number(a.age === 'Just now'))
   const people = recent.filter((p, i) => recent.findIndex(other => other.alias === p.alias) === i)
   const identity =
-    '<button data-act="accounts" class="me">' +
+    '<button class="me" ' + accountAttrs() + '>' +
     avatar(state.alias, 34) +
     '<span class="identity-name"><b>@' +
     esc(state.alias) +
@@ -66,17 +66,15 @@ export function socialPage({
     '</nav>' +
     composeButton() +
     '</div><div class="foot">' +
-    identity +
     '<p>Demo with fictional accounts</p></div></aside>'
   const mobile = '<div class="mobile">' + brand() + badge() + identity + '</div>'
   const head =
     '<div class="top">' +
     mobile +
-    '<div class="bar"><div>' +
+    '<div class="bar">' +
     badge() +
-    roleSwitch() +
-    '</div>' +
     search('Search') +
+    identity +
     '</div></div>'
   const bottom =
     '<nav class="bottom">' +

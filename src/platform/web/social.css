@@ -61,8 +61,7 @@
   text-align: left;
   justify-content: flex-start;
   border-radius: 16px;
-  padding: 10px;
-  width: 100%;
+  padding: 5px 10px;
 }
 .me small {
   display: block;
@@ -78,24 +77,24 @@
 .stage {
   min-width: 0;
 }
-.bar,
 .spread {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 275px;
   gap: clamp(36px, 5vw, 80px);
 }
-.bar {
-  padding: 23px 0 20px;
-  align-items: center;
-}
-.bar > div,
+.bar,
 .mobile {
   display: flex;
   align-items: center;
   gap: 20px;
 }
-.bar > div {
-  justify-content: space-between;
+.bar {
+  padding: 18px 0;
+}
+.bar .search {
+  flex: 1;
+  max-width: 520px;
+  margin-right: auto;
 }
 .mobile {
   display: none;
@@ -345,7 +344,6 @@ main article {
   .me svg {
     display: none;
   }
-  .bar,
   .spread {
     gap: 30px;
     grid-template-columns: minmax(0, 1fr) 245px;
@@ -356,20 +354,13 @@ main article {
     display: none;
   }
   .bar {
-    grid-template-columns: 1fr 1fr;
     gap: 16px;
-  }
-  .bar > div {
-    gap: 8px;
   }
   .spread {
     display: block;
   }
   .shell {
     max-width: 782px;
-  }
-  .roles button {
-    padding: 5px 9px;
   }
 }
 @media (max-width: 740px) {
@@ -394,11 +385,14 @@ main article {
   .me .avatar {
     --s: 30px !important;
   }
+  .bar .search {
+    max-width: none;
+  }
   .bar {
     padding: 0 0 12px;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: 11px;
+    display: block;
   }
+  .bar .me,
   .bar .sandbox {
     display: none;
   }

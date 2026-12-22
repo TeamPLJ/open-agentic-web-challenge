@@ -11,17 +11,59 @@ try {
   const open = async (site, hash = '') => {
     const page = await ctx.newPage()
     await page.goto(site.ctx.origin + '/' + hash)
-    await page.locator('.roles').waitFor()
+    await page.locator('#root[data-role]').waitFor()
     return page
   }
-  const role = (page, id) => page.locator(`.roles [data-id="${id}"]`)
-  const active = (page, id) => page.locator(`.roles [data-id="${id}"][aria-pressed=true]`).waitFor()
+  const account = page => page.locator('[data-act=accounts]:visible')
+  const active = (page, id) => page.locator(`#root[data-role="${id}"]`).waitFor()
+  const choose = async (page, id) => {
+    await account(page).click()
+    await page.locator(`dialog [data-act=role][data-id="${id}"]`).click()
+    await page.locator('dialog').waitFor({ state: 'hidden' })
+  }
+  for (const width of [320, 390, 768, 1440]) {
+    for (const site of [weave, frame]) {
+      const isolated = await browser.newContext({ viewport: { width, height: 844 } })
+      const page = await isolated.newPage()
+      page.setDefaultTimeout(4000)
+      await page.goto(site.ctx.origin)
+      const button = account(page)
+      await button.waitFor()
+      assert.equal(await button.count(), 1)
+      assert.equal(await page.locator('.top [data-act=role]').count(), 0)
+      const box = await button.boundingBox()
+      assert.ok(box.x > width * .7)
+      if (width <= 740 && site === frame) {
+        assert.ok(box.y > 740)
+        assert.equal(await button.innerText(), 'Account')
+      } else assert.ok(box.y < 80)
+      await page.locator('[data-act=guide]:visible').click()
+      await page.locator('dialog').getByText(width <= 740 && site === frame ? /bottom right/ : /top right/).waitFor()
+      await page.keyboard.press('Escape')
+      await button.press('Enter')
+      await page.locator('dialog[open]').waitFor()
+      assert.equal(await page.locator('dialog [data-act=role]').count(), 5)
+      await page.keyboard.press('Escape')
+      await page.locator('dialog').waitFor({ state: 'hidden' })
+      assert.ok(await button.evaluate(el => el === document.activeElement))
+      for (const [id, alias] of Object.entries({
+        GUEST: 'guest', STUDIO: 'orbit', AUTHOR: 'demo', OPERATOR: 'mod', VIEWER: 'visitor',
+      })) {
+        await choose(page, id)
+        await page.locator(`#root[data-alias="${alias}"]`).waitFor()
+        assert.equal(await page.locator('[data-op]').count() > 0, id === 'OPERATOR')
+        assert.ok(await button.evaluate(el => el === document.activeElement))
+      }
+      await isolated.close()
+    }
+    console.log('Account menu, five logins, keyboard, both sites OK', width)
+  }
   const a = await open(frame)
   const b = await open(frame)
   assert.equal((await ctx.request.post(frame.ctx.origin + '/local/4522/publish', {
     data: { service: 'VIDEO', postId: '53', epoch: 1 }, headers: { Origin: frame.ctx.origin },
   })).status(), 403)
-  await role(a, 'AUTHOR').click()
+  await choose(a, 'AUTHOR')
   await active(b, 'AUTHOR')
   await a.locator('[data-act=compose]:visible').first().click()
   let writes = 0
@@ -39,12 +81,12 @@ try {
   }, { times: 1 })
   await a.locator('#publish button').click()
   await delayed.promise
-  await role(b, 'OPERATOR').click()
+  await choose(b, 'OPERATOR')
   await active(b, 'OPERATOR')
   // Let the shared worker deliver the account change before releasing the stale GET.
   await a.waitForTimeout(200)
   release.resolve()
-  await a.locator('.roles, .lost').waitFor()
+  await a.locator('#root[data-role], .lost').waitFor()
   assert.equal(await a.locator('.lost').count(), 0, 'stale state is not a disconnect')
   await active(a, 'OPERATOR')
   assert.equal(await a.locator('#publish').count(), 0)
@@ -56,7 +98,7 @@ try {
   await a.locator('[data-act=reload]').click()
   await active(a, 'OPERATOR')
   console.log('Disconnect and reconnect OK')
-  await role(a, 'AUTHOR').click()
+  await choose(a, 'AUTHOR')
   await active(a, 'AUTHOR')
   await a.locator('[data-act=compose]:visible').first().click()
   await a.locator('#publish button').click()
@@ -134,7 +176,7 @@ try {
   const oldDialog = await a.locator('dialog h2').elementHandle()
   assert.equal(await moderate('52', 'REVISE'), 200)
   await oldDialog.waitForElementState('hidden')
-  await a.locator('.roles').waitFor()
+  await a.locator('#root[data-role]').waitFor()
   const composer = await a.locator('dialog[open]').count()
   assert.equal(await moderate('53', 'HIDE'), 200)
   await a.locator('.player .removed').waitFor()
@@ -157,7 +199,7 @@ try {
   await a.locator('main [data-act=share]').click()
   await a.locator('dialog').getByText(/site search/).waitFor()
   await a.keyboard.press('Escape')
-  await a.locator('[data-act=role][data-id=OPERATOR]').click()
+  await choose(a, 'OPERATOR')
   await active(a, 'OPERATOR')
   const video = a.locator('video')
   await video.evaluate(v => { v.currentTime = 12 })

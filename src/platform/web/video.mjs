@@ -12,13 +12,12 @@ export function videoPage({
   local,
   key,
   brand,
-  roleSwitch,
+  accountAttrs,
   badge,
   composeButton,
   operator,
   search,
   query,
-  roles,
 }) {
   const members = Array.from(new Map(state.posts.map((p) => [p.alias, p])).values())
   const nav = [
@@ -43,12 +42,9 @@ export function videoPage({
     badge() +
     '<div class="search-row">' +
     search('Search') +
-    roleSwitch() +
     '</div><div class="top-act">' +
     composeButton() +
-    '<button data-act="accounts" class="me" aria-label="Account @' +
-    state.alias +
-    '">' +
+    '<button class="me" ' + accountAttrs() + '>' +
     avatar(state.alias, 34) +
     '</button></div></header>'
   const side =
@@ -73,7 +69,7 @@ export function videoPage({
   const bottom =
     '<nav class="bottom">' +
     nav.map(link).join('') +
-    '<button data-act="accounts" aria-label="Demo account">' +
+    '<button ' + accountAttrs() + '>' +
     icon('person', 21) +
     '<span>Account</span></button></nav>'
   const cats = [

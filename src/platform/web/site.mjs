@@ -1,4 +1,4 @@
-import { readChange, siteResponse } from './view.mjs'
+import { demoAccounts, readChange, siteResponse } from './view.mjs'
 import { localPath, watchSession } from './session.mjs'
 import { icon, logo, avatar, esc } from './icons.mjs'
 import { socialPage } from './social.mjs'
@@ -58,22 +58,25 @@ function popup(title, body) {
     body
   if (!modal.open) modal.showModal()
 }
-const roleSwitch = () =>
-  '<div class="roles" aria-label="Demo role">' +
-  Object.entries(roles)
-    .map(
-      ([id, name]) =>
-        '<button data-act="role" data-id="' +
-        id +
-        '" aria-pressed="' +
-        (id === state.role) +
-        (id === 'AUTHOR' && state.role === id ? '" aria-label="Creator @' + esc(state.alias) : '') +
-        '">' +
-        (id === 'AUTHOR' && state.role === id ? '@' + esc(state.alias) : name) +
-        '</button>',
-    )
-    .join('') +
-  '</div>'
+function showAccounts() {
+  const choices = demoAccounts.map(({ id, role, alias }) => {
+    const current = state.alias === alias
+    return `<button type="button" data-act="role" data-id="${id}" aria-current="${current}">
+      ${avatar(alias, 38)}
+      <span><strong>@${alias}</strong><small>${roles[role]}</small></span>
+      ${current ? '<span class="current-account">Current ' + icon('check', 16) + '</span>' : ''}
+    </button>`
+  })
+  popup('Switch account', '<div class="account-list">' + choices.join('') +
+    '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
+}
+function accountButton() {
+  return [...root.querySelectorAll('[data-act=accounts]')].find(el => el.getClientRects().length)
+}
+function accountAttrs() {
+  const label = 'Account @' + esc(state.alias) + ' · ' + roles[state.role]
+  return 'data-act="accounts" aria-haspopup="dialog" aria-label="' + label + '" title="' + label + '"'
+}
 const brand = () =>
   '<a class="brand" href="#home" aria-label="' +
   (video ? 'Frame' : 'Weave') +
@@ -169,7 +172,7 @@ function render() {
     local,
     key,
     brand,
-    roleSwitch,
+    accountAttrs,
     badge,
     composeButton,
     operator,
@@ -181,6 +184,8 @@ function render() {
     '<a class="skip" href="#content" data-act="skip">Skip to content</a>' +
     (video ? videoPage(helpers) : socialPage(helpers))
   root.dataset.page = page
+  root.dataset.role = state.role
+  root.dataset.alias = state.alias
   const main = root.querySelector('main') ?? root.querySelector('.empty')
   if (main) {
     main.tabIndex = -1
@@ -219,16 +224,18 @@ function showGuide() {
   const intro = video
     ? 'Frame is a demo video site with fictional channels and animated clips.'
     : 'Weave is a demo social network with fictional accounts and original illustrations.'
+  const trigger = accountButton()
+  const where = trigger?.closest('.bottom') ? 'Account at the bottom right' : 'your profile icon at the top right'
   const steps = video
-    ? '<li>Open <a href="#channel/demo">@demo</a> to see videos 51 and 52.</li><li>Switch to Creator, choose Upload, and publish video 53.</li><li>Switch back to Viewer, play the new video, and jump to 00:12.</li>'
-    : '<li>Compare <a href="#post/PHOTO/17">the lighthouse photo</a> by @tide with <a href="#post/PROFILE/17">the balloon illustration</a> by @demo. Both have the ID 17.</li><li>Switch to Creator and select New post to share a sample image.</li>'
+    ? '<li>Open <a href="#channel/demo">@demo</a> to see videos 51 and 52.</li><li>Select @demo (Creator), choose Upload, and publish video 53.</li><li>Switch back to @visitor (Viewer), play the new video, and jump to 00:12.</li>'
+    : '<li>Compare <a href="#post/PHOTO/17">the lighthouse photo</a> by @tide with <a href="#post/PROFILE/17">the balloon illustration</a> by @demo. Both have the ID 17.</li><li>Select @demo (Creator), then New post to share a sample image.</li>'
   popup(
     'Demo guide',
     '<div class="dialog-body guide"><p>' +
       intro +
-      '</p><ol>' +
+      '</p><p>To switch accounts, open ' + where + '.</p><ol>' +
       steps +
-      '</ol><p>Switch to Moderator to manage previews and versions. Restarting the server resets the demo.</p></div>',
+      '</ol><p>Select @mod (Moderator) to manage previews and versions. Restarting the server resets the demo.</p></div>',
   )
 }
 function showLinks(id) {
@@ -346,6 +353,8 @@ function suspend() {
   toast.textContent = ''
   if (!waiting) root.style.minHeight = root.offsetHeight + 'px'
   waiting = true
+  delete root.dataset.role
+  delete root.dataset.alias
   document.title = video ? 'Frame' : 'Weave'
   root.innerHTML = '<div class="updating" role="status">Loading your account and posts…</div>'
 }
@@ -531,8 +540,13 @@ document.addEventListener('click', async (event) => {
     else navigate('home')
     return
   }
-  if (act === 'role' && roles[id]) {
-    if (id !== state.role) await role(id)
+  if (act === 'accounts') return showAccounts()
+  if (act === 'role') {
+    const account = demoAccounts.find(a => a.id === id)
+    if (!account) return
+    if (account.alias === state.alias) return modal.close()
+    await role(id)
+    accountButton()?.focus({ preventScroll: true })
     return
   }
   if (act === 'compose') showComposer()
@@ -566,22 +580,6 @@ document.addEventListener('click', async (event) => {
     const player = root.querySelector('video')
     if (player) player.currentTime = Number(id)
   }
-  if (act === 'accounts') {
-    const member = state.alias === 'guest' ? 'VIEWER' : 'GUEST'
-    popup(
-      'Demo account',
-      '<div class="dialog-body"><p>@' +
-        state.alias +
-        ' · ' +
-        roles[state.role] +
-        '</p><p>Switching accounts or reloading clears likes, follows, saved items, and watch history in this tab. Posts are stored until the server restarts.</p><button class="primary" data-act="guest" data-id="' +
-        member +
-        '">' +
-        (member === 'GUEST' ? 'Switch to @guest' : 'Switch to @visitor') +
-        '</button></div>',
-    )
-  }
-  if (act === 'guest') await role(id)
   if (act === 'focus') root.querySelector('input[type=search]')?.focus()
 })
 document.addEventListener('submit', async (e) => {
