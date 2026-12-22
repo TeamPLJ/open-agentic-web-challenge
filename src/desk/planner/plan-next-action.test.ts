@@ -47,6 +47,26 @@ test("a URL clue without service or postId carries no default for them", () => {
   assert.deepStrictEqual(plan, { site: "VIDEO", action: "get_post_public", remaining: 5 });
 });
 
+test("case 2: no remaining attempts is OVER_BUDGET", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ remaining: 0 })), { state: "OVER_BUDGET" });
+});
+
+test("case 3: an inactive grant is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ active: false })), { state: "REPLAN" });
+});
+
+test("no remaining attempts wins over an inactive grant", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ remaining: 0, active: false })), { state: "OVER_BUDGET" });
+});
+
+test("a site outside the granted sites is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ sites: ["SOCIAL"] })), { state: "REPLAN" });
+});
+
+test("a site outside the available sites is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ available: ["SOCIAL"] })), { state: "REPLAN" });
+});
+
 test("planning leaves the input unchanged and does no I/O", () => {
   const input = baseInput({ alias: "demo" });
   const snapshot = structuredClone(input);

@@ -22,12 +22,20 @@ export interface Plan {
   postId?: string;
 }
 
+/** Why no action was planned. */
+export interface Stop {
+  state: "OVER_BUDGET" | "REPLAN";
+}
+
 /**
  * Chooses the next virtual tool and its arguments. Pure: it neither calls the tool
  * nor spends `remaining`.
  */
-export function planNextAction(input: Readonly<PlanInput>): Plan {
+export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   const { site, remaining } = input;
+  if (remaining <= 0) return { state: "OVER_BUDGET" };
+  if (input.active !== true) return { state: "REPLAN" };
+  if (!input.sites.includes(site) || !input.available.includes(site)) return { state: "REPLAN" };
   if (input.clue === "URL") {
     return {
       site,
