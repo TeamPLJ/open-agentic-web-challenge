@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
   "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "$defs": {
     "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
     "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },

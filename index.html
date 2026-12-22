@@ -577,12 +577,12 @@ function renderExp() {
 }
 function renderTurned(T) {
   $("x5card").hidden = !T; if (!T) return;
-  $("x5th").textContent = `코끝 치우침 ${T.rule.offset} 이상 또는 눈 사이 비율 ${T.rule.ratio} 이하`;
+  $("x5th").textContent = `눈·입 벌어진 정도 ${T.rule.gap} 이하`;
   $("x5title").textContent = `놓친 본인 사진 ${T.genuine_no_match}장 중 ${T.genuine_no_match_turned}장에 '옆얼굴' 표시가 붙었습니다`;
   $("x5sub").textContent = `얼굴의 5점(두 눈·코끝·두 입꼬리)으로 얼굴이 옆으로 돌아갔는지 봅니다. 판정은 바꾸지 않고, 불일치여도 "옆얼굴이라 놓쳤을 수 있음"을 알려 줍니다. ` +
     `다른 사람 불일치 ${T.impostor_no_match}건 중 ${T.impostor_no_match_turned}건에도 같은 표시가 붙습니다 (옆얼굴 불일치를 모두 사람이 본다면 볼 양).`;
-  $("x5table").innerHTML = `<table class="xt"><tr><th>사진 종류</th><th>옆얼굴 표시</th><th>코끝 치우침 (최저 / 중앙 / 최고)</th><th>눈 사이 비율 (최저 / 중앙 / 최고)</th></tr>${T.pose_stats.map(p =>
-    `<tr><td>${esc(p.pose)}</td><td><b>${p.turned} / ${p.n}</b></td><td>${p.offset_abs ? p.offset_abs.map(v => v.toFixed(2)).join(" / ") : "–"}</td><td>${p.eye_ratio ? p.eye_ratio.map(v => v.toFixed(2)).join(" / ") : "–"}</td></tr>`).join("")}</table>`;
+  $("x5table").innerHTML = `<table class="xt"><tr><th>사진 종류</th><th>옆얼굴 표시</th><th>눈·입 벌어진 정도 (최저 / 중앙 / 최고)</th><th>좌우 점을 바로잡음</th></tr>${T.pose_stats.map(p =>
+    `<tr><td>${esc(p.pose)}</td><td><b>${p.turned} / ${p.n}</b></td><td>${p.gap ? p.gap.map(v => v.toFixed(2)).join(" / ") : "–"}</td><td>${p.crossed ? p.crossed + "장" : "–"}</td></tr>`).join("")}</table>`;
   $("x5note").textContent = T.missed.length ? "놓친 본인 사진: " + T.missed.map(m => `${m.person} ${m.pose} (AuraFace ${m.auraface.toFixed(3)} · SFace ${m.sface.toFixed(3)}${m.turned ? " · 옆얼굴 표시" : ""})`).join(", ") : "놓친 본인 사진이 없습니다.";
 }
 function renderCopies(C) {

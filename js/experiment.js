@@ -44,11 +44,11 @@ function quantile(a, q) {   // numpy 기본(linear)
   return s[lo] + (s[hi] - s[lo]) * (pos - lo);
 }
 
-/** 얼굴 방향 점수 → 옆으로 돌린 얼굴인가 (rule: {offset, ratio}). 판정은 바꾸지 않고 표시만 함 */
-export const isTurned = (fp, rule) => !!fp && !!rule && (Math.abs(fp.nose_offset) >= rule.offset || fp.eye_ratio <= rule.ratio);
+/** 얼굴 방향 점수 → 옆으로 돌린 얼굴인가 (rule: {gap}). 판정은 바꾸지 않고 표시만 함 */
+export const isTurned = (fp, rule) => !!fp && !!rule && fp.gap <= rule.gap;
 
 /** items: [{url, label, person, pose, auraface, sface, facePose}] (얼굴이 하나 잡힌 이미지만)
- *  turnRule: {offset, ratio} — 옆으로 돌린 얼굴 판별 기준 */
+ *  turnRule: {gap} — 옆으로 돌린 얼굴 판별 기준 */
 export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
   const byPerson = new Map();
   for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
@@ -135,7 +135,7 @@ function turnStudy(items, probes, rule) {
   const pose_stats = [...new Set(items.map(i => i.pose))].map(pose => {
     const fs = items.filter(i => i.pose === pose && i.facePose).map(i => i.facePose);
     return { pose, n: fs.length, turned: fs.filter(f => isTurned(f, rule)).length,
-             offset_abs: rng(fs.map(f => Math.abs(f.nose_offset))), eye_ratio: rng(fs.map(f => f.eye_ratio)) };
+             gap: rng(fs.map(f => f.gap)), crossed: fs.filter(f => f.crossed).length };
   });
   const nm = k => probes.filter(pr => pr.same === k && pr.verdict === "no_match");
   const gen = nm(true), imp = nm(false);

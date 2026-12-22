@@ -91,21 +91,29 @@ export function similarityTransform(src, dst) {
   return [a, -b, mdx - (a * msx - b * msy), b, a, mdy - (b * msx + a * msy)];
 }
 
-/** 5점(두 눈 · 코끝 · 두 입꼬리) → 얼굴 방향 점수 (사진이 기울어져도 같은 값)
- *  nose_offset: 코끝이 두 눈 가운데에서 눈 사이 거리의 몇 배만큼 옆으로 갔나 (정면 0 근처, 옆얼굴일수록 큼, 부호는 방향)
- *  eye_ratio  : 눈 사이 거리 ÷ 눈 가운데~입 가운데 거리 (정면 1 안팎, 옆얼굴일수록 작음) */
+/** 두 눈·두 입꼬리가 옆으로 벌어진 정도 ÷ 눈 가운데~입 가운데 거리 (사진이 기울어져도 같은 값).
+ *  정면 1 안팎, 옆으로 돌수록 작아지고, 90도를 넘으면 좌우 점이 뒤바뀌어 음수가 됨 */
+function sideGaps([le, re, , lm, rm]) {
+  const vx = (lm[0] + rm[0] - le[0] - re[0]) / 2, vy = (lm[1] + rm[1] - le[1] - re[1]) / 2, h2 = vx * vx + vy * vy || 1e-6;
+  const gap = (p, q) => ((q[0] - p[0]) * vy - (q[1] - p[1]) * vx) / h2;   // 얼굴 세로축에 직각인 방향으로 잰 간격
+  return { eye: gap(le, re), mouth: gap(lm, rm) };
+}
+
+/** 얼굴 방향 점수: gap = 눈 간격과 입 간격의 평균, crossed = 좌우 점이 뒤바뀌었는가 */
 export function facePose(kps) {
-  const [le, re, no, lm, rm] = kps;
-  const ex = re[0] - le[0], ey = re[1] - le[1], ed = Math.hypot(ex, ey) || 1e-6;
-  const mx = (le[0] + re[0]) / 2, my = (le[1] + re[1]) / 2;
-  const mmx = (lm[0] + rm[0]) / 2, mmy = (lm[1] + rm[1]) / 2;
-  const nose_offset = ((no[0] - mx) * ex + (no[1] - my) * ey) / (ed * ed);
-  const eye_ratio = ed / (Math.hypot(mmx - mx, mmy - my) || 1e-6);
-  return { nose_offset, eye_ratio };
+  const { eye, mouth } = sideGaps(kps);
+  return { gap: (eye + mouth) / 2, crossed: eye < 0 || mouth < 0 };
+}
+
+/** 90도 가까운 옆얼굴에서 YuNet 이 두 눈이나 두 입꼬리의 좌우를 뒤바꿔 찍은 것을 바로잡음.
+ *  그대로 정면 틀에 맞추면 얼굴이 잘못 펴져 본인 점수가 크게 떨어짐. 뒤바뀌지 않은 얼굴은 그대로 둠 */
+export function uncrossKps(kps) {
+  const { eye, mouth } = sideGaps(kps), [le, re, no, lm, rm] = kps;
+  return [...(eye < 0 ? [re, le] : [le, re]), no, ...(mouth < 0 ? [rm, lm] : [lm, rm])];
 }
 
 export function normCrop(img, kps) {
-  return warpAffine(img, similarityTransform(kps, ARCFACE_DST), 112, 112);
+  return warpAffine(img, similarityTransform(uncrossKps(kps), ARCFACE_DST), 112, 112);
 }
 
 /** 얼굴 찾기 + 정렬. 얼굴만 꽉 차게 자른 사진은 둘레에 여백을 붙여 한 번 더 찾음 */
