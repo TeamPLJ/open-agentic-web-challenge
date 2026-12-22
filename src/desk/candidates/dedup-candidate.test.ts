@@ -214,9 +214,9 @@ test("a post that is not an object is HOLD", () => {
   }
 });
 
-/** Issue #13 list input: the base input, with its `post` and `issued` left in place by the issue. */
+/** Issue #13 list input over the base input. Its `post` is dropped: with `posts` beside it, the spec holds. */
 function listInput(overrides: Record<string, unknown> = {}): DedupListInput {
-  const { post: _post, issued: _issued, ...base } = baseInput();
+  const { post: _post, ...base } = baseInput();
   return { ...base, posts: [LISTED], site: "SOCIAL", code: "MATCH", issuedList: ["A1", "A2"], ...overrides } as DedupListInput;
 }
 

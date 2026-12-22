@@ -105,11 +105,11 @@ function toRow({ key, candidate, version }: Row): Row {
 }
 
 /** Judges the posts in order, each against the rows the earlier ones left. */
-function judgeList(caseId: string, input: Record<string, unknown>, stored: readonly Row[]): DedupListResult {
+function judgeList(caseId: string, input: Record<string, unknown>, storedRows: readonly Row[]): DedupListResult {
   const { posts, site, code, issuedList } = input;
   if (code !== "MATCH" || !Array.isArray(posts) || posts.length === 0) return HOLD;
   const numbers: unknown[] = Array.isArray(issuedList) ? issuedList : [];
-  const rows = stored.map(toRow);
+  const rows = storedRows.map(toRow);
   let used = 0;
   // Array.from visits holes, which `map` would leave as holes in `results`.
   const results = Array.from(posts as unknown[], (item) => {
