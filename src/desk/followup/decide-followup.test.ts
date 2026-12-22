@@ -132,7 +132,8 @@ test("missing is a copy of the entry's list", () => {
 });
 
 test("it changes no input, calls no tool and stores or sends nothing", () => {
-  for (const input of [reply(), lookup(), lookup({ target: null }), byNumber("RESOLVED"), reply({ code: "BANANA" })]) {
+  const inputs = [reply(), lookup(), lookup({ target: null }), byNumber("RESOLVED"), reply({ code: "BANANA" })];
+  for (const input of [...inputs, byNumber("UNKNOWN_OUTCOME"), { state: "REJECTED", code: "CONFLICT" }]) {
     const snapshot = structuredClone(input);
     const calls = recordGlobalIo(() => void decideFollowup(input));
     assert.deepStrictEqual(calls, []);
@@ -333,5 +334,66 @@ test("each value is read once, so what was checked is what is put out", () => {
     });
   const entry = counted({ ...ENTRY }, "entry.");
   assert.ok("next" in decideFollowup(counted(lookup({ code: "NEED_INFO", replyTarget: "VIDEO/51", entry }), "")));
+  assert.ok("next" in decideFollowup(counted({ state: "REJECTED" }, "passed.")));
   assert.deepStrictEqual([...reads].filter(([, count]) => count > 1), []);
+});
+
+test("a state of D13 passes through as next, whatever comes with it", () => {
+  for (const state of ["VERIFY_ACCOUNT", "RETRY_CHECK", "REJECTED"]) {
+    assert.deepStrictEqual(decideFollowup({ state }), { next: state, write: false }, state);
+  }
+  // `code` here is the reason of a refusal, and the rest of D13's output is not read either.
+  const refused = { ...reply(), state: "REJECTED", code: "IN_PROGRESS", entries: [], entry: ENTRY };
+  assert.deepStrictEqual(decideFollowup(refused), { next: "REJECTED", write: false });
+});
+
+test("any other state is INVALID, also next to a readable reply or entry", () => {
+  assertInvalid(
+    Object.fromEntries(
+      [undefined, null, 1, "", "  ", "UNKNOWN_OUTCOME", "rejected", "REJECTED ", "INVALID", ["REJECTED"]].map((state) => [
+        `state ${JSON.stringify(state)}`,
+        { ...reply(), entry: ENTRY, state },
+      ]),
+    ),
+  );
+});
+
+// The example of the service design answers INVALID here; the team decided on WAIT.
+test("a looked-up UNKNOWN_OUTCOME is WAIT, so the same report is not sent again", () => {
+  assert.deepStrictEqual(decideFollowup(byNumber("UNKNOWN_OUTCOME")), { next: "WAIT", write: false });
+  assert.deepStrictEqual(decideFollowup(lookup({ entry: { ...ENTRY, code: "UNKNOWN_OUTCOME" } })), {
+    next: "WAIT",
+    write: false,
+  });
+});
+
+// Hand-written in the shapes of the D13 and P09 examples of the service design; neither is built.
+test("inputs shaped like the design examples of D13 and P09 give the expected next", () => {
+  const pair = { site: "VIDEO", requestId: "QV1" };
+  const card = { caseId: "C6", waiting: ["VIDEO/52"], deletionVerified: false };
+  // D13 keeps several entries, and the caller picks the one with the original number.
+  const entries = [
+    { site: "SOCIAL", requestId: "QS1", receiptId: "RF", code: "PENDING", revision: 1 },
+    { ...pair, receiptId: "RV1", code: "NEED_INFO", revision: 2, service: "VIDEO", postId: "51", missing: ["description"] },
+  ];
+  const entry = entries.find(({ site, requestId }) => site === pair.site && requestId === pair.requestId);
+  assert.deepStrictEqual(decideFollowup({ ...pair, entry }), { next: "CONFIRM_TARGET", write: false, target: "VIDEO/51" });
+  assert.deepStrictEqual(decideFollowup({ ...pair, entry, target: "VIDEO/51" }), {
+    next: "PREPARE_SUPPLEMENT",
+    write: false,
+    target: "VIDEO/51",
+    missing: ["description"],
+  });
+
+  const lost = { ...pair, code: "UNKNOWN_OUTCOME", revision: 0 };
+  assert.deepStrictEqual(decideFollowup({ ...pair, entry: lost }), { next: "WAIT", write: false });
+
+  for (const [state, code] of [
+    ["VERIFY_ACCOUNT", "NOT_FOUND"],
+    ["RETRY_CHECK", "LOOKUP_FAILED"],
+    ["REJECTED", "CONFLICT"],
+  ]) {
+    const output = { ...card, entries: [], requests: [pair], write: false, state, code };
+    assert.deepStrictEqual(decideFollowup(output), { next: state, write: false }, state);
+  }
 });

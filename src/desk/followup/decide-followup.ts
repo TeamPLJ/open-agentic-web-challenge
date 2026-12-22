@@ -29,6 +29,9 @@ const MISSING_NAMES = new Set<unknown>([
   "ageAtCreation",
 ]);
 
+/** The states of D13 that are already the next step. */
+const PASSED_STATES = new Set<unknown>(["VERIFY_ACCOUNT", "RETRY_CHECK", "REJECTED"]);
+
 export type FollowupResult = { next: string; write: false; target?: string; missing?: string[] } | { state: "INVALID" };
 
 const INVALID = { state: "INVALID" } as const;
@@ -82,6 +85,10 @@ function readEntry(value: unknown) {
 type Lookup = ReturnType<typeof readLookup>;
 type Entry = NonNullable<Lookup["entry"]>;
 
+function decideState(state: unknown): FollowupResult {
+  return PASSED_STATES.has(state) ? { next: state as string, write: false } : INVALID;
+}
+
 /** A reply of the platform, which names the request and the post it is about. */
 function decideReply(reply: ReturnType<typeof readReply>): FollowupResult {
   const { site, replySite, target, replyTarget, requestId, replyRequest, code } = reply;
@@ -133,19 +140,22 @@ function decideLookup(lookup: Lookup): FollowupResult {
   if (!entry || entry.site !== site || entry.requestId !== requestId) return INVALID;
   if (!matchesReply(lookup, entry)) return INVALID;
   if (entry.code === "NEED_INFO") return decideSupplement(entry, site, target);
-  const next = NEXT_BY_CODE.get(entry.code);
+  // Only a looked-up entry has this code, never a reply of the platform. The request may
+  // have arrived, so wait rather than report the same again.
+  const next = entry.code === "UNKNOWN_OUTCOME" ? "WAIT" : NEXT_BY_CODE.get(entry.code);
   return next === undefined ? INVALID : { next, write: false };
 }
 
 /**
- * Decides what to do next about one report from a reply of the platform or a
- * looked-up result. Pure: it neither calls a tool nor stores or sends anything,
+ * Decides what to do next about one report from a state of D13, a looked-up
+ * result or a reply of the platform. Pure: it neither calls a tool nor stores or sends anything,
  * so a new report or a supplement is never sent from here (`write: false`).
  * A mismatch of site, request or post is INVALID, and so is input it cannot read.
  * Fields it does not know are ignored.
  *
  * The caller's part:
  * - Pick the `entry` with the original `requestId` from the `entries` of D13.
+ *   If D13 has a `state` instead, pass that on as it is.
  *   Keeping `revision` and `receiptId` is D13's.
  * - After PREPARE_SUPPLEMENT, check the grant and the original post, and see in
  *   D11 and P07 what can be filled in. Ask for a new approval only if the change
@@ -154,6 +164,7 @@ function decideLookup(lookup: Lookup): FollowupResult {
 export function decideFollowup(input: unknown): FollowupResult {
   try {
     if (!isPlainRecord(input)) return INVALID;
+    if ("state" in input) return decideState(input.state);
     return "entry" in input ? decideLookup(readLookup(input)) : decideReply(readReply(input));
   } catch {
     // A getter that throws, or a revoked proxy.
