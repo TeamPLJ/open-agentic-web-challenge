@@ -256,7 +256,9 @@ export class Library {
     else if (operation === 'REVISE' && !this.#hidden.has(key(p))) {
       const prior = this.#info.get(key(p))!
       // The moderator demo edits the caption only. Keep the original media and duration.
-      const caption = prior.caption.replace(/ · Edit [0-9]+$/, '') + ' · Edit ' + (found.version + 1)
+      const caption = prior.caption.endsWith(' · Edited')
+        ? prior.caption.slice(0, -' · Edited'.length)
+        : prior.caption + ' · Edited'
       this.#info.set(key(p), { ...prior, caption })
     } else return false
     // Even a re-enabled preview gets a new URL. An old link must never become current again.

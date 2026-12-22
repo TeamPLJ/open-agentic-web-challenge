@@ -18,6 +18,9 @@ try {
   const active = (page, id) => page.locator(`.roles [data-id="${id}"][aria-pressed=true]`).waitFor()
   const a = await open(frame)
   const b = await open(frame)
+  assert.equal((await ctx.request.post(frame.ctx.origin + '/local/4522/publish', {
+    data: { service: 'VIDEO', postId: '53', epoch: 1 }, headers: { Origin: frame.ctx.origin },
+  })).status(), 403)
   await role(a, 'AUTHOR').click()
   await active(b, 'AUTHOR')
   await a.locator('[data-act=compose]:visible').first().click()
@@ -64,6 +67,7 @@ try {
   await active(a, 'AUTHOR')
   assert.equal(await a.locator('#toast.show').count(), 0)
   const social = await open(weave, '#channel/demo')
+  assert.ok((await social.locator('.featured .recent a').allTextContents()).every(t => t.includes('@demo')))
   const buttons = social.locator('[data-act=following][data-id=demo]')
   assert.equal(await buttons.count(), 2)
   const follow = []
@@ -89,6 +93,74 @@ try {
   await social.locator('[data-act=back]:visible').click()
   await social.waitForURL('**/#channel/demo')
   console.log('Publish, follow/unfollow, direct and in-site back OK')
+  // Real server responses, separate from the forced ordering of the 409 above.
+  const base = frame.ctx.origin + '/local/4522'
+  const read = async () => (await ctx.request.get(base + '/state')).json()
+  const write = async (request, path, data, Origin = frame.ctx.origin) =>
+    (await request.post(base + '/' + path, { data, headers: { Origin } })).status()
+  const { epoch } = await read()
+  const publish = { epoch, service: 'VIDEO', postId: '54' }
+  assert.equal(await write(ctx.request, 'publish', { ...publish, epoch: epoch - 1 }), 409)
+  assert.equal(await write(ctx.request, 'publish', publish, weave.ctx.origin), 403)
+  assert.equal(await write(ctx.request, 'publish', publish), 403)
+  assert.equal(await write(ctx.request, 'publish', { ...publish, postId: '53' }), 403)
+  assert.equal((await read()).posts.filter(p => p.postId === '53').length, 1)
+  const mod = await browser.newContext()
+  const req = mod.request
+  await req.post(base + '/session', { headers: { Origin: frame.ctx.origin } })
+  assert.equal(await write(req, 'role', { epoch: 1, identity: 'OPERATOR' }), 200)
+  const moderate = (postId, operation, version = 1) =>
+    write(req, 'moderate', { epoch: 2, service: 'VIDEO', postId, operation, version })
+  const play = async () => (await ctx.request.head(base + '/play/VIDEO/53/1')).status()
+  assert.equal(await play(), 200)
+  await a.goto(frame.ctx.origin + '/#post/VIDEO/53')
+  await a.locator('video').evaluate(v => { v.currentTime = 12 })
+  await a.waitForFunction(() => document.querySelector('video')?.currentTime >= 11.9)
+  const old = await a.locator('video').elementHandle()
+  assert.equal(await moderate('51', 'REVISE'), 200)
+  await old.waitForElementState('hidden', { timeout: 3000 })
+  const resumed = await a.locator('video').evaluate(async v => {
+    if (!v.readyState) await new Promise(resolve => v.addEventListener('loadedmetadata', resolve, { once: true }))
+    return v.currentTime
+  })
+  await a.locator('[data-act=compose]:visible').first().click()
+  const oldDialog = await a.locator('dialog h2').elementHandle()
+  assert.equal(await moderate('52', 'REVISE'), 200)
+  await oldDialog.waitForElementState('hidden')
+  await a.locator('.roles').waitFor()
+  const composer = await a.locator('dialog[open]').count()
+  assert.equal(await moderate('53', 'HIDE'), 200)
+  await a.locator('.player .removed').waitFor()
+  assert.equal(await a.locator('video').count(), 0)
+  assert.equal(await play(), 404)
+  assert.equal(await moderate('53', 'SHOW', 2), 200)
+  assert.equal(await play(), 404)
+  await mod.close()
+  console.log({resumed, composer})
+  assert.ok(Math.abs(resumed - 12) < 0.1)
+  assert.equal(composer, 1)
+  await a.locator('.player video').waitFor()
+  await a.locator('[data-act=role][data-id=OPERATOR]').click()
+  await active(a, 'OPERATOR')
+  const pending = Promise.withResolvers()
+  const finish = Promise.withResolvers()
+  await a.route('**/moderate', async r => {
+    pending.resolve()
+    await finish.promise
+    await r.abort().catch(() => {})
+  })
+  await a.locator('main [data-op=REVISE]').click()
+  await pending.promise
+  frame.disconnect()
+  try {
+    await a.locator('.lost').waitFor()
+    assert.equal(await a.locator('#root[inert]').count(), 0)
+    await a.locator('[data-act=reload]').click({ timeout: 2000 })
+    await active(a, 'OPERATOR')
+  } finally {
+    finish.resolve()
+  }
+  console.log('Immediate reconnect while a write is pending OK')
 } finally {
   await browser?.close()
   await stop()

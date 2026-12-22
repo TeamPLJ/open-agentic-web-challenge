@@ -67,8 +67,9 @@ const roleSwitch = () =>
         id +
         '" aria-pressed="' +
         (id === state.role) +
+        (id === 'AUTHOR' && state.role === id ? '" aria-label="Creator @' + esc(state.alias) : '') +
         '">' +
-        name +
+        (id === 'AUTHOR' && state.role === id ? '@' + esc(state.alias) : name) +
         '</button>',
     )
     .join('') +
@@ -110,7 +111,7 @@ const operator = (post) =>
           : 'Show preview') +
       '</button>' +
       (post.previewRef
-        ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">New version</button>'
+        ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">Edit caption</button>'
         : '') +
       '</div>'
 const search = (placeholder) =>
@@ -310,6 +311,35 @@ function showComposer() {
 }
 // Clear media before a permission-changing request. A hash change must not
 // rebuild old posts while a newer role or revision is already known.
+let interrupted
+function rememberView() {
+  const player = root.querySelector('video')
+  const composing = modal.open && !!modal.querySelector('[data-act="swap"]')
+  if (!player && !composing) return
+  const choice = state.choices[modal.querySelector('input[name=choice]:checked')?.value]
+  interrupted = {
+    route: route(), epoch: state.epoch, composing, choice: choice && key(choice),
+    src: player?.getAttribute('src'), time: player?.currentTime, playing: player && !player.paused,
+  }
+}
+function restoreView() {
+  const saved = interrupted
+  interrupted = undefined
+  if (!saved || saved.epoch !== state.epoch || saved.route !== route()) return
+  const player = root.querySelector('video')
+  // The media path includes the post version. Never revive a withdrawn preview.
+  if (saved.src && saved.src !== player?.getAttribute('src')) return
+  if (saved.src) {
+    player.currentTime = saved.time
+    if (saved.playing) player.play().catch(() => {})
+  }
+  if (saved.composing && state.role === 'AUTHOR') {
+    const index = state.choices.findIndex(p => key(p) === saved.choice)
+    if (saved.choice && index < 0) return
+    showComposer()
+    if (index >= 0) modal.querySelectorAll('input[name=choice]')[index].checked = true
+  }
+}
 function suspend() {
   cleanup()
   clearTimeout(timer)
@@ -331,6 +361,9 @@ function stopListening() {
 }
 function disconnected() {
   generation++
+  interrupted = undefined
+  busy = false
+  root.removeAttribute('inert')
   stopListening()
   state = undefined
   local = stored()
@@ -346,6 +379,7 @@ function apply(next) {
   state = next
   resume()
   render()
+  restoreView()
   return true
 }
 async function refresh() {
@@ -385,6 +419,7 @@ function listen() {
     if (superseded(event)) return
     observe(event)
     if (state && event.epoch === state.epoch && event.revision === state.revision) return
+    if (state && !waiting && event.epoch === state.epoch) rememberView()
     if (state) suspend()
     if (!state || !busy) refresh()
   }
@@ -539,7 +574,7 @@ document.addEventListener('click', async (event) => {
         state.alias +
         ' · ' +
         roles[state.role] +
-        '</p><p>Likes, saved items, and watch history stay with this role. Published posts remain visible until the server restarts.</p><button class="primary" data-act="guest" data-id="' +
+        '</p><p>Switching accounts or reloading clears likes, follows, saved items, and watch history in this tab. Posts are stored until the server restarts.</p><button class="primary" data-act="guest" data-id="' +
         member +
         '">' +
         (member === 'GUEST' ? 'Switch to @guest' : 'Switch to @visitor') +
@@ -597,6 +632,7 @@ window.addEventListener('hashchange', () => {
 window.addEventListener('pagehide', () => {
   generation++
   visit++
+  interrupted = undefined
   stopListening()
   // A restored page must learn both counters from its new live subscription.
   latest.epoch = latest.revision = 0

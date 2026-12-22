@@ -46,7 +46,8 @@ export function socialPage({
     '<span>' +
     labels[path] +
     '</span></a>'
-  const people = Array.from(new Map(state.posts.map((p) => [p.alias, p])).values())
+  const recent = state.posts.slice().sort((a, b) => Number(b.age === 'Just now') - Number(a.age === 'Just now'))
+  const people = recent.filter((p, i) => recent.findIndex(other => other.alias === p.alias) === i)
   const identity =
     '<button data-act="accounts" class="me">' +
     avatar(state.alias, 34) +
@@ -168,7 +169,7 @@ export function socialPage({
     )
   }
   const demo = people.find((a) => a.alias === 'demo')
-  const related = state.posts.slice(0, 3)
+  const related = recent.filter(p => p.alias === demo.alias).slice(0, 3)
   const box =
     '<section class="featured"><div class="section-label">Featured creator</div><div class="byline">' +
     by(demo, true) +
