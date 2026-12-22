@@ -147,7 +147,7 @@ const storedLists: [string, unknown[]][] = [
 ];
 for (const [name, rows] of storedLists) {
   test(`${name} is HOLD`, () => {
-    assert.deepStrictEqual(dedupCandidate(baseInput({ rows, issued: "A2" })), HOLD);
+    assert.deepStrictEqual(dedupCandidate(baseInput({ rows })), HOLD);
   });
 }
 

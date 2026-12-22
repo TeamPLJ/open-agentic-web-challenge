@@ -1,4 +1,5 @@
 import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
+import { isRecord, isText } from "../eligibility/check-eligibility.ts";
 
 export type CandidateKey = [caseId: string, site: string, service: string, postId: string];
 
@@ -41,15 +42,7 @@ function isVersion(value: unknown): boolean {
 
 /** A candidate number, stored or new: a non-blank string with no surrounding space. */
 function isCandidateNumber(value: unknown): boolean {
-  return typeof value === "string" && value !== "" && value === value.trim();
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isText(value: unknown): boolean {
-  return typeof value === "string" && value !== "";
+  return isText(value) && value === value.trim();
 }
 
 /** Only the shape of the key parts is checked: a row may be about any case or site. */
