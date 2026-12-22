@@ -23,6 +23,8 @@ AI가 팀 회의록을 바탕으로 작성한 명세입니다. 명세에 정한 
 
 [Weave 계정·사진](src/platform/social-agent/README.md)과 [Frame 채널·영상](src/platform/video-agent/README.md)에서 공개 조회에 바뀐 필드, 기존 예시와의 차이, 독립 시험 방법을 확인할 수 있습니다. 위키와 별도 설계 브랜치의 `D06 → P02·P03` 예시는 이전 `action` 형식입니다.
 
+[Weave 공개 조회 서버 P04](src/platform/social-mcp/README.md)에서 도구를 직접 호출하고 공개 상태 변경 전후의 결과를 확인할 수 있습니다.
+
 ## HTML 공유본 열기
 
 [별도 설계 브랜치](https://github.com/TeamPLJ/open-agentic-web-challenge/tree/sbleeedu1-ai/service-design/docs/service-design)에서 [ZIP 파일](https://github.com/TeamPLJ/open-agentic-web-challenge/archive/refs/heads/sbleeedu1-ai/service-design.zip)을 내려받습니다. 압축을 풀고 `docs/service-design/index.html`을 열면 구조도의 작업 번호를 누르거나 의존성 화면에서 변경 영향을 확인할 수 있습니다.

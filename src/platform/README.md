@@ -30,8 +30,10 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 |---|---|
 | <img src="screenshots/weave-profile-17.png" width="240" alt="demo 계정의 열기구 그림"> | <img src="screenshots/weave-photo-17.png" width="240" alt="tide 계정의 등대 사진"> |
 
+[P04의 Weave 공개 조회](social-mcp/README.md)도 같은 서버에서 실행된다.
+
 ## 시험
 
-저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 시험만 실행하려면 `node --test "src/platform/**/*.test.ts"`를 쓴다.
+저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 시험만 실행하려면 `node --test "src/platform/fixtures/*.test.ts"`를 쓴다.
 
 Chrome이 설치된 환경에서 추가 탭 시험은 `npm install --no-save --package-lock=false playwright-core@1.66.1` 후 `node scripts/p01-browser.mjs`로 실행한다. 로컬 포트 4521·4522를 사용한다.
