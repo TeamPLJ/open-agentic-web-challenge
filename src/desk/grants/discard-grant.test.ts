@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { discardGrant, type TabGrantState } from "./discard-grant.ts";
-import { externalImports, recordGlobalIo } from "./io-guard.ts";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { issueGrant } from "./issue-grant.ts";
 
 /** A tab that holds an issued grant plus the material derived from it. */
