@@ -73,8 +73,6 @@ test("case 4: a shareable gap is asked once, a local gap once for each target", 
 });
 
 const differences: [string, Record<string, unknown>][] = [
-  ["case", { caseId: "C7" }],
-  ["person", { person: "U2" }],
   ["purpose", { purpose: "STATUS" }],
   ["evidence version", { evidenceVersion: 2 }],
   ["reason", { type: "SYNTHETIC" }],
@@ -179,4 +177,88 @@ test("targets and questions keep the input order when groups are interleaved", (
 
 test("no targets give no rows and no questions", () => {
   assert.deepStrictEqual(shareAnswers({ targets: [] }), { targets: [], questions: [] });
+});
+
+test("case 2: differing common answers of the only group are a conflict", () => {
+  const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", { description: "다른 설명" })] };
+  assert.deepStrictEqual(shareAnswers(input), { state: "CONFLICT", field: "description" });
+});
+
+test("case 11: only the group whose descriptions differ is blocked", () => {
+  const input = {
+    targets: [
+      target("VIDEO/51", FULL),
+      target("VIDEO/52", { ...OWN_52, description: "다른 설명" }),
+      target("VIDEO/53", FULL, { facts: "E3" }),
+    ],
+  };
+  assert.deepStrictEqual(shareAnswers(input), {
+    questions: [],
+    blocked: ["VIDEO/51", "VIDEO/52"],
+    targets: [row("VIDEO/53", FULL)],
+  });
+});
+
+test("when every group conflicts, field is the first difference in input order", () => {
+  const one = { common: ["capacity", "description"], local: [] };
+  const input = {
+    targets: [
+      target("VIDEO/51", { capacity: "SELF", description: DESCRIPTION }, one),
+      target("VIDEO/53", { capacity: "SELF" }, { ...one, facts: "E2" }),
+      target("VIDEO/54", { capacity: "AGENT" }, { ...one, facts: "E2" }),
+      target("VIDEO/52", { description: "다른 설명" }, one),
+    ],
+  };
+  assert.deepStrictEqual(shareAnswers(input), { state: "CONFLICT", field: "capacity" });
+});
+
+test("case 7: two reasons for one post are refused", () => {
+  const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/51", FULL, { type: "SYNTHETIC" })] };
+  assert.deepStrictEqual(shareAnswers(input), { state: "CONFLICT", field: "target" });
+});
+
+test("case 9: an unidentified damage fact holds the request", () => {
+  const input = { targets: [target("VIDEO/51", FULL, { facts: "" })] };
+  assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+});
+
+test("one unidentified damage fact among several targets holds them all", () => {
+  const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", OWN_52, { facts: "" })] };
+  assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+});
+
+for (const [name, overrides] of [["case", { caseId: "C7" }], ["person", { person: "U2" }]] as const) {
+  test(`targets of another ${name} hold the request`, () => {
+    const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", OWN_52, overrides)] };
+    assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+  });
+}
+
+test("HOLD is decided before a duplicate target, and a duplicate target before an answer conflict", () => {
+  const twice = [target("VIDEO/51", FULL), target("VIDEO/51", { description: "다른 설명" })];
+  assert.deepStrictEqual(shareAnswers({ targets: twice }), { state: "CONFLICT", field: "target" });
+  const unidentified = [...twice, target("VIDEO/52", OWN_52, { facts: "" })];
+  assert.deepStrictEqual(shareAnswers({ targets: unidentified }), { state: "HOLD" });
+});
+
+test("blocked targets keep the input order and are left out of rows and questions", () => {
+  const one = { common: ["description"], local: ["timeRange"] };
+  const input = {
+    targets: [
+      target("VIDEO/54", { description: DESCRIPTION }, one),
+      target("VIDEO/53", {}, { ...one, facts: "E2" }),
+      target("VIDEO/52", { description: "다른 설명" }, one),
+      target("VIDEO/51", {}, one),
+    ],
+  };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [row("VIDEO/53", {}, ["description", "timeRange"])],
+    questions: [ask("description", "VIDEO/53"), ask("timeRange", "VIDEO/53")],
+    blocked: ["VIDEO/54", "VIDEO/52", "VIDEO/51"],
+  });
+});
+
+test("common answers are compared as given, without trimming", () => {
+  const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", { description: `${DESCRIPTION} ` })] };
+  assert.deepStrictEqual(shareAnswers(input), { state: "CONFLICT", field: "description" });
 });

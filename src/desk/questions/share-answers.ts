@@ -67,19 +67,26 @@ function ownAnswer({ answers }: QuestionTarget, field: string): Answer | undefin
   return typeof value === "string" && !isText(value.trim()) ? undefined : value;
 }
 
-/** For each group, the answers its targets brought for their `common` fields. */
-function collectShared(targets: QuestionTarget[]): Map<string, Map<string, Answer>> {
+/**
+ * For each group, the answers its targets brought for their `common` fields. A
+ * group whose raw values differ is a conflict. `conflicts` maps such a group to a
+ * field that differs, in the order the input shows them.
+ */
+function collectShared(targets: QuestionTarget[]) {
   const groups = new Map<string, Map<string, Answer>>();
+  const conflicts = new Map<string, string>();
   for (const item of targets) {
     const key = groupKey(item);
     const shared = groups.get(key) ?? new Map<string, Answer>();
     groups.set(key, shared);
-    for (const field of item.common) {
-      const value = ownAnswer(item, field);
-      if (value !== undefined) shared.set(field, value);
+    for (const name of item.common) {
+      const value = ownAnswer(item, name);
+      if (value === undefined) continue;
+      if (shared.has(name) && shared.get(name) !== value && !conflicts.has(key)) conflicts.set(key, name);
+      shared.set(name, value);
     }
   }
-  return groups;
+  return { groups, conflicts };
 }
 
 /** The answers and gaps of one target, in the order of its question list. */
@@ -122,10 +129,25 @@ function askQuestions(rows: [QuestionTarget, SharedTarget][]): Question[] {
 export function shareAnswers(input: unknown): ShareResult {
   // The shape is not checked yet: malformed input is not turned into HOLD here.
   const { targets } = input as ShareInput;
-  const shared = collectShared(targets);
-  const rows = targets.map((item): [QuestionTarget, SharedTarget] => [
+  // Nothing is shared without an identified damage fact, or across cases or persons.
+  const [first] = targets;
+  if (targets.some((item) => !isText(item.facts) || item.caseId !== first!.caseId || item.person !== first!.person)) {
+    return { state: "HOLD" };
+  }
+  // One post takes one reason at a time.
+  if (new Set(targets.map((item) => item.target)).size < targets.length) return { state: "CONFLICT", field: "target" };
+  const { groups, conflicts } = collectShared(targets);
+  const open = targets.filter((item) => !conflicts.has(groupKey(item)));
+  const [field] = conflicts.values();
+  if (field !== undefined && open.length === 0) return { state: "CONFLICT", field };
+  const blocked = targets.filter((item) => conflicts.has(groupKey(item))).map((item) => item.target);
+  const rows = open.map((item): [QuestionTarget, SharedTarget] => [
     item,
-    shareTarget(item, shared.get(groupKey(item))!),
+    shareTarget(item, groups.get(groupKey(item))!),
   ]);
-  return { targets: rows.map(([, result]) => result), questions: askQuestions(rows) };
+  return {
+    targets: rows.map(([, result]) => result),
+    questions: askQuestions(rows),
+    ...(blocked.length > 0 && { blocked }),
+  };
 }
