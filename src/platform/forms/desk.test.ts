@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { dedupCandidate } from '../../desk/candidates/dedup-candidate.ts'
+import { updateCard } from '../../desk/card/update-card.ts'
 import { checkEligibility } from '../../desk/eligibility/check-eligibility.ts'
 import { checkEvidence } from '../../desk/evidence/check-evidence.ts'
 import { selectDraftTarget } from '../../desk/selection/select-draft-target.ts'
 import { shareAnswers } from '../../desk/questions/share-answers.ts'
+import { recordGlobalIo } from '../../desk/testing/io-guard.ts'
 import { Library } from '../fixtures/catalog.ts'
 import { solve as readVideo } from '../video-mcp/index.ts'
 import { selectForm } from './index.ts'
@@ -54,6 +56,7 @@ test('D11 keeps a confirmed false and asks for local capacity on each impersonat
   assert.ok('subject' in eligible)
   const targets = [
     ['PROFILE', '18', 'NCII'], ['PROFILE', '17', 'IMPERSONATION'], ['PHOTO', '17', 'IMPERSONATION'],
+    ['PHOTO', '19', 'NCII'],
   ].map(([service, postId, type], i) => {
     const target = selectDraftTarget({
       key: ['C6', 'SOCIAL', service, postId], candidate: 'A' + (i + 1), version: 1, type, reasons: [type],
@@ -63,14 +66,54 @@ test('D11 keeps a confirmed false and asks for local capacity on each impersonat
     assert.ok('qualified' in target)
     const plan = selectForm(eligible, target)
     assert.ok('formId' in plan)
-    const answers = i === 0 ? { consent: false } : {}
+    // The caller already knows the selected reason and post number.
+    const answers = plan.formId === 'F1' ? { consent: false, kind: target.type }
+      : plan.formId === 'I1' ? { subject: 'SELF' } : { profile: target.postId }
     return { ...target, ...plan, target: service + '/' + postId, answers }
   })
-  assert.deepEqual(targets.map(t => t.formId), ['F1', 'F2', 'I2'])
+  assert.deepEqual(targets.map(t => t.formId), ['F1', 'F2', 'I2', 'I1'])
   const result = shareAnswers({ targets })
   assert.ok('targets' in result)
   assert.equal(result.targets[0].answers.consent, false)
-  assert.equal(result.questions.some(q => q.field === 'consent'), false)
+  assert.equal(result.questions.some(q => ['consent', 'kind', 'profile', 'subject'].includes(q.field)), false)
   assert.deepEqual(result.questions.filter(q => q.field === 'capacity').map(q => q.targets),
     [['PROFILE/18'], ['PROFILE/17'], ['PHOTO/17']])
+})
+
+test('D10 video impersonation has no automatic form and can be reported to D13 without a receipt', () => {
+  const eligible = checkEligibility({ ...intake, types: ['NCII', 'IMPERSONATION'] })
+  assert.ok('subject' in eligible)
+  const target = selectDraftTarget({
+    key: ['C6', 'VIDEO', 'VIDEO', '53'], candidate: 'A1', version: 1,
+    type: 'IMPERSONATION', reasons: ['IMPERSONATION'], previewRef: '/preview/VIDEO/53/1',
+    basisFor: 'A1', basisVersion: 1, qualified: true, person: 'U1', facts: 'E1', evidenceVersion: 1,
+  })
+  assert.ok('qualified' in target)
+  assert.deepEqual(recordGlobalIo(() => {
+    assert.deepEqual(selectForm(eligible, target), { state: 'GUIDANCE' })
+  }), [])
+  // Illustrative caller mapping for this specific unsupported pair, not every GUIDANCE.
+  const item = { target: target.service + '/' + target.postId, outcome: 'UNAVAILABLE', reasonCode: 'NO_SUPPORTED_FORM' }
+  assert.deepEqual(updateCard({ entries: [], investigation: [item] }), {
+    report: { counts: { UNAVAILABLE: 1 }, items: [item], receipts: [] }, deletionVerified: false,
+  })
+})
+
+test('recheck the current eligibility even for an unchanged D10 target', () => {
+  const eligible = checkEligibility(intake)
+  assert.ok('subject' in eligible)
+  const input = {
+    candidate: 'A1', version: 1, type: 'NCII', reasons: ['NCII'], basisFor: 'A1',
+    basisVersion: 1, qualified: true, person: 'U1', facts: 'E1', evidenceVersion: 1,
+  }
+  for (const service of ['PROFILE', 'PHOTO']) {
+    const target = selectDraftTarget({ ...input, key: ['C6', 'SOCIAL', service, '17'], previewRef: '/preview/' + service + '/17/1' })
+    assert.ok('qualified' in target)
+    assert.ok('formId' in selectForm(eligible, target))
+    if (service === 'PROFILE') {
+      for (const intimate of [false, null]) assert.deepEqual(selectForm({ ...eligible, intimate }, target), { state: 'GUIDANCE' })
+    }
+    // @ts-expect-error D02 only permits US. Simulate stale data at the JS boundary.
+    assert.deepEqual(selectForm({ ...eligible, region: 'KR' }, target), { state: 'GUIDANCE' })
+  }
 })
