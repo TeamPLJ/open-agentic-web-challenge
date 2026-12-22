@@ -1,4 +1,5 @@
-import { isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isVersion } from "../candidates/dedup-candidate.ts";
+import { isHarmType, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 export type Answer = string | boolean;
 
@@ -56,6 +57,99 @@ export type ShareResult =
   | { state: "CONFLICT"; field: string }
   | { state: "HOLD" };
 
+const HOLD = { state: "HOLD" } as const;
+
+/*
+ * The readers below take each value from the input once and return a plain copy,
+ * or `undefined` for what they cannot use. Only the copy is worked on afterwards.
+ */
+
+/** An array of names. Array.from turns holes into undefined, which `every` would otherwise skip. */
+function readNames(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const names = Array.from<unknown>(value);
+  return names.every(isText) ? names : undefined;
+}
+
+/** Strings and booleans. A field left `undefined` is one without an answer. */
+function readAnswers(value: unknown): Record<string, Answer> | undefined {
+  if (!isRecord(value)) return undefined;
+  const entries = Object.entries(value);
+  if (!entries.every(([, it]) => ["string", "boolean", "undefined"].includes(typeof it))) return undefined;
+  return Object.fromEntries(entries) as Record<string, Answer>;
+}
+
+function readTarget(value: unknown): QuestionTarget | undefined {
+  if (!isRecord(value)) return undefined;
+  const { caseId, person, purpose, facts, type, target, evidenceVersion, version } = value;
+  if (!isText(caseId) || !isText(person) || !isText(purpose) || !isText(facts)) return undefined;
+  if (!isText(target) || !isHarmType(type)) return undefined;
+  const common = readNames(value.common);
+  const local = readNames(value.local);
+  const answers = readAnswers(value.answers);
+  if (!common || !local || !answers) return undefined;
+  // A question list names each field once, whether it is `common` or `local`.
+  if (new Set([...common, ...local]).size < common.length + local.length) return undefined;
+  const item: QuestionTarget = { caseId, person, purpose, facts, type, target, common, local, answers };
+  // Both versions come from the same evidence, so one without the other cannot be read.
+  if (evidenceVersion === undefined && version === undefined) return item;
+  return isVersion(evidenceVersion) && isVersion(version) ? { ...item, evidenceVersion, version } : undefined;
+}
+
+function readEvidence(value: unknown): Evidence | undefined {
+  if (!Array.isArray(value) || value.length !== 3) return undefined;
+  const [facts, evidenceVersion, version] = value;
+  return isText(facts) && isVersion(evidenceVersion) && isVersion(version)
+    ? [facts, evidenceVersion, version]
+    : undefined;
+}
+
+/** A record kept for `name` that the next version can be counted from. */
+function readRecord(name: string, value: unknown): PreviousRecord | undefined {
+  if (!isRecord(value)) return undefined;
+  const { type, answerVersion, target } = value;
+  const answers = readAnswers(value.answers);
+  const missing = readNames(value.missing);
+  if (!isHarmType(type) || !answers || !missing || !isVersion(answerVersion)) return undefined;
+  if (target !== undefined && target !== name) return undefined;
+  const record: PreviousRecord = { type, answers, missing, answerVersion };
+  const given = value.evidence;
+  if (given === undefined) return record;
+  const evidence = readEvidence(given);
+  return evidence && { ...record, evidence };
+}
+
+/** The records of the targets in the input. No other record is looked at. */
+function readPrevious(previous: unknown, targets: QuestionTarget[]): Map<string, PreviousRecord> | undefined {
+  const records = new Map<string, PreviousRecord>();
+  if (previous === undefined) return records;
+  if (!isRecord(previous)) return undefined;
+  for (const { target } of targets) {
+    // Its own records only, never a member every object has, such as `constructor`.
+    if (!Object.hasOwn(previous, target)) continue;
+    const record = readRecord(target, previous[target]);
+    if (!record) return undefined;
+    records.set(target, record);
+  }
+  return records;
+}
+
+/** A copy of the input, or `undefined` if any part of it cannot be read. */
+function readInput(input: unknown) {
+  try {
+    if (!isRecord(input)) return undefined;
+    const given = input.targets;
+    if (!Array.isArray(given)) return undefined;
+    const targets = Array.from<unknown>(given).map(readTarget);
+    if (!targets.every((item) => item !== undefined)) return undefined;
+    const previous = readPrevious(input.previous, targets);
+    return previous && { targets, previous };
+  } catch {
+    // A getter that throws, or a revoked proxy.
+    return undefined;
+  }
+}
+
 /** Targets with equal keys may share the answers of their `common` fields. */
 function groupKey({ caseId, person, purpose, facts, evidenceVersion, type }: QuestionTarget): string {
   return JSON.stringify([caseId, person, purpose, facts, evidenceVersion ?? null, type]);
@@ -93,11 +187,6 @@ function collectShared(targets: QuestionTarget[]) {
 function approvalKey({ type, answers, missing, evidence }: PreviousRecord | SharedTarget): string {
   const sortedAnswers = Object.entries(answers).sort(([a], [b]) => (a < b ? -1 : 1));
   return JSON.stringify([type, sortedAnswers, [...missing].sort(), evidence ?? null]);
-}
-
-/** The record kept for this target, never a member every object has, such as `constructor`. */
-function recordOf(previous: ShareInput["previous"], target: string): PreviousRecord | undefined {
-  return previous && Object.hasOwn(previous, target) ? previous[target] : undefined;
 }
 
 /** 1 without a previous record, one more than before when something changed. It never goes down. */
@@ -145,15 +234,18 @@ function askQuestions(rows: [QuestionTarget, SharedTarget][]): Question[] {
 
 /**
  * Shares confirmed answers between targets and lists what is still to ask. Pure:
- * it neither calls a tool nor stores or sends anything.
+ * it neither calls a tool nor stores or sends anything. Input it cannot read is
+ * HOLD, and so is a broken record, so that a version never starts again at 1.
  */
 export function shareAnswers(input: unknown): ShareResult {
-  // The shape is not checked yet: malformed input is not turned into HOLD here.
-  const { targets, previous } = input as ShareInput;
-  // Nothing is shared without an identified damage fact, or across cases or persons.
+  // Every HOLD is decided before a duplicate target and an answer conflict.
+  const read = readInput(input);
+  if (!read) return HOLD;
+  const { targets, previous } = read;
+  // Nothing is shared across cases or persons.
   const [first] = targets;
-  if (targets.some((item) => !isText(item.facts) || item.caseId !== first!.caseId || item.person !== first!.person)) {
-    return { state: "HOLD" };
+  if (targets.some((item) => item.caseId !== first!.caseId || item.person !== first!.person)) {
+    return HOLD;
   }
   // One post takes one reason at a time.
   if (new Set(targets.map((item) => item.target)).size < targets.length) return { state: "CONFLICT", field: "target" };
@@ -164,7 +256,7 @@ export function shareAnswers(input: unknown): ShareResult {
   const blocked = targets.filter((item) => conflicts.has(groupKey(item))).map((item) => item.target);
   const rows = open.map((item): [QuestionTarget, SharedTarget] => [
     item,
-    shareTarget(item, groups.get(groupKey(item))!, recordOf(previous, item.target)),
+    shareTarget(item, groups.get(groupKey(item))!, previous.get(item.target)),
   ]);
   return {
     targets: rows.map(([, result]) => result),

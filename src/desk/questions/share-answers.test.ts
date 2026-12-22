@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { shareAnswers } from "./share-answers.ts";
 
 const COMMON = ["capacity", "description"];
@@ -368,4 +369,216 @@ test("blocked targets keep the input order and are left out of rows and question
 test("common answers are compared as given, without trimming", () => {
   const input = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", { description: `${DESCRIPTION} ` })] };
   assert.deepStrictEqual(shareAnswers(input), { state: "CONFLICT", field: "description" });
+});
+
+function holds(name: string, input: unknown) {
+  test(`${name} holds the request`, () => {
+    assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+  });
+}
+
+const notRecords: [string, unknown][] = [
+  ["undefined", undefined],
+  ["null", null],
+  ["a string", "VIDEO"],
+  ["a number", 1],
+  ["an array", []],
+];
+for (const [kind, value] of notRecords) {
+  holds(`an input that is ${kind}`, value);
+  holds(`a target element that is ${kind}, next to a good one,`, { targets: [target("VIDEO/51", FULL), value] });
+}
+
+for (const [kind, targets] of [["missing", undefined], ["null", null], ["a string", ""], ["an object", {}]] as const) {
+  holds(`targets that are ${kind}`, { targets });
+}
+holds("a hole in targets", { targets: new Array(1) });
+
+/** A request for one good target and one with `overrides`. */
+const withSecond = (overrides: Record<string, unknown>) => ({
+  targets: [target("VIDEO/51", FULL), target("VIDEO/52", OWN_52, overrides)],
+});
+
+for (const field of ["caseId", "person", "purpose", "facts", "type", "target"]) {
+  for (const [kind, value] of [["missing", undefined], ["empty", ""], ["a number", 1]] as const) {
+    holds(`a ${field} that is ${kind}`, withSecond({ [field]: value }));
+  }
+}
+holds("a purpose missing from the only target", { targets: [target("VIDEO/51", FULL, { purpose: undefined })] });
+holds("a type that is not a reason", { targets: [target("VIDEO/51", FULL, { type: "COPYRIGHT" })] });
+
+for (const list of ["common", "local"]) {
+  const bad: [string, unknown][] = [
+    ["missing", undefined],
+    ["a string", "note"],
+    ["an object", {}],
+    ["holding a number", [1]],
+    ["holding a hole", new Array(1)],
+    ["holding an empty name", [""]],
+    ["holding a name twice", ["note", "note"]],
+  ];
+  for (const [kind, value] of bad) holds(`a ${list} list that is ${kind}`, withSecond({ [list]: value }));
+}
+holds("a name in both common and local", withSecond({ common: ["note"], local: ["note"] }));
+
+for (const [kind, answers] of notRecords) holds(`answers that are ${kind}`, withSecond({ answers }));
+for (const [kind, value] of [["a number", 1], ["null", null], ["an object", {}], ["an array", ["SELF"]]] as const) {
+  holds(`an answer that is ${kind}`, withSecond({ answers: { ...OWN_52, capacity: value } }));
+}
+holds("an answer of a wrong type outside the question list", withSecond({ answers: { note: 1 } }));
+
+test("the answer false is kept and shared, not missing", () => {
+  const list = { common: ["consent"], local: [] };
+  const input = { targets: [target("VIDEO/51", { consent: false }, list), target("VIDEO/52", {}, list)] };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [row("VIDEO/51", { consent: false }), row("VIDEO/52", { consent: false })],
+    questions: [],
+  });
+});
+
+holds("an evidenceVersion without a version", withSecond({ evidenceVersion: 1 }));
+holds("a version without an evidenceVersion", withSecond({ version: 1 }));
+const badNumbers: [string, unknown][] = [
+  ["0", 0],
+  ["negative", -1],
+  ["a fraction", 1.5],
+  ["a string", "1"],
+  ["null", null],
+  ["past the safe integers", Number.MAX_SAFE_INTEGER + 1],
+];
+for (const [kind, value] of badNumbers) {
+  holds(`an evidenceVersion that is ${kind}`, withSecond({ evidenceVersion: value, version: 1 }));
+  holds(`a version that is ${kind}`, withSecond({ evidenceVersion: 1, version: value }));
+}
+
+/** A request for video 51 with `previous` as its kept results. */
+const withPrevious = (previous: unknown) => ({ targets: [target("VIDEO/51", FULL)], previous });
+/** The same, with a record for video 51 that has `overrides`. */
+const withRecord = (overrides: Record<string, unknown>) => withPrevious({ "VIDEO/51": record(3, overrides) });
+
+for (const [kind, value] of notRecords) {
+  if (value !== undefined) holds(`a previous that is ${kind}`, withPrevious(value));
+  holds(`a previous record that is ${kind}`, withPrevious({ "VIDEO/51": value }));
+}
+for (const [kind, value] of badNumbers) holds(`an answerVersion that is ${kind}`, withRecord({ answerVersion: value }));
+const brokenRecords: [string, Record<string, unknown>][] = [
+  ["no answerVersion", { answerVersion: undefined }],
+  ["no type", { type: undefined }],
+  ["a type that is not a reason", { type: "COPYRIGHT" }],
+  ["no answers", { answers: undefined }],
+  ["answers that are an array", { answers: [] }],
+  ["a number for an answer", { answers: { capacity: 1 } }],
+  ["no missing", { missing: undefined }],
+  ["a missing that is not a list", { missing: "timeRange" }],
+  ["a number in missing", { missing: [1] }],
+  ["a hole in missing", { missing: new Array(1) }],
+  ["another target than its key", { target: "VIDEO/52" }],
+  ["evidence that is not a list", { evidence: "E1" }],
+  ["evidence without both versions", { evidence: ["E1", 1] }],
+  ["evidence with more than three values", { evidence: ["E1", 1, 1, 1] }],
+  ["evidence without a damage fact", { evidence: ["", 1, 1] }],
+  ["evidence with a broken evidence version", { evidence: ["E1", 0, 1] }],
+  ["evidence with a broken post version", { evidence: ["E1", 1, "1"] }],
+];
+for (const [kind, overrides] of brokenRecords) holds(`a previous record with ${kind}`, withRecord(overrides));
+
+test("a broken record of a blocked target holds the request", () => {
+  const input = {
+    targets: [
+      target("VIDEO/51", FULL),
+      target("VIDEO/52", { description: "다른 설명" }),
+      target("VIDEO/53", FULL, { facts: "E3" }),
+    ],
+    previous: { "VIDEO/52": record(0) },
+  };
+  assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+});
+
+test("a broken record is held before a duplicate target", () => {
+  const input = {
+    targets: [target("VIDEO/51", FULL), target("VIDEO/51", FULL)],
+    previous: { "VIDEO/51": record(0) },
+  };
+  assert.deepStrictEqual(shareAnswers(input), { state: "HOLD" });
+});
+
+const unreadable = () => {
+  throw new Error("unreadable");
+};
+/** `object` with a property that throws when it is read. */
+const throwing = (object: object, key: string) => Object.defineProperty(object, key, { enumerable: true, get: unreadable });
+const revoked = () => {
+  const { proxy, revoke } = Proxy.revocable({}, {});
+  revoke();
+  return proxy;
+};
+
+holds("an input whose targets cannot be read", throwing({}, "targets"));
+holds("an input whose previous cannot be read", throwing({ targets: [] }, "previous"));
+holds("a target that cannot be read", { targets: [throwing(target("VIDEO/51", FULL), "facts")] });
+holds("an answer that cannot be read", withSecond({ answers: throwing({}, "capacity") }));
+holds("a record that cannot be read", withPrevious(throwing({}, "VIDEO/51")));
+holds("a revoked proxy", revoked());
+
+test("an answer that can be read only once is not read again", () => {
+  let reads = 0;
+  const answers = Object.defineProperty({}, "description", {
+    enumerable: true,
+    get: () => (reads++ === 0 ? DESCRIPTION : unreadable()),
+  });
+  const input = { targets: [target("VIDEO/51", answers, { common: ["description"], local: [] })] };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [row("VIDEO/51", { description: DESCRIPTION })],
+    questions: [],
+  });
+});
+
+test("a field and a target named __proto__ are read, shared and counted from their record", () => {
+  // JSON.parse makes `__proto__` an own property, which an object literal does not.
+  const answers = JSON.parse(`{ "__proto__": "SELF" }`);
+  const list = { common: ["__proto__"], local: [] };
+  const previous = JSON.parse(
+    `{ "__proto__": { "type": "NCII", "answers": {}, "missing": ["__proto__"], "answerVersion": 3 } }`,
+  );
+  const input = { targets: [target("__proto__", answers, list), target("VIDEO/52", {}, list)], previous };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("__proto__", answers), answerVersion: 4 }, row("VIDEO/52", answers)],
+    questions: [],
+  });
+});
+
+test("a blocked target with a record is left out, and the others keep their own count", () => {
+  const input = {
+    targets: [
+      target("VIDEO/51", FULL),
+      target("VIDEO/52", { ...OWN_52, description: "다른 설명" }),
+      target("VIDEO/53", FULL, { facts: "E3" }),
+    ],
+    previous: { "VIDEO/51": record(2), "VIDEO/53": record(5, { answers: {}, missing: ALL_FIELDS }) },
+  };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("VIDEO/53", FULL), answerVersion: 6 }],
+    questions: [],
+    blocked: ["VIDEO/51", "VIDEO/52"],
+  });
+});
+
+test("the input is not changed and nothing is read, written or sent", () => {
+  const shared = { targets: [target("VIDEO/51", FULL), target("VIDEO/52", OWN_52)] };
+  const inputs = [
+    { ...shared, previous: { "VIDEO/51": record(3, { evidence: ["E1", 1, 1], missing: ["z", "a"] }) } },
+    { targets: [target("VIDEO/51", FULL), target("VIDEO/52", { description: "다른 설명" })] },
+    { targets: [target("VIDEO/51", FULL), target("VIDEO/51", FULL)] },
+    withRecord({ answerVersion: 0 }),
+  ];
+  for (const input of inputs) {
+    const snapshot = structuredClone(input);
+    const calls = recordGlobalIo(() => void shareAnswers(input));
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(input, snapshot);
+  }
+});
+
+test("the module imports nothing outside the project", () => {
+  assert.deepStrictEqual(externalImports(new URL("./share-answers.ts", import.meta.url)), []);
 });
