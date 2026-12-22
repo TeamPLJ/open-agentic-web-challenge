@@ -1,0 +1,62 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "site": "VIDEO",
+      "purpose": "PROTECT",
+      "type": "SYNTHETIC",
+      "consented": true,
+      "ref": "T1",
+      "issued": "QP1"
+    },
+    "expected": {
+      "kind": "PROTECT",
+      "ref": "T1",
+      "requestId": "QP1"
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "site": "VIDEO",
+      "purpose": "PROTECT",
+      "type": "IMPERSONATION",
+      "consented": true,
+      "ref": "T1",
+      "issued": "QP1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "site": "VIDEO",
+      "purpose": "PROTECT",
+      "type": "SYNTHETIC",
+      "consented": false,
+      "ref": "T1",
+      "issued": "QP1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "사칭 보호 허용 범위",
+    "input": {
+      "site": "SOCIAL",
+      "purpose": "PROTECT",
+      "type": "IMPERSONATION",
+      "consented": true,
+      "ref": "T1",
+      "issued": "QP1"
+    },
+    "expected": {
+      "kind": "PROTECT",
+      "ref": "T1",
+      "requestId": "QP1"
+    }
+  }
+]
