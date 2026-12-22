@@ -115,6 +115,17 @@ test("never repair a proposal that adds data, changes the target or requests a w
   }
 });
 
+test("mutating the model's copy cannot remove a permitted tool", async () => {
+  const result = await selectSocialTool(plan(), runtime({
+    available: ["lookup_profile"],
+    propose: async request => {
+      request.tools.length = 0;
+      return lookup;
+    },
+  }));
+  assert.deepEqual(result, lookup);
+});
+
 test("model cannot expand the tool set or edit the original goal", async () => {
   const result = await selectSocialTool(plan(), runtime({
     available: ["lookup_profile"],

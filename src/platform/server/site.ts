@@ -147,6 +147,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       if (!db.moderate(session, x, x.operation)) {
         if (accounts[session.identity].role === 'OPERATOR') {
           const current = db.status(x)
+          if (current?.status === 'DELETED') return json(res, 409, { error: 'POST_DELETED' })
           if (current && current.version !== x.version) return json(res, 409, { error: 'POST_CHANGED' })
         }
         return fail(res, 403)
