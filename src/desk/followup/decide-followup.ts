@@ -1,3 +1,5 @@
+import { ALLOWED } from "../address/check-address.ts";
+import { isPostId, isSiteService } from "../candidates/dedup-candidate.ts";
 import { isPlainRecord } from "../questions/share-answers.ts";
 
 /** What to do next, by the code of the platform for the request. */
@@ -9,36 +11,105 @@ const NEXT_BY_CODE = new Map<unknown, string>([
   ["NO_ACTION", "SUPPORT"],
 ]);
 
+/** The names a platform may ask for. Which of them a form has is checked in P09. */
+const MISSING_NAMES = new Set<unknown>([
+  "capacity",
+  "description",
+  "timeRange",
+  "position",
+  "medium",
+  "change",
+  "displayName",
+  "profile",
+  "userName",
+  "relationship",
+  "subject",
+  "kind",
+  "consent",
+  "ageAtCreation",
+]);
+
 export type FollowupResult = { next: string; write: false; target?: string; missing?: string[] } | { state: "INVALID" };
 
 const INVALID = { state: "INVALID" } as const;
 
-/** A reply of the platform, which names the request and the post it is about. */
-function decideReply(input: Record<string, unknown>): FollowupResult {
+/** A string with something besides whitespace. It is compared untrimmed. */
+function isFilled(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
+function isSite(value: unknown): value is string {
+  return ALLOWED.some(({ site }) => site === value);
+}
+
+/** `service/postId` of a post on `site`. */
+function isPostOf(site: unknown, value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const [service, postId, ...rest] = value.split("/");
+  return rest.length === 0 && isSiteService(site, service) && isPostId(postId);
+}
+
+/** A copy of a filled list of known names, each once. */
+function readMissing(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  // Array.from turns holes into undefined, which `every` would otherwise skip.
+  const names = Array.from<unknown>(value);
+  if (names.length === 0 || new Set(names).size < names.length) return undefined;
+  return names.every((name) => MISSING_NAMES.has(name)) ? (names as string[]) : undefined;
+}
+
+/*
+ * The readers below take each value from the input once and return a plain copy.
+ * Only the copy is checked and worked on.
+ */
+
+function readReply(input: Record<string, unknown>) {
   const { site, replySite, target, replyTarget, requestId, replyRequest, code } = input;
+  return { site, replySite, target, replyTarget, requestId, replyRequest, code };
+}
+
+function readLookup(input: Record<string, unknown>) {
+  const { site, requestId, target, replySite, replyRequest, code, replyTarget, entry } = input;
+  return { site, requestId, target, replySite, replyRequest, code, replyTarget, entry: readEntry(entry) };
+}
+
+function readEntry(value: unknown) {
+  if (!isPlainRecord(value)) return undefined;
+  const { site, requestId, code, service, postId, missing } = value;
+  return { site, requestId, code, service, postId, missing };
+}
+
+type Lookup = ReturnType<typeof readLookup>;
+type Entry = NonNullable<Lookup["entry"]>;
+
+/** A reply of the platform, which names the request and the post it is about. */
+function decideReply(reply: ReturnType<typeof readReply>): FollowupResult {
+  const { site, replySite, target, replyTarget, requestId, replyRequest, code } = reply;
+  // The reply fields equal these, so they are filled too.
+  if (!isSite(site) || !isPostOf(site, target) || !isFilled(requestId)) return INVALID;
   if (replySite !== site || replyTarget !== target || replyRequest !== requestId) return INVALID;
   const next = NEXT_BY_CODE.get(code);
   return next === undefined ? INVALID : { next, write: false };
 }
 
 /** A request for more information: the post has to be known before it is prepared. */
-function decideSupplement(entry: Record<string, unknown>, target: unknown): FollowupResult {
+function decideSupplement(entry: Entry, site: string, target: unknown): FollowupResult {
   const location = locationOf(entry);
-  const { missing } = entry;
-  if (location === undefined || !Array.isArray(missing)) return INVALID;
+  const missing = readMissing(entry.missing);
+  if (!isPostOf(site, location) || !missing) return INVALID;
   if (target === undefined || target === null) return { next: "CONFIRM_TARGET", write: false, target: location };
   if (target !== location) return INVALID;
-  return { next: "PREPARE_SUPPLEMENT", write: false, target: location, missing: [...missing] };
+  return { next: "PREPARE_SUPPLEMENT", write: false, target: location, missing };
 }
 
 /** `service/postId` of an entry, if it has both. */
-function locationOf({ service, postId }: Record<string, unknown>): string | undefined {
+function locationOf({ service, postId }: Entry): string | undefined {
   return typeof service === "string" && typeof postId === "string" ? `${service}/${postId}` : undefined;
 }
 
 /** Each reply field of a looked-up result may be left out, but not differ. */
-function matchesReply(input: Record<string, unknown>, entry: Record<string, unknown>): boolean {
-  const { site, requestId, target, replySite, replyRequest, code, replyTarget } = input;
+function matchesReply(lookup: Lookup, entry: Entry): boolean {
+  const { site, requestId, target, replySite, replyRequest, code, replyTarget } = lookup;
   // An entry without a location is one asked by number; then the tab's target stands in.
   const post = locationOf(entry) ?? target ?? undefined;
   return (
@@ -49,12 +120,19 @@ function matchesReply(input: Record<string, unknown>, entry: Record<string, unkn
   );
 }
 
+/** The tab's target may be `null` after a restore, and the reply fields may be left out. */
+function hasReadableOptions({ target, replyTarget }: Lookup): boolean {
+  // The other reply fields have to equal a value that is checked on its own.
+  return (target === undefined || target === null || isFilled(target)) && (replyTarget === undefined || isFilled(replyTarget));
+}
+
 /** One looked-up result, whose `entry` the caller picked by the request number. */
-function decideLookup(input: Record<string, unknown>): FollowupResult {
-  const { site, requestId, target, entry } = input;
-  if (!isPlainRecord(entry) || entry.site !== site || entry.requestId !== requestId) return INVALID;
-  if (!matchesReply(input, entry)) return INVALID;
-  if (entry.code === "NEED_INFO") return decideSupplement(entry, target);
+function decideLookup(lookup: Lookup): FollowupResult {
+  const { site, requestId, target, entry } = lookup;
+  if (!isSite(site) || !isFilled(requestId) || !hasReadableOptions(lookup)) return INVALID;
+  if (!entry || entry.site !== site || entry.requestId !== requestId) return INVALID;
+  if (!matchesReply(lookup, entry)) return INVALID;
+  if (entry.code === "NEED_INFO") return decideSupplement(entry, site, target);
   const next = NEXT_BY_CODE.get(entry.code);
   return next === undefined ? INVALID : { next, write: false };
 }
@@ -63,7 +141,8 @@ function decideLookup(input: Record<string, unknown>): FollowupResult {
  * Decides what to do next about one report from a reply of the platform or a
  * looked-up result. Pure: it neither calls a tool nor stores or sends anything,
  * so a new report or a supplement is never sent from here (`write: false`).
- * A mismatch of site, request or post is INVALID.
+ * A mismatch of site, request or post is INVALID, and so is input it cannot read.
+ * Fields it does not know are ignored.
  *
  * The caller's part:
  * - Pick the `entry` with the original `requestId` from the `entries` of D13.
@@ -73,6 +152,11 @@ function decideLookup(input: Record<string, unknown>): FollowupResult {
  *   can be sent; else show that it is prepared and how to do it on the site.
  */
 export function decideFollowup(input: unknown): FollowupResult {
-  if (!isPlainRecord(input)) return INVALID;
-  return "entry" in input ? decideLookup(input) : decideReply(input);
+  try {
+    if (!isPlainRecord(input)) return INVALID;
+    return "entry" in input ? decideLookup(readLookup(input)) : decideReply(readReply(input));
+  } catch {
+    // A getter that throws, or a revoked proxy.
+    return INVALID;
+  }
 }
