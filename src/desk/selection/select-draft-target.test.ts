@@ -205,6 +205,7 @@ test("a candidate from D08 with its D09 result becomes a draft target", () => {
 test("after the post version changes, the earlier D09 result is HOLD", () => {
   const { review: _review, ...row } = lookUpProfile(2);
   const earlier = checkEvidence(evidenceInput(row));
+  assert.ok("qualified" in earlier);
   const { key, candidate, version } = lookUpProfile(3, [row]);
   // The preview is the current one, so only the old basis can hold the post.
   const input = { key, candidate, version, ...earlier, type: "NCII", previewRef: "/preview/PROFILE/17/3" };
@@ -218,6 +219,9 @@ test("after the post version changes, the earlier preview is HOLD", () => {
   const evidence = checkEvidence(evidenceInput(found));
   const input = { key, candidate, version, ...evidence, type: "NCII", previewRef: "/preview/PROFILE/17/2" };
   assert.deepStrictEqual(selectDraftTarget(input), HOLD);
+  // With the current preview the same values are a target, so the old one alone held it.
+  const current = { ...input, previewRef: "/preview/PROFILE/17/3" };
+  assert.deepStrictEqual(selectDraftTarget(current), { ...expectedTarget("NCII"), version: 3 });
 });
 
 test("a D09 HOLD stays HOLD", () => {
