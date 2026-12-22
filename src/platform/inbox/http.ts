@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
-import { report } from '../draft/index.ts'
+import { exact } from '../common.ts'
+import { report, requestNumber } from '../draft/index.ts'
 import { sameReport } from './index.ts'
 import { Inbox } from './store.ts'
 
@@ -17,6 +18,15 @@ export function attachInbox(db: Library) {
     views.set(session, { epoch: session.epoch, revision: db.revision, tag: value })
     return value
   }
+  // Reading an existing receipt depends on this login, not on unrelated posts.
+  const statusViews = new WeakMap<Session, { epoch: number; tag: string }>()
+  function statusTag(session: Session) {
+    const last = statusViews.get(session)
+    if (last?.epoch === session.epoch) return last.tag
+    const tag = '"' + randomUUID() + '"'
+    statusViews.set(session, { epoch: session.epoch, tag })
+    return tag
+  }
   // A stale tag may only retrieve an acknowledgement for an identical delivery
   // previously accepted under that tag in this login. It can never reach submit.
   const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
@@ -26,6 +36,22 @@ export function attachInbox(db: Library) {
       res.setHeader('ETag', tag(session))
       const { site, alias, role, posts, epoch, revision } = db.state(session)
       return json(res, 200, { site, alias, role, posts, epoch, revision })
+    }
+    if (req.method === 'GET' && path === '/work/status-context') {
+      const { alias, role } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
+      res.setHeader('ETag', statusTag(session))
+      return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
+    }
+    // POST keeps the original number out of URLs. The lookup never writes to the inbox.
+    if (req.method === 'POST' && path === '/work/status') {
+      if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
+      const expected = req.headers['if-match']
+      if (expected !== statusTag(session)) return changed(res)
+      const data = await body(req)
+      if (expected !== statusTag(session)) return changed(res)
+      if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
+      return json(res, 200, inbox.status(session, data.requestId))
     }
     if (req.method === 'GET' && path === '/work/queue') {
       const queue = inbox.queue(session)

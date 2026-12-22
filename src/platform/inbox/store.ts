@@ -1,3 +1,4 @@
+import { solve as status, type Lookup } from '../status/index.ts'
 import { randomUUID } from 'node:crypto'
 import { exact, positive, type Site } from '../common.ts'
 import { report, type Report } from '../draft/index.ts'
@@ -23,6 +24,15 @@ export class Inbox {
   // Internal read for the site only. Never expose stored bodies or owners on the wire.
   original(owner: string, requestId: string) {
     return structuredClone(this.#entries.get(key(owner, requestId)))
+  }
+  status(session: Session, requestId: string): Lookup {
+    const { role, account } = accounts[session.identity]
+    if (role !== 'VIEWER') return { code: 'NOT_FOUND' }
+    const entry = this.#entries.get(key(account, requestId))
+    return status({
+      site: this.#db.site, account, requestId, available: true,
+      owner: entry?.owner, record: entry?.current,
+    })
   }
   queue(session: Session) {
     if (accounts[session.identity]?.role !== 'OPERATOR') return null

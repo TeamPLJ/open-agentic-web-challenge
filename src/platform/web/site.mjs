@@ -1,3 +1,4 @@
+import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
 import { demoAccounts, readChange, siteResponse } from './view.mjs'
 import { localPath, watchSession } from './session.mjs'
@@ -40,13 +41,15 @@ function notify(msg) {
   toast.classList.add('show')
   timer = setTimeout(() => toast.classList.remove('show'), 3000)
 }
-function cleanup() {
+function cleanup(keepStatus = false) {
   for (const media of document.querySelectorAll('video')) {
     media.pause()
     media.removeAttribute('src')
     media.removeAttribute('poster')
     media.load()
   }
+  // Only a catalog refresh in the same viewer login can keep this dialog alive.
+  if (keepStatus && modal.open && modal.querySelector('.report-status')) return
   if (modal.open) modal.close()
   modal.replaceChildren()
 }
@@ -75,7 +78,9 @@ function showAccounts() {
       ).join('') + '</div>'
     : ''
   const review = state.role === 'OPERATOR'
-    ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>' : ''
+    ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>'
+    : state.role === 'VIEWER'
+      ? '<button data-act="status" class="report-link">' + icon('right', 18) + 'Check report status</button>' : ''
   popup('Switch account', '<div class="account-list">' + review + choices.join('') + privateLinks +
     '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
 }
@@ -165,9 +170,9 @@ function framePlayer() {
   if (matchMedia('(orientation:landscape) and (max-height:620px)').matches)
     root.querySelector('video')?.scrollIntoView({ block: 'center' })
 }
-function render() {
+function render(keepStatus = false) {
   if (!state || waiting) return
-  cleanup()
+  cleanup(keepStatus)
   const [page, id, no] = route().split('/'),
     post = page === 'post' ? find(id + '/' + no) : null
   const q = query().toLowerCase().trim().replace(/^@/, '')
@@ -380,8 +385,8 @@ function restoreView() {
 }
 // Clear media before a permission-changing request. A hash change must not
 // rebuild old posts while a newer role or revision is already known.
-function suspend() {
-  cleanup()
+function suspend(keepStatus = false) {
+  cleanup(keepStatus)
   clearTimeout(timer)
   toast.classList.remove('show')
   toast.textContent = ''
@@ -418,9 +423,10 @@ function apply(next) {
   if (superseded(next)) return false
   observe(next)
   if (state && next.epoch !== state.epoch) local = stored()
+  const sameViewer = state?.epoch === next.epoch && state.alias === next.alias && next.role === 'VIEWER'
   state = next
   resume()
-  render()
+  render(sameViewer)
   restoreView()
   return true
 }
@@ -462,7 +468,7 @@ function listen() {
     observe(event)
     if (state && event.epoch === state.epoch && event.revision === state.revision) return
     if (state && !waiting && event.epoch === state.epoch) rememberView()
-    if (state) suspend()
+    if (state) suspend(state.role === 'VIEWER' && event.epoch === state.epoch)
     if (!state || !busy) refresh()
   }
   source.onerror = () => {
@@ -556,6 +562,10 @@ document.addEventListener('click', async (event) => {
     return
   }
   if (!state) return
+  if (act === 'status' && state.role === 'VIEWER') {
+    popup('Check report status', '<div class="report-status"></div>')
+    return openStatus(modal.querySelector('.report-status'), state)
+  }
   if (act === 'reports' && state.role === 'OPERATOR') {
     popup('Review reports', '<div class="review-list"></div>')
     return openQueue(modal.querySelector('.review-list'))
