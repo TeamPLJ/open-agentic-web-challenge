@@ -12,7 +12,30 @@
     <h1>Victim desk</h1>
 
     <section id="model-settings" aria-label="Model settings">
-      <!-- Ticket 03: settings and API key -->
+      <h2>Model settings</h2>
+      <form id="settings-form">
+        <label for="model-mode">Mode</label>
+        <select id="model-mode" autocomplete="off">
+          <option value="DEFAULT">Default model</option>
+          <option value="BYOK">My own model and key (BYOK)</option>
+        </select>
+        <fieldset id="own-model">
+          <legend>Your model</legend>
+          <label for="model-provider">Model base URL</label>
+          <input id="model-provider" type="url" placeholder="https://api.example.com/v1" autocomplete="off">
+          <label for="model-name">Model name</label>
+          <input id="model-name" type="text" autocomplete="off">
+        </fieldset>
+        <button type="submit" id="settings-save">Save settings</button>
+        <p id="model-status" role="status"></p>
+      </form>
+      <form id="key-form">
+        <label for="model-key">API key</label>
+        <p id="key-notice">This app does not store your key. It stays in this tab's memory only. If your browser offers to save it, decline. Use a key with a low spending limit.</p>
+        <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice" autocomplete="off">
+        <button type="submit" data-agent-check="key-save">Save</button>
+        <p id="key-status" role="status"></p>
+      </form>
     </section>
 
     <section aria-label="Chat">

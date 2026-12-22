@@ -74,6 +74,8 @@ export type ChatStore = {
   view: ChatView;
   /** Kept in memory only. */
   key?: string;
+  /** The settings last given to R04. */
+  settings?: Settings;
 };
 
 export type ChatSession = {
