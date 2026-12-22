@@ -9,6 +9,7 @@ import { recordGlobalIo } from '../../desk/testing/io-guard.ts'
 import { key, type PublicPost } from '../common.ts'
 import { Library } from '../fixtures/catalog.ts'
 import { selectForm, type Category } from '../forms/index.ts'
+import { solve as readSocial } from '../social-mcp/index.ts'
 import { solve as readVideo } from '../video-mcp/index.ts'
 import { draftFromDesk } from './desk.ts'
 
@@ -80,26 +81,32 @@ test('one case and reason, two videos: never borrow a time, answer row or eviden
   const other = scene({ ...video, postId: '51', duration: 60 }, 'NCII', { ...answers, timeRange: '00:12' })
   const shared = shareAnswers({ targets: [other.input, input] })
   assert.ok('targets' in shared)
-  const check = (s: ShareResult) => draftFromDesk(eligible, target, s, false, [video], () => assert.fail())
+  let draws = 0
+  const check = (s: ShareResult) => draftFromDesk(eligible, target, s, false, [video], () => 'Q' + ++draws)
   assert.deepEqual(check(shared), { state: 'NEED_INPUT', write: false, target: 'VIDEO/53', missing: ['timeRange'] })
   const row = shared.targets[1]
   const broken: ShareResult[] = [
     { state: 'HOLD' }, { state: 'CONFLICT', field: 'target' }, { ...shared, blocked: [row.target] },
+    { ...shared, targets: [{ ...row, evidence: ['E2', 1, 1] }] },
+    { ...shared, targets: [{ ...row, evidence: ['E1', 1, 2] }] },
     other.shared, { ...shared, targets: [row, row] }, { ...shared, targets: [{ ...row, type: 'SYNTHETIC' }] },
     { ...shared, targets: [{ ...row, evidence: ['E1', 2, 1] }] }, { ...shared, targets: [{ ...row, evidence: undefined }] },
   ]
   for (const s of broken) assert.deepEqual(check(s), { state: 'INVALID', write: false })
+  assert.equal(draws, 0)
 })
 
 test('Weave keeps confirmed false, distinct services and user-only steps in the tab', () => {
-  const posts = new Library('SOCIAL').rows()
+  const rows = new Library('SOCIAL').rows()
   for (const [service, type, formId, values] of [
     ['PROFILE', 'NCII', 'F1', { capacity: 'SELF', kind: 'NCII', consent: false, ageAtCreation: 'ADULT' }],
-    ['PROFILE', 'IMPERSONATION', 'F2', { capacity: 'SELF', profile: '17', displayName: 'demo' }],
+    ['PROFILE', 'IMPERSONATION', 'F2', { capacity: 'SELF', profile: '17', displayName: 'Gaon Workshop' }],
     ['PHOTO', 'NCII', 'I1', { subject: 'SELF', relationship: 'SELF', position: 'PHOTO' }],
     ['PHOTO', 'IMPERSONATION', 'I2', { capacity: 'SELF', profile: '17', userName: 'tide' }],
   ] as const) {
-    const post = posts.find(p => p.service === service && p.postId === '17')!
+    const post = readSocial({ service, postId: '17', rows })
+    assert.ok('service' in post)
+    const posts = [post]
     const { eligible, target, shared } = scene(post, type, values)
     let draws = 0
     const issue = () => 'Q' + ++draws
@@ -110,4 +117,23 @@ test('Weave keeps confirmed false, distinct services and user-only steps in the 
     }), [])
     assert.equal(draws, 1)
   }
+})
+
+test('P04: impersonation names belong to the current public post, even for the same number', () => {
+  const rows = new Library('SOCIAL').rows()
+  let draws = 0
+  const never = () => 'Q' + ++draws
+  for (const [service, field] of [['PROFILE', 'displayName'], ['PHOTO', 'userName']] as const) {
+    const post = readSocial({ service, postId: '17', rows })
+    assert.ok('service' in post)
+    const { eligible, target, shared } = scene(post, 'IMPERSONATION',
+      { capacity: 'SELF', profile: '17', [field]: 'demo' })
+    assert.deepEqual(draftFromDesk(eligible, target, shared, false, [post], never),
+      { state: 'INVALID', write: false, target: service + '/17', missing: [field] })
+    const noName = { ...post, alias: undefined, displayName: undefined }
+    assert.deepEqual(draftFromDesk(eligible, target, shared, false, [noName], never), { state: 'INVALID', write: false })
+    assert.deepEqual(draftFromDesk({ ...eligible, caseId: 'C7' }, target, shared, false, [post], never),
+      { state: 'INVALID', write: false })
+  }
+  assert.equal(draws, 0)
 })

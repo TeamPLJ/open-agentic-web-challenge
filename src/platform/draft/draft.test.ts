@@ -129,3 +129,28 @@ test('direct submission, malformed metadata and unconfirmed changes draw no numb
     assert.deepEqual(prepareDraft(draft, row, [row], () => requestId), invalid)
   assert.deepEqual(prepareDraft(draft, row, [row], () => { throw Error('unavailable') }), invalid)
 })
+
+test('invalid Y1 answers name the affected fields, not the original answers', () => {
+  const fields = [...draft.fields.slice(0, -1), 'change', 'timeRange']
+  let draws = 0
+  for (const change of ['모름.', '잘 모르겠어요', false, 'Unknown…']) {
+    const input = { ...draft, type: 'SYNTHETIC', fields,
+      answers: { ...answers, position: 'PHOTO', medium: 'GIF', change } }
+    assert.deepEqual(prepareDraft(input, row, [row], () => 'Q' + ++draws), {
+      state: 'INVALID', write: false, missing: ['position', 'medium', 'change'], target: 'VIDEO/51',
+    })
+  }
+  assert.equal(draws, 0)
+})
+
+test('F1 stops on inconsistent facts and never asks the issuer for a number', () => {
+  const profile = { service: 'PROFILE', postId: '17', version: 2 } as const
+  const input = { ...draft, ...profile, formId: 'F1', fields: ['capacity', 'kind', 'consent', 'ageAtCreation'] }
+  const base = { capacity: 'SELF', kind: 'NCII', consent: false, ageAtCreation: 'ADULT' }
+  let draws = 0
+  for (const patch of [{ ageAtCreation: 'MINOR' }, { capacity: 'OTHER' }, { kind: 'SYNTHETIC' }, { consent: true }]) {
+    assert.deepEqual(prepareDraft({ ...input, answers: { ...base, ...patch } }, profile, [profile], () => 'Q' + ++draws),
+      { state: 'consent' in patch ? 'GUIDANCE' : 'INVALID', write: false })
+  }
+  assert.equal(draws, 0)
+})

@@ -47,10 +47,10 @@ export function stampSeconds(v: unknown): number | null {
   const seconds = Number(m) * 60 + Number(s)
   return Number.isSafeInteger(seconds) ? seconds : null
 }
-// Same non-answers as D09. A blank value needs input, a stated unknown needs correction.
-const unknownChanges = new Set(['모름', '미확인', 'unknown', 'not sure', "i don't know"])
+// D09 markers plus common standalone replies. This is not a free-text classifier.
+const unknownChanges = new Set(['모름', '미확인', '모르겠어요', '잘 모르겠어요', 'unknown', 'not sure', "i don't know"])
 
-function assemble(x: unknown, issue: () => unknown): Draft {
+function assemble(x: unknown, issue: () => unknown, post?: PublicPost): Draft {
   if (!record(x)) return rejected()
   if (x.directOnly === true) return guide()
   if (
@@ -74,21 +74,27 @@ function assemble(x: unknown, issue: () => unknown): Draft {
     return rejected()
   const target = service + '/' + postId
   const errors: string[] = []
+  // Only the live path has P04 metadata. Missing public data requires another lookup.
+  if (post && (id === 'F2' || id === 'I2')) {
+    const field = id === 'F2' ? 'displayName' : 'userName'
+    const current = id === 'F2' ? post.displayName : post.alias
+    if (!text(current)) return rejected()
+    if (!missing(answers[field]) && answers[field] !== current) errors.push(field)
+  }
   if (id === 'Y1') {
-    if (!missing(answers.timeRange)) {
-      const seconds = stampSeconds(answers.timeRange)
-      if (
-        seconds === null ||
-        (Object.hasOwn(x, 'duration') && (!positive(x.duration) || seconds >= x.duration))
-      )
+    const { position, medium, change, timeRange } = answers
+    if (!missing(position) && position !== 'VIDEO') errors.push('position')
+    if (!missing(medium) && medium !== 'IMAGE' && medium !== 'VOICE') errors.push('medium')
+    if (type === 'SYNTHETIC' && !missing(change)) {
+      if (typeof change !== 'string' ||
+          unknownChanges.has(change.trim().toLowerCase().replaceAll('’', "'").replace(/[.!?。…]+$/u, '').trim()))
+        errors.push('change')
+    }
+    if (!missing(timeRange)) {
+      const seconds = stampSeconds(timeRange)
+      if (seconds === null || (Object.hasOwn(x, 'duration') && (!positive(x.duration) || seconds >= x.duration)))
         errors.push('timeRange')
     }
-    if (
-      type === 'SYNTHETIC' &&
-      typeof answers.change === 'string' &&
-      unknownChanges.has(answers.change.trim().toLowerCase().replaceAll('’', "'"))
-    )
-      errors.push('change')
   }
   if (errors.length) return { state: 'INVALID', write: false, missing: errors, target }
   const absent = expected.filter((k) => !Object.hasOwn(answers, k) || missing(answers[k]))
@@ -98,11 +104,6 @@ function assemble(x: unknown, issue: () => unknown): Draft {
   if (
     id === 'I1' &&
     (answers.subject !== 'SELF' || answers.relationship !== 'SELF' || answers.position !== 'PHOTO')
-  )
-    return rejected()
-  if (
-    id === 'Y1' &&
-    (answers.position !== 'VIDEO' || (answers.medium !== 'IMAGE' && answers.medium !== 'VOICE'))
   )
     return rejected()
   if (id === 'F1' && answers.consent !== false) return guide()
@@ -139,5 +140,5 @@ export function prepareDraft(x: unknown, basis: Versioned, posts: PublicPost[], 
   if (hits.length !== 1 || hits[0].version !== basis.version) return rejected()
   const { duration } = hits[0]
   if (basis.service === 'VIDEO' && !positive(duration)) return rejected()
-  return assemble({ ...x, duration }, issue)
+  return assemble({ ...x, duration }, issue, hits[0])
 }
