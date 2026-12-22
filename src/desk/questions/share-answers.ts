@@ -1,0 +1,131 @@
+import { isText, type HarmType } from "../eligibility/check-eligibility.ts";
+
+export type Answer = string | boolean;
+
+/** One post, the reason chosen for it, its question list and the confirmed answers. */
+export type QuestionTarget = {
+  caseId: string;
+  person: string;
+  purpose: string;
+  facts: string;
+  type: HarmType;
+  /** `service/postId` */
+  target: string;
+  /** Fields whose answer is shared between targets of the same group. */
+  common: string[];
+  /** Fields confirmed for this target alone. */
+  local: string[];
+  answers: Record<string, Answer>;
+  evidenceVersion?: number;
+  version?: number;
+};
+
+/** `[facts, evidenceVersion, version]` */
+export type Evidence = [facts: string, evidenceVersion: number, version: number];
+
+/** What the caller kept from the last result for one target. */
+export type PreviousRecord = {
+  type: HarmType;
+  answers: Record<string, Answer>;
+  missing: string[];
+  answerVersion: number;
+  target?: string;
+  evidence?: Evidence;
+};
+
+export type ShareInput = {
+  targets: QuestionTarget[];
+  /** Keyed by `target`. */
+  previous?: Record<string, PreviousRecord>;
+};
+
+export type SharedTarget = {
+  target: string;
+  type: HarmType;
+  answers: Record<string, Answer>;
+  missing: string[];
+  answerVersion: number;
+  evidence?: Evidence;
+};
+
+/** One thing to ask, and the targets its answer is used for. */
+export type Question = { field: string; targets: string[] };
+
+export type ShareResult =
+  | { targets: SharedTarget[]; questions: Question[]; blocked?: string[] }
+  | { state: "CONFLICT"; field: string }
+  | { state: "HOLD" };
+
+/** Targets with equal keys may share the answers of their `common` fields. */
+function groupKey({ caseId, person, purpose, facts, evidenceVersion, type }: QuestionTarget): string {
+  return JSON.stringify([caseId, person, purpose, facts, evidenceVersion ?? null, type]);
+}
+
+/** The answer a target brought for a field. A blank string is no answer. */
+function ownAnswer({ answers }: QuestionTarget, field: string): Answer | undefined {
+  const value = Object.hasOwn(answers, field) ? answers[field] : undefined;
+  return typeof value === "string" && !isText(value.trim()) ? undefined : value;
+}
+
+/** For each group, the answers its targets brought for their `common` fields. */
+function collectShared(targets: QuestionTarget[]): Map<string, Map<string, Answer>> {
+  const groups = new Map<string, Map<string, Answer>>();
+  for (const item of targets) {
+    const key = groupKey(item);
+    const shared = groups.get(key) ?? new Map<string, Answer>();
+    groups.set(key, shared);
+    for (const field of item.common) {
+      const value = ownAnswer(item, field);
+      if (value !== undefined) shared.set(field, value);
+    }
+  }
+  return groups;
+}
+
+/** The answers and gaps of one target, in the order of its question list. */
+function shareTarget(item: QuestionTarget, shared: Map<string, Answer>): SharedTarget {
+  const answers: [string, Answer][] = [];
+  const missing: string[] = [];
+  for (const field of [...item.common, ...item.local]) {
+    const value = item.common.includes(field) ? shared.get(field) : ownAnswer(item, field);
+    if (value === undefined) missing.push(field);
+    else answers.push([field, value]);
+  }
+  // fromEntries defines own properties, so a field named `__proto__` stays a field.
+  return { target: item.target, type: item.type, answers: Object.fromEntries(answers), missing, answerVersion: 1 };
+}
+
+/** One entry for each missing `common` field of a group, and one for each missing `local` field. */
+function askQuestions(rows: [QuestionTarget, SharedTarget][]): Question[] {
+  const questions: Question[] = [];
+  const sharedQuestions = new Map<string, Question>();
+  for (const [item, { target, missing }] of rows) {
+    for (const field of missing) {
+      const key = item.common.includes(field) ? JSON.stringify([groupKey(item), field]) : undefined;
+      const asked = key === undefined ? undefined : sharedQuestions.get(key);
+      if (asked) {
+        asked.targets.push(target);
+        continue;
+      }
+      const question = { field, targets: [target] };
+      questions.push(question);
+      if (key !== undefined) sharedQuestions.set(key, question);
+    }
+  }
+  return questions;
+}
+
+/**
+ * Shares confirmed answers between targets and lists what is still to ask. Pure:
+ * it neither calls a tool nor stores or sends anything.
+ */
+export function shareAnswers(input: unknown): ShareResult {
+  // The shape is not checked yet: malformed input is not turned into HOLD here.
+  const { targets } = input as ShareInput;
+  const shared = collectShared(targets);
+  const rows = targets.map((item): [QuestionTarget, SharedTarget] => [
+    item,
+    shareTarget(item, shared.get(groupKey(item))!),
+  ]);
+  return { targets: rows.map(([, result]) => result), questions: askQuestions(rows) };
+}
