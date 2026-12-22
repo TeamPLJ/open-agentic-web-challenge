@@ -111,7 +111,7 @@ const operator = (post) =>
           : 'Show preview') +
       '</button>' +
       (post.previewRef
-        ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">Edit caption</button>'
+        ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">Simulate edit</button>'
         : '') +
       '</div>'
 const search = (placeholder) =>
@@ -256,7 +256,7 @@ function showLinks(id) {
       option(
         'sample',
         'Sample URL',
-        'Paste this URL into the public search test. It won’t open in a browser.',
+        'For the separate victim desk demo. This sample URL won’t open in a browser or work in site search.',
         sample,
       ) +
       option('local', 'Local link', 'Use this link to reopen the post on this computer.', local) +
@@ -309,8 +309,6 @@ function showComposer() {
       '</div>',
   )
 }
-// Clear media before a permission-changing request. A hash change must not
-// rebuild old posts while a newer role or revision is already known.
 let interrupted
 function rememberView() {
   const player = root.querySelector('video')
@@ -328,8 +326,7 @@ function restoreView() {
   if (!saved || saved.epoch !== state.epoch || saved.route !== route()) return
   const player = root.querySelector('video')
   // The media path includes the post version. Never revive a withdrawn preview.
-  if (saved.src && saved.src !== player?.getAttribute('src')) return
-  if (saved.src) {
+  if (saved.src && saved.src === player?.getAttribute('src')) {
     player.currentTime = saved.time
     if (saved.playing) player.play().catch(() => {})
   }
@@ -340,6 +337,8 @@ function restoreView() {
     if (index >= 0) modal.querySelectorAll('input[name=choice]')[index].checked = true
   }
 }
+// Clear media before a permission-changing request. A hash change must not
+// rebuild old posts while a newer role or revision is already known.
 function suspend() {
   cleanup()
   clearTimeout(timer)
@@ -433,6 +432,7 @@ async function mutate(path, data, after) {
   const seq = ++generation
   const epoch = state.epoch
   const page = visit
+  if (path === 'moderate') rememberView()
   suspend()
   root.setAttribute('inert', '')
   try {
@@ -483,7 +483,7 @@ function toggle(act, id, button) {
   const set = local[act]
   const active = !set.delete(id)
   if (active) set.add(id)
-  if (route() === act && !active) return render()
+  if (route() === act) return render()
   if (act === 'following') {
     const label = video ? (active ? 'Subscribed' : 'Subscribe') : (active ? 'Following' : 'Follow')
     for (const control of root.querySelectorAll('[data-act="following"]')) {
