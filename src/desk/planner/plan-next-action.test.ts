@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { planNextAction, type PlanInput } from "./plan-next-action.ts";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
+
+/** Issue #11 case 1: the normal input every other case overrides. */
+function baseInput(overrides: Partial<PlanInput> = {}): PlanInput {
+  return {
+    site: "VIDEO",
+    active: true,
+    sites: ["SOCIAL", "VIDEO"],
+    available: ["SOCIAL", "VIDEO"],
+    clue: "ACCOUNT",
+    purposes: ["ACCOUNT", "PUBLIC", "REPORT"],
+    remaining: 5,
+    ...overrides,
+  };
+}
+
+test("case 1: an ACCOUNT clue plans lookup_profile without inventing an alias", () => {
+  const plan = planNextAction(baseInput());
+  assert.deepStrictEqual(plan, { site: "VIDEO", action: "lookup_profile", remaining: 5 });
+  assert.equal("alias" in plan, false);
+});
+
+test("case 6: the confirmed alias is passed along", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ alias: "demo" })), {
+    alias: "demo",
+    action: "lookup_profile",
+    site: "VIDEO",
+    remaining: 5,
+  });
+});
+
+test("case 7: a URL clue plans get_post_public with service and postId", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ clue: "URL", service: "VIDEO", postId: "51" })), {
+    action: "get_post_public",
+    service: "VIDEO",
+    postId: "51",
+    site: "VIDEO",
+    remaining: 5,
+  });
+});
+
+test("a URL clue without service or postId carries no default for them", () => {
+  const plan = planNextAction(baseInput({ clue: "URL" }));
+  assert.deepStrictEqual(plan, { site: "VIDEO", action: "get_post_public", remaining: 5 });
+});
+
+test("planning leaves the input unchanged and does no I/O", () => {
+  const input = baseInput({ alias: "demo" });
+  const snapshot = structuredClone(input);
+  const calls = recordGlobalIo(() => void planNextAction(input));
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(input, snapshot);
+  assert.equal(input.remaining, 5);
+});
+
+test("the module imports nothing outside the project", () => {
+  assert.deepStrictEqual(externalImports(new URL("./plan-next-action.ts", import.meta.url)), []);
+});
