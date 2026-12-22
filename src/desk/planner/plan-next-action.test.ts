@@ -79,3 +79,40 @@ test("planning leaves the input unchanged and does no I/O", () => {
 test("the module imports nothing outside the project", () => {
   assert.deepStrictEqual(externalImports(new URL("./plan-next-action.ts", import.meta.url)), []);
 });
+
+test("a clue whose purpose was not granted is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ purposes: ["PUBLIC"] })), { state: "REPLAN" });
+  assert.deepStrictEqual(planNextAction(baseInput({ clue: "URL", purposes: ["ACCOUNT"] })), { state: "REPLAN" });
+});
+
+test("a clue without a rule is REPLAN, including submit_hash", () => {
+  for (const clue of ["submit_hash", "PHONE", "", "toString", "__proto__"]) {
+    const plan = planNextAction(baseInput({ clue, purposes: ["ACCOUNT", "PUBLIC", "HASH"] }));
+    assert.deepStrictEqual(plan, { state: "REPLAN" }, clue);
+  }
+});
+
+test("malformed input is REPLAN, never a throw", () => {
+  const broken: Record<string, unknown>[] = [
+    { site: 1 },
+    { active: "true" },
+    { sites: "VIDEO" },
+    { available: undefined },
+    { clue: null },
+    { purposes: "ACCOUNT" },
+    { remaining: "5" },
+    { remaining: 1.5 },
+    { remaining: Number.NaN },
+    { remaining: undefined },
+    { alias: 7 },
+    { clue: "URL", service: 1 },
+    { clue: "URL", postId: 51 },
+  ];
+  for (const overrides of broken) {
+    const plan = planNextAction(baseInput(overrides as Partial<PlanInput>));
+    assert.deepStrictEqual(plan, { state: "REPLAN" }, JSON.stringify(overrides));
+  }
+  for (const input of [null, undefined, "VIDEO", []]) {
+    assert.deepStrictEqual(planNextAction(input as unknown as PlanInput), { state: "REPLAN" });
+  }
+});

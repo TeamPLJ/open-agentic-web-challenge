@@ -27,15 +27,44 @@ export interface Stop {
   state: "OVER_BUDGET" | "REPLAN";
 }
 
+/** The purpose each clue needs. R08 checks it again right before the call. */
+const PURPOSE_FOR_CLUE: Record<string, string> = { ACCOUNT: "ACCOUNT", URL: "PUBLIC" };
+
+function isStringList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isOptionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
+}
+
+/** The input comes from other modules at run time, so its types are not taken on trust. */
+function isWellFormed(input: Readonly<PlanInput>): boolean {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    typeof input.site === "string" &&
+    typeof input.active === "boolean" &&
+    isStringList(input.sites) &&
+    isStringList(input.available) &&
+    typeof input.clue === "string" &&
+    isStringList(input.purposes) &&
+    Number.isInteger(input.remaining) &&
+    [input.alias, input.service, input.postId].every(isOptionalString)
+  );
+}
+
 /**
  * Chooses the next virtual tool and its arguments. Pure: it neither calls the tool
  * nor spends `remaining`.
  */
 export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
+  if (!isWellFormed(input)) return { state: "REPLAN" };
   const { site, remaining } = input;
   if (remaining <= 0) return { state: "OVER_BUDGET" };
   if (input.active !== true) return { state: "REPLAN" };
   if (!input.sites.includes(site) || !input.available.includes(site)) return { state: "REPLAN" };
+  if (!input.purposes.includes(PURPOSE_FOR_CLUE[input.clue])) return { state: "REPLAN" };
   if (input.clue === "URL") {
     return {
       site,
