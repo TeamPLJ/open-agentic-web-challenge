@@ -28,7 +28,7 @@ test('D02 and D05 permit a draft only, D12 independently checks the chosen desti
   }
 })
 
-test('unrelated consents, expired scope and missing synthetic references do not issue numbers', () => {
+test('unrelated consents, inactive grants and missing synthetic references do not issue numbers', () => {
   const eligible = checkEligibility({ ...person, type: 'NCII' })
   assert.ok('types' in eligible)
   const other = issueGrant({ caseId: 'C6', sites: ['SOCIAL'], grant: 'G2', purposes: ['REPORT', 'HASH', 'PROTECT'],
@@ -51,7 +51,31 @@ test('unrelated consents, expired scope and missing synthetic references do not 
 
 test('D06 public investigation does not submit a copy', () => {
   for (const clue of ['COPY', 'submit_hash']) {
-    const plan = planNextAction({ ...grant, site: 'SOCIAL', available: ['SOCIAL'], remaining: 1, clue })
+    const plan = planNextAction({ ...grant, purposes: ['ACCOUNT', 'PUBLIC', 'HASH'], site: 'SOCIAL', available: ['SOCIAL'], remaining: 1, clue })
     assert.deepEqual(plan, { state: 'REPLAN' })
   }
+})
+
+test('a grant carrying STATUS or existing request numbers cannot reserve a draft number', () => {
+  const eligible = checkEligibility({ ...person, type: 'NCII' })
+  assert.ok('types' in eligible)
+  const mixed = issueGrant({ caseId: 'C6', sites: ['SOCIAL'], grant: 'G3', purposes: ['HASH', 'STATUS'],
+    requestIds: ['Q1'], consents: { fingerprint: true, statusCheck: true } })
+  assert.ok(mixed.active)
+  let calls = 0
+  for (const scoped of [mixed, { ...mixed, requestIds: [] }, { ...grant, requestIds: ['Q1'] }]) {
+    const result = hashFromDesk(eligible, scoped, 'SOCIAL', copy, () => { calls++; return 'QH1' })
+    assert.deepEqual(result, { state: 'STOP' })
+  }
+  assert.equal(calls, 0)
+})
+
+test('a copy result whose reference cannot be read stops before issuance', () => {
+  const eligible = checkEligibility({ ...person, type: 'NCII' })
+  assert.ok('types' in eligible)
+  let calls = 0
+  const unreadable = { ...copy, get ref() { throw Error('unreadable') } }
+  const result = hashFromDesk(eligible, grant, 'SOCIAL', unreadable, () => { calls++; return 'QH1' })
+  assert.deepEqual(result, { state: 'STOP' })
+  assert.equal(calls, 0)
 })
