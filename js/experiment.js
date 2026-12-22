@@ -148,8 +148,12 @@ function turnStudy(items, probes, rule) {
 // ---- 실험 4: 사본 찾기 (PDQ vs SSCD)
 // 사진마다 사본 5가지를 만들어 원본과의 SSCD 유사도·PDQ 거리를 보고, 사본이 아닌 사진 쌍의 SSCD 유사도와 비교
 export const COPY_VARIANTS = [
-  ["crop70", "가운데 70% 자르기"], ["crop50", "가운데 50% 자르기"], ["corner60", "왼쪽 위 60% 자르기"],
-  ["small_jpeg", "절반 크기 + JPEG 품질 50"], ["border", "둘레에 흰 여백 15%"],
+  // 이름의 숫자는 남은 넓이. 실제 조건: 가로·세로를 각각 70% · 50% · 60% 만 남김 / 가로·세로 절반 + JPEG 품질 50 / 긴 변의 15% 만큼 흰 여백
+  ["crop70", "가장자리를 잘라 냄 (사진의 약 절반이 남음)"],
+  ["crop50", "가장자리를 많이 잘라 냄 (4분의 1만 남음)"],
+  ["corner60", "왼쪽 위만 남기고 잘라 냄 (약 3분의 1만 남음)"],
+  ["small_jpeg", "자르지 않고 작게 줄이고 화질을 낮춤 (내용은 전부 남음)"],
+  ["border", "자르지 않고 둘레에 흰 테두리를 붙임 (내용은 전부 남음)"],
 ];
 
 /** rows: [{label, person, pose, sscd, pdq(hex), vars: {id: {sscd, pdq_distance}}}] */
