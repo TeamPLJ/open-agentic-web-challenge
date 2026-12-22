@@ -13,7 +13,7 @@ const media = (name: string, video: boolean) =>
 type PrivateRoute = (req: Req, res: Res, path: string, session: Session, changed: (account: string) => void) => Promise<void>
 
 export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: (db: Library) => PrivateRoute) {
-  const origin = 'http://127.0.0.1:' + port
+  const { origin, host } = new URL('http://127.0.0.1:' + port)
   const db = new Library(site)
   const ctx = { site, origin, desk, db }
   const privateRoute = attach?.(db)
@@ -50,7 +50,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
   }
   async function handle(req: Req, res: Res) {
     protect(res)
-    if (req.headers.host !== '127.0.0.1:' + port) return fail(res, 403)
+    if (req.headers.host !== host && req.headers.host !== '127.0.0.1:' + port) return fail(res, 403)
     const route = (req.url ?? '').split('?')[0]
     const get = req.method === 'GET'
     // Public definitions and the read-only MCP never open or forward a login.
@@ -144,7 +144,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       'epoch' in x
     ) {
       if (session.epoch !== x.epoch) return fail(res, 409)
-      if (!db.moderate(session, x, x.operation)) return fail(res, 403)
+      if (!db.moderate(session, x, x.operation)) {
+        if (accounts[session.identity].role === 'OPERATOR') {
+          const current = db.status(x)
+          if (current && current.version !== x.version) return json(res, 409, { error: 'POST_CHANGED' })
+        }
+        return fail(res, 403)
+      }
       broadcast()
     } else return fail(res)
     json(res, 200, db.state(session))

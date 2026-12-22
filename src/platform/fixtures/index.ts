@@ -65,7 +65,7 @@ export function solve(x: unknown): Result {
     if (!versioned(p)) return { rows: [], previewRef: null }
     const hits = rows.filter((r) => same(r, p))
     return hits.length === 1 && hits[0].version === p.version
-      ? { rows: hits, previewRef: '/preview/' + key(p) + '/' + p.version }
+      ? { rows: [{ ...hits[0] }], previewRef: '/preview/' + key(p) + '/' + p.version }
       : { rows: [], previewRef: null }
   }
   return { rows: [...rows] }

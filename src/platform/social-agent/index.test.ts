@@ -69,6 +69,11 @@ test("D06 candidate references keep PROFILE/17 separate from PHOTO/17 even in pa
   const second = await selectSocialTool(follow("A2"), runtime({ propose: async () => openPhoto }));
   resolve({ action: "get_post_public", args: profile });
   assert.deepEqual(second, openPhoto);
+  for (const args of [profile, { ...photo, postId: "18" }, { ...photo, caseId: "C6" }]) {
+    assert.deepEqual(await selectSocialTool(follow("A2"), runtime({
+      propose: async () => ({ action: "get_post_public", args }),
+    })), { code: "INVALID_PROPOSAL" });
+  }
   assert.deepEqual(await first, { action: "get_post_public", args: profile });
   assert.deepEqual(await selectSocialTool(follow("A1"), runtime({ propose: async () => openPhoto })),
     { code: "INVALID_PROPOSAL" });
@@ -94,6 +99,9 @@ test("bad input, expired authority, wrong definition and missing tools never inv
       ({ ...agent, tools: [{ ...agent.tools[0], tools }] })),
   ]) assert.deepEqual(await invoke(plan(), { agent: broken }), { code: "UNSUPPORTED", reason: "DEFINITION" });
   assert.deepEqual(await invoke(plan(), { available: ["protect"] }), { code: "UNSUPPORTED", reason: "NO_TOOL" });
+  const noTool = { code: "UNSUPPORTED", reason: "NO_TOOL" };
+  assert.deepEqual(await invoke(plan(), { available: ["get_post_public"] }), noTool);
+  assert.deepEqual(await invoke(plan({ clue: "URL", ...photo }), { available: ["lookup_profile"] }), noTool);
   assert.equal(calls, 0);
 });
 
@@ -109,10 +117,10 @@ test("never repair a proposal that adds data, changes the target or requests a w
 
 test("model cannot expand the tool set or edit the original goal", async () => {
   const result = await selectSocialTool(plan(), runtime({
-    available: ["get_post_public"],
+    available: ["lookup_profile"],
     propose: async request => {
-      request.tools.push("lookup_profile");
-      return lookup;
+      request.tools.push("get_post_public");
+      return openPhoto;
     },
   }));
   assert.deepEqual(result, { code: "INVALID_PROPOSAL" });

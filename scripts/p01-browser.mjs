@@ -167,6 +167,11 @@ try {
   await a.waitForFunction(() => document.querySelector('video')?.currentTime >= 11.9)
   const old = await a.locator('video').elementHandle()
   assert.equal(await moderate('51', 'REVISE'), 200)
+  const stale = { epoch: 2, service: 'VIDEO', postId: '51', version: 1, operation: 'PRIVATE' }
+  const conflict = await req.post(base + '/moderate', { data: stale, headers: { Origin: frame.ctx.origin } })
+  assert.equal(conflict.status(), 409)
+  assert.deepEqual(await conflict.json(), { error: 'POST_CHANGED' })
+  assert.equal(await write(ctx.request, 'moderate', { ...stale, epoch }), 403)
   await old.waitForElementState('hidden', { timeout: 3000 })
   const resumed = await a.locator('video').evaluate(async v => {
     if (!v.readyState) await new Promise(resolve => v.addEventListener('loadedmetadata', resolve, { once: true }))
@@ -267,7 +272,15 @@ try {
         assert.equal(await reader.locator('[data-post="' + id + '"], a[href="#post/' + id + '"]').count(), 0)
       }
     }
-    await reviewer.locator('[data-op=PRIVATE][data-id="' + id + '"]').click()
+    const hide = reviewer.locator('[data-op=PRIVATE][data-id="' + id + '"]')
+    // Replay an older version at the HTTP boundary. Only the current one may be hidden.
+    await reviewer.route('**/moderate', route => route.continue({
+      postData: JSON.stringify({ ...route.request().postDataJSON(), version: version - 1 }),
+    }), { times: 1 })
+    await hide.click()
+    await reviewer.locator('#toast.show').filter({ hasText: 'This post changed.' }).waitFor()
+    assert.deepEqual(await visibility(), { status: 'PUBLIC' })
+    await hide.click()
     const privateNotice = app === frame ? 'This video is private.' : 'This post is private.'
     for (const page of [reader, reviewer]) await page.getByText(privateNotice).waitFor()
     assert.deepEqual(await visibility(), { status: 'PRIVATE' })
@@ -307,6 +320,11 @@ try {
     await reviewer.locator('main .empty').waitFor()
     assert.equal(await remaining.count(), 0)
     await reader.getByText(missing).waitFor()
+    if (app === frame) {
+      await reader.goto(origin + '/#channel/demo')
+      await reader.getByText('No public videos', { exact: true }).waitFor()
+      assert.equal(await reader.locator('main h1').innerText(), 'Channel')
+    }
     await reader.close()
     await reviewer.close()
     console.log('Private, public again, deletion, cancellation, second session, search, links and retained neighbour OK', id)

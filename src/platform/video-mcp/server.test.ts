@@ -52,6 +52,26 @@ test('P05 on the same Frame server as P01', async t => {
   const position = { service: 'VIDEO', postId: '53' } as const
   const list = async () => (await call('lookup_profile', { alias: 'demo' })).result.structuredContent.posts
   const one = async () => (await call('get_post_public', position)).result.structuredContent
+  await t.test('both sites negotiate only versions supported by the single-message server', async () => {
+    for (const site of [weave, frame]) {
+      const url = site.origin + '/mcp'
+      const send = (message: unknown, version?: string) => fetch(url, {
+        method: 'POST', body: JSON.stringify(message),
+        headers: { origin: frame.desk, 'content-type': 'application/json', accept: headers.accept,
+          ...(version && { 'mcp-protocol-version': version }) },
+      })
+      for (const protocolVersion of ['2025-03-26', '2025-06-18', '2025-11-25']) {
+        const params = { protocolVersion, capabilities: {}, clientInfo: { name: 'test', version: '1' } }
+        const init = await send({ jsonrpc: '2.0', id: 1, method: 'initialize', params })
+        const negotiated = (await init.json()).result.protocolVersion
+        assert.equal(negotiated, protocolVersion === '2025-03-26' ? '2025-11-25' : protocolVersion)
+        const ping = { jsonrpc: '2.0', id: 2, method: 'ping' }
+        const reply = await send(ping, protocolVersion)
+        assert.equal(reply.status, protocolVersion === '2025-03-26' ? 400 : 200)
+        if (reply.ok) assert.deepEqual((await reply.json()).result, {})
+      }
+    }
+  })
   await t.test('P03 selects just the newly published video from a three-video channel', async () => {
     assert.deepEqual(await one(), { code: 'EMPTY' })
     assert.equal((await list()).length, 2)

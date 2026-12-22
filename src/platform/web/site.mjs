@@ -485,13 +485,16 @@ async function mutate(path, data, after) {
     })
     if (seq !== generation) return
     if (!res.ok) {
+      let message = 'Couldn’t complete this action. Check the post and your permissions.'
+      if (res.status === 409) {
+        const conflict = await res.json().catch(() => null)
+        message = conflict?.error === 'POST_CHANGED'
+          ? 'This post changed. Review the latest version before trying again.'
+          : 'Your account changed. Try again with the current account.'
+      }
+      if (seq !== generation) return
       await refresh()
-      if (state)
-        notify(
-          res.status === 409
-            ? 'Your account changed. Try again with the current account.'
-            : 'Couldn’t complete this action. Check the post and your permissions.',
-        )
+      if (state) notify(message)
       return
     }
     const next = await siteResponse(res, document.body.dataset.site)

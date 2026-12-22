@@ -52,13 +52,20 @@ test('keep public fields only and never pass through video rows', () => {
   assert.deepEqual(solve({ ...account, rows: rows.slice(1) }), { code: 'EMPTY' })
 })
 
-test('missing and ambiguous results remain distinct through the D07 handoff', () => {
+test('D07 stops on the original URL for missing and ambiguous posts', () => {
   const tool = readTool('get_post_public', profile)!
   const row = { ...profile, version: 2 }
   for (const rows of [undefined, [row, row], [null], [{ ...profile, version: 0 }], []]) {
     const { code } = lookup(tool, rows)
     assert.equal(code, rows?.length === 0 ? 'EMPTY' : 'LOOKUP_FAILED')
-    assert.deepEqual(replanAfterFailure({ code, remaining: 1, allowed: ['SOCIAL', 'VIDEO'], tried: ['SOCIAL'] }),
-      { state: 'REPLAN', site: 'VIDEO' })
+    assert.deepEqual(replanAfterFailure({ code, remaining: 1, allowed: ['SOCIAL'], tried: ['SOCIAL'] }),
+      { state: 'STOP', calls: 0 })
   }
+})
+
+test('D07 may try Frame for an account authorized on both sites', () => {
+  const { code } = solve({ ...account, rows: [] })
+  assert.equal(code, 'EMPTY')
+  assert.deepEqual(replanAfterFailure({ code, remaining: 1, allowed: ['SOCIAL', 'VIDEO'], tried: ['SOCIAL'] }),
+    { state: 'REPLAN', site: 'VIDEO' })
 })

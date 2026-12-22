@@ -18,7 +18,7 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 
 서버는 실행 중에 공개 상태와 버전을 관리한다. 비공개 글은 다시 공개할 수 있도록 보관한다. 삭제하면 해당 게시물의 식별자와 마지막 버전으로 삭제 상태만 기록한다. 공용 시연 파일은 그대로 둔다. 재시작하면 전체 시연이 초기화된다.
 
-계정과 게시물은 시연용이다. 풍경 일러스트와 무음 애니메이션은 프로젝트에서 직접 제작한 합성 자료다. 실제 업로드, 신고, 외부 조회 도구는 이 실행기에 포함되지 않는다. 두 사이트의 계정 상태는 서로 독립적이다.
+계정과 게시물은 시연용이다. 풍경 일러스트와 무음 애니메이션은 프로젝트에서 직접 제작한 합성 자료다. 두 사이트의 로컬 MCP로 공개 게시물과 계정을 조회할 수 있다. 실제 파일 업로드와 신고 발송은 지원하지 않는다. 두 사이트의 계정 상태는 서로 독립적이다.
 
 ## 시연 화면
 
@@ -34,6 +34,6 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 
 ## 시험
 
-저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 시험만 실행하려면 `node --test "src/platform/fixtures/*.test.ts"`를 쓴다.
+저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 단독 시험은 `node --test src/platform/fixtures/fixtures.test.ts src/platform/fixtures/catalog.test.ts`로 실행한다. D03·D04 연결 확인은 [별도 시험](fixtures/desk.test.ts)에 있다.
 
 Chrome이 설치된 환경에서 추가 탭 시험은 `npm install --no-save --package-lock=false playwright-core@1.66.1` 후 `node scripts/p01-browser.mjs`로 실행한다. 로컬 포트 4521·4522를 사용한다.
