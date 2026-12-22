@@ -3,7 +3,7 @@
  * video path on the social host is not in this table. The hosts are virtual
  * (spec: 가상 호스트).
  */
-const ALLOWED = [
+export const ALLOWED = [
   { host: "social.example", site: "SOCIAL", services: ["PROFILE", "PHOTO"] },
   { host: "video.example", site: "VIDEO", services: ["VIDEO"] },
 ] as const;
@@ -24,7 +24,8 @@ export type AddressResult = AddressClue | AddressRejection;
 const invalid = (): AddressRejection => ({ state: "INVALID" });
 
 const MAX_INPUT_LENGTH = 2048;
-const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+/** `0`, or up to 18 ASCII digits without a leading zero. */
+export const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
 
 /**
  * The D04 test boundary. `url` is untrusted: a non-string throws a TypeError,

@@ -1,3 +1,5 @@
+import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
+
 export type CandidateKey = [caseId: string, site: string, service: string, postId: string];
 
 /** One stored candidate. `candidate` is its number, kept for as long as the key is. */
@@ -21,22 +23,16 @@ export type DedupResult = (Row & { review: boolean }) | { state: "HOLD" };
 
 const HOLD = { state: "HOLD" } as const;
 
-/** The services each site has. Any other pair is not a public post. */
-const SERVICES = new Map([
-  ["SOCIAL", ["PROFILE", "PHOTO"]],
-  ["VIDEO", ["VIDEO"]],
-]);
+/** The services each site has, from D04's table. Any other pair is not a public post. */
+const SERVICES = new Map<string, readonly string[]>(ALLOWED.map(({ site, services }) => [site, services]));
 
 /** Element by element: joined strings could collide on a separator inside a part. */
 function sameKey(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-/** D04's post number rule: `0`, or up to 18 ASCII digits without a leading zero. */
-const POST_ID = /^(?:0|[1-9][0-9]{0,17})$/;
-
 function isPostId(value: unknown): boolean {
-  return typeof value === "string" && POST_ID.test(value);
+  return typeof value === "string" && POST_ID_PATTERN.test(value);
 }
 
 function isVersion(value: unknown): boolean {
