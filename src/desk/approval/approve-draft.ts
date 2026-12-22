@@ -1,6 +1,6 @@
 import { ALLOWED } from "../address/check-address.ts";
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isHarmType, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** What the user saw and approved besides the body. */
 export type Binding = {
@@ -20,7 +20,12 @@ export type Binding = {
 
 export type ReportBody = { postId: string; formId: string; category: string; requestId: string };
 
-export type ApprovalResult = { once: true; binding: Binding; body: ReportBody } | { state: "STOP"; calls: 0 };
+/** A copy fingerprint, a protection or its cancellation. */
+export type RefBody = { kind: string; ref: string; requestId: string };
+
+export type ApprovalResult =
+  | { once: true; binding: Binding; body: ReportBody | RefBody }
+  | { state: "STOP"; calls: 0 };
 
 const STOP = { state: "STOP", calls: 0 } as const;
 
@@ -35,6 +40,19 @@ const FORMS = new Map<string, Form>([
   ["I1", { service: "PHOTO", reasons: NOT_IMPERSONATION }],
   ["I2", { service: "PHOTO", reasons: ["IMPERSONATION"] }],
   ["Y1", { service: "VIDEO", reasons: NOT_IMPERSONATION }],
+]);
+
+type RefAction = { purpose: string; takes: (site: string, reason: HarmType) => boolean };
+
+/** The actions on a copy or registration: the one purpose of each, and the sites and reasons it takes. */
+const REF_ACTIONS = new Map<string, RefAction>([
+  ["submit_hash", { purpose: "HASH", takes: (site, reason) => site === "SOCIAL" && reason !== "IMPERSONATION" }],
+  ["protect", {
+    purpose: "PROTECT",
+    takes: (site, reason) => reason === "SYNTHETIC" || (site === "SOCIAL" && reason === "IMPERSONATION"),
+  }],
+  // The input does not tell where the registration was made, so no site or reason is ruled out.
+  ["cancel", { purpose: "CANCEL", takes: () => true }],
 ]);
 
 /** A non-blank string with no surrounding space. */
@@ -62,6 +80,13 @@ function readReportBody(value: unknown): ReportBody | undefined {
   const { postId, formId, category, requestId } = value;
   if (!isPostId(postId) || !isExact(formId) || !isExact(category) || !isExact(requestId)) return undefined;
   return { postId, formId, category, requestId };
+}
+
+function readRefBody(value: unknown): RefBody | undefined {
+  if (!isRecord(value)) return undefined;
+  const { kind, ref, requestId } = value;
+  if (!isExact(kind) || !isExact(ref) || !isExact(requestId)) return undefined;
+  return { kind, ref, requestId };
 }
 
 /**
@@ -92,7 +117,30 @@ function isApprovedReport({ postId, formId, category }: ReportBody, binding: Bin
 }
 
 /**
- * Checks the report the user approved against the grant record and the context of
+ * Whether the body names what was approved, for a site and a reason that take the
+ * action. The reference is compared as it is: it is not a post to rebuild.
+ */
+function isApprovedRef({ kind, ref }: RefBody, { action, purpose, site, reason, target }: Binding): boolean {
+  const rule = REF_ACTIONS.get(action);
+  if (!rule || purpose !== rule.purpose) return false;
+  if (kind !== purpose || ref !== target) return false;
+  return isHarmType(reason) && rule.takes(site, reason);
+}
+
+/** The body of a report, when it is the one approved. */
+function approvedReport(value: unknown, binding: Binding): ReportBody | undefined {
+  const body = readReportBody(value);
+  return body && isApprovedReport(body, binding) ? body : undefined;
+}
+
+/** The body of any other action, when it is the one approved. */
+function approvedRef(value: unknown, binding: Binding): RefBody | undefined {
+  const body = readRefBody(value);
+  return body && isApprovedRef(body, binding) ? body : undefined;
+}
+
+/**
+ * Checks the body the user approved against the grant record and the context of
  * that approval, and gives a one-time approval for exactly that `binding` and
  * `body`. Pure: it neither calls a tool nor stores or sends anything. A refusal or
  * any mismatch is STOP.
@@ -111,9 +159,9 @@ export function approveDraft(input: unknown): ApprovalResult {
   const { grantRecord, postVersion, restored, approved, active, sent } = input;
   if (approved !== true || active !== true || sent !== false || restored !== false) return STOP;
   const binding = readBinding(input.binding);
-  const body = readReportBody(input.body);
-  if (!binding || !body) return STOP;
+  if (!binding || postVersion !== binding.version) return STOP;
   if (!isAllowedBy(grantRecord, binding) || !isOriginOf(binding.site, binding.origin)) return STOP;
-  if (postVersion !== binding.version || !isApprovedReport(body, binding)) return STOP;
+  const body = binding.action === "report" ? approvedReport(input.body, binding) : approvedRef(input.body, binding);
+  if (!body) return STOP;
   return { once: true, binding, body };
 }
