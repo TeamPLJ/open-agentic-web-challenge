@@ -42,12 +42,17 @@ const HOLD = { state: "HOLD" } as const;
 /** The services each site has, from D04's table. Any other pair is not a public post. */
 const SERVICES = new Map<string, readonly string[]>(ALLOWED.map(({ site, services }) => [site, services]));
 
+/** Whether `service` is one that `site` has. */
+export function isSiteService(site: unknown, service: unknown): boolean {
+  return SERVICES.get(site as string)?.includes(service as string) ?? false;
+}
+
 /** Element by element: joined strings could collide on a separator inside a part. */
-function sameKey(left: readonly string[], right: readonly string[]): boolean {
+export function sameKey(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-function isPostId(value: unknown): value is string {
+export function isPostId(value: unknown): value is string {
   return typeof value === "string" && POST_ID_PATTERN.test(value);
 }
 
@@ -86,7 +91,7 @@ function judgePost(caseId: string, post: unknown, rows: readonly Row[], issued: 
   if (!isRecord(post)) return HOLD;
   const { site, service, postId, version, code } = post;
   if (code !== "MATCH") return HOLD;
-  if (!SERVICES.get(site as string)?.includes(service as string)) return HOLD;
+  if (!isSiteService(site, service)) return HOLD;
   if (!isPostId(postId) || !isVersion(version)) return HOLD;
   const key = [caseId, site, service, postId] as CandidateKey;
   const stored = rows.find((row) => sameKey(row.key, key));

@@ -1,5 +1,4 @@
-import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
-import { isCandidateNumber, isVersion } from "../candidates/dedup-candidate.ts";
+import { isCandidateNumber, isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
 import { isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** `version` is the post version the reasons apply to. */
@@ -88,12 +87,10 @@ function boundPost(input: Record<string, unknown>): string | null {
   const { key, version, site, caseId, publication } = input;
   if (!isText(caseId) || !isRecord(publication) || !isVersion(version) || publication.version !== version) return null;
   const { service, postId } = publication;
-  const entry = ALLOWED.find((item) => item.site === site);
-  if (!entry || !(entry.services as readonly unknown[]).includes(service)) return null;
-  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) return null;
-  const parts = [caseId, site, service, postId];
-  if (!Array.isArray(key) || key.length !== parts.length) return null;
-  return parts.every((part, index) => key[index] === part) ? `${service}/${postId}` : null;
+  if (!isSiteService(site, service) || !isPostId(postId) || !Array.isArray(key)) return null;
+  // The site and service are known strings once they have passed the check above.
+  const post = [caseId, site, service, postId] as string[];
+  return sameKey(post, key) ? `${service}/${postId}` : null;
 }
 
 /** The statement applies only to the posts it names and does not except. */
