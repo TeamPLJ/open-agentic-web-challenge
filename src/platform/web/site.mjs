@@ -33,6 +33,7 @@ function navigate(hash) {
 }
 function notify(msg) {
   clearTimeout(timer)
+  toast.dataset.route = route()
   toast.textContent = msg
   toast.classList.add('show')
   timer = setTimeout(() => toast.classList.remove('show'), 3000)
@@ -448,9 +449,16 @@ function toggle(act, id, button) {
   const active = !set.delete(id)
   if (active) set.add(id)
   if (route() === act && !active) return render()
+  if (act === 'following') {
+    const label = video ? (active ? 'Subscribed' : 'Subscribe') : (active ? 'Following' : 'Follow')
+    for (const control of root.querySelectorAll('[data-act="following"]')) {
+      if (control.dataset.id !== id) continue
+      control.setAttribute('aria-pressed', String(active))
+      control.textContent = label
+    }
+    return
+  }
   button.setAttribute('aria-pressed', String(active))
-  if (act === 'following')
-    button.textContent = active ? (video ? 'Subscribed' : 'Following') : video ? 'Subscribe' : 'Follow'
   const num = button.querySelector('.like-count')
   if (num) {
     num.textContent = (find(id).metric + Number(active)).toLocaleString('en-US')
@@ -484,7 +492,8 @@ document.addEventListener('click', async (event) => {
     return
   }
   if (act === 'back') {
-    history.length > 1 && history.state?.visited ? history.back() : navigate('home')
+    if (history.state?.inSiteBack) history.back()
+    else navigate('home')
     return
   }
   if (act === 'role' && roles[id]) {
@@ -574,9 +583,12 @@ modal.addEventListener('click', (e) => {
 modal.addEventListener('close', () => {
   if (!modal.open) modal.replaceChildren()
 })
+// Keep the first entry distinct even after returning to it via browser Back.
+// New hash entries start with null state. Traversal restores the original flag.
+if (history.state === null) history.replaceState({ inSiteBack: false }, '')
 window.addEventListener('hashchange', () => {
-  toast.classList.remove('show')
-  history.replaceState({ visited: true }, '')
+  if (toast.dataset.route !== route()) toast.classList.remove('show')
+  if (history.state === null) history.replaceState({ inSiteBack: true }, '')
   render()
   root.querySelector('#content')?.focus({ preventScroll: true })
   window.scrollTo(0, 0)

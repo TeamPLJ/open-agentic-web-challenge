@@ -53,6 +53,42 @@ try {
   await a.locator('[data-act=reload]').click()
   await active(a, 'OPERATOR')
   console.log('Disconnect and reconnect OK')
+  await role(a, 'AUTHOR').click()
+  await active(a, 'AUTHOR')
+  await a.locator('[data-act=compose]:visible').first().click()
+  await a.locator('#publish button').click()
+  await a.waitForURL('**/#post/VIDEO/53')
+  await a.waitForTimeout(300)
+  const toast = await a.locator('#toast.show').count()
+  await a.reload()
+  await active(a, 'AUTHOR')
+  assert.equal(await a.locator('#toast.show').count(), 0)
+  const social = await open(weave, '#channel/demo')
+  const buttons = social.locator('[data-act=following][data-id=demo]')
+  assert.equal(await buttons.count(), 2)
+  const follow = []
+  for (const container of ['.profile', 'aside.right']) {
+    await social.locator(container + ' [data-act=following][data-id=demo]').click()
+    follow.push(await buttons.evaluateAll(items => items.map(el => [el.textContent, el.ariaPressed])))
+  }
+  const direct = await open(weave, '#post/PHOTO/17')
+  await direct.locator('a.brand:visible').first().click()
+  await direct.waitForURL('**/#home')
+  await direct.goBack()
+  await direct.locator('[data-act=back]:visible').click()
+  await direct.waitForTimeout(300)
+  const back = direct.url().endsWith('/#home')
+  console.log(JSON.stringify({toast, follow, back}))
+  assert.equal(toast, 1)
+  assert.deepEqual(follow, [
+    [['Following', 'true'], ['Following', 'true']],
+    [['Follow', 'false'], ['Follow', 'false']],
+  ])
+  assert.ok(back)
+  await social.locator('main .picture').first().click()
+  await social.locator('[data-act=back]:visible').click()
+  await social.waitForURL('**/#channel/demo')
+  console.log('Publish, follow/unfollow, direct and in-site back OK')
 } finally {
   await browser?.close()
   await stop()
