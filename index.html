@@ -482,9 +482,9 @@ function renderBatch() {
   const order = {candidate: 0, human_review: 1, no_match: 2, no_face: 3, error: 4};
   const cnt = {}; batch.items.forEach(it => cnt[it.verdict] = (cnt[it.verdict] || 0) + 1);
   $("batchFilter").hidden = false;
-  const turnedMiss = it => it.verdict === "no_match" && (it.faces || []).some(f => f.turned), nTurned = batch.items.filter(turnedMiss).length;
+  const turnedMiss = it => it.verdict === "no_match" && (it.faces || []).some(f => f.recheck), nTurned = batch.items.filter(turnedMiss).length;
   $("batchFilter").innerHTML = [["all", `전체 ${batch.items.length}`], ...Object.keys(BLABEL).filter(k => cnt[k]).map(k => [k, `${BLABEL[k]} ${cnt[k]}`]),
-                                ...(nTurned ? [["turned", `옆얼굴 불일치 ${nTurned}`]] : [])]
+                                ...(nTurned ? [["turned", `옆얼굴 다시 보기 ${nTurned}`]] : [])]
     .map(([k, t]) => `<button class="fbtn ${batch.filter === k ? "on" : ""}" data-f="${k}">${t}</button>`).join("");
   $("batchFilter").querySelectorAll("button").forEach(b => b.onclick = () => { batch.filter = b.dataset.f; renderBatch(); });
   const rows = batch.items.filter(it => batch.filter === "all" || it.verdict === batch.filter || (batch.filter === "turned" && turnedMiss(it)))
@@ -494,7 +494,7 @@ function renderBatch() {
       return `<div class="brow">${f ? `<img src="${f.crop}" alt="">` : `<span class="ph"></span>`}
         <span class="lbl"><a href="${esc(it.url)}" target="_blank" rel="noopener noreferrer">${esc(it.label)}</a><br><span class="why">${esc(it.reason || "")}${it.face_count > 1 ? ` · 얼굴 ${it.face_count}개 중 가장 비슷한 얼굴` : ""}</span></span>
         <span>${f ? f.auraface.toFixed(3) : "–"}</span><span>${f ? f.sface.toFixed(3) : "–"}</span><span>${it.pdq_distance ?? "–"}</span><span>${it.sscd_similarity != null ? it.sscd_similarity.toFixed(3) : "–"}</span>
-        <span><span class="verdict ${it.verdict}">${BLABEL[it.verdict]}</span>${f && f.turned ? `<br><span class="turned" title="옆으로 돌린 얼굴: 본인이어도 점수가 낮게 나올 수 있습니다">옆얼굴</span>` : ""}</span></div>`; }).join("");
+        <span><span class="verdict ${it.verdict}">${BLABEL[it.verdict]}</span>${it.verdict === "no_match" && (it.faces || []).some(x => x.recheck) ? `<br><span class="turned" title="옆으로 돌린 얼굴이라 놓쳤을 수 있습니다. 사람이 다시 확인해 주세요">옆얼굴 · 다시 보기</span>` : ""}</span></div>`; }).join("");
 }
 const same = it => (it.pdq_distance != null && it.pdq_distance <= 30) || (it.sscd_similarity != null && it.sscd_similarity >= TH.sscd) ? 1 : 0;
 const score = it => it.faces && it.faces[0] ? it.faces[0].auraface + it.faces[0].sface : -9;
@@ -577,13 +577,13 @@ function renderExp() {
 }
 function renderTurned(T) {
   $("x5card").hidden = !T; if (!T) return;
-  $("x5th").textContent = `눈·입 벌어진 정도 ${T.rule.gap} 이하`;
-  $("x5title").textContent = `놓친 본인 사진 ${T.genuine_no_match}장 중 ${T.genuine_no_match_turned}장에 '옆얼굴' 표시가 붙었습니다`;
-  $("x5sub").textContent = `얼굴의 5점(두 눈·코끝·두 입꼬리)으로 얼굴이 옆으로 돌아갔는지 봅니다. 판정은 바꾸지 않고, 불일치여도 "옆얼굴이라 놓쳤을 수 있음"을 알려 줍니다. ` +
-    `다른 사람 불일치 ${T.impostor_no_match}건 중 ${T.impostor_no_match_turned}건에도 같은 표시가 붙습니다 (옆얼굴 불일치를 모두 사람이 본다면 볼 양).`;
-  $("x5table").innerHTML = `<table class="xt"><tr><th>사진 종류</th><th>옆얼굴 표시</th><th>눈·입 벌어진 정도 (최저 / 중앙 / 최고)</th><th>좌우 점을 바로잡음</th></tr>${T.pose_stats.map(p =>
+  $("x5th").textContent = `눈·입 벌어진 정도 ${T.rule.gap} 이하 · SFace ${T.rule.floor_sface} 이상`;
+  $("x5title").textContent = `놓친 본인 사진 ${T.genuine_no_match}장 중 ${T.genuine_recheck}장에 '다시 보기' 표시가 붙었습니다`;
+  $("x5sub").textContent = `얼굴이 옆으로 돌아갔고 SFace 점수가 ${T.rule.floor_sface} 이상인 불일치에만 표시합니다. 판정은 바꾸지 않고 "옆얼굴이라 놓쳤을 수 있음"을 알려 줍니다. ` +
+    `다른 사람 불일치 ${T.impostor_no_match}건 중에는 ${T.impostor_recheck}건에 붙습니다 (사람이 다시 볼 양).`;
+  $("x5table").innerHTML = `<table class="xt"><tr><th>사진 종류</th><th>옆으로 돌린 얼굴</th><th>눈·입 벌어진 정도 (최저 / 중앙 / 최고)</th><th>좌우 점을 바로잡음</th></tr>${T.pose_stats.map(p =>
     `<tr><td>${esc(p.pose)}</td><td><b>${p.turned} / ${p.n}</b></td><td>${p.gap ? p.gap.map(v => v.toFixed(2)).join(" / ") : "–"}</td><td>${p.crossed ? p.crossed + "장" : "–"}</td></tr>`).join("")}</table>`;
-  $("x5note").textContent = T.missed.length ? "놓친 본인 사진: " + T.missed.map(m => `${m.person} ${m.pose} (AuraFace ${m.auraface.toFixed(3)} · SFace ${m.sface.toFixed(3)}${m.turned ? " · 옆얼굴 표시" : ""})`).join(", ") : "놓친 본인 사진이 없습니다.";
+  $("x5note").textContent = T.missed.length ? "놓친 본인 사진: " + T.missed.map(m => `${m.person} ${m.pose} (AuraFace ${m.auraface.toFixed(3)} · SFace ${m.sface.toFixed(3)}${m.recheck ? " · 다시 보기 표시" : ""})`).join(", ") : "놓친 본인 사진이 없습니다.";
 }
 function renderCopies(C) {
   $("x4card").hidden = !C; if (!C) return;

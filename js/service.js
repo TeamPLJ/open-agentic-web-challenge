@@ -8,7 +8,7 @@ import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
 import { sscdDescriptor } from "./sscd.js";
 import { AuditLog, CaseVault, sha256hex } from "./vault.js";
 import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
-import { evaluate, evaluateCopies, identify, isTurned, COPY_VARIANTS } from "./experiment.js";
+import { evaluate, evaluateCopies, identify, isTurned, needsRecheck, COPY_VARIANTS } from "./experiment.js";
 import * as models from "./models.js";
 
 // 테스트 데이터셋 67장 실험(2026-12-18)으로 정한 값: 두 모델 모두 타인 최고 점수(0.306 / 0.457)보다 낮지만
@@ -18,8 +18,10 @@ import * as models from "./models.js";
 export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75,
   // 옆으로 돌린 얼굴 표시 (실험 5, 2026-12-22): 두 눈·두 입꼬리가 옆으로 벌어진 정도(평균)가 눈~입 거리의 0.5배 이하.
   // 등록하는 ±45° 는 빼고 ±90° 만 고르려는 기준: 67장에서 정면 쪽 35장은 0장, ±45° 16장은 4장, ±90° 16장은 15장 표시.
+  // '다시 보기'는 옆으로 돌린 얼굴의 불일치 중 SFace 0.25 이상에만 붙임: 다른 사람 불일치 480건 중 130 → 24건.
+  // 등록 사진을 줄여 놓침을 늘린 5가지 경우(놓침 9건, 서로 다른 사진 3장)에서도 모두 붙음 (놓친 사진의 최저 SFace 0.32)
   // 판정은 바꾸지 않음: 다른 사람 옆얼굴 점수가 놓친 본인 점수보다 높은 경우가 있어 점수로는 가려낼 수 없음
-  turned: { gap: 0.5 } };
+  turned: { gap: 0.5, floor_sface: 0.25 } };
 export const TH_PROVISIONAL = false;
 export const CASE_TTL_SEC = 3600, MAX_BYTES = 10 * 1024 * 1024;
 
@@ -137,7 +139,8 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     for (const f of faces) {
       const sa = dot(m.a, f.auraface), sb = dot(m.b, f.sface);
       fl.push({ bbox: f.bbox, det_score: Math.round(f.det_score * 1000) / 1000, crop: withCrops ? await toDataUrl(f.aligned) : undefined,
-                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb), turned: isTurned(f.pose, TH.turned) });
+                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb), turned: isTurned(f.pose, TH.turned),
+                recheck: needsRecheck(verdictOf(sa, sb), f.pose, sb, TH.turned) });
       f.aligned.data.fill(0);
     }
     fl.sort((a, b) => (ORDER[a.verdict] - ORDER[b.verdict]) || ((b.auraface + b.sface) - (a.auraface + a.sface)));
@@ -146,7 +149,7 @@ export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
     if (pdqSame) Object.assign(item, { verdict: "candidate", basis: "pdq", reason: `1차 지문: 접수한 사진과 같은 사진 (거리 ${dist}` + (how === "원본" ? "" : `, ${how}해서 일치`) + ")" });
     else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", basis: "sscd", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
     else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face",
-      reason: "2차 얼굴 대조" + (fl[0].verdict === "no_match" && fl.some(f => f.turned) ? " · 옆으로 돌린 얼굴이라 본인이어도 점수가 낮게 나올 수 있음" : "") });
+      reason: "2차 얼굴 대조" + (fl[0].verdict === "no_match" && fl.some(f => f.recheck) ? " · 옆으로 돌린 얼굴이라 놓쳤을 수 있음, 다시 보기" : "") });
     else Object.assign(item, { verdict: "no_face", basis: "none", reason: "얼굴을 찾지 못함" });
     return item;
   } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }

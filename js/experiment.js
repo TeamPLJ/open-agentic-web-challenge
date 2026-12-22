@@ -46,9 +46,11 @@ function quantile(a, q) {   // numpy 기본(linear)
 
 /** 얼굴 방향 점수 → 옆으로 돌린 얼굴인가 (rule: {gap}). 판정은 바꾸지 않고 표시만 함 */
 export const isTurned = (fp, rule) => !!fp && !!rule && fp.gap <= rule.gap;
+/** 옆얼굴이라 놓쳤을 수 있어 사람이 다시 볼 불일치인가: 옆으로 돌린 얼굴이고 SFace 점수가 바닥값 이상 (확실히 다른 사람은 뺌) */
+export const needsRecheck = (verdict, fp, sface, rule) => verdict === "no_match" && isTurned(fp, rule) && sface >= rule.floor_sface;
 
 /** items: [{url, label, person, pose, auraface, sface, facePose}] (얼굴이 하나 잡힌 이미지만)
- *  turnRule: {gap} — 옆으로 돌린 얼굴 판별 기준 */
+ *  turnRule: {gap, floor_sface} — 옆으로 돌린 얼굴 판별 기준 */
 export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
   const byPerson = new Map();
   for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
@@ -138,11 +140,11 @@ function turnStudy(items, probes, rule) {
              gap: rng(fs.map(f => f.gap)), crossed: fs.filter(f => f.crossed).length };
   });
   const nm = k => probes.filter(pr => pr.same === k && pr.verdict === "no_match");
-  const gen = nm(true), imp = nm(false);
+  const gen = nm(true), imp = nm(false), again = pr => needsRecheck(pr.verdict, pr.fp, pr.b, rule);
   return { rule, pose_stats,
-           genuine_no_match: gen.length, genuine_no_match_turned: gen.filter(pr => isTurned(pr.fp, rule)).length,
-           impostor_no_match: imp.length, impostor_no_match_turned: imp.filter(pr => isTurned(pr.fp, rule)).length,
-           missed: gen.map(pr => ({ person: pr.person, pose: pr.pose, auraface: r4(pr.a), sface: r4(pr.b), turned: isTurned(pr.fp, rule) })) };
+           genuine_no_match: gen.length, genuine_recheck: gen.filter(again).length,
+           impostor_no_match: imp.length, impostor_recheck: imp.filter(again).length,
+           missed: gen.map(pr => ({ person: pr.person, pose: pr.pose, auraface: r4(pr.a), sface: r4(pr.b), recheck: again(pr) })) };
 }
 
 // ---- 실험 4: 사본 찾기 (PDQ vs SSCD)
