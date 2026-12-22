@@ -6,7 +6,8 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node scripts/build-ocr.ts",
+    "build": "node scripts/build-ocr.ts && node scripts/build-chat.ts",
+    "desk": "node scripts/desk.ts",
     "typecheck": "tsc",
     "test": "node --test \"src/**/*.test.ts\""
   },

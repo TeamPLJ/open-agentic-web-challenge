@@ -1,0 +1,31 @@
+import { element, type Panel } from "./panel.ts";
+
+export const chatPanel: Panel = (session, redraw) => {
+  const form = element<HTMLFormElement>("#chat-form");
+  const input = element<HTMLTextAreaElement>('[data-testid="chat-input"]');
+  const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
+  const log = element('[data-testid="chat-reply"]');
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const message = input.value;
+    button.disabled = true;
+    const sent = session.send(message);
+    redraw();
+    await sent;
+    button.disabled = false;
+    // A message that stopped stays in the box, to be changed and sent again.
+    if (!session.view().error && input.value === message) input.value = "";
+    redraw();
+  });
+
+  return (view) => {
+    // Only new replies are added, so a screen reader reads each one once.
+    if (view.replies.length < log.childElementCount) log.replaceChildren();
+    for (const reply of view.replies.slice(log.childElementCount)) {
+      const line = document.createElement("p");
+      line.textContent = reply;
+      log.append(line);
+    }
+  };
+};

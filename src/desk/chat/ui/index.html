@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Victim desk</title>
+  <link rel="stylesheet" href="chat.css">
+  <script type="module" src="chat/ui/main.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Victim desk</h1>
+
+    <section id="model-settings" aria-label="Model settings">
+      <!-- Ticket 03: settings and API key -->
+    </section>
+
+    <section aria-label="Chat">
+      <div data-testid="chat-reply" role="log" aria-label="Replies"></div>
+
+      <p data-testid="chat-error" role="alert" aria-label="Error"></p>
+
+      <form id="chat-form">
+        <label for="chat-message">Message</label>
+        <p id="chat-notice">Your message is sent to an external AI model.</p>
+        <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="chat-notice" rows="4" autocomplete="off"></textarea>
+        <button type="submit" data-testid="chat-run" data-agent-check="send">Send</button>
+      </form>
+    </section>
+
+    <section id="retention" aria-label="Your data">
+      <!-- Ticket 05: retention notice and clear controls -->
+    </section>
+
+    <section id="case-report" aria-label="Case report">
+      <!-- Ticket 04: case report -->
+    </section>
+  </main>
+</body>
+</html>
