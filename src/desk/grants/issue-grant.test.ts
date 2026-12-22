@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { externalImports, recordGlobalIo } from "./io-guard.ts";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { issueGrant, type IssueInput } from "./issue-grant.ts";
 
 /** Spec example 1 input, with the spec's `agree: true` mapped to the consent map. */
