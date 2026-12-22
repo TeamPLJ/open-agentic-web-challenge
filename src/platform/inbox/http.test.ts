@@ -179,3 +179,34 @@ test('P09 queue and changes require the current moderator and the exact receipt 
   assert.deepEqual((await send('work/queue', undefined, current)).result.queue[0],
     { ...list.result.queue[0], revision: 4, code: 'RESOLVED' })
 })
+
+test('two moderator sessions racing on the same revision can apply only one decision', async t => {
+  const { send, context } = await start(t)
+  const viewer = await context()
+  const { receiptId } = (await send('work/report', data, viewer)).result
+  const other = await send('session', {})
+  const cookie: string = other.headers['set-cookie'][0].split(';')[0]
+  assert.notEqual(cookie, viewer.cookie)
+  async function moderator(cookie: string) {
+    const role = await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })
+    assert.equal(role.status, 200)
+    const list = await send('work/queue', undefined, { cookie })
+    assert.equal(list.result.queue[0].revision, 1)
+    return { cookie, 'if-match': list.headers.etag }
+  }
+  const [a, b] = await Promise.all([moderator(viewer.cookie), moderator(cookie)])
+  const report = { receiptId, revision: 1 }
+  const results = await Promise.all([
+    send('work/transition', { ...report, transition: 'NEED_INFO', missing: ['description'] }, a),
+    send('work/transition', { ...report, transition: 'DECLINED', missing: [] }, b),
+  ])
+  assert.ok(results.every(r => r.status === 200))
+  const codes = results.map(r => r.result.code)
+  const winner = codes[0] === 'INVALID' ? 'DECLINED' : 'NEED_INFO'
+  assert.deepEqual(codes, winner === 'DECLINED' ? ['INVALID', winner] : [winner, 'INVALID'])
+  for (const session of [a, b]) {
+    const latest = (await send('work/queue', undefined, session)).result.queue[0]
+    assert.equal(latest.code, winner)
+    assert.equal(latest.revision, 2)
+  }
+})

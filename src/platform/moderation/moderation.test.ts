@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import type { Entry } from '../../desk/card/entry.ts'
+import { updateCard } from '../../desk/card/update-card.ts'
+import { decideFollowup } from '../../desk/followup/decide-followup.ts'
 import { solve } from './index.ts'
 const record = { site: 'VIDEO', requestId: 'QV1', receiptId: 'RV1', code: 'PENDING', revision: 1 }
 const body = { postId: '51', requestId: 'QV1', formId: 'Y1', category: 'NCII' }
@@ -56,8 +59,7 @@ test('the original site, fields, position and safe revision are required even on
   ]) assert.deepEqual(solve(bad), { code: 'INVALID' })
 })
 
-test('each form only requests its own fields and the desk prepares without transmitting', async () => {
-  const { decideFollowup } = await import('../../desk/followup/decide-followup.ts')
+test('each form only requests its own fields and the desk prepares without transmitting', () => {
   for (const [site, service, formId, category, field] of [
     ['SOCIAL', 'PROFILE', 'F1', 'NCII', 'ageAtCreation'], ['SOCIAL', 'PROFILE', 'F2', 'IMPERSONATION', 'displayName'],
     ['SOCIAL', 'PHOTO', 'I1', 'SYNTHETIC', 'relationship'], ['SOCIAL', 'PHOTO', 'I2', 'IMPERSONATION', 'userName'],
@@ -73,5 +75,28 @@ test('each form only requests its own fields and the desk prepares without trans
     const target = service + '/51'
     assert.deepEqual(decideFollowup({ entry, site, requestId: 'QV1', target }),
       { next: 'PREPARE_SUPPLEMENT', write: false, target, missing: [field] })
+  }
+})
+
+test('D13 replaces the whole receipt and D14 ignores a late request for details after closure', () => {
+  const ask = solve(input)
+  const resumed = solve({ ...input, record: ask, transition: 'PENDING' })
+  const closed = solve({ ...input, record: resumed, transition: 'RESOLVED' })
+  const pair = { site: 'VIDEO', requestId: 'QV1' }
+  const base = { caseId: 'C6', sites: ['VIDEO'], attempts: [pair], accountVerified: true, waiting: [] }
+  let entries: Entry[] = []
+  for (const [i, response] of [record, ask, resumed, closed, ask].entries()) {
+    const card = updateCard({ ...base, entries, response })
+    assert.ok('entries' in card)
+    entries = card.entries
+    assert.equal(entries.length, 1)
+    const [entry] = entries
+    assert.equal(entry.revision, Math.min(i + 1, 4))
+    assert.deepEqual(entry.missing, i === 1 ? ['timeRange'] : undefined)
+    assert.equal(card.deletionVerified, false)
+    const step = decideFollowup({ ...pair, entry, target: 'VIDEO/51' })
+    assert.ok('next' in step)
+    assert.equal(step.next, ['WAIT', 'PREPARE_SUPPLEMENT', 'WAIT', 'VERIFY', 'VERIFY'][i])
+    assert.equal(step.write, false)
   }
 })

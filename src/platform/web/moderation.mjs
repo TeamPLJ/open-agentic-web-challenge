@@ -57,6 +57,7 @@ export function openQueue(root) {
             <span>${esc(states[row.code])}</span></div>
           <p>${esc(reasons[row.category])} · ${esc(row.formId)} · revision ${esc(row.revision)}</p>
           <small>Receipt ${esc(row.receiptId)}</small>${actions(row)}
+          <div class="report-warning" role="status"></div>
         </form>`).join('')
     } catch {
       if (active()) root.textContent = 'Reports unavailable. Check your account and reopen reports.'
@@ -69,6 +70,7 @@ export function openQueue(root) {
   }
   root.onchange = event => {
     const form = event.target.form
+    form.querySelector('.report-warning').textContent = ''
     form.querySelector('[value=NEED_INFO]').disabled = !form.querySelector(':checked')
   }
   root.onsubmit = async event => {
@@ -79,7 +81,9 @@ export function openQueue(root) {
     const transition = event.submitter.value
     const missing = new FormData(event.target).getAll('missing')
     if (transition !== 'NEED_INFO' && missing.length) {
-      root.querySelector('[role=status]').textContent = 'Clear selected fields before closing this report.'
+      const warning = event.target.querySelector('.report-warning')
+      warning.textContent = 'Clear selected fields before closing this report.'
+      warning.scrollIntoView({ block: 'nearest' })
       return
     }
     busy = true
@@ -89,6 +93,10 @@ export function openQueue(root) {
         ...options(), method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': tag },
         body: JSON.stringify({ receiptId, revision, transition, missing }),
       })
+      if (response.status === 403 || response.status === 412) {
+        if (active()) root.textContent = 'Not applied. Check your account and reopen reports.'
+        return
+      }
       if (!response.ok) throw Error()
       const result = await response.json()
       if (active()) await load(result.code === 'INVALID' ? 'Not applied. Check the latest revision.' : 'Report updated.')
