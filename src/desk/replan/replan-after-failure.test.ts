@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { replanAfterFailure, type ReplanInput } from "./replan-after-failure.ts";
 
 /** Issue #12 base input that every case overrides. */
@@ -56,4 +57,55 @@ test("the first untried source in allowed order is chosen", () => {
 test("a tried source outside allowed does not change the result", () => {
   const input = baseInput({ tried: ["SOCIAL", "FORUM"] });
   assert.deepStrictEqual(replanAfterFailure(input), { state: "REPLAN", site: "VIDEO" });
+});
+
+test("an input that is not an object is STOP, never a throw", () => {
+  for (const input of [null, undefined, "DENIED", 1, []]) {
+    assert.deepStrictEqual(replanAfterFailure(input as unknown as ReplanInput), { state: "STOP", calls: 0 }, String(input));
+  }
+});
+
+test("a missing or wrongly typed field is STOP, never a throw", () => {
+  const broken: Record<string, unknown>[] = [
+    { code: 1 },
+    { code: undefined },
+    { remaining: "1" },
+    { remaining: 1.5 },
+    { remaining: Number.NaN },
+    { remaining: Number.POSITIVE_INFINITY },
+    { remaining: undefined },
+    { allowed: "VIDEO" },
+    { allowed: ["VIDEO", 1] },
+    { allowed: undefined },
+    { tried: "SOCIAL" },
+    { tried: [null] },
+    { tried: undefined },
+  ];
+  for (const overrides of broken) {
+    const result = replanAfterFailure(baseInput(overrides as Partial<ReplanInput>));
+    assert.deepStrictEqual(result, { state: "STOP", calls: 0 }, JSON.stringify(overrides));
+  }
+});
+
+test("an unknown outcome stays LOOKUP_ONLY when other fields are wrong or missing", () => {
+  const inputs: Record<string, unknown>[] = [
+    { code: "UNKNOWN_OUTCOME" },
+    { code: "UNKNOWN_OUTCOME", remaining: "1", allowed: null, tried: 7 },
+  ];
+  for (const input of inputs) {
+    const result = replanAfterFailure(input as unknown as ReplanInput);
+    assert.deepStrictEqual(result, { state: "LOOKUP_ONLY", write: false }, JSON.stringify(input));
+  }
+});
+
+test("replanning leaves the input unchanged and does no I/O", () => {
+  const input = baseInput();
+  const snapshot = structuredClone(input);
+  const calls = recordGlobalIo(() => void replanAfterFailure(input));
+  assert.deepStrictEqual(calls, []);
+  assert.deepStrictEqual(input, snapshot);
+});
+
+test("the module imports nothing outside the project", () => {
+  assert.deepStrictEqual(externalImports(new URL("./replan-after-failure.ts", import.meta.url)), []);
 });

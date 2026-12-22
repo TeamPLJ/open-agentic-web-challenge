@@ -19,13 +19,30 @@ function stop(): ReplanResult {
   return { state: "STOP", calls: 0 };
 }
 
+function isStringList(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+/** The input comes from other modules at run time, so its types are not taken on trust. */
+function isWellFormed(input: Readonly<ReplanInput>): boolean {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    typeof input.code === "string" &&
+    Number.isInteger(input.remaining) &&
+    isStringList(input.allowed) &&
+    isStringList(input.tried)
+  );
+}
+
 /**
  * Chooses another source after a failure, or closes. Pure: it neither calls a tool,
  * spends `remaining`, nor records `tried`.
  */
 export function replanAfterFailure(input: Readonly<ReplanInput>): ReplanResult {
   // First, so that nothing else can turn an unknown outcome back into a write.
-  if (input.code === "UNKNOWN_OUTCOME") return { state: "LOOKUP_ONLY", write: false };
+  if (input?.code === "UNKNOWN_OUTCOME") return { state: "LOOKUP_ONLY", write: false };
+  if (!isWellFormed(input)) return stop();
   if (!REPLANNABLE_CODES.includes(input.code)) return stop();
   if (input.remaining <= 0) return stop();
   const site = input.allowed.find((source) => !input.tried.includes(source));
