@@ -50,21 +50,21 @@ test("a direct reply of another site or another request is INVALID", () => {
 const ENTRY = {
   site: "VIDEO",
   requestId: "QV1",
-  receiptId: "RC1",
+  receiptId: "RV1",
   code: "NEED_INFO",
-  revision: 1,
+  revision: 2,
   service: "VIDEO",
   postId: "51",
   missing: ["description"],
 };
 
-/** A looked-up result in a tab that knows the post, or has `target: null` after a restore. */
+/** A looked-up result without the reply fields, in a tab that knows the post. */
 function lookup(overrides: Record<string, unknown> = {}) {
   return { site: "VIDEO", target: "VIDEO/51", requestId: "QV1", entry: ENTRY, ...overrides };
 }
 
 test("case 6: a restored tab confirms the post before anything else", () => {
-  assert.deepStrictEqual(decideFollowup(lookup({ target: null })), {
+  assert.deepStrictEqual(decideFollowup(reply({ target: null, entry: ENTRY })), {
     next: "CONFIRM_TARGET",
     write: false,
     target: "VIDEO/51",
@@ -72,7 +72,7 @@ test("case 6: a restored tab confirms the post before anything else", () => {
 });
 
 test("case 7: on the confirmed post the supplement is prepared with the missing items", () => {
-  assert.deepStrictEqual(decideFollowup(lookup()), {
+  assert.deepStrictEqual(decideFollowup(reply({ entry: ENTRY })), {
     next: "PREPARE_SUPPLEMENT",
     write: false,
     target: "VIDEO/51",
@@ -81,7 +81,7 @@ test("case 7: on the confirmed post the supplement is prepared with the missing 
 });
 
 test("case 8: an entry of another post than the one in the tab is INVALID", () => {
-  assert.deepStrictEqual(decideFollowup(lookup({ target: "VIDEO/52" })), INVALID);
+  assert.deepStrictEqual(decideFollowup(reply({ target: "VIDEO/52", entry: ENTRY })), INVALID);
 });
 
 /** A looked-up result asked by the request number alone, as in cases 9 to 12. */
@@ -170,14 +170,23 @@ test("input or an entry that is not a plain object is INVALID", () => {
   });
 });
 
+/** The field of a direct reply that has to equal each field; `code` has no other side. */
+const COUNTERPART = {
+  site: "replySite",
+  replySite: "site",
+  target: "replyTarget",
+  replyTarget: "target",
+  requestId: "replyRequest",
+  replyRequest: "requestId",
+  code: "code",
+};
+
 test("a direct reply needs all seven fields as non-blank strings, also when both sides agree", () => {
-  for (const key of Object.keys(reply())) {
+  for (const [key, other] of Object.entries(COUNTERPART)) {
     assertInvalid({ [`no ${key}`]: without(reply(), key) });
     for (const value of [undefined, null, 1, "", "  "]) {
       // The same broken value on both sides, so that comparing them is not enough.
-      const pair = key.replace(/^reply(.)/, (_, first: string) => first.toLowerCase()).replace("requestid", "request");
-      const both = { site: "replySite", target: "replyTarget", requestId: "replyRequest" }[pair] ?? key;
-      assertInvalid({ [`${key} ${JSON.stringify(value)}`]: reply({ [key]: value, [both]: value }) });
+      assertInvalid({ [`${key} ${JSON.stringify(value)}`]: reply({ [key]: value, [other]: value }) });
     }
   }
 });

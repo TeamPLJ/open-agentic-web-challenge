@@ -1,9 +1,20 @@
 import { ALLOWED } from "../address/check-address.ts";
 import { isPostId, isSiteService } from "../candidates/dedup-candidate.ts";
-import { isPlainRecord } from "../questions/share-answers.ts";
+import { isFilled, isPlainRecord } from "../questions/share-answers.ts";
+
+type NextStep =
+  | "WAIT"
+  | "PREPARE_SUPPLEMENT"
+  | "CONFIRM_TARGET"
+  | "VERIFY"
+  | "REVIEW_REASON"
+  | "SUPPORT"
+  | "VERIFY_ACCOUNT"
+  | "RETRY_CHECK"
+  | "REJECTED";
 
 /** What to do next, by the code of the platform for the request. */
-const NEXT_BY_CODE = new Map<unknown, string>([
+const NEXT_BY_CODE = new Map<unknown, NextStep>([
   ["PENDING", "WAIT"],
   ["NEED_INFO", "PREPARE_SUPPLEMENT"],
   ["RESOLVED", "VERIFY"],
@@ -32,14 +43,9 @@ const MISSING_NAMES = new Set<unknown>([
 /** The states of D13 that are already the next step. */
 const PASSED_STATES = new Set<unknown>(["VERIFY_ACCOUNT", "RETRY_CHECK", "REJECTED"]);
 
-export type FollowupResult = { next: string; write: false; target?: string; missing?: string[] } | { state: "INVALID" };
+export type FollowupResult = { next: NextStep; write: false; target?: string; missing?: string[] } | { state: "INVALID" };
 
 const INVALID = { state: "INVALID" } as const;
-
-/** A string with something besides whitespace. It is compared untrimmed. */
-function isFilled(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
-}
 
 function isSite(value: unknown): value is string {
   return ALLOWED.some(({ site }) => site === value);
@@ -85,8 +91,13 @@ function readEntry(value: unknown) {
 type Lookup = ReturnType<typeof readLookup>;
 type Entry = NonNullable<Lookup["entry"]>;
 
+/** A next step that carries nothing else; without one the input is not understood. */
+function proceed(next: NextStep | undefined): FollowupResult {
+  return next === undefined ? INVALID : { next, write: false };
+}
+
 function decideState(state: unknown): FollowupResult {
-  return PASSED_STATES.has(state) ? { next: state as string, write: false } : INVALID;
+  return PASSED_STATES.has(state) ? { next: state as NextStep, write: false } : INVALID;
 }
 
 /** A reply of the platform, which names the request and the post it is about. */
@@ -95,8 +106,7 @@ function decideReply(reply: ReturnType<typeof readReply>): FollowupResult {
   // The reply fields equal these, so they are filled too.
   if (!isSite(site) || !isPostOf(site, target) || !isFilled(requestId)) return INVALID;
   if (replySite !== site || replyTarget !== target || replyRequest !== requestId) return INVALID;
-  const next = NEXT_BY_CODE.get(code);
-  return next === undefined ? INVALID : { next, write: false };
+  return proceed(NEXT_BY_CODE.get(code));
 }
 
 /** A request for more information: the post has to be known before it is prepared. */
@@ -142,8 +152,7 @@ function decideLookup(lookup: Lookup): FollowupResult {
   if (entry.code === "NEED_INFO") return decideSupplement(entry, site, target);
   // Only a looked-up entry has this code, never a reply of the platform. The request may
   // have arrived, so wait rather than report the same again.
-  const next = entry.code === "UNKNOWN_OUTCOME" ? "WAIT" : NEXT_BY_CODE.get(entry.code);
-  return next === undefined ? INVALID : { next, write: false };
+  return proceed(entry.code === "UNKNOWN_OUTCOME" ? "WAIT" : NEXT_BY_CODE.get(entry.code));
 }
 
 /**
