@@ -136,6 +136,8 @@ function judgeList(caseId: string, input: Record<string, unknown>, storedRows: r
  * The caller's part:
  * - `active` and `code` are worked out from the source state. They are only
  *   checked here, and prove no permission.
+ * - Look up a post found by its address first: `version` and `code` come from
+ *   the lookup tool.
  * - Make the new numbers (`issued`, `issuedList`). Never pass on a value from a
  *   lookup response or from user input.
  * - A list comes back with the `rows` to store. For one post, put the result into
