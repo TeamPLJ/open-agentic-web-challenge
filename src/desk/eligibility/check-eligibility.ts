@@ -79,6 +79,11 @@ export function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
+/** A non-blank string with no surrounding space. */
+export function isExactText(value: unknown): value is string {
+  return isText(value) && value === value.trim();
+}
+
 export function isHarmType(value: unknown): value is HarmType {
   return (HARM_TYPES as readonly unknown[]).includes(value);
 }
