@@ -19,8 +19,23 @@ export interface DedupInput {
   issued: string;
 }
 
+/** A search result list. `site` and `code` apply to every post in it. */
+export interface DedupListInput {
+  caseId: string;
+  active: boolean;
+  posts: readonly { service: string; postId: string; version: number }[];
+  site: string;
+  code: string;
+  rows: readonly Row[];
+  /** Numbers for the new posts, taken from the front. */
+  issuedList: readonly string[];
+}
+
 /** `review` asks the user to look at the post (again). */
 export type DedupResult = (Row & { review: boolean }) | { state: "HOLD" };
+
+/** `results` follow the order of `posts`; `rows` is the list to store next. */
+export type DedupListResult = { results: DedupResult[]; rows: Row[] } | { state: "HOLD" };
 
 const HOLD = { state: "HOLD" } as const;
 
@@ -32,16 +47,16 @@ function sameKey(left: readonly string[], right: readonly string[]): boolean {
   return left.length === right.length && left.every((part, index) => part === right[index]);
 }
 
-function isPostId(value: unknown): boolean {
+function isPostId(value: unknown): value is string {
   return typeof value === "string" && POST_ID_PATTERN.test(value);
 }
 
-function isVersion(value: unknown): boolean {
+function isVersion(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
 /** A candidate number, stored or new: a non-blank string with no surrounding space. */
-function isCandidateNumber(value: unknown): boolean {
+function isCandidateNumber(value: unknown): value is string {
   return isText(value) && value === value.trim();
 }
 
@@ -66,22 +81,14 @@ function isSoundList(value: unknown): value is readonly Row[] {
   return rows.every((row, index) => rows.findIndex((other) => sameKey(other.key, row.key)) === index);
 }
 
-/**
- * Gives a looked-up post its candidate number. Pure: it neither calls a tool nor
- * stores a row, so the caller puts the result back into `rows`.
- */
-export function dedupCandidate(input: Readonly<DedupInput>): DedupResult {
-  if (!isRecord(input)) return HOLD;
-  const { caseId, post, rows, issued } = input;
-  if (!isText(caseId) || input.active !== true || !isSoundList(rows)) return HOLD;
-  // Both `post` and `posts` is ambiguous, and neither leaves nothing to judge.
-  if ("posts" in input && input.posts !== undefined) return HOLD;
+/** The rules for one post. `rows` must already have passed `isSoundList`. */
+function judgePost(caseId: string, post: unknown, rows: readonly Row[], issued: unknown): DedupResult {
   if (!isRecord(post)) return HOLD;
   const { site, service, postId, version, code } = post;
   if (code !== "MATCH") return HOLD;
-  if (!SERVICES.get(site)?.includes(service)) return HOLD;
+  if (!SERVICES.get(site as string)?.includes(service as string)) return HOLD;
   if (!isPostId(postId) || !isVersion(version)) return HOLD;
-  const key: CandidateKey = [caseId, site, service, postId];
+  const key = [caseId, site, service, postId] as CandidateKey;
   const stored = rows.find((row) => sameKey(row.key, key));
   if (stored) {
     if (version < stored.version) return HOLD;
@@ -90,4 +97,51 @@ export function dedupCandidate(input: Readonly<DedupInput>): DedupResult {
   // Checked only here: a stored post keeps its number and needs no new one.
   if (!isCandidateNumber(issued) || rows.some((row) => row.candidate === issued)) return HOLD;
   return { key, candidate: issued, version, review: true };
+}
+
+/** A stored row has these three fields only, and its own copy of the key. */
+function toRow({ key, candidate, version }: Row): Row {
+  return { key: [...key], candidate, version };
+}
+
+/** Judges the posts in order, each against the rows the earlier ones left. */
+function judgeList(caseId: string, input: Record<string, unknown>, stored: readonly Row[]): DedupListResult {
+  const { posts, site, code, issuedList } = input;
+  if (code !== "MATCH" || !Array.isArray(posts) || posts.length === 0) return HOLD;
+  const numbers: unknown[] = Array.isArray(issuedList) ? issuedList : [];
+  const rows = stored.map(toRow);
+  let used = 0;
+  // Array.from visits holes, which `map` would leave as holes in `results`.
+  const results = Array.from(posts as unknown[], (item) => {
+    // The list's `site` and `code` win over any the post carries.
+    const post = isRecord(item) ? { ...item, site, code } : item;
+    const result = judgePost(caseId, post, rows, numbers[used]);
+    if ("state" in result) return result;
+    const index = rows.findIndex((row) => sameKey(row.key, result.key));
+    if (index === -1) {
+      rows.push(toRow(result));
+      used += 1; // Only a new row takes a number; a refused one is offered again.
+    } else {
+      rows[index] = toRow(result);
+    }
+    return result;
+  });
+  return { results, rows };
+}
+
+/**
+ * Gives looked-up posts their candidate numbers. Pure: it neither calls a tool
+ * nor stores a row. A list comes back with the `rows` to store; for one post the
+ * caller puts the result back into `rows`.
+ */
+export function dedupCandidate(input: Readonly<DedupInput>): DedupResult;
+export function dedupCandidate(input: Readonly<DedupListInput>): DedupListResult;
+export function dedupCandidate(input: unknown): DedupResult | DedupListResult {
+  if (!isRecord(input)) return HOLD;
+  const { caseId, post, posts, rows, issued } = input;
+  if (!isText(caseId) || input.active !== true || !isSoundList(rows)) return HOLD;
+  // Both `post` and `posts` is ambiguous, and neither leaves nothing to judge.
+  if (posts === undefined) return judgePost(caseId, post, rows, issued);
+  if (post !== undefined) return HOLD;
+  return judgeList(caseId, input, rows);
 }
