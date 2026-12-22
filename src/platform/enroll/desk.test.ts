@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkEligibility, type HarmType } from '../../desk/eligibility/check-eligibility.ts'
 import { issueGrant, type Consents } from '../../desk/grants/issue-grant.ts'
+import { discardGrant } from '../../desk/grants/discard-grant.ts'
+import { recordGlobalIo } from '../../desk/testing/io-guard.ts'
 import { approveDraft } from '../../desk/approval/approve-draft.ts'
 import { hashFromDesk } from '../hash/desk.ts'
 import type { Site } from '../common.ts'
@@ -92,4 +94,34 @@ test('unrelated permissions, stale grants and unusable K02 results never issue a
     { ...material, get ref() { throw Error('unreadable') } }])
     assert.deepEqual(enrollmentFromDesk(person, grant, 'SOCIAL', bad, issue), stop)
   assert.equal(calls, 0)
+})
+
+test('one case can request a copy check and protection for different declared reasons', () => {
+  const grant = access('SOCIAL', { protect: true, fingerprint: true })
+  const copyReason = eligible('NCII')
+  const protectionReason = eligible('SYNTHETIC')
+  assert.deepEqual(hashFromDesk(copyReason, grant, 'SOCIAL', { purpose: 'HASH', ref: 'H1' }, () => 'QH1'),
+    { kind: 'HASH', ref: 'H1', requestId: 'QH1' })
+  let issued = 0
+  const issue = () => { issued++; return 'QP1' }
+  assert.deepEqual(enrollmentFromDesk(copyReason, grant, 'SOCIAL', material, issue), stop)
+  assert.deepEqual(enrollmentFromDesk(protectionReason, grant, 'SOCIAL', material, issue),
+    { kind: 'PROTECT', ref: 'T1', requestId: 'QP1' })
+  assert.equal(issued, 1)
+})
+
+test('read the current D05 grant after discard, with no network or storage access', () => {
+  const person = eligible('SYNTHETIC')
+  const issued = access('VIDEO', { protect: true })
+  let count = 0
+  const issue = () => { count++; return 'QP1' }
+  const io = recordGlobalIo(() => {
+    const draft = enrollmentFromDesk(person, issued, 'VIDEO', material, issue)
+    assert.deepEqual(draft, { kind: 'PROTECT', ref: 'T1', requestId: 'QP1' })
+    const current = discardGrant({ issued, derived: [draft], approvals: [], answers: [], revoked: [] })
+    assert.deepEqual(current.derived, [])
+    assert.deepEqual(enrollmentFromDesk(person, current.issued, 'VIDEO', material, issue), stop)
+  })
+  assert.deepEqual(io, [])
+  assert.equal(count, 1)
 })

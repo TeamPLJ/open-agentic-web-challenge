@@ -14,7 +14,7 @@ test('all four shared P12 cases keep their exact inputs and results', async () =
   for (const c of cases) assert.deepEqual(solve(c.input), c.expected, c.scenario)
 })
 
-test('ineligible inputs never draw an ID, even if another declared reason could qualify', () => {
+test('P12 ineligible inputs never draw an ID, even if another declared reason could qualify', () => {
   let calls = 0
   const issue = () => { calls++; return 'QP1' }
   for (const patch of [
@@ -31,7 +31,7 @@ test('ineligible inputs never draw an ID, even if another declared reason could 
   assert.equal(calls, 0)
 })
 
-test('only a fresh issuer supplies the number and no material is copied, stored or sent', () => {
+test('P12: only a fresh issuer supplies the number and no material is copied, stored or sent', () => {
   let calls = 0
   const issue = () => { calls++; return 'QP1' }
   const source = Object.freeze({ ...input, types: ['SYNTHETIC', 'IMPERSONATION'], issued: 'forged', photo: 'private' })
