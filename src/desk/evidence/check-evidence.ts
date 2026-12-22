@@ -93,6 +93,16 @@ function boundPost(input: Record<string, unknown>): string | null {
   return sameKey(post, key) ? `${service}/${postId}` : null;
 }
 
+/** A statement field may be left out, but never read in another type: `"true"` is not a yes. */
+function hasKnownTypes(claim: Record<string, unknown>): boolean {
+  const flags = [claim.denied, claim.private, claim.unauthorized];
+  const texts = [claim.change, claim.identity];
+  return (
+    flags.every((value) => value === undefined || typeof value === "boolean") &&
+    texts.every((value) => value === undefined || typeof value === "string")
+  );
+}
+
 /** The statement applies only to the posts it names and does not except. */
 function namesPost(claim: Record<string, unknown>, post: string): boolean {
   const { targets, exceptions } = claim;
@@ -116,6 +126,7 @@ function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: u
 function connectStatement(input: Record<string, unknown>): EvidenceResult {
   const { candidate, version, person, claim, publication, relation } = input;
   if (!isCandidateNumber(candidate) || !isText(person) || !isRecord(claim) || !isRecord(publication)) return HOLD;
+  if (!hasKnownTypes(claim)) return HOLD;
   const post = boundPost(input);
   if (post === null || !isVersion(version) || !namesPost(claim, post)) return HOLD;
   const { id, revision } = claim;
