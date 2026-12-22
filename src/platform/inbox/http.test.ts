@@ -38,8 +38,8 @@ async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO') {
   }
   const login = await send('session', {})
   const cookie: string = login.headers['set-cookie'][0].split(';')[0]
-  const context = async () => {
-    const view = await send('work/context', undefined, { cookie })
+  const context = async (path = 'work/context') => {
+    const view = await send(path, undefined, { cookie })
     assert.equal(view.status, 200)
     assert.ok(view.headers.etag)
     return { cookie, 'if-match': view.headers.etag }
@@ -214,30 +214,34 @@ test('two moderator sessions racing on the same revision can apply only one deci
 test('P10 reads only the current viewer’s latest revision without replaying or changing the report', async t => {
   const { send, context } = await start(t)
   const h = await context()
+  const login = () => context('work/status-context')
+  const original = await login()
   const key = { requestId: data.requestId }
   const lookup = (headers: object, input = key) => send('work/status', input, headers)
   const first = (await send('work/report', data, h)).result
-  const absent = (await lookup(h, { requestId: 'Q0' })).result
+  const absent = (await lookup(original, { requestId: 'Q0' })).result
   assert.deepEqual(absent, { code: 'NOT_FOUND' })
   assert.equal((await lookup({})).status, 403)
   assert.equal((await lookup({ cookie: h.cookie })).status, 412)
-  assert.equal((await lookup({ ...h, origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await lookup({ ...original, origin: 'https://other.invalid' })).status, 403)
   for (const extra of [{ account: 'U1' }, { owner: 'U1' }, { record: first }, { available: true },
     { site: 'VIDEO' }, { currentRegistration: {} }, { requestId: ' Q1' }, { requestId: [] }]) {
-    assert.equal((await send('work/status', { ...key, ...extra }, h)).status, 400)
+    assert.equal((await send('work/status', { ...key, ...extra }, original)).status, 400)
   }
-  const read = await lookup(h)
+  assert.equal((await lookup(h)).status, 412)
+  assert.equal((await send('work/report', data, original)).status, 412)
+  const read = await lookup(original)
   assert.equal(read.headers['cache-control'], 'no-store')
   assert.deepEqual(read.result, first)
   const change = async (identity: string, epoch: number) => {
     assert.equal((await send('role', { identity, epoch }, h)).status, 200)
-    return context()
+    return identity === 'OPERATOR' ? context() : login()
   }
-  const stale = await send('work/status', key, h, async () => { await change('GUEST', 1) })
+  const stale = await send('work/status', key, original, async () => { await change('GUEST', 1) })
   assert.equal(stale.status, 412)
-  const guest = await context()
+  const guest = await login()
   assert.deepEqual((await lookup(guest)).result, absent)
-  const second = (await send('work/report', data, guest)).result
+  const second = (await send('work/report', data, await context())).result
   assert.notEqual(second.receiptId, first.receiptId)
   assert.deepEqual((await lookup(guest)).result, second)
   const mod = await change('OPERATOR', 2)
@@ -249,13 +253,33 @@ test('P10 reads only the current viewer’s latest revision without replaying or
   const ask = await move(1, 'NEED_INFO', ['timeRange'])
   assert.equal(ask.code, 'NEED_INFO')
   const back = await change('VIEWER', 3)
-  assert.equal((await lookup(h)).status, 412)
+  assert.equal((await lookup(original)).status, 412)
   for (let i = 0; i < 3; i++) assert.deepEqual((await lookup(back)).result, ask)
-  assert.deepEqual((await send('work/report', data, back)).result, first)
+  assert.deepEqual((await send('work/report', data, await context())).result, first)
   await change('OPERATOR', 4)
   assert.equal((await move(2, 'PENDING')).revision, 3)
   const done = await move(3, 'RESOLVED')
   assert.deepEqual((await lookup(await change('GUEST', 5))).result, second)
   assert.deepEqual((await lookup(await change('VIEWER', 6))).result, { ...first, code: 'RESOLVED', revision: 4 })
   assert.equal(done.revision, 4)
+})
+
+test('P10 is bound to a login, not to unrelated catalog revisions or another session of the same account', async t => {
+  const { send, context, db } = await start(t)
+  const first = (await send('work/report', data, await context())).result
+  const h = await context('work/status-context')
+  const key = { requestId: data.requestId }
+  const response = await send('work/status', key, h, async () => {
+    assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
+      { service: 'VIDEO', postId: '52', version: 1 }, 'REVISE'))
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.result, first)
+  assert.deepEqual(await context('work/status-context'), h)
+  const other = await send('session', {})
+  const cookie = other.headers['set-cookie'][0].split(';')[0]
+  assert.equal((await send('work/status', key, { ...h, cookie })).status, 412)
+  const switched = await send('role', { identity: 'OPERATOR', epoch: 1 }, h)
+  assert.equal(switched.status, 200)
+  assert.equal((await send('work/status-context', undefined, h)).status, 403)
 })

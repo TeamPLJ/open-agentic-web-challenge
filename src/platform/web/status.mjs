@@ -57,7 +57,7 @@ export function openStatus(root, { site, alias, epoch }) {
     output.textContent = 'Checking…'
     try {
       const options = { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(6000) }
-      const view = await fetch(localPath('/work/context'), options)
+      const view = await fetch(localPath('/work/status-context'), options)
       const tag = view.headers.get('etag')
       if (!view.ok || !tag) throw Error()
       const current = await view.json()
@@ -68,11 +68,15 @@ export function openStatus(root, { site, alias, epoch }) {
         ...options, method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': tag },
         body: JSON.stringify({ requestId }),
       })
+      if (response.status === 412) {
+        if (active()) output.textContent = 'Session changed. Reopen this window to check again.'
+        return
+      }
       if (!response.ok) throw Error()
       const html = summary(await response.json(), site, requestId)
       if (active()) output.innerHTML = html
     } catch {
-      if (active()) output.textContent = 'Status unavailable. Check your account and try again later.'
+      if (active()) output.textContent = 'Status unavailable. Try again later.'
     } finally {
       input.readOnly = button.disabled = false
       if (active()) output.scrollIntoView({ block: 'nearest' })

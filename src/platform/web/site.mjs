@@ -41,13 +41,15 @@ function notify(msg) {
   toast.classList.add('show')
   timer = setTimeout(() => toast.classList.remove('show'), 3000)
 }
-function cleanup() {
+function cleanup(keepStatus = false) {
   for (const media of document.querySelectorAll('video')) {
     media.pause()
     media.removeAttribute('src')
     media.removeAttribute('poster')
     media.load()
   }
+  // Only a catalog refresh in the same viewer login can keep this dialog alive.
+  if (keepStatus && modal.open && modal.querySelector('.report-status')) return
   if (modal.open) modal.close()
   modal.replaceChildren()
 }
@@ -168,9 +170,9 @@ function framePlayer() {
   if (matchMedia('(orientation:landscape) and (max-height:620px)').matches)
     root.querySelector('video')?.scrollIntoView({ block: 'center' })
 }
-function render() {
+function render(keepStatus = false) {
   if (!state || waiting) return
-  cleanup()
+  cleanup(keepStatus)
   const [page, id, no] = route().split('/'),
     post = page === 'post' ? find(id + '/' + no) : null
   const q = query().toLowerCase().trim().replace(/^@/, '')
@@ -383,8 +385,8 @@ function restoreView() {
 }
 // Clear media before a permission-changing request. A hash change must not
 // rebuild old posts while a newer role or revision is already known.
-function suspend() {
-  cleanup()
+function suspend(keepStatus = false) {
+  cleanup(keepStatus)
   clearTimeout(timer)
   toast.classList.remove('show')
   toast.textContent = ''
@@ -421,9 +423,10 @@ function apply(next) {
   if (superseded(next)) return false
   observe(next)
   if (state && next.epoch !== state.epoch) local = stored()
+  const sameViewer = state?.epoch === next.epoch && state.alias === next.alias && next.role === 'VIEWER'
   state = next
   resume()
-  render()
+  render(sameViewer)
   restoreView()
   return true
 }
@@ -465,7 +468,7 @@ function listen() {
     observe(event)
     if (state && event.epoch === state.epoch && event.revision === state.revision) return
     if (state && !waiting && event.epoch === state.epoch) rememberView()
-    if (state) suspend()
+    if (state) suspend(state.role === 'VIEWER' && event.epoch === state.epoch)
     if (!state || !busy) refresh()
   }
   source.onerror = () => {
