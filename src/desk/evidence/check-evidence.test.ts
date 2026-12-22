@@ -268,6 +268,10 @@ for (const mistyped of mistypedClaims) {
 
 // The rest of the ticket's broken inputs and workarounds. Each must hold without throwing.
 const heldDrafts: [string, unknown][] = [
+  ["a statement with revision 0 is HOLD", draftInput({ claim: draftClaim({ revision: 0 }) })],
+  ["an empty person is HOLD", draftInput({ person: "" })],
+  ["an identity of only periods is blank", profileInput({ claim: { identity: "." }, bio: "I am " })],
+  ["an excepted post that is not a string is HOLD", profileInput({ claim: { exceptions: [["PROFILE/17"]] } })],
   ["a statement that is null is HOLD", draftInput({ claim: null })],
   ["a video the statement does not name is HOLD", draftInput({ claim: draftClaim({ targets: ["VIDEO/52"] }) })],
   ["naming PHOTO/17 does not name PROFILE/17", profileInput({ claim: { targets: ["PHOTO/17"] } })],

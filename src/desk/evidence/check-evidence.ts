@@ -74,7 +74,7 @@ function foldSentence(text: string): string {
  * The bio is the other side's text: it is only compared, never followed.
  */
 function claimsIdentity(bio: unknown, identity: unknown): boolean {
-  if (typeof bio !== "string" || typeof identity !== "string" || identity.trim() === "") return false;
+  if (typeof bio !== "string" || typeof identity !== "string" || foldSentence(identity).trim() === "") return false;
   const sentences = [`${identity} 본인입니다`, `I am ${identity}`, `Official account of ${identity}`];
   return sentences.map(foldSentence).includes(foldSentence(bio));
 }
@@ -93,8 +93,8 @@ function boundPost(input: Record<string, unknown>): string | null {
   return sameKey(post, key) ? `${service}/${postId}` : null;
 }
 
-/** A statement field may be left out, but never read in another type: `"true"` is not a yes. */
-function hasKnownTypes(claim: Record<string, unknown>): boolean {
+/** A field a reason is read from may be left out, but never read in another type: `"true"` is not a yes. */
+function hasWellTypedReasonFields(claim: Record<string, unknown>): boolean {
   const flags = [claim.denied, claim.private, claim.unauthorized];
   const texts = [claim.change, claim.identity];
   return (
@@ -108,7 +108,8 @@ function namesPost(claim: Record<string, unknown>, post: string): boolean {
   const { targets, exceptions } = claim;
   if (!Array.isArray(targets) || !targets.includes(post)) return false;
   if (exceptions === undefined) return true;
-  return Array.isArray(exceptions) && !exceptions.includes(post);
+  // An entry that cannot be read might have meant this post.
+  return Array.isArray(exceptions) && exceptions.every(isText) && !exceptions.includes(post);
 }
 
 /** The reasons the statement and the public post support, in a fixed order. */
@@ -126,7 +127,7 @@ function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: u
 function connectStatement(input: Record<string, unknown>): EvidenceResult {
   const { candidate, version, person, claim, publication, relation } = input;
   if (!isCandidateNumber(candidate) || !isText(person) || !isRecord(claim) || !isRecord(publication)) return HOLD;
-  if (!hasKnownTypes(claim)) return HOLD;
+  if (!hasWellTypedReasonFields(claim)) return HOLD;
   const post = boundPost(input);
   if (post === null || !isVersion(version) || !namesPost(claim, post)) return HOLD;
   const { id, revision } = claim;
