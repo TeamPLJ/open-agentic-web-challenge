@@ -1,0 +1,67 @@
+/** Names shared by the chat contract, the session and the screen (D17). */
+
+export type Stop = { state: "STOP"; calls: 0 };
+
+export type Settings = { mode: "DEFAULT" | "BYOK"; provider?: string; model?: string };
+
+/** The report D13 makes. It is shown as received. */
+export type Report = {
+  counts: Record<string, number>;
+  items: { target: string; outcome: string; reasonCode: string }[];
+  receipts: { site: string; requestId: string; code: string; receiptId?: string }[];
+};
+
+export type ChatOutput =
+  | { agent: "Intake"; message: string }
+  | { settings: Settings }
+  | { display: string | Report; code?: string }
+  | Stop;
+
+/** The fields of one screen event, copied out of the input. */
+export type ChatFields = Record<string, unknown>;
+
+/** One rule of the contract. `undefined` means the next rule decides. */
+export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
+
+/** R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read. */
+export type RunAgent = (input: { agent: "Intake"; message: string }) => Promise<unknown>;
+
+export type ModelRoute = { route: string; ready: boolean; state?: string };
+
+/** R04. The key is not part of the settings; it is read through `readKey`. */
+export type ConfigureModel = (input: {
+  settings: Settings;
+  readKey: () => string | undefined;
+}) => ModelRoute | Promise<ModelRoute>;
+
+export type ChatDependencies = { runAgent: RunAgent; configureModel: ConfigureModel };
+
+/** Why the last action stopped: the code value and the English text for it. */
+export type StopNotice = { display: string; code?: string; text: string };
+
+/** Everything the screen draws. The key is never part of it. */
+export type ChatView = {
+  replies: string[];
+  error: StopNotice | null;
+  report: Report | null;
+  /** `route` and `ready` as R04 last answered them. */
+  model: Pick<ModelRoute, "route" | "ready"> | null;
+};
+
+/** What the session actions share. */
+export type ChatStore = {
+  deps: ChatDependencies;
+  view: ChatView;
+  /** Kept in memory only. */
+  key?: string;
+};
+
+export type ChatSession = {
+  send(message: string): Promise<void>;
+  showState(result: { state: unknown; code?: unknown }): void;
+  saveSettings(settings: unknown): Promise<void>;
+  saveKey(key: string): void;
+  showReport(input: unknown): void;
+  clear(): void;
+  view(): ChatView;
+};
