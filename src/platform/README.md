@@ -8,6 +8,8 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 2. [Frame의 Gaon Studio](http://127.0.0.1:4312/#channel/demo)에서 51, 52를 확인한다. Creator @demo → Upload → Post to @demo로 53을 추가한다. Viewer로 돌아와 같은 채널에서 오로라 영상을 열고 00:12로 이동한다.
 3. 다른 탭에서 같은 사이트를 연다. Moderator로 바꾸면 같은 브라우저의 두 탭에서 역할이 바뀐다. 설명을 수정하면 매체는 유지되고 버전이 바뀐다. 재생을 중지하거나 다시 허용해도 옛 주소는 열리지 않는다.
 
+4. Moderator @mod에서 Disable playback 또는 Hide preview를 누르면 게시물은 검색에 남고 매체만 열리지 않는다. Remove post를 선택하고 확인하면 피드·채널·검색과 기존 공유 링크에서 게시물이 사라진다. 같은 번호로 다시 게시하거나 복원할 수 없다. 서버를 재시작하면 시연 초기 상태로 돌아간다.
+
 계정과 게시물은 시연용이다. 풍경 일러스트와 무음 애니메이션은 프로젝트에서 직접 제작한 합성 자료다. 실제 업로드, 신고, 외부 조회 도구는 이 실행기에 포함되지 않는다. 두 사이트의 계정 상태는 서로 독립적이다.
 
 저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 시험만 실행하려면 `node --test "src/platform/**/*.test.ts"`를 쓴다.

@@ -232,6 +232,63 @@ try {
     finish.resolve()
   }
   console.log('Immediate reconnect while a write is pending OK')
+  for (const [app, id, version, keep, missing] of [
+    [frame, 'VIDEO/53', 4, 'VIDEO/51', 'Video not found'],
+    [weave, 'PROFILE/17', 2, 'PHOTO/17', 'Post not found'],
+  ]) {
+    const origin = app.ctx.origin
+    const reader = await browser.newPage({ viewport: { width: 390, height: 844 } })
+    const reviewer = await browser.newPage({ viewport: { width: 320, height: 720 } })
+    const link = origin + '/#post/' + id
+    const media = origin + '/local/' + new URL(origin).port
+    const status = async kind => (await reader.request.head(media + '/' + kind + '/' + id + '/' + version)).status()
+    for (const page of [reader, reviewer]) {
+      page.setDefaultTimeout(5000)
+      await page.goto(link)
+      await active(page, 'VIEWER')
+      await page.locator('[data-post="' + id + '"]').waitFor()
+      assert.equal(await page.locator('[data-op=REMOVE]').count(), 0)
+    }
+    await choose(reviewer, 'OPERATOR')
+    await active(reviewer, 'OPERATOR')
+    const remove = reviewer.locator('[data-op=REMOVE][data-id="' + id + '"]')
+    await remove.click()
+    const dialog = reviewer.locator('dialog[open]')
+    assert.ok((await dialog.innerText()).includes(id + ' · v' + version))
+    await dialog.getByText('Cancel').click()
+    assert.equal(await status('preview'), 200)
+    if (app === frame) assert.equal(await status('play'), 200)
+    await remove.click()
+    await dialog.locator('[data-act=confirm-remove]').click()
+    for (const page of [reader, reviewer]) await page.getByText(missing).waitFor()
+    assert.equal(await status('preview'), 404)
+    if (app === frame) assert.equal(await status('play'), 404)
+    await reader.reload()
+    await reader.getByText(missing).waitFor()
+    for (const hash of ['home', 'search/' + encodeURIComponent(id), 'channel/demo']) {
+      await reader.goto(origin + '/#' + hash)
+      await reader.reload()
+      await active(reader, 'VIEWER')
+      assert.equal(await reader.locator('[data-post="' + id + '"], a[href="#post/' + id + '"]').count(), 0)
+    }
+    await reader.goto(origin + '/#post/' + keep)
+    await reader.locator('[data-post="' + keep + '"]').waitFor()
+    await reviewer.goto(origin + '/#home')
+    const remaining = reviewer.locator('[data-op=REMOVE]')
+    await remaining.first().waitFor()
+    const count = await remaining.count()
+    for (let i = 0; i < count; i++) {
+      await remaining.first().click()
+      await dialog.locator('[data-act=confirm-remove]').click()
+      await active(reviewer, 'OPERATOR')
+    }
+    await reviewer.locator('main .empty').waitFor()
+    assert.equal(await remaining.count(), 0)
+    await reader.getByText(missing).waitFor()
+    await reader.close()
+    await reviewer.close()
+    console.log('Removal, cancellation, second session, search, links and retained neighbour OK', id)
+  }
 } finally {
   await browser?.close()
   await stop()

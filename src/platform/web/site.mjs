@@ -116,7 +116,7 @@ const operator = (post) =>
       (post.previewRef
         ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">Simulate edit</button>'
         : '') +
-      '</div>'
+      '<button data-act="moderate" data-id="' + key(post) + '" data-op="REMOVE">Remove post</button></div>'
 const search = (placeholder) =>
   '<form class="search" role="search"><label>' +
   icon('search') +
@@ -193,7 +193,7 @@ function render() {
   }
   const description =
     post?.caption ??
-    (page === 'channel' ? '@' + (posts[0]?.alias ?? '') : page === 'search' ? 'Search results' : '')
+    (page === 'channel' ? (posts.length ? '@' + posts[0].alias : 'No posts') : page === 'search' ? 'Search results' : '')
   document.title = (description ? description + ' · ' : '') + (video ? 'Frame' : 'Weave')
   if (video && post?.previewRef) {
     const player = root.querySelector('video')
@@ -235,7 +235,7 @@ function showGuide() {
       intro +
       '</p><p>To switch accounts, open ' + where + '.</p><ol>' +
       steps +
-      '</ol><p>Select @mod (Moderator) to manage previews and versions. Restarting the server resets the demo.</p></div>',
+      '</ol><p>Select @mod (Moderator) to manage posts. Disabling media keeps the post in search. Remove post also removes it from feeds, search and shared links. Restarting the server resets the demo.</p></div>',
   )
 }
 function showLinks(id) {
@@ -556,8 +556,24 @@ document.addEventListener('click', async (event) => {
   }
   if (act === 'become') await role('AUTHOR', true)
   if (act === 'swap') await role(state.alias === 'demo' ? 'STUDIO' : 'AUTHOR', true)
+  if (act === 'confirm-remove') {
+    const { service, postId } = find(id)
+    return mutate('moderate', { service, postId, version: Number(b.dataset.version), operation: 'REMOVE' },
+      () => notify('Post removed'))
+  }
   if (act === 'moderate') {
-    const { service, postId, version } = find(id)
+    const { service, postId, version, alias, caption } = find(id)
+    if (op === 'REMOVE') {
+      return popup('Remove post?', `<div class="dialog-body">
+        <strong>@${esc(alias)} · ${esc(id)} · v${version}</strong>
+        <p>${esc(caption)}</p>
+        <p>This post will disappear from feeds and search. Shared links will stop working.
+        You can’t undo this without restarting the demo.</p>
+        <div class="remove-actions">
+          <button data-act="close">Cancel</button>
+          <button data-act="confirm-remove" data-id="${esc(id)}" data-version="${version}">Remove post</button>
+        </div></div>`)
+    }
     await mutate('moderate', { service, postId, version, operation: op }, () =>
       notify('Post updated · v' + find(id).version),
     )

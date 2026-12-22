@@ -68,3 +68,38 @@ for (const service of ['PROFILE', 'PHOTO', 'VIDEO'] as const) {
     }
   })
 }
+
+test('removal retires one position, its previews and its upload slot until restart', () => {
+  const db = new Library('VIDEO')
+  assert.ok(db.publish(author, p))
+  for (const session of [viewer, author]) assert.equal(db.moderate(session, p, 'REMOVE'), false)
+  assert.equal(db.moderate(operator, { ...p, version: 2 }, 'REMOVE'), false)
+  const revision = db.revision
+  assert.ok(db.moderate(operator, p, 'REMOVE'))
+  assert.equal(db.revision, revision + 1)
+  assert.equal(db.find(p), undefined)
+  assert.equal(db.preview(p).previewRef, null)
+  assert.deepEqual(db.rows().filter(r => r.alias === 'demo').map(r => r.postId), ['51', '52'])
+  for (const session of [viewer, author, operator]) {
+    const state = db.state(session)
+    assert.ok(!state.posts.some(r => r.postId === '53'))
+    assert.ok(!state.choices.some(r => r.postId === '53'))
+  }
+  assert.equal(db.publish(author, p), false)
+  for (const action of ['REMOVE', 'SHOW', 'REVISE']) assert.equal(db.moderate(operator, p, action), false)
+  assert.equal(db.revision, revision + 1)
+  assert.ok(new Library('VIDEO').publish(author, p))
+})
+
+test('removing a hidden profile does not affect a photo with the same number', () => {
+  const db = new Library('SOCIAL')
+  const profile = { service: 'PROFILE', postId: '17', version: 2 } as const
+  const photo = { ...profile, service: 'PHOTO' } as const
+  assert.ok(db.moderate(operator, profile, 'HIDE'))
+  assert.ok(db.find(profile))
+  assert.equal(db.moderate(operator, profile, 'REMOVE'), false)
+  assert.ok(db.moderate(operator, { ...profile, version: 3 }, 'REMOVE'))
+  assert.equal(db.find(profile), undefined)
+  assert.equal(db.find(photo)?.alias, 'tide')
+  assert.equal(db.preview(photo).previewRef, '/preview/PHOTO/17/2')
+})

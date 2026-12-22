@@ -166,14 +166,14 @@ export function socialPage({
       '</article>'
     )
   }
-  const demo = people.find((a) => a.alias === 'demo')
-  const related = recent.filter(p => p.alias === demo.alias).slice(0, 3)
-  const box =
+  const featured = people.find((a) => a.alias === 'demo') ?? people[0]
+  const related = recent.filter(p => p.alias === featured?.alias).slice(0, 3)
+  const box = featured && (
     '<section class="featured"><div class="section-label">Featured creator</div><div class="byline">' +
-    by(demo, true) +
-    follow(demo) +
+    by(featured, true) +
+    follow(featured) +
     '</div><p>' +
-    esc(demo.bio) +
+    esc(featured.bio) +
     '</p><div class="recent-title">Recent posts</div><div class="recent">' +
     related
       .map(
@@ -194,12 +194,13 @@ export function socialPage({
       )
       .join('') +
     '</div></section>'
-  const sidebar =
+  )
+  const sidebar = !featured ? '' :
     '<aside class="right">' +
     box +
     '<div class="section-label">Discover more</div>' +
     people
-      .filter((a) => a.alias !== 'demo')
+      .filter((a) => a.alias !== featured?.alias)
       .map((p) => '<div class="byline">' + by(p) + follow(p) + '</div>')
       .join('') +
     '</aside>'

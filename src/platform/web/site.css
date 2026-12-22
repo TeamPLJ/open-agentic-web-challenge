@@ -247,6 +247,26 @@ small {
 .manage button:hover {
   color: var(--action);
 }
+.remove-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+.remove-actions button {
+  padding: 10px 16px;
+  border-radius: 10px;
+  background: var(--soft);
+  font-weight: 600;
+}
+.manage button[data-op="REMOVE"], .remove-actions button[data-act="confirm-remove"] {
+  color: white;
+  background: #b32632;
+}
+.manage button[data-op="REMOVE"]:hover, .remove-actions button[data-act="confirm-remove"]:hover {
+  background: #911d28;
+}
 dialog {
   width: min(92vw, 464px);
   max-height: 85dvh;

@@ -181,6 +181,8 @@ export class Library {
   #rows: Row[]
   #info = new Map<string, Entry>()
   #hidden = new Set<string>()
+  // Reusing a removed sample's ID would make its old v1 links valid again.
+  #removed = new Set<string>()
   revision = 1
   constructor(site: Site) {
     this.site = site
@@ -199,7 +201,12 @@ export class Library {
   options(session: Session) {
     const actor = accounts[session.identity]
     return choices[this.site].filter(
-      (e) => actor.role === 'AUTHOR' && validAlias(actor.alias) && e.alias === actor.alias && !this.find(e),
+      (e) =>
+        actor.role === 'AUTHOR' &&
+        validAlias(actor.alias) &&
+        e.alias === actor.alias &&
+        !this.#removed.has(key(e)) &&
+        !this.find(e),
     )
   }
   state(session: Session): SiteState {
@@ -251,6 +258,14 @@ export class Library {
   moderate(session: Session, p: Versioned, operation: unknown) {
     const found = this.find(p)
     if (accounts[session.identity].role !== 'OPERATOR' || !found || found.version !== p.version) return false
+    if (operation === 'REMOVE') {
+      this.#removed.add(key(p))
+      this.#hidden.delete(key(p))
+      this.#info.delete(key(p))
+      this.#rows = this.#rows.filter((row) => row !== found)
+      this.revision++
+      return true
+    }
     if (operation === 'HIDE' && !this.#hidden.has(key(p))) this.#hidden.add(key(p))
     else if (operation === 'SHOW' && this.#hidden.has(key(p))) this.#hidden.delete(key(p))
     else if (operation === 'REVISE' && !this.#hidden.has(key(p))) {
