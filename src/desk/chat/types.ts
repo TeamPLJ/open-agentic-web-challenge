@@ -11,6 +11,26 @@ export type Report = {
   receipts: { site: string; requestId: string; code: string; receiptId?: string }[];
 };
 
+type Item = Report["items"][number];
+type Receipt = Report["receipts"][number];
+
+/** A report as the screen divides it. Every entry is one of `received`; nothing is made up. */
+export type ReportView = {
+  received: Report;
+  /** How many targets were looked into. */
+  investigated: number;
+  excluded: Item[];
+  held: Item[];
+  ready: Item[];
+  waiting: Item[];
+  unavailable: Item[];
+  /** "N submitted", counting `receipts` only. */
+  submitted: string;
+  receipts: Receipt[];
+  /** Sent or tried, with no receipt number to show for it. */
+  unconfirmed: Receipt[];
+};
+
 export type ChatOutput =
   | { agent: "Intake"; message: string }
   | { settings: Settings }
@@ -43,7 +63,7 @@ export type StopNotice = { display: string; code?: string; text: string };
 export type ChatView = {
   replies: string[];
   error: StopNotice | null;
-  report: Report | null;
+  report: ReportView | null;
   /** `route` and `ready` as R04 last answered them. */
   model: Pick<ModelRoute, "route" | "ready"> | null;
 };

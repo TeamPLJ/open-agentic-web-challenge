@@ -1,6 +1,10 @@
-import type { ChatRule } from "../types.ts";
+import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
+import type { ChatRule, Report } from "../types.ts";
 import { STOP } from "./stop.ts";
 
-/** Ticket 04 shows the report. Until then a public report stops. */
-export const reportRule: ChatRule = (fields) =>
-  fields["public"] === true && fields["report"] !== undefined ? STOP() : undefined;
+/** A public report is shown as received. Only that it is an object is checked here. */
+export const reportRule: ChatRule = (fields) => {
+  const report = fields["report"];
+  if (fields["public"] !== true || report === undefined) return undefined;
+  return isPlainRecord(report) ? { display: report as Report } : STOP();
+};
