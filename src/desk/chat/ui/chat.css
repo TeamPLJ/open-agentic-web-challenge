@@ -6,3 +6,4 @@ button { font: inherit; margin-top: 0.5rem; }
 [role="log"] p { white-space: pre-wrap; overflow-wrap: anywhere; }
 [role="alert"] { color: #a40000; }
 section:not(:has(*)) { display: none; }
+input, select { box-sizing: border-box; display: block; width: 100%; font: inherit; }

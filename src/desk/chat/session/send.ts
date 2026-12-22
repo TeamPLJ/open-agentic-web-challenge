@@ -1,12 +1,14 @@
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import { handleChat } from "../handle-chat.ts";
 import type { ChatStore } from "../types.ts";
+import { showCallFailure } from "./model.ts";
 import { showState } from "./show-state.ts";
 
 export async function send(store: ChatStore, message: string): Promise<void> {
   store.view.error = null;
   const output = handleChat({ public: true, start: true, message });
   if (!("agent" in output)) return showState(store, { state: "STOP" });
+  if (store.view.model?.ready === false) return showState(store, { state: "SETUP" });
   try {
     const result = await store.deps.runAgent(output);
     if (!isPlainRecord(result)) return showState(store, { state: "STOP" });
@@ -16,6 +18,6 @@ export async function send(store: ChatStore, message: string): Promise<void> {
     if ("display" in shown && typeof shown.display === "string") store.view.replies.push(shown.display);
     else showState(store, { state: "STOP" });
   } catch {
-    showState(store, { state: "STOP" });
+    showCallFailure(store);
   }
 }

@@ -1,5 +1,23 @@
-import type { ChatRule } from "../types.ts";
+import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
+import type { ChatRule, Settings } from "../types.ts";
 import { STOP } from "./stop.ts";
 
-/** Ticket 03 checks the settings. Until then they stop. */
-export const settingsRule: ChatRule = (fields) => (fields["settings"] !== undefined ? STOP() : undefined);
+const NAMES = new Set<PropertyKey>(["mode", "provider", "model"]);
+
+/** The settings as a new object, or nothing if anything but the three names and their text is in them. */
+function readSettings(value: unknown): Settings | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  if (!Reflect.ownKeys(value).every((name) => NAMES.has(name))) return undefined;
+  // Each value is read once.
+  const settings = { ...value };
+  if (!Object.values(settings).every((text) => typeof text === "string" && text.trim())) return undefined;
+  const { mode } = settings;
+  if (mode !== "BYOK" && !(mode === "DEFAULT" && Object.keys(settings).length === 1)) return undefined;
+  return settings as Settings;
+}
+
+export const settingsRule: ChatRule = ({ public: isPublic, settings }) => {
+  if (settings === undefined) return undefined;
+  const read = isPublic === true ? readSettings(settings) : undefined;
+  return read ? { settings: read } : STOP();
+};
