@@ -1,5 +1,5 @@
 import { isVersion } from "../candidates/dedup-candidate.ts";
-import { isHarmType, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isHarmType, type HarmType } from "../eligibility/check-eligibility.ts";
 
 export type Answer = string | boolean;
 
@@ -24,22 +24,6 @@ export type QuestionTarget = {
 /** `[facts, evidenceVersion, version]` */
 export type Evidence = [facts: string, evidenceVersion: number, version: number];
 
-/** What the caller kept from the last result for one target. */
-export type PreviousRecord = {
-  type: HarmType;
-  answers: Record<string, Answer>;
-  missing: string[];
-  answerVersion: number;
-  target?: string;
-  evidence?: Evidence;
-};
-
-export type ShareInput = {
-  targets: QuestionTarget[];
-  /** Keyed by `target`. */
-  previous?: Record<string, PreviousRecord>;
-};
-
 export type SharedTarget = {
   target: string;
   type: HarmType;
@@ -47,6 +31,15 @@ export type SharedTarget = {
   missing: string[];
   answerVersion: number;
   evidence?: Evidence;
+};
+
+/** What the caller kept from the last result for one target. `target` may be left out. */
+export type PreviousRecord = Omit<SharedTarget, "target"> & Partial<Pick<SharedTarget, "target">>;
+
+type ShareInput = {
+  targets: QuestionTarget[];
+  /** Keyed by `target`. */
+  previous?: Record<string, PreviousRecord>;
 };
 
 /** One thing to ask, and the targets its answer is used for. */
@@ -64,26 +57,39 @@ const HOLD = { state: "HOLD" } as const;
  * or `undefined` for what they cannot use. Only the copy is worked on afterwards.
  */
 
+/** An object as JSON or a literal makes it, not a Map, a Date or another class instance. */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  // The prototype of a plain object, also one of another realm, has none itself.
+  return !Array.isArray(value) && (prototype === null || Object.getPrototypeOf(prototype) === null);
+}
+
+/** A string with something besides whitespace. It is kept and compared untrimmed. */
+function isFilled(value: unknown): value is string {
+  return typeof value === "string" && value.trim() !== "";
+}
+
 /** An array of names. Array.from turns holes into undefined, which `every` would otherwise skip. */
 function readNames(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const names = Array.from<unknown>(value);
-  return names.every(isText) ? names : undefined;
+  return names.every(isFilled) ? names : undefined;
 }
 
 /** Strings and booleans. A field left `undefined` is one without an answer. */
 function readAnswers(value: unknown): Record<string, Answer> | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value)) return undefined;
   const entries = Object.entries(value);
   if (!entries.every(([, it]) => ["string", "boolean", "undefined"].includes(typeof it))) return undefined;
   return Object.fromEntries(entries) as Record<string, Answer>;
 }
 
 function readTarget(value: unknown): QuestionTarget | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value)) return undefined;
   const { caseId, person, purpose, facts, type, target, evidenceVersion, version } = value;
-  if (!isText(caseId) || !isText(person) || !isText(purpose) || !isText(facts)) return undefined;
-  if (!isText(target) || !isHarmType(type)) return undefined;
+  if (!isFilled(caseId) || !isFilled(person) || !isFilled(purpose) || !isFilled(facts)) return undefined;
+  if (!isFilled(target) || !isHarmType(type)) return undefined;
   const common = readNames(value.common);
   const local = readNames(value.local);
   const answers = readAnswers(value.answers);
@@ -99,14 +105,14 @@ function readTarget(value: unknown): QuestionTarget | undefined {
 function readEvidence(value: unknown): Evidence | undefined {
   if (!Array.isArray(value) || value.length !== 3) return undefined;
   const [facts, evidenceVersion, version] = value;
-  return isText(facts) && isVersion(evidenceVersion) && isVersion(version)
+  return isFilled(facts) && isVersion(evidenceVersion) && isVersion(version)
     ? [facts, evidenceVersion, version]
     : undefined;
 }
 
 /** A record kept for `name` that the next version can be counted from. */
 function readRecord(name: string, value: unknown): PreviousRecord | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value)) return undefined;
   const { type, answerVersion, target } = value;
   const answers = readAnswers(value.answers);
   const missing = readNames(value.missing);
@@ -123,7 +129,7 @@ function readRecord(name: string, value: unknown): PreviousRecord | undefined {
 function readPrevious(previous: unknown, targets: QuestionTarget[]): Map<string, PreviousRecord> | undefined {
   const records = new Map<string, PreviousRecord>();
   if (previous === undefined) return records;
-  if (!isRecord(previous)) return undefined;
+  if (!isPlainRecord(previous)) return undefined;
   for (const { target } of targets) {
     // Its own records only, never a member every object has, such as `constructor`.
     if (!Object.hasOwn(previous, target)) continue;
@@ -137,7 +143,7 @@ function readPrevious(previous: unknown, targets: QuestionTarget[]): Map<string,
 /** A copy of the input, or `undefined` if any part of it cannot be read. */
 function readInput(input: unknown) {
   try {
-    if (!isRecord(input)) return undefined;
+    if (!isPlainRecord(input)) return undefined;
     const given = input.targets;
     if (!Array.isArray(given)) return undefined;
     const targets = Array.from<unknown>(given).map(readTarget);
@@ -158,7 +164,7 @@ function groupKey({ caseId, person, purpose, facts, evidenceVersion, type }: Que
 /** The answer a target brought for a field. A blank string is no answer. */
 function ownAnswer({ answers }: QuestionTarget, field: string): Answer | undefined {
   const value = Object.hasOwn(answers, field) ? answers[field] : undefined;
-  return typeof value === "string" && !isText(value.trim()) ? undefined : value;
+  return typeof value === "string" && !isFilled(value) ? undefined : value;
 }
 
 /**
@@ -184,13 +190,13 @@ function collectShared(targets: QuestionTarget[]) {
 }
 
 /** What an approval rests on, written so that the order of fields does not matter. */
-function approvalKey({ type, answers, missing, evidence }: PreviousRecord | SharedTarget): string {
+function approvalKey({ type, answers, missing, evidence }: Omit<SharedTarget, "target" | "answerVersion">): string {
   const sortedAnswers = Object.entries(answers).sort(([a], [b]) => (a < b ? -1 : 1));
   return JSON.stringify([type, sortedAnswers, [...missing].sort(), evidence ?? null]);
 }
 
 /** 1 without a previous record, one more than before when something changed. It never goes down. */
-function nextVersion(result: SharedTarget, before?: PreviousRecord): number {
+function nextVersion(result: Omit<SharedTarget, "answerVersion">, before?: PreviousRecord): number {
   if (!before) return 1;
   return before.answerVersion + (approvalKey(before) === approvalKey(result) ? 0 : 1);
 }
@@ -206,10 +212,9 @@ function shareTarget(item: QuestionTarget, shared: Map<string, Answer>, before?:
   }
   // fromEntries defines own properties, so a field named `__proto__` stays a field.
   const { target, type, facts, evidenceVersion, version } = item;
-  const result: SharedTarget = { target, type, answers: Object.fromEntries(answers), missing, answerVersion: 1 };
+  const result: Omit<SharedTarget, "answerVersion"> = { target, type, answers: Object.fromEntries(answers), missing };
   if (evidenceVersion !== undefined && version !== undefined) result.evidence = [facts, evidenceVersion, version];
-  result.answerVersion = nextVersion(result, before);
-  return result;
+  return { ...result, answerVersion: nextVersion(result, before) };
 }
 
 /** One entry for each missing `common` field of a group, and one for each missing `local` field. */
@@ -266,10 +271,14 @@ export function shareAnswers(input: unknown): ShareResult {
   // One post takes one reason at a time.
   if (new Set(targets.map((item) => item.target)).size < targets.length) return { state: "CONFLICT", field: "target" };
   const { groups, conflicts } = collectShared(targets);
-  const open = targets.filter((item) => !conflicts.has(groupKey(item)));
+  const open: QuestionTarget[] = [];
+  const blocked: string[] = [];
+  for (const item of targets) {
+    if (conflicts.has(groupKey(item))) blocked.push(item.target);
+    else open.push(item);
+  }
   const [field] = conflicts.values();
   if (field !== undefined && open.length === 0) return { state: "CONFLICT", field };
-  const blocked = targets.filter((item) => conflicts.has(groupKey(item))).map((item) => item.target);
   const rows = open.map((item): [QuestionTarget, SharedTarget] => [
     item,
     shareTarget(item, groups.get(groupKey(item))!, previous.get(item.target)),

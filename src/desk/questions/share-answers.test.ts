@@ -635,3 +635,39 @@ test("a newer evidence version of the draft targets raises their answer versions
   });
 });
 
+
+class Kept {}
+/** `fields` held by something other than a plain object. */
+const notPlain: [string, (fields: object) => object][] = [
+  ["a Map", (fields) => new Map(Object.entries(fields))],
+  ["a Date", (fields) => Object.assign(new Date(0), fields)],
+  ["a class instance", (fields) => Object.assign(new Kept(), fields)],
+];
+for (const [kind, wrap] of notPlain) {
+  holds(`an input that is ${kind}`, wrap({ targets: [] }));
+  holds(`a target element that is ${kind}`, { targets: [wrap(target("VIDEO/51", FULL))] });
+  holds(`answers that are ${kind}`, withSecond({ answers: wrap(OWN_52) }));
+  holds(`a previous that is ${kind}`, withPrevious(wrap({ "VIDEO/51": record(3) })));
+  holds(`a previous record that is ${kind}`, withPrevious({ "VIDEO/51": wrap(record(3)) }));
+}
+
+test("objects without a prototype are read like those of JSON", () => {
+  const bare = (fields: object) => Object.assign(Object.create(null), fields);
+  const input = bare({
+    targets: [bare(target("VIDEO/51", bare(FULL)))],
+    previous: bare({ "VIDEO/51": bare(record(3, { answers: bare(FULL) })) }),
+  });
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("VIDEO/51", FULL), answerVersion: 3 }],
+    questions: [],
+  });
+});
+
+const BLANK = " \t\n ";
+for (const field of ["caseId", "person", "purpose", "facts", "target"]) {
+  holds(`a ${field} of whitespace only`, { targets: [target("VIDEO/51", FULL, { [field]: BLANK })] });
+}
+for (const list of ["common", "local"]) {
+  holds(`a ${list} name of whitespace only`, { targets: [target("VIDEO/51", FULL, { [list]: [BLANK] })] });
+}
+holds("a previous record whose evidence has a damage fact of whitespace only", withRecord({ evidence: [BLANK, 1, 1] }));
