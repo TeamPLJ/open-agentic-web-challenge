@@ -238,3 +238,126 @@ test("later versions and another account, session and request id are approved as
   };
   assert.deepStrictEqual(approveDraft(baseInput({ ...approved, postVersion: 3 })), { once: true, ...approved });
 });
+
+/**
+ * The base input turned into an action on a copy or registration, with the grant,
+ * body and target of issue #17 cases 18 and 19.
+ */
+function refInput(
+  { body: bodyOverrides = {}, binding: bindingOverrides = {}, ...overrides }: {
+    body?: Record<string, unknown>;
+    binding?: Record<string, unknown>;
+    [name: string]: unknown;
+  } = {},
+) {
+  return baseInput({
+    grantRecord: grantRecord({ purposes: ["HASH"] }),
+    body: { kind: "HASH", ref: "H1", requestId: "QH1", ...bodyOverrides },
+    binding: binding({
+      site: "SOCIAL",
+      origin: "social.example",
+      purpose: "HASH",
+      action: "submit_hash",
+      target: "H1",
+      ...bindingOverrides,
+    }),
+    ...overrides,
+  });
+}
+
+test("case 18: a copy fingerprint the user approved for the social site gets a one-time approval", () => {
+  const input = refInput();
+  assert.deepStrictEqual(approveDraft(input), { once: true, binding: input.binding, body: input.body });
+});
+
+test("case 19: a copy fingerprint for the video site is STOP", () => {
+  assert.deepStrictEqual(approveDraft(refInput({ binding: { site: "VIDEO", origin: "video.example" } })), STOP);
+});
+
+/** A protection or cancellation of the registration `P1`, with the grant of that purpose. */
+function registration(action: "protect" | "cancel", site: "SOCIAL" | "VIDEO", reason: string) {
+  const purpose = action.toUpperCase();
+  return refInput({
+    grantRecord: grantRecord({ purposes: [purpose] }),
+    body: { kind: purpose, ref: "P1", requestId: "QP1" },
+    binding: {
+      reason,
+      site,
+      origin: site === "SOCIAL" ? "social.example" : "video.example",
+      purpose,
+      action,
+      target: "P1",
+    },
+  });
+}
+
+const protections: ["SOCIAL" | "VIDEO", string][] = [
+  ["SOCIAL", "SYNTHETIC"],
+  ["VIDEO", "SYNTHETIC"],
+  ["SOCIAL", "IMPERSONATION"],
+];
+for (const [site, reason] of protections) {
+  test(`a protection for ${reason} is approved on the ${site} site`, () => {
+    const input = registration("protect", site, reason);
+    assert.deepStrictEqual(approveDraft(input), { once: true, binding: input.binding, body: input.body });
+  });
+}
+
+for (const site of ["SOCIAL", "VIDEO"] as const) {
+  for (const reason of ["NCII", "SYNTHETIC", "IMPERSONATION"]) {
+    test(`a cancellation for ${reason} is approved on the ${site} site`, () => {
+      const input = registration("cancel", site, reason);
+      assert.deepStrictEqual(approveDraft(input), { once: true, binding: input.binding, body: input.body });
+    });
+  }
+}
+
+/** The reason, the site and the pairing of action, purpose, kind and reference. */
+const refused: [string, Record<string, unknown>][] = [
+  ["a protection for NCII is STOP on the social site", registration("protect", "SOCIAL", "NCII")],
+  ["a protection for NCII is STOP on the video site", registration("protect", "VIDEO", "NCII")],
+  ["a protection for impersonation is STOP on the video site", registration("protect", "VIDEO", "IMPERSONATION")],
+  ["a copy fingerprint for impersonation is STOP", refInput({ binding: { reason: "IMPERSONATION" } })],
+  ["a copy fingerprint for a reason D12 does not know is STOP", refInput({ binding: { reason: "SPAM" } })],
+  ["a cancellation for a reason D12 does not know is STOP", registration("cancel", "SOCIAL", "SPAM")],
+  ["a kind other than the purpose is STOP", refInput({ body: { kind: "PROTECT" } })],
+  ["a reference other than the target is STOP", refInput({ body: { ref: "H2" } })],
+  ["another action is STOP for a copy fingerprint", refInput({ binding: { action: "protect" } })],
+  ["an unknown action is STOP", refInput({ binding: { action: "delete" } })],
+  ["an action named like an object member is STOP", refInput({ binding: { action: "constructor" } })],
+  ["the report action is STOP for a copy fingerprint", refInput({ binding: { action: "report" } })],
+  [
+    "another purpose is STOP even when the grant and the kind hold it",
+    refInput({ grantRecord: grantRecord({ purposes: ["PROTECT"] }), body: { kind: "PROTECT" }, binding: { purpose: "PROTECT" } }),
+  ],
+  [
+    "a report body is STOP for a copy fingerprint",
+    refInput({ body: { kind: undefined, ref: undefined, postId: "51", formId: "Y1", category: "NCII" } }),
+  ],
+  ["a padded reference is STOP even when the target holds the same", refInput({ body: { ref: "H1 " }, binding: { target: "H1 " } })],
+  ["an empty reference is STOP", refInput({ body: { ref: "" }, binding: { target: "" } })],
+  ["a copy fingerprint without a request id is STOP", refInput({ body: { requestId: "" } })],
+  ["a copy fingerprint with no body is STOP", { ...refInput(), body: undefined }],
+  ["a copy fingerprint with a null body is STOP", { ...refInput(), body: null }],
+  // The grant, the origin and the post version are checked as for a report.
+  ["a copy fingerprint is STOP with a grant for reports only", refInput({ grantRecord: grantRecord() })],
+  [
+    "a copy fingerprint is STOP with a grant that also holds STATUS",
+    refInput({ grantRecord: grantRecord({ purposes: ["HASH", "STATUS"] }) }),
+  ],
+  ["a copy fingerprint from the origin of the other site is STOP", refInput({ binding: { origin: "video.example" } })],
+  ["a copy fingerprint of another post version is STOP", refInput({ postVersion: 2 })],
+  [
+    "a cancellation on an unknown site is STOP even when the grant lists it",
+    {
+      ...registration("cancel", "SOCIAL", "NCII"),
+      grantRecord: grantRecord({ sites: ["FORUM"], purposes: ["CANCEL"] }),
+      binding: { ...registration("cancel", "SOCIAL", "NCII").binding, site: "FORUM" },
+    },
+  ],
+];
+for (const [name, input] of refused) {
+  test(name, () => {
+    assert.deepStrictEqual(approveDraft(input), STOP);
+  });
+}
