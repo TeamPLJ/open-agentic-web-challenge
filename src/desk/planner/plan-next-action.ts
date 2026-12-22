@@ -12,6 +12,16 @@ export interface PlanInput {
   postId?: string;
   /** K02 computes it; D06 only reads it, and only for a PAST clue. */
   ready?: boolean;
+  caseId?: string;
+  candidateRef?: string;
+  candidates?: Candidate[];
+}
+
+/** An already looked-up target. `key` is [caseId, site, service, postId]. */
+export interface Candidate {
+  candidate: string;
+  key: string[];
+  version?: number;
 }
 
 /** The next action, with only the arguments the input really had. */
@@ -52,8 +62,20 @@ function isWellFormed(input: Readonly<PlanInput>): boolean {
     typeof input.clue === "string" &&
     isStringList(input.purposes) &&
     Number.isInteger(input.remaining) &&
-    [input.alias, input.service, input.postId].every(isOptionalString)
+    [input.alias, input.service, input.postId, input.caseId, input.candidateRef].every(isOptionalString)
   );
+}
+
+/** The target behind `candidateRef`, only if it belongs to this case and site. */
+function findTarget(input: Readonly<PlanInput>): { service: string; postId: string } | undefined {
+  const candidates: unknown = input.candidates;
+  if (!Array.isArray(candidates)) return undefined;
+  const found = candidates.find((item) => item?.candidate === input.candidateRef);
+  const key: unknown = found?.key;
+  if (!isStringList(key) || (key as string[]).length !== 4) return undefined;
+  const [caseId, site, service, postId] = key as string[];
+  if (caseId !== input.caseId || site !== input.site) return undefined;
+  return { service, postId };
 }
 
 /**
@@ -66,6 +88,12 @@ export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   if (remaining <= 0) return { state: "OVER_BUDGET" };
   if (input.active !== true) return { state: "REPLAN" };
   if (!input.sites.includes(site) || !input.available.includes(site)) return { state: "REPLAN" };
+  let { service, postId } = input;
+  if (input.candidateRef !== undefined) {
+    const target = findTarget(input);
+    if (target === undefined) return { state: "REPLAN" };
+    ({ service, postId } = target);
+  }
   if (!input.purposes.includes(PURPOSE_FOR_CLUE[input.clue])) return { state: "REPLAN" };
   if (input.clue === "PAST") {
     // The match ref comes from the prepared material, never from this plan.
@@ -76,8 +104,8 @@ export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
       site,
       action: "get_post_public",
       remaining,
-      ...(input.service !== undefined && { service: input.service }),
-      ...(input.postId !== undefined && { postId: input.postId }),
+      ...(service !== undefined && { service }),
+      ...(postId !== undefined && { postId }),
     };
   }
   return { site, action: "lookup_profile", remaining, ...(input.alias !== undefined && { alias: input.alias }) };

@@ -147,3 +147,46 @@ test("a PAST clue needs ready to be exactly true", () => {
 test("a ready PAST clue without the FACE_PAST purpose is REPLAN", () => {
   assert.deepStrictEqual(planNextAction(pastInput({ ready: true, purposes: ["PUBLIC"] })), { state: "REPLAN" });
 });
+
+/** Issue #11 cases 8 and 9: the one candidate that was already looked up. */
+function candidateInput(overrides: Partial<PlanInput> = {}): PlanInput {
+  return baseInput({
+    clue: "URL",
+    caseId: "C6",
+    candidateRef: "A51",
+    candidates: [{ candidate: "A51", key: ["C6", "VIDEO", "VIDEO", "51"], version: 1 }],
+    ...overrides,
+  });
+}
+
+test("case 8: a listed candidateRef takes service and postId from its key", () => {
+  const expected = { site: "VIDEO", action: "get_post_public", service: "VIDEO", postId: "51", remaining: 5 };
+  assert.deepStrictEqual(planNextAction(candidateInput()), expected);
+  assert.deepStrictEqual(planNextAction(candidateInput({ service: "PHOTO", postId: "99" })), expected);
+});
+
+test("case 9: a candidateRef outside the list is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(candidateInput({ candidateRef: "A99" })), { state: "REPLAN" });
+});
+
+test("a candidate of another case or site is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(candidateInput({ caseId: "C7" })), { state: "REPLAN" });
+  assert.deepStrictEqual(planNextAction(candidateInput({ site: "SOCIAL" })), { state: "REPLAN" });
+});
+
+test("a candidateRef that cannot be checked is REPLAN", () => {
+  const broken: Record<string, unknown>[] = [
+    { candidates: undefined },
+    { candidates: "A51" },
+    { candidates: [null] },
+    { candidates: [{ candidate: "A51" }] },
+    { candidates: [{ candidate: "A51", key: ["C6", "VIDEO", "VIDEO"] }] },
+    { candidates: [{ candidate: "A51", key: ["C6", "VIDEO", "VIDEO", 51] }] },
+    { caseId: undefined },
+    { candidateRef: 51 },
+  ];
+  for (const overrides of broken) {
+    const plan = planNextAction(candidateInput(overrides as Partial<PlanInput>));
+    assert.deepStrictEqual(plan, { state: "REPLAN" }, JSON.stringify(overrides));
+  }
+});
