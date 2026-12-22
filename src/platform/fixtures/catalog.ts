@@ -1,0 +1,267 @@
+import type { Site, Service, Row, Versioned, Position, PublicPost } from '../common.ts'
+import { key, publicPost, same, validAlias } from '../common.ts'
+import { solve } from './index.ts'
+
+export const accounts = {
+  VIEWER: { account: 'U1', alias: 'visitor', role: 'VIEWER' },
+  GUEST: { account: 'U2', alias: 'guest', role: 'VIEWER' },
+  AUTHOR: { account: 'WRITER', alias: 'demo', role: 'AUTHOR' },
+  STUDIO: { account: 'WRITER2', alias: 'orbit', role: 'AUTHOR' },
+  OPERATOR: { account: 'MOD', alias: 'mod', role: 'OPERATOR' },
+} as const
+export type Identity = keyof typeof accounts
+export type Actor = (typeof accounts)[Identity]
+export type Session = { identity: Identity; epoch: number }
+type Entry = {
+  alias: string
+  name: string
+  bio: string
+  service: Service
+  postId: string
+  version: number
+  media: string
+  caption: string
+  tag: string
+  age: string
+  duration?: number
+  metric: number
+}
+function profile(alias: string, name: string, bio: string) {
+  return { alias, name, bio }
+}
+const demo = profile('demo', 'Gaon Workshop', 'Official account of Gaon Workshop.')
+const shore = profile('tide', 'Brooke', 'Little notes from the coast.')
+const orbit = profile('orbit', 'Orbit', 'Finding color in quiet city streets.')
+const sun = profile('noon', 'High Noon', 'Places I’d walk a thousand times.')
+const night = profile('halflight', 'Night Stop', 'Scenes from dusk to midnight.')
+const clip = (
+  author: ReturnType<typeof profile>,
+  postId: string,
+  media: string,
+  duration: number,
+  caption: string,
+  tag: string,
+  age: string,
+  metric: number,
+): Entry => ({ ...author, service: 'VIDEO', version: 1, postId, media, duration, caption, tag, age, metric })
+const photo = (
+  author: ReturnType<typeof profile>,
+  postId: string,
+  media: string,
+  caption: string,
+  tag: string,
+  age: string,
+  metric: number,
+  service: Service = 'PHOTO',
+): Entry => ({ ...author, service, version: 2, postId, media, caption, tag, age, metric })
+const videoDemo = profile(
+  'demo',
+  'Gaon Studio',
+  'Short animations from my travels, drawn one frame at a time.',
+)
+const initial: Record<Site, Entry[]> = {
+  SOCIAL: [
+    photo(
+      shore,
+      '17',
+      'isle',
+      'The air by the lighthouse smelled like sea salt and fresh grass.',
+      'Green Island Light',
+      '13 minutes ago',
+      284,
+    ),
+    photo(
+      demo,
+      '17',
+      'drift',
+      'I’m turning my afternoon walks into a picture book. Here’s the first page.',
+      'Sunset Hill',
+      '1 hour ago',
+      152,
+      'PROFILE',
+    ),
+    photo(
+      orbit,
+      '18',
+      'rail',
+      'On hot days I sit by the window and listen to the trains go by.',
+      'Summer Station',
+      '2 hours ago',
+      87,
+    ),
+    photo(
+      shore,
+      '19',
+      'forest',
+      'The lake was so still this morning I could see a second forest.',
+      'Moss Lake',
+      '3 hours ago',
+      204,
+    ),
+    photo(night, '21', 'lasttrain', 'Took the long way home today.', 'West End Station', 'Yesterday', 329),
+    photo(
+      demo,
+      '14',
+      'polar',
+      'First snow of the season. Still waiting for the sky to turn green.',
+      'North Shore',
+      '2 days ago',
+      318,
+    ),
+    photo(
+      sun,
+      '16',
+      'harbour',
+      'Stayed until the last bit of sunlight slipped away.',
+      'Sunset Harbor',
+      '3 days ago',
+      527,
+      'PROFILE',
+    ),
+  ],
+  VIDEO: [
+    clip(videoDemo, '51', 'harbour', 60, 'One Minute by the Sea at Sunset', 'Nature', '3 hours ago', 12800),
+    clip(videoDemo, '52', 'rail', 48, 'A Summer Train Ride Under Blue Skies', 'City', 'Yesterday', 8440),
+    clip(sun, '32', 'drift', 24, 'Rose Valley at Dawn by Hot Air Balloon', 'Travel', '2 days ago', 21000),
+    clip(night, '40', 'lasttrain', 40, 'Waiting for the Last Train', 'City', '4 days ago', 7300),
+    clip(shore, '24', 'forest', 28, 'A Quiet Walk Around Green Lake', 'Nature', '5 days ago', 5290),
+    clip(orbit, '49', 'isle', 30, 'One Last Afternoon on Green Island', 'Travel', '6 days ago', 33000),
+  ],
+}
+const choices: Record<Site, Entry[]> = {
+  VIDEO: [
+    clip(videoDemo, '53', 'polar', 36, 'Northern Lights on the First Snowy Night', 'Nature', 'Just now', 0),
+    clip(orbit, '54', 'forest', 28, 'A Little Boat in the Shade', 'Travel', 'Just now', 0),
+  ],
+  SOCIAL: [
+    photo(demo, '20', 'harbour', 'The last light of the day on the water.', 'Harbor Walk', 'Just now', 0),
+    photo(
+      demo,
+      '20',
+      'lasttrain',
+      'One drawing a day. Tonight it’s the last train home.',
+      'Sunset Station',
+      'Just now',
+      0,
+      'PROFILE',
+    ),
+    photo(orbit, '22', 'drift', 'Finally got to take that sunrise flight.', 'Windy Hill', 'Just now', 0),
+  ],
+}
+function display(e: Entry) {
+  return { caption: e.caption, tag: e.tag, age: e.age, metric: e.metric }
+}
+function row(e: Entry): Row {
+  const { service, postId, alias, version, duration } = e
+  return {
+    service,
+    postId,
+    alias,
+    version,
+    displayName: e.name,
+    bio: e.bio,
+    author: alias === 'demo' ? 'WRITER' : alias === 'orbit' ? 'WRITER2' : 'author-' + alias,
+    fixture: e.media,
+    ...(duration ? { duration } : {}),
+  }
+}
+export type ViewPost = PublicPost & ReturnType<typeof display> & { previewRef: string | null }
+export type Choice = Position & { caption: string; duration?: number; thumbnail: string }
+export type SiteState = {
+  site: Site
+  role: Actor['role']
+  alias: string
+  epoch: number
+  revision: number
+  posts: ViewPost[]
+  choices: Choice[]
+}
+export class Library {
+  readonly site: Site
+  #rows: Row[]
+  #info = new Map<string, Entry>()
+  #hidden = new Set<string>()
+  revision = 1
+  constructor(site: Site) {
+    this.site = site
+    this.#rows = initial[site].map(row)
+    for (const e of initial[site]) this.#info.set(key(e), e)
+  }
+  rows() {
+    return this.#rows.map((r) => ({ ...r }))
+  }
+  find(position: Position) {
+    return this.#rows.find((r) => same(r, position))
+  }
+  preview(p: Versioned) {
+    return solve({ allowed: !this.#hidden.has(key(p)), synthetic: true, rows: this.#rows, preview: p })
+  }
+  options(session: Session) {
+    const actor = accounts[session.identity]
+    return choices[this.site].filter(
+      (e) => actor.role === 'AUTHOR' && validAlias(actor.alias) && e.alias === actor.alias && !this.find(e),
+    )
+  }
+  state(session: Session): SiteState {
+    const { role, alias } = accounts[session.identity]
+    return {
+      site: this.site,
+      role,
+      alias,
+      epoch: session.epoch,
+      revision: this.revision,
+      posts: this.#rows.map((r) => ({
+        ...publicPost(r),
+        ...display(this.#info.get(key(r))!),
+        previewRef: this.preview(r).previewRef ?? null,
+      })),
+      choices: this.options(session).map(({ service, postId, caption, duration }) => ({
+        service,
+        postId,
+        caption,
+        duration,
+        thumbnail: '/choice/' + service + '/' + postId + '/' + session.epoch,
+      })),
+    }
+  }
+  publish(session: Session, p: Position) {
+    const item = this.options(session).find((e) => same(p, e))
+    if (!item) return false
+    const actor = accounts[session.identity]
+    const { service, postId, media, alias, bio, name, duration } = item
+    const out = solve({
+      site: this.site,
+      rows: this.#rows,
+      allowed: true,
+      synthetic: true,
+      role: actor.role,
+      authorSession: { site: this.site, account: actor.account, alias: actor.alias },
+      attachment: { service, postId, fixture: media, version: 1 },
+      allowedFixtures: this.options(session).map((e) => e.media),
+      displayName: name,
+      bio,
+      duration,
+    })
+    if (out.state || out.rows.at(-1)?.alias !== alias) return false
+    this.#rows = out.rows
+    this.#info.set(key(item), item)
+    this.revision++
+    return true
+  }
+  moderate(session: Session, p: Versioned, operation: unknown) {
+    const found = this.find(p)
+    if (accounts[session.identity].role !== 'OPERATOR' || !found || found.version !== p.version) return false
+    if (operation === 'HIDE' && !this.#hidden.has(key(p))) this.#hidden.add(key(p))
+    else if (operation === 'SHOW' && this.#hidden.has(key(p))) this.#hidden.delete(key(p))
+    else if (operation === 'REVISE' && !this.#hidden.has(key(p))) {
+      const prior = this.#info.get(key(p))!
+      // The moderator demo edits the caption only. Keep the original media and duration.
+      const caption = prior.caption.replace(/ · Edit [0-9]+$/, '') + ' · Edit ' + (found.version + 1)
+      this.#info.set(key(p), { ...prior, caption })
+    } else return false
+    // Even a re-enabled preview gets a new URL. An old link must never become current again.
+    found.version++
+    this.revision++
+    return true
+  }
+}

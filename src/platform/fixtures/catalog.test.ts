@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { Library, type Session } from './catalog.ts'
+const viewer: Session = { identity: 'VIEWER', epoch: 1 },
+  author: Session = { identity: 'AUTHOR', epoch: 2 },
+  operator: Session = { identity: 'OPERATOR', epoch: 3 }
+const p = { service: 'VIDEO', postId: '53', version: 1 } as const
+test('only the selected channel can publish its own allowed film once', () => {
+  const db = new Library('VIDEO')
+  for (const s of [viewer, operator, { identity: 'STUDIO' as const, epoch: 1 }]) {
+    assert.equal(db.publish(s, p), false)
+    assert.ok(!db.find(p))
+  }
+  assert.ok(db.publish(author, p))
+  assert.equal(db.publish(author, p), false)
+  const state = db.state(viewer)
+  assert.deepEqual(
+    state.posts.filter((r) => r.alias === 'demo').map((r) => r.postId),
+    ['51', '52', '53'],
+  )
+  assert.doesNotMatch(JSON.stringify(state), /WRITER|fixture|polar|author|internalTest/)
+  assert.equal(db.preview(p).previewRef, '/preview/VIDEO/53/1')
+  assert.equal(db.moderate(author, p, 'HIDE'), false)
+  assert.ok(db.moderate(operator, p, 'REVISE'))
+  assert.equal(db.preview(p).previewRef, null)
+  const latest = { ...p, version: 2 }
+  assert.equal(db.moderate(operator, p, 'HIDE'), false)
+  assert.ok(db.moderate(operator, latest, 'HIDE'))
+  assert.equal(db.preview(latest).previewRef, null)
+  assert.equal(db.preview({ ...p, version: 3 }).previewRef, null)
+  assert.ok(db.moderate(operator, { ...p, version: 3 }, 'SHOW'))
+  assert.equal(db.preview(latest).previewRef, null)
+  assert.ok(db.preview({ ...p, version: 4 }).previewRef)
+})
+test('one social post can change without changing its same-number neighbour', () => {
+  const db = new Library('SOCIAL')
+  const profile = { service: 'PROFILE', postId: '17', version: 2 } as const
+  const photo = { ...profile, service: 'PHOTO' } as const
+  assert.equal(db.publish(author, p), false)
+  assert.ok(db.moderate(operator, profile, 'HIDE'))
+  assert.equal(db.preview(profile).previewRef, null)
+  assert.ok(db.preview(photo).previewRef)
+  for (const a of db.options(author)) assert.ok(db.publish(author, a))
+  assert.deepEqual(db.options(author), [])
+})
+
+for (const service of ['PROFILE', 'PHOTO', 'VIDEO'] as const) {
+  test(`revising ${service} edits its caption without borrowing another post's media`, () => {
+    const db = new Library(service === 'VIDEO' ? 'VIDEO' : 'SOCIAL')
+    if (service === 'VIDEO') assert.ok(db.publish(author, p))
+    const id = service === 'VIDEO' ? p : { service, postId: '17', version: 2 }
+    const before = db.rows()
+    const posts = db.state(viewer).posts
+    const index = posts.findIndex((r) => r.service === service && r.postId === id.postId)
+    for (const step of [0, 1]) {
+      const current = { ...id, version: id.version + step }
+      const previous = db.state(viewer).posts[index]
+      assert.ok(db.moderate(operator, current, 'REVISE'))
+      const version = current.version + 1
+      const next = db.state(viewer).posts[index]
+      assert.notEqual(next.caption, previous.caption)
+      assert.equal(db.preview(current).previewRef, null)
+      assert.ok(next.previewRef)
+      assert.deepEqual(db.rows(), before.map((row, i) => i === index ? { ...row, version } : row))
+      assert.deepEqual(db.state(viewer).posts, posts.map((post, i) => i === index
+        ? { ...post, version, caption: next.caption, previewRef: next.previewRef }
+        : post))
+    }
+  })
+}
