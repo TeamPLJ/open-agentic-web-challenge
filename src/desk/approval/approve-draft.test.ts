@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { approveDraft } from "./approve-draft.ts";
 
 /** The grant record of issue #17's base input. */
@@ -361,3 +362,143 @@ for (const [name, input] of refused) {
     assert.deepStrictEqual(approveDraft(input), STOP);
   });
 }
+
+// The binding and the body hold exactly their own keys, so nothing the user did not see goes along.
+stops([
+  ["a binding with one key more is STOP", { binding: binding({ note: "x" }) }],
+  ["a binding with a key more that is undefined is STOP", { binding: binding({ note: undefined }) }],
+  ["a binding with a hidden key more is STOP", { binding: Object.defineProperty(binding(), "note", { value: "x" }) }],
+  ["a binding with a symbol key is STOP", { binding: binding({ [Symbol("note")]: "x" }) }],
+  ["a report body with one key more is STOP", { body: body({ note: "x" }) }],
+  ["a report body that also has the keys of the other kind is STOP", { body: body({ kind: "REPORT", ref: "VIDEO/51" }) }],
+]);
+
+test("a body of a copy fingerprint with one key more is STOP", () => {
+  assert.deepStrictEqual(approveDraft(refInput({ body: { postId: "51" } })), STOP);
+});
+
+const unreadable = (): never => {
+  throw new Error("unreadable");
+};
+/** `object` with a property that throws when it is read. */
+const throwing = (object: object, key: string) =>
+  Object.defineProperty(object, key, { enumerable: true, get: unreadable });
+const revoked = (target: object) => {
+  const { proxy, revoke } = Proxy.revocable(target, {});
+  revoke();
+  return proxy;
+};
+
+test("an input that cannot be read is STOP", () => {
+  assert.deepStrictEqual(approveDraft(throwing(baseInput(), "approved")), STOP);
+});
+
+stops([
+  ["a grant record that cannot be read is STOP", { grantRecord: throwing(grantRecord(), "active") }],
+  ["sites that cannot be read are STOP", { grantRecord: grantRecord({ sites: throwing(["VIDEO"], "0") }) }],
+  ["a binding that cannot be read is STOP", { binding: throwing(binding(), "account") }],
+  ["a body that cannot be read is STOP", { body: throwing(body(), "requestId") }],
+  ["a binding whose keys cannot be listed is STOP", { binding: new Proxy(binding(), { ownKeys: unreadable }) }],
+  ["a revoked grant record is STOP", { grantRecord: revoked(grantRecord()) }],
+  ["a revoked list of purposes is STOP", { grantRecord: grantRecord({ purposes: revoked(["REPORT"]) }) }],
+  ["a revoked binding is STOP", { binding: revoked(binding()) }],
+  ["a revoked body is STOP", { body: revoked(body()) }],
+]);
+
+test("a revoked input is STOP", () => {
+  assert.deepStrictEqual(approveDraft(revoked(baseInput())), STOP);
+});
+
+class Kept {}
+/** `fields` held by something other than a plain object. */
+const notPlain: [string, (fields: object) => object][] = [
+  ["a Date", (fields) => Object.assign(new Date(0), fields)],
+  ["a class instance", (fields) => Object.assign(new Kept(), fields)],
+];
+for (const [kind, wrap] of notPlain) {
+  test(`an input that is ${kind} is STOP`, () => {
+    assert.deepStrictEqual(approveDraft(wrap(baseInput())), STOP);
+  });
+  stops([
+    [`a grant record that is ${kind} is STOP`, { grantRecord: wrap(grantRecord()) }],
+    [`a binding that is ${kind} is STOP`, { binding: wrap(binding()) }],
+    [`a body that is ${kind} is STOP`, { body: wrap(body()) }],
+  ]);
+}
+
+test("objects without a prototype are read as plain objects", () => {
+  const bare = (fields: object) => Object.assign(Object.create(null) as object, fields);
+  const input = bare(baseInput({
+    grantRecord: bare(grantRecord()),
+    binding: bare(binding()),
+    body: bare(body()),
+  }));
+  assert.deepStrictEqual(approveDraft(input), { once: true, binding: binding(), body: body() });
+});
+
+/** `object` without the key, which is not the same as holding it as `undefined`. */
+function without(object: Record<string, unknown>, key: string) {
+  const { [key]: _left, ...rest } = object;
+  return rest;
+}
+
+for (const key of Object.keys(baseInput())) {
+  test(`an input without ${key} is STOP`, () => {
+    assert.deepStrictEqual(approveDraft(without(baseInput(), key)), STOP);
+  });
+}
+for (const key of Object.keys(grantRecord())) {
+  stops([[`a grant record without ${key} is STOP`, { grantRecord: without(grantRecord(), key) }]]);
+}
+for (const key of Object.keys(binding())) {
+  stops([[`a binding without ${key} is STOP`, { binding: without(binding(), key) }]]);
+}
+for (const key of Object.keys(body())) {
+  stops([[`a report body without ${key} is STOP`, { body: without(body(), key) }]]);
+}
+for (const key of ["kind", "ref", "requestId"]) {
+  test(`a body of a copy fingerprint without ${key} is STOP`, () => {
+    const input = refInput();
+    const given = without(input.body as Record<string, unknown>, key);
+    assert.deepStrictEqual(approveDraft({ ...input, body: given }), STOP);
+  });
+}
+
+stops([["a grant record that is a string is STOP", { grantRecord: "G1" }]]);
+
+for (const [name, make] of [["a report", baseInput], ["a copy fingerprint", refInput]] as const) {
+  test(`the approval of ${name} shares no object with the input, so a later change does not reach it`, () => {
+    const input = make();
+    const result = approveDraft(input);
+    assert.ok("once" in result);
+    assert.notStrictEqual(result.binding, input.binding);
+    assert.notStrictEqual(result.body, input.body);
+    const approved = structuredClone(result);
+    Object.assign(input.binding as object, { account: "U2", target: "VIDEO/52" });
+    Object.assign(input.body as object, { requestId: "QV2" });
+    assert.deepStrictEqual(result, approved);
+  });
+}
+
+test("the values approved are the ones checked, each read once", () => {
+  let reads = 0;
+  const changing = Object.defineProperty(binding(), "account", {
+    enumerable: true,
+    get: () => (reads++ === 0 ? "U1" : " U2"),
+  });
+  const result = approveDraft(baseInput({ binding: changing }));
+  assert.deepStrictEqual(result, { once: true, binding: binding(), body: body() });
+});
+
+test("neither an approval nor a STOP reads, writes or calls out, or changes the input", () => {
+  for (const input of [baseInput(), refInput(), baseInput({ approved: false }), baseInput({ body: null })]) {
+    const snapshot = structuredClone(input);
+    const calls = recordGlobalIo(() => void approveDraft(input));
+    assert.deepStrictEqual(calls, []);
+    assert.deepStrictEqual(input, snapshot);
+  }
+});
+
+test("the module imports nothing outside the project", () => {
+  assert.deepStrictEqual(externalImports(new URL("./approve-draft.ts", import.meta.url)), []);
+});

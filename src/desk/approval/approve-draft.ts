@@ -1,6 +1,6 @@
 import { ALLOWED } from "../address/check-address.ts";
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isHarmType, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isHarmType, isPlainRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** What the user saw and approved besides the body. */
 export type Binding = {
@@ -55,6 +55,19 @@ const REF_ACTIONS = new Map<string, RefAction>([
   ["cancel", { purpose: "CANCEL", takes: () => true }],
 ]);
 
+const BINDING_KEYS: readonly (keyof Binding)[] = [
+  "reason", "caseId", "site", "account", "origin", "session", "grant", "purpose", "action", "target",
+  "version", "answerVersion",
+];
+const REPORT_KEYS: readonly (keyof ReportBody)[] = ["postId", "formId", "category", "requestId"];
+const REF_KEYS: readonly (keyof RefBody)[] = ["kind", "ref", "requestId"];
+
+/** Whether the own keys of `value` are exactly `names`, none missing and none more. */
+function hasOnlyKeys(value: object, names: readonly string[]): boolean {
+  const keys: PropertyKey[] = Reflect.ownKeys(value);
+  return keys.length === names.length && names.every((name) => keys.includes(name));
+}
+
 /** A non-blank string with no surrounding space. */
 function isExact(value: unknown): value is string {
   return isText(value) && value === value.trim();
@@ -66,7 +79,7 @@ function isExact(value: unknown): value is string {
  */
 
 function readBinding(value: unknown): Binding | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, BINDING_KEYS)) return undefined;
   const { reason, caseId, site, account, origin, session, grant, purpose, action, target } = value;
   const { version, answerVersion } = value;
   if (!isExact(reason) || !isExact(caseId) || !isExact(site) || !isExact(account)) return undefined;
@@ -76,14 +89,14 @@ function readBinding(value: unknown): Binding | undefined {
 }
 
 function readReportBody(value: unknown): ReportBody | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, REPORT_KEYS)) return undefined;
   const { postId, formId, category, requestId } = value;
   if (!isPostId(postId) || !isExact(formId) || !isExact(category) || !isExact(requestId)) return undefined;
   return { postId, formId, category, requestId };
 }
 
 function readRefBody(value: unknown): RefBody | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value) || !hasOnlyKeys(value, REF_KEYS)) return undefined;
   const { kind, ref, requestId } = value;
   if (!isExact(kind) || !isExact(ref) || !isExact(requestId)) return undefined;
   return { kind, ref, requestId };
@@ -94,7 +107,7 @@ function readRefBody(value: unknown): RefBody | undefined {
  * holds `STATUS` or a request id is for looking up a report already sent.
  */
 function isAllowedBy(record: unknown, { caseId, site, grant, purpose }: Binding): boolean {
-  if (!isRecord(record) || record.active !== true) return false;
+  if (!isPlainRecord(record) || record.active !== true) return false;
   if (record.grant !== grant || record.caseId !== caseId) return false;
   const { sites, purposes, requestIds } = record;
   if (!Array.isArray(sites) || !sites.includes(site)) return false;
@@ -139,11 +152,26 @@ function approvedRef(value: unknown, binding: Binding): RefBody | undefined {
   return body && isApprovedRef(body, binding) ? body : undefined;
 }
 
+/** The approval of a readable input, or STOP. Reading it may still throw. */
+function decide(input: unknown): ApprovalResult {
+  if (!isPlainRecord(input)) return STOP;
+  const { grantRecord, postVersion, restored, approved, active, sent } = input;
+  if (approved !== true || active !== true || sent !== false || restored !== false) return STOP;
+  const binding = readBinding(input.binding);
+  if (!binding || postVersion !== binding.version) return STOP;
+  if (!isAllowedBy(grantRecord, binding) || !isOriginOf(binding.site, binding.origin)) return STOP;
+  const body = binding.action === "report" ? approvedReport(input.body, binding) : approvedRef(input.body, binding);
+  if (!body) return STOP;
+  return { once: true, binding, body };
+}
+
 /**
  * Checks the body the user approved against the grant record and the context of
  * that approval, and gives a one-time approval for exactly that `binding` and
- * `body`. Pure: it neither calls a tool nor stores or sends anything. A refusal or
- * any mismatch is STOP.
+ * `body`. Pure: it neither calls a tool nor stores or sends anything. A refusal,
+ * any mismatch or input it cannot read is STOP, never an exception. Unknown keys of
+ * the input and the grant record are ignored; the binding and the body must hold
+ * exactly their own keys.
  *
  * The caller's part:
  * - `approved` is true only when the user directly approved this `binding` and
@@ -163,13 +191,10 @@ function approvedRef(value: unknown, binding: Binding): RefBody | undefined {
  *   sending step (R09) must use it at most once.
  */
 export function approveDraft(input: unknown): ApprovalResult {
-  if (!isRecord(input)) return STOP;
-  const { grantRecord, postVersion, restored, approved, active, sent } = input;
-  if (approved !== true || active !== true || sent !== false || restored !== false) return STOP;
-  const binding = readBinding(input.binding);
-  if (!binding || postVersion !== binding.version) return STOP;
-  if (!isAllowedBy(grantRecord, binding) || !isOriginOf(binding.site, binding.origin)) return STOP;
-  const body = binding.action === "report" ? approvedReport(input.body, binding) : approvedRef(input.body, binding);
-  if (!body) return STOP;
-  return { once: true, binding, body };
+  try {
+    return decide(input);
+  } catch {
+    // A getter that throws, or a revoked proxy.
+    return STOP;
+  }
 }
