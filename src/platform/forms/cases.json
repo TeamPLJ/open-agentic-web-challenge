@@ -1,0 +1,276 @@
+[
+  {
+    "input": {
+      "site": "VIDEO",
+      "service": "VIDEO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "qualified": true
+    },
+    "expected": {
+      "formId": "Y1",
+      "common": [
+        "capacity",
+        "description"
+      ],
+      "local": [
+        "position",
+        "medium",
+        "timeRange"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "VIDEO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "qualified": true
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "VIDEO",
+      "service": "VIDEO",
+      "type": "SYNTHETIC",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "qualified": true
+    },
+    "expected": {
+      "formId": "Y1",
+      "common": [
+        "capacity",
+        "description"
+      ],
+      "local": [
+        "position",
+        "medium",
+        "change",
+        "timeRange"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "formId": "F1",
+      "common": [
+        "capacity",
+        "kind",
+        "consent"
+      ],
+      "local": [
+        "ageAtCreation"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": false
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "IMPERSONATION",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "formId": "F2",
+      "common": [],
+      "local": [
+        "displayName",
+        "profile",
+        "capacity"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "IMPERSONATION",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": false
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PHOTO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "formId": "I1",
+      "common": [],
+      "local": [
+        "subject",
+        "relationship",
+        "position"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PHOTO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": false
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PHOTO",
+      "type": "IMPERSONATION",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "formId": "I2",
+      "common": [],
+      "local": [
+        "profile",
+        "userName",
+        "capacity"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PHOTO",
+      "type": "IMPERSONATION",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": false
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "VIDEO",
+      "service": "VIDEO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "formId": "Y1",
+      "common": [
+        "capacity",
+        "description"
+      ],
+      "local": [
+        "position",
+        "medium",
+        "timeRange"
+      ]
+    }
+  },
+  {
+    "input": {
+      "site": "VIDEO",
+      "service": "VIDEO",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": true,
+      "qualified": false
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "qualified": true
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "US",
+      "intimate": false,
+      "qualified": true
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  },
+  {
+    "input": {
+      "site": "SOCIAL",
+      "service": "PROFILE",
+      "type": "NCII",
+      "subject": "SELF_ADULT",
+      "region": "KR",
+      "intimate": true,
+      "qualified": true
+    },
+    "expected": {
+      "state": "GUIDANCE"
+    }
+  }
+]
