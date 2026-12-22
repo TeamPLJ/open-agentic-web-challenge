@@ -51,12 +51,12 @@ function isPostId(value: unknown): value is string {
   return typeof value === "string" && POST_ID_PATTERN.test(value);
 }
 
-function isVersion(value: unknown): value is number {
+export function isVersion(value: unknown): value is number {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
 /** A candidate number, stored or new: a non-blank string with no surrounding space. */
-function isCandidateNumber(value: unknown): value is string {
+export function isCandidateNumber(value: unknown): value is string {
   return isText(value) && value === value.trim();
 }
 
