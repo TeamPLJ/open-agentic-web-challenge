@@ -1,8 +1,16 @@
-import { isPlainRecord } from "../questions/share-answers.ts";
-import { isFilled, isTarget, mergeEntry, readEntries, readList, readPair, readReceipt, samePair } from "./entry.ts";
-import type { Entry, Pair } from "./entry.ts";
+import { isFilled, isPlainRecord } from "../questions/share-answers.ts";
+import { invalid, isOneOf, isTarget, mergeEntry, readEntries, readList, readName, readPair, readReceipt, samePair } from "./entry.ts";
+import type { Entry, Invalid, Pair } from "./entry.ts";
 import { reportCase } from "./report.ts";
 import type { ReportOutput } from "./report.ts";
+
+/** The codes a platform rejects a write with. */
+const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
+
+/** The codes a lookup by the original number fails with. */
+const LOOKUP_CODES = ["NOT_FOUND", "LOOKUP_FAILED"] as const;
+
+type UnwrittenCode = (typeof REJECT_CODES)[number] | (typeof LOOKUP_CODES)[number];
 
 /** The card as it was before this result. */
 type Card = { caseId: string; entries: Entry[]; attempts: Pair[]; sites: string[]; waiting: string[] };
@@ -12,25 +20,15 @@ type CardOutput = { caseId: string; entries: Entry[]; waiting: string[]; deletio
 /** The card of a result that made no entry, with what to check next. */
 type UnwrittenOutput = CardOutput & {
   state: "REJECTED" | "VERIFY_ACCOUNT" | "RETRY_CHECK";
-  code: string;
+  code: UnwrittenCode;
   requests: Pair[];
   write: false;
 };
 
-export type UpdateResult = CardOutput | UnwrittenOutput | ReportOutput | { state: "INVALID" };
+export type UpdateResult = CardOutput | UnwrittenOutput | ReportOutput | Invalid;
 
-const INVALID = { state: "INVALID" } as const;
-
-/** The codes a platform rejects a write with. */
-const REJECT_CODES = new Set(["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"]);
-
-/** What to check next for each code a lookup by the original number fails with. */
-const LOOKUP_STATES = new Map([
-  ["NOT_FOUND", "VERIFY_ACCOUNT"],
-  ["LOOKUP_FAILED", "RETRY_CHECK"],
-] as const);
-
-const readName = (value: unknown) => (isFilled(value) ? value : undefined);
+/** What to check next for each failed lookup. */
+const LOOKUP_STATES = { NOT_FOUND: "VERIFY_ACCOUNT", LOOKUP_FAILED: "RETRY_CHECK" } as const;
 
 const readTarget = (value: unknown) => (isTarget(value) ? value : undefined);
 
@@ -64,44 +62,44 @@ function toOutput({ caseId, waiting }: Card, entries: Entry[]): CardOutput {
 
 function applyResponse(card: Card, response: unknown): UpdateResult {
   const receipt = readReceipt(response);
-  if (!receipt || !isAttempted(card, receipt)) return INVALID;
+  if (!receipt || !isAttempted(card, receipt)) return invalid();
   const entries = mergeEntry(card.entries, receipt);
-  return entries ? toOutput(card, entries) : INVALID;
+  return entries ? toOutput(card, entries) : invalid();
 }
 
 /** A lost response: the pair stays on the card with no receipt, without covering one it already has. */
 function applyUnknown(card: Card, requests: unknown): UpdateResult {
   const pair = readRequest(card, requests);
-  if (!pair) return INVALID;
+  if (!pair) return invalid();
   const entries = mergeEntry(card.entries, { ...pair, code: "UNKNOWN_OUTCOME", revision: 0 });
-  return entries ? toOutput(card, entries) : INVALID;
+  return entries ? toOutput(card, entries) : invalid();
 }
 
 /** A rejection or a failed lookup: no entry, since nothing is known to be received. */
-function reportUnwritten(card: Card, requests: unknown, state: UnwrittenOutput["state"], code: string): UpdateResult {
+function toUnwritten(card: Card, requests: unknown, state: UnwrittenOutput["state"], code: UnwrittenCode): UpdateResult {
   const pair = readRequest(card, requests);
-  return pair ? { ...toOutput(card, card.entries), state, code, requests: [pair], write: false } : INVALID;
+  return pair ? { ...toOutput(card, card.entries), state, code, requests: [pair], write: false } : invalid();
 }
 
 function readAndApply(input: unknown): UpdateResult {
-  if (!isPlainRecord(input)) return INVALID;
+  if (!isPlainRecord(input)) return invalid();
   const { investigation, assessments } = input;
   if (investigation !== undefined || assessments !== undefined) return reportCase(input, investigation, assessments);
   const card = readCard(input);
-  if (!card) return INVALID;
+  if (!card) return invalid();
   const { response, state, lookupCode } = input;
   // Exactly one result: a response, or a `state` or a `lookupCode` with no response.
   if (state === undefined && lookupCode === undefined) return applyResponse(card, response);
-  if (response !== undefined && response !== null) return INVALID;
-  if (state !== undefined && lookupCode !== undefined) return INVALID;
+  if (response !== undefined && response !== null) return invalid();
+  if (state !== undefined && lookupCode !== undefined) return invalid();
   if (state === "UNKNOWN_OUTCOME") return applyUnknown(card, input.requests);
   if (state === "REJECTED") {
     const { code } = input;
-    if (typeof code !== "string" || !REJECT_CODES.has(code)) return INVALID;
-    return reportUnwritten(card, input.requests, "REJECTED", code);
+    if (!isOneOf(REJECT_CODES, code)) return invalid();
+    return toUnwritten(card, input.requests, "REJECTED", code);
   }
-  const next = LOOKUP_STATES.get(lookupCode as "NOT_FOUND" | "LOOKUP_FAILED");
-  return next ? reportUnwritten(card, input.requests, next, lookupCode as string) : INVALID;
+  if (!isOneOf(LOOKUP_CODES, lookupCode)) return invalid();
+  return toUnwritten(card, input.requests, LOOKUP_STATES[lookupCode], lookupCode);
 }
 
 /**
@@ -130,6 +128,6 @@ export function updateCard(input: unknown): UpdateResult {
     return readAndApply(input);
   } catch {
     // A getter that throws, or a revoked proxy.
-    return INVALID;
+    return invalid();
   }
 }

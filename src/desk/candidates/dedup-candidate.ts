@@ -42,6 +42,8 @@ const HOLD = { state: "HOLD" } as const;
 /** The services each site has, from D04's table. Any other pair is not a public post. */
 const SERVICES = new Map<string, readonly string[]>(ALLOWED.map(({ site, services }) => [site, services]));
 
+export const SITES: readonly string[] = [...SERVICES.keys()];
+
 /** Whether `service` is one that `site` has. */
 export function isSiteService(site: unknown, service: unknown): boolean {
   return SERVICES.get(site as string)?.includes(service as string) ?? false;
