@@ -1,6 +1,6 @@
 # P01 · Weave와 Frame
 
-[이슈 #23](https://github.com/TeamPLJ/open-agentic-web-challenge/issues/23) · [공유 명세와 시험 10건](https://github.com/TeamPLJ/open-agentic-web-challenge/blob/bc3298ab6552bd2d67c4aa9ea7112180ce40bb22/docs/service-design/current/작업별/P01.md)
+[P01 용어집](../../GLOSSARY.md#가상-플랫폼-게시물-p01) · [이슈 #23](https://github.com/TeamPLJ/open-agentic-web-challenge/issues/23) · [공유 명세와 시험 10건](https://github.com/TeamPLJ/open-agentic-web-challenge/blob/bc3298ab6552bd2d67c4aa9ea7112180ce40bb22/docs/service-design/current/작업별/P01.md)
 
 가상 SNS Weave와 영상 사이트 Frame에서 게시물을 올린 계정과 게시 위치를 확인한다. `service`와 `postId`로 게시물을 구별하고, `version`으로 수정과 공개 상태 변경을 추적한다.
 
