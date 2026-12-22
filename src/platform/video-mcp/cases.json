@@ -1,0 +1,130 @@
+[
+  {
+    "input": {
+      "action": "lookup_profile",
+      "alias": "demo",
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    },
+    "expected": {
+      "site": "VIDEO",
+      "code": "MATCH",
+      "posts": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    }
+  },
+  {
+    "input": {
+      "action": "submit_hash",
+      "alias": "demo",
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    },
+    "expected": {
+      "code": "UNSUPPORTED"
+    }
+  },
+  {
+    "input": {
+      "action": "lookup_profile",
+      "alias": "missing",
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    },
+    "expected": {
+      "code": "EMPTY"
+    }
+  },
+  {
+    "input": {
+      "action": "lookup_profile",
+      "alias": "demo",
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo",
+          "internalTest": "hidden",
+          "author": "private",
+          "fixture": "mock"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo",
+          "internalTest": "hidden",
+          "author": "private",
+          "fixture": "mock"
+        }
+      ]
+    },
+    "expected": {
+      "site": "VIDEO",
+      "code": "MATCH",
+      "posts": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ]
+    }
+  }
+]

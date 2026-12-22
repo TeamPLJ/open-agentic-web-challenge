@@ -30,7 +30,7 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 |---|---|
 | <img src="screenshots/weave-profile-17.png" width="240" alt="demo 계정의 열기구 그림"> | <img src="screenshots/weave-photo-17.png" width="240" alt="tide 계정의 등대 사진"> |
 
-[P04의 Weave 공개 조회](social-mcp/README.md)도 같은 서버에서 실행된다.
+[P04의 Weave 공개 조회](social-mcp/README.md)와 [P05의 Frame 영상 조회](video-mcp/README.md)는 각 사이트 화면과 같은 서버에서 실행된다.
 
 ## 시험
 

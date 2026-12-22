@@ -23,7 +23,7 @@ AI가 팀 회의록을 바탕으로 작성한 명세입니다. 명세에 정한 
 
 [Weave 계정·사진](src/platform/social-agent/README.md)과 [Frame 채널·영상](src/platform/video-agent/README.md)에서 공개 조회에 바뀐 필드, 기존 예시와의 차이, 독립 시험 방법을 확인할 수 있습니다. 위키와 별도 설계 브랜치의 `D06 → P02·P03` 예시는 이전 `action` 형식입니다.
 
-[Weave 공개 조회 서버 P04](src/platform/social-mcp/README.md)에서 도구를 직접 호출하고 공개 상태 변경 전후의 결과를 확인할 수 있습니다.
+[Weave 공개 조회 서버 P04](src/platform/social-mcp/README.md)와 [Frame 영상 조회 서버 P05](src/platform/video-mcp/README.md)에서 도구를 직접 호출하고 공개 상태 변경 전후의 결과를 확인할 수 있습니다.
 
 ## HTML 공유본 열기
 
