@@ -82,13 +82,7 @@ function readItems(input: Record<string, unknown>, investigation: unknown, asses
 /**
  * Report mode of `updateCard`: what became of every investigated target, sent or
  * not. Besides the two lists, already read, it reads `entries` and `caseId` only.
- *
- * The caller's part:
- * - Leave a target D10 holds out of `assessments` and put it in `investigation`
- *   as HELD / DRAFT_NOT_READY.
- * - Put every other exclusion or hold in `investigation`, and leave `form` off
- *   when nothing is missing.
- * - Count as received only receipts with a `receiptId`.
+ * What the caller must do is listed on `updateCard`.
  */
 export function reportCase(
   input: Record<string, unknown>,
