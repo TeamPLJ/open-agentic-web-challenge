@@ -4,7 +4,7 @@ import { requestNumber } from './draft/index.ts'
 export type Receipt = { site: Site; requestId: string; receiptId: string; code: 'PENDING'; revision: 1 }
 export type Refused = 'INVALID' | 'NOT_FOUND' | 'CONFLICT' | 'IN_PROGRESS'
 export type WriteResult = { reply: Receipt; stored: 0 | 1 } | { code: Refused; stored: 0 }
-export function refused(code: Refused = 'INVALID'): WriteResult {
+export function refused(code: Refused = 'INVALID'): { code: Refused; stored: 0 } {
   return { code, stored: 0 }
 }
 // Only the initial acknowledgement can be replayed. Do not echo internal record fields.
