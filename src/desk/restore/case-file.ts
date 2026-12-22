@@ -9,10 +9,15 @@ export type CaseFile = { version: 1; caseId: string; requests: CaseRequest[] };
 /** An entry of an attempted report. Its other fields (`code`, `revision`, ...) are dropped. */
 export type AttemptedEntry = CaseRequest & { [field: string]: unknown };
 
+/**
+ * What `saveCaseFile` takes. It checks its input at run time and so accepts
+ * `unknown`; this type and `RestoreInput` state the contract for callers.
+ */
 export type SaveInput = { caseId: string; entries: AttemptedEntry[] };
 
 export type SaveResult = { file: CaseFile } | { state: "INVALID" };
 
+/** What `restoreCaseFile` takes. */
 export type RestoreInput = { file: CaseFile };
 
 /** A reopened case: request numbers only, with no grant and no calls left. */
