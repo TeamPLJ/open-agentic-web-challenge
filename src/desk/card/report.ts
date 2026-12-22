@@ -1,5 +1,6 @@
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isFilled, isPlainRecord } from "../questions/share-answers.ts";
+import { isPlainRecord } from "../eligibility/check-eligibility.ts";
+import { isFilled } from "../questions/share-answers.ts";
 import { invalid, isOneOf, isTarget, readEntries, readList, readName } from "./entry.ts";
 import type { Entry, Invalid } from "./entry.ts";
 

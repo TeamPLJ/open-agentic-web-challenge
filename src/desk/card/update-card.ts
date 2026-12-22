@@ -1,4 +1,5 @@
-import { isFilled, isPlainRecord } from "../questions/share-answers.ts";
+import { isPlainRecord } from "../eligibility/check-eligibility.ts";
+import { isFilled } from "../questions/share-answers.ts";
 import { invalid, isOneOf, isTarget, mergeEntry, readEntries, readList, readName, readPair, readReceipt, samePair } from "./entry.ts";
 import type { Entry, Invalid, Pair } from "./entry.ts";
 import { reportCase } from "./report.ts";

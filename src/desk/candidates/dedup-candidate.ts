@@ -1,5 +1,5 @@
 import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
-import { isRecord, isText } from "../eligibility/check-eligibility.ts";
+import { isExactText, isRecord, isText } from "../eligibility/check-eligibility.ts";
 
 export type CandidateKey = [caseId: string, site: string, service: string, postId: string];
 
@@ -64,7 +64,7 @@ export function isVersion(value: unknown): value is number {
 
 /** A candidate number, stored or new: a non-blank string with no surrounding space. */
 export function isCandidateNumber(value: unknown): value is string {
-  return isText(value) && value === value.trim();
+  return isExactText(value);
 }
 
 /** Only the shape of the key parts is checked: a row may be about any case or site. */
