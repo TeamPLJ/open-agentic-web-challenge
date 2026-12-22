@@ -143,6 +143,16 @@ function connectStatement(input: Record<string, unknown>): EvidenceResult {
  *
  * With a `claim` the statement is connected to the post and `facts` is ignored;
  * without one the evidence codes in `facts` are only classified.
+ *
+ * The caller's part:
+ * - `publication` is the allowed public material of the post, looked up now.
+ *   Hand on the `key`, `candidate` and `version` D08 gave for that lookup.
+ * - `claim` is the statement of this case's own victim. The eligibility check
+ *   (D02) returns no `types`, so add them here.
+ * - Work out `relation` and `conflict` by comparing with the source state. They
+ *   are only checked here, and prove no permission.
+ * - A `HOLD` carries no candidate number: keep it with its input to report it.
+ * - A result is derived data: discard it on withdrawal or at the end of the case.
  */
 export function checkEvidence(input: unknown): EvidenceResult {
   if (!isRecord(input)) return HOLD;

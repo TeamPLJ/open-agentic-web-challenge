@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { dedupCandidate } from "../candidates/dedup-candidate.ts";
 import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { checkEvidence } from "./check-evidence.ts";
 
@@ -289,6 +290,26 @@ for (const [name, input] of heldDrafts) {
     assert.deepStrictEqual(checkEvidence(input), HOLD);
   });
 }
+
+/** Looks up video 51 in `version` and gives it its candidate number, as D08's caller does. */
+function lookUpVideo(version: number, rows: Parameters<typeof dedupCandidate>[0]["rows"] = []) {
+  const post = { site: "VIDEO", service: "VIDEO", postId: "51", version, code: "MATCH" };
+  const result = dedupCandidate({ caseId: "C6", active: true, post, rows, issued: "A51" });
+  assert.ok("key" in result);
+  return result;
+}
+
+test("a candidate from dedupCandidate qualifies with its key, number and version", () => {
+  const { key, candidate, version } = lookUpVideo(1);
+  assert.deepStrictEqual(checkEvidence(draftInput({ key, candidate, version })), qualifiedResult("NCII"));
+});
+
+test("after the post version changes, the earlier publication is HOLD", () => {
+  const { review: _review, ...row } = lookUpVideo(1);
+  const { key, candidate, version } = lookUpVideo(2, [row]);
+  const publication = { service: "VIDEO", postId: "51", version: 1 };
+  assert.deepStrictEqual(checkEvidence(draftInput({ key, candidate, version, publication })), HOLD);
+});
 
 test("both paths leave the input unchanged and do no I/O", () => {
   const inputs = [
