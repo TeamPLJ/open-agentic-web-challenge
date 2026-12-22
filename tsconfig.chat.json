@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "target": "es2023",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "types": [],
+    "rootDir": "src/desk",
+    "outDir": "dist/desk",
+    "rewriteRelativeImportExtensions": true
+  },
+  "include": ["src/desk/chat/ui/main.ts"]
+}
