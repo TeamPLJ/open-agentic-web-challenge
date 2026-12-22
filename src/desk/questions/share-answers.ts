@@ -236,6 +236,22 @@ function askQuestions(rows: [QuestionTarget, SharedTarget][]): Question[] {
  * Shares confirmed answers between targets and lists what is still to ask. Pure:
  * it neither calls a tool nor stores or sends anything. Input it cannot read is
  * HOLD, and so is a broken record, so that a version never starts again at 1.
+ *
+ * The caller's part:
+ * - Add to each D10 draft target `target` (`service/postId`), the `common` and
+ *   `local` of the platform form, and `answers`.
+ * - Put only confirmed values into `answers`. Where a value came from cannot be
+ *   seen here, so leave out a time nobody confirmed.
+ * - Keep `previous` for one case and person, and replace only the entries of the
+ *   targets in the output. Store each output row whole (`type`, `answers`,
+ *   `missing`, `answerVersion`): a trimmed entry is HOLD. A change of `purpose`
+ *   cannot be seen from it.
+ * - For a target that is `blocked`, or in a call that gave CONFLICT or HOLD, keep
+ *   its record but use no approval already given for it.
+ * - A change of evidence that does not move `evidenceVersion` voids an approval
+ *   as D10 says.
+ * - Answers and results stay in the tab: discard them, `previous` too, on
+ *   withdrawal or at the end of the case.
  */
 export function shareAnswers(input: unknown): ShareResult {
   // Every HOLD is decided before a duplicate target and an answer conflict.

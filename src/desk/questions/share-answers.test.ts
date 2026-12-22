@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { selectDraftTarget } from "../selection/select-draft-target.ts";
 import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
 import { shareAnswers } from "./share-answers.ts";
 
@@ -582,3 +583,55 @@ test("the input is not changed and nothing is read, written or sent", () => {
 test("the module imports nothing outside the project", () => {
   assert.deepStrictEqual(externalImports(new URL("./share-answers.ts", import.meta.url)), []);
 });
+
+/** A draft target of D10, with only what the caller adds before D11. */
+function fromSelection(postId: string, answers: Record<string, string | boolean>, evidenceVersion = 1) {
+  const draft = selectDraftTarget({
+    key: ["C6", "SOCIAL", "PROFILE", postId],
+    candidate: "A1",
+    version: 2,
+    previewRef: `/preview/PROFILE/${postId}/2`,
+    type: "NCII",
+    reasons: ["NCII"],
+    qualified: true,
+    basisVersion: 2,
+    basisFor: "A1",
+    person: "U1",
+    facts: "E1",
+    evidenceVersion,
+  });
+  assert.ok(!("state" in draft));
+  return { ...draft, target: `${draft.service}/${draft.postId}`, common: COMMON, local: LOCAL, answers };
+}
+
+/** The answers video 52 has once the common ones of video 51 reach it. */
+const SHARED_52 = { ...OWN_52, capacity: "SELF", description: DESCRIPTION };
+
+test("two draft targets of D10 share their common answers", () => {
+  const input = { targets: [fromSelection("17", FULL), fromSelection("18", OWN_52)] };
+  const evidence = ["E1", 1, 2];
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [
+      { ...row("PROFILE/17", FULL), evidence },
+      { ...row("PROFILE/18", SHARED_52, ["timeRange"]), evidence },
+    ],
+    questions: [ask("timeRange", "PROFILE/18")],
+  });
+});
+
+test("a newer evidence version of the draft targets raises their answer versions", () => {
+  const first = shareAnswers({ targets: [fromSelection("17", FULL), fromSelection("18", OWN_52)] });
+  assert.ok("targets" in first);
+  // The caller keeps each output row whole, under its target.
+  const previous = Object.fromEntries(first.targets.map((it) => [it.target, it]));
+  const again = { targets: [fromSelection("17", FULL, 2), fromSelection("18", OWN_52, 2)], previous };
+  const newer = { evidence: ["E1", 2, 2], answerVersion: 2 };
+  assert.deepStrictEqual(shareAnswers(again), {
+    targets: [
+      { ...row("PROFILE/17", FULL), ...newer },
+      { ...row("PROFILE/18", SHARED_52, ["timeRange"]), ...newer },
+    ],
+    questions: [ask("timeRange", "PROFILE/18")],
+  });
+});
+
