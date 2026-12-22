@@ -11,8 +11,8 @@ test("case 1: a denied lookup moves to the other allowed source", () => {
   assert.deepStrictEqual(replanAfterFailure(baseInput()), { state: "REPLAN", site: "VIDEO" });
 });
 
-test("case 2: no allowed source left to try is STOP with no calls", () => {
-  assert.deepStrictEqual(replanAfterFailure(baseInput({ allowed: ["SOCIAL"] })), { state: "STOP", calls: 0 });
+test("case 2: no remaining attempts is STOP with no calls", () => {
+  assert.deepStrictEqual(replanAfterFailure(baseInput({ remaining: 0 })), { state: "STOP", calls: 0 });
 });
 
 test("case 3: an unknown outcome allows only a lookup, never a new write", () => {
@@ -37,7 +37,7 @@ for (const code of ["DENIED", "UNSUPPORTED", "EMPTY", "LOOKUP_FAILED"]) {
 
 const stops: [string, Partial<ReplanInput>][] = [
   ["an unknown code", { code: "TIMEOUT" }],
-  ["no remaining attempts", { remaining: 0 }],
+  ["only the denied source allowed", { allowed: ["SOCIAL"] }],
   ["negative remaining attempts", { remaining: -1 }],
   ["every allowed source tried", { tried: ["VIDEO", "SOCIAL"] }],
   ["an empty allowed list", { allowed: [] }],
