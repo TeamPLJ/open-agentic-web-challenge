@@ -1,3 +1,4 @@
+import { openQueue } from './moderation.mjs'
 import { demoAccounts, readChange, siteResponse } from './view.mjs'
 import { localPath, watchSession } from './session.mjs'
 import { icon, logo, avatar, esc } from './icons.mjs'
@@ -73,7 +74,9 @@ function showAccounts() {
         '<a href="#post/' + key(p) + '">' + key(p) + ' · v' + p.version + icon('right', 16) + '</a>'
       ).join('') + '</div>'
     : ''
-  popup('Switch account', '<div class="account-list">' + choices.join('') + privateLinks +
+  const review = state.role === 'OPERATOR'
+    ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>' : ''
+  popup('Switch account', '<div class="account-list">' + review + choices.join('') + privateLinks +
     '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
 }
 function accountButton() {
@@ -553,6 +556,10 @@ document.addEventListener('click', async (event) => {
     return
   }
   if (!state) return
+  if (act === 'reports' && state.role === 'OPERATOR') {
+    popup('Review reports', '<div class="review-list"></div>')
+    return openQueue(modal.querySelector('.review-list'))
+  }
   if (act === 'close') {
     modal.close()
     return
