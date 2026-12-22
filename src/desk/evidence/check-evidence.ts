@@ -1,8 +1,22 @@
+import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
 import { isCandidateNumber, isVersion } from "../candidates/dedup-candidate.ts";
-import { isRecord, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** `version` is the post version the reasons apply to. */
-export type EvidenceResult = { candidate: string; version: number; reasons: HarmType[] } | { state: "HOLD" };
+export type ReasonResult = { candidate: string; version: number; reasons: HarmType[] };
+
+/** `facts` is the statement's `id` and `evidenceVersion` its `revision`. */
+export type DraftResult = {
+  qualified: true;
+  basisFor: string;
+  basisVersion: number;
+  reasons: HarmType[];
+  person: string;
+  facts: string;
+  evidenceVersion: number;
+};
+
+export type EvidenceResult = ReasonResult | DraftResult | { state: "HOLD" };
 
 const HOLD = { state: "HOLD" } as const;
 
@@ -33,14 +47,8 @@ function narrowReasons(input: Record<string, unknown>, found: readonly HarmType[
   return reasons.length > 0 ? reasons : null;
 }
 
-/**
- * Says which report reasons the evidence on one candidate post supports. Pure: it
- * neither calls a tool nor stores anything. Input it cannot read is HOLD.
- *
- * The reasons alone prepare no draft. An input with a `claim` is HOLD for now.
- */
-export function checkEvidence(input: unknown): EvidenceResult {
-  if (!isRecord(input) || input.claim !== undefined) return HOLD;
+/** Classifies evidence codes. The reasons alone prepare no draft. */
+function classifyReasons(input: Record<string, unknown>): EvidenceResult {
   const { candidate, basisFor, facts, version, basisVersion } = input;
   if (!isCandidateNumber(candidate) || basisFor !== candidate) return HOLD;
   if (!isVersion(version) || basisVersion !== version) return HOLD;
@@ -48,4 +56,86 @@ export function checkEvidence(input: unknown): EvidenceResult {
   const found = facts.flatMap((fact) => REASONS.get(fact) ?? []);
   const reasons = narrowReasons(input, found);
   return reasons ? { candidate, version, reasons } : HOLD;
+}
+
+/** Answers that describe no change, compared trimmed and lower-cased. */
+const UNKNOWN_CHANGE: readonly string[] = ["", "모름", "미확인", "unknown", "not sure", "i don't know"];
+
+function describesChange(change: unknown): boolean {
+  return typeof change === "string" && !UNKNOWN_CHANGE.includes(change.trim().toLowerCase().replaceAll("’", "'"));
+}
+
+/** Ignores case and final periods. */
+function foldSentence(text: string): string {
+  return text.toLowerCase().replace(/\.+$/, "");
+}
+
+/**
+ * True when the whole bio is one of the sentences that claim to be `identity`.
+ * The bio is the other side's text: it is only compared, never followed.
+ */
+function claimsIdentity(bio: unknown, identity: unknown): boolean {
+  if (typeof bio !== "string" || typeof identity !== "string" || identity.trim() === "") return false;
+  const sentences = [`${identity} 본인입니다`, `I am ${identity}`, `Official account of ${identity}`];
+  return sentences.map(foldSentence).includes(foldSentence(bio));
+}
+
+/**
+ * The post as `"service/postId"`, if `key` and the looked-up `publication` are
+ * that same post of this case and site, in the version being judged.
+ */
+function boundPost(input: Record<string, unknown>): string | null {
+  const { key, version, site, caseId, publication } = input;
+  if (!isText(caseId) || !isRecord(publication) || !isVersion(version) || publication.version !== version) return null;
+  const { service, postId } = publication;
+  const entry = ALLOWED.find((item) => item.site === site);
+  if (!entry || !(entry.services as readonly unknown[]).includes(service)) return null;
+  if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) return null;
+  const parts = [caseId, site, service, postId];
+  if (!Array.isArray(key) || key.length !== parts.length) return null;
+  return parts.every((part, index) => key[index] === part) ? `${service}/${postId}` : null;
+}
+
+/** The statement applies only to the posts it names and does not except. */
+function namesPost(claim: Record<string, unknown>, post: string): boolean {
+  const { targets, exceptions } = claim;
+  if (!Array.isArray(targets) || !targets.includes(post)) return false;
+  if (exceptions === undefined) return true;
+  return Array.isArray(exceptions) && !exceptions.includes(post);
+}
+
+/** The reasons the statement and the public post support, in a fixed order. */
+function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: unknown): HarmType[] {
+  const reasons: HarmType[] = [];
+  if (claim.denied === true && claim.private === true) reasons.push("NCII");
+  if (describesChange(claim.change)) reasons.push("SYNTHETIC");
+  if (claim.unauthorized === true && relation === "OTHER" && claimsIdentity(bio, claim.identity)) {
+    reasons.push("IMPERSONATION");
+  }
+  return reasons;
+}
+
+/** Connects a statement to the post looked up now, to say what a draft may cover. */
+function connectStatement(input: Record<string, unknown>): EvidenceResult {
+  const { candidate, version, person, claim, publication, relation } = input;
+  if (!isCandidateNumber(candidate) || !isText(person) || !isRecord(claim) || !isRecord(publication)) return HOLD;
+  const post = boundPost(input);
+  if (post === null || !isVersion(version) || !namesPost(claim, post)) return HOLD;
+  const { id, revision } = claim;
+  if (!isText(id) || !isVersion(revision)) return HOLD;
+  const reasons = narrowReasons(input, statedReasons(claim, relation, publication.bio));
+  if (!reasons) return HOLD;
+  return { qualified: true, basisFor: candidate, basisVersion: version, reasons, person, facts: id, evidenceVersion: revision };
+}
+
+/**
+ * Says which report reasons the evidence on one candidate post supports. Pure: it
+ * neither calls a tool nor stores anything. Input it cannot read is HOLD.
+ *
+ * With a `claim` the statement is connected to the post and `facts` is ignored;
+ * without one the evidence codes in `facts` are only classified.
+ */
+export function checkEvidence(input: unknown): EvidenceResult {
+  if (!isRecord(input)) return HOLD;
+  return input.claim === undefined ? classifyReasons(input) : connectStatement(input);
 }

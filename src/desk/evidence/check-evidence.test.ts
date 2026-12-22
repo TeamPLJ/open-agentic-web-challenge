@@ -59,7 +59,7 @@ const cases: [string, Record<string, unknown>, unknown][] = [
   ["missing versions are HOLD", { version: undefined, basisVersion: undefined }, HOLD],
   ["missing facts are HOLD", { facts: undefined }, HOLD],
   ["facts that is not a list is HOLD", { facts: "NO_CONSENT" }, HOLD],
-  // Until the draft connection exists, a statement gets nothing, least of all from `facts`.
+  // A claim asks for a draft connection, which `facts` can never satisfy.
   ["facts do not count when a claim is present", { claim: {} }, HOLD],
 ];
 for (const [name, overrides, expected] of cases) {
@@ -71,3 +71,179 @@ for (const [name, overrides, expected] of cases) {
 test("an input that is not an object is HOLD", () => {
   for (const input of [null, undefined, "A1", []]) assert.deepStrictEqual(checkEvidence(input), HOLD);
 });
+
+/** Issue #14 base input for the draft cases (6 to 11). */
+function draftInput(overrides: Record<string, unknown> = {}) {
+  return {
+    candidate: "A51",
+    key: ["C6", "VIDEO", "VIDEO", "51"],
+    version: 1,
+    site: "VIDEO",
+    caseId: "C6",
+    person: "U1",
+    claim: { id: "E1", targets: ["VIDEO/51", "VIDEO/52"], denied: true, private: true, revision: 1 },
+    publication: { service: "VIDEO", postId: "51", version: 1 },
+    ...overrides,
+  };
+}
+
+/** The base statement with some fields replaced. */
+function draftClaim(overrides: Record<string, unknown>) {
+  return { ...draftInput().claim, ...overrides };
+}
+
+/** The draft result for the base post and statement. */
+function qualifiedResult(...reasons: string[]) {
+  return {
+    qualified: true,
+    basisFor: "A51",
+    basisVersion: 1,
+    reasons,
+    person: "U1",
+    facts: "E1",
+    evidenceVersion: 1,
+  };
+}
+
+const draftCases: [string, Record<string, unknown>, unknown][] = [
+  ["case 6: the named video in its current version qualifies as NCII", {}, qualifiedResult("NCII")],
+  ["case 7: an authorized original post is HOLD", { relation: "AUTHORIZED" }, HOLD],
+  ["case 8: a face candidate the statement does not name is HOLD", { claim: draftClaim({ targets: [] }) }, HOLD],
+  [
+    "case 9: a change the victim does not know is HOLD",
+    { claim: { id: "X", targets: ["VIDEO/51"], revision: 1, change: "모름" } },
+    HOLD,
+  ],
+  ["case 10: conflicting evidence is HOLD", { conflict: true }, HOLD],
+  ["facts are ignored when a claim is present", { facts: ["FALSE_BIO"] }, qualifiedResult("NCII")],
+  ["another case in the key is HOLD", { caseId: "C7" }, HOLD],
+  ["another site is HOLD", { site: "SOCIAL" }, HOLD],
+  ["another post in the key is HOLD", { key: ["C6", "VIDEO", "VIDEO", "52"] }, HOLD],
+  ["a key with an extra part is HOLD", { key: ["C6", "VIDEO", "VIDEO", "51", ""] }, HOLD],
+  ["a publication of another post is HOLD", { publication: { service: "VIDEO", postId: "52", version: 1 } }, HOLD],
+  ["an older publication version is HOLD", { version: 2 }, HOLD],
+  ["a newer publication version is HOLD", { publication: { service: "VIDEO", postId: "51", version: 2 } }, HOLD],
+  [
+    "a service the site does not have is HOLD",
+    {
+      key: ["C6", "VIDEO", "PHOTO", "51"],
+      publication: { service: "PHOTO", postId: "51", version: 1 },
+      claim: draftClaim({ targets: ["PHOTO/51"] }),
+    },
+    HOLD,
+  ],
+  [
+    "a post number with a leading zero is HOLD",
+    {
+      key: ["C6", "VIDEO", "VIDEO", "051"],
+      publication: { service: "VIDEO", postId: "051", version: 1 },
+      claim: draftClaim({ targets: ["VIDEO/051"] }),
+    },
+    HOLD,
+  ],
+  ["targets as one string is HOLD", { claim: draftClaim({ targets: "VIDEO/511" }) }, HOLD],
+  ["a post the statement excepts is HOLD", { claim: draftClaim({ exceptions: ["VIDEO/51"] }) }, HOLD],
+  ["other excepted posts do not count", { claim: draftClaim({ exceptions: ["VIDEO/52"] }) }, qualifiedResult("NCII")],
+  ["exceptions that are not a list are HOLD", { claim: draftClaim({ exceptions: "VIDEO/52" }) }, HOLD],
+  ["a statement without an id is HOLD", { claim: draftClaim({ id: "" }) }, HOLD],
+  ["a statement without a revision is HOLD", { claim: draftClaim({ revision: undefined }) }, HOLD],
+  ["no person is HOLD", { person: undefined }, HOLD],
+  ["no candidate is HOLD", { candidate: undefined }, HOLD],
+  ["version true is HOLD for a draft", { version: true, publication: { service: "VIDEO", postId: "51", version: true } }, HOLD],
+];
+for (const [name, overrides, expected] of draftCases) {
+  test(name, () => {
+    assert.deepStrictEqual(checkEvidence(draftInput(overrides)), expected);
+  });
+}
+
+const syntheticCases: [string, Record<string, unknown>, unknown][] = [
+  [
+    "case 11: a specific change qualifies as SYNTHETIC",
+    { private: false, change: "광고에 얼굴 삽입" },
+    qualifiedResult("SYNTHETIC"),
+  ],
+  ["a change needs no denial", { denied: undefined, change: "my face was added" }, qualifiedResult("SYNTHETIC")],
+  ["both reasons are kept in order", { change: "my face was added" }, qualifiedResult("NCII", "SYNTHETIC")],
+  ["denial alone is HOLD", { private: false }, HOLD],
+  ["private material alone is HOLD", { denied: false }, HOLD],
+  ...["", "  ", "모름", "미확인", "unknown", " Not Sure ", "I don't know", "I DON’T KNOW"].map(
+    (change): [string, Record<string, unknown>, unknown] => [
+      `${JSON.stringify(change)} is not a description of a change`,
+      { private: false, change },
+      HOLD,
+    ],
+  ),
+];
+for (const [name, claim, expected] of syntheticCases) {
+  test(name, () => {
+    assert.deepStrictEqual(checkEvidence(draftInput({ claim: draftClaim(claim) })), expected);
+  });
+}
+
+/** Issue #14 base input for the profile cases (12 and 13). */
+function profileInput({
+  claim = {},
+  bio = "가온공방 대표 본인입니다",
+  ...overrides
+}: { claim?: Record<string, unknown>; bio?: unknown } & Record<string, unknown> = {}) {
+  return draftInput({
+    key: ["C6", "SOCIAL", "PROFILE", "17"],
+    site: "SOCIAL",
+    claim: { id: "E1", identity: "가온공방 대표", targets: ["PROFILE/17"], unauthorized: true, revision: 1, ...claim },
+    publication: { service: "PROFILE", postId: "17", version: 1, bio },
+    relation: "OTHER",
+    ...overrides,
+  });
+}
+
+const workshop = { identity: "Gaon Workshop" };
+const impersonation = qualifiedResult("IMPERSONATION");
+const profileCases: [string, Parameters<typeof profileInput>[0], unknown][] = [
+  ["case 12: a denied account claiming to be the person qualifies as IMPERSONATION", {}, impersonation],
+  ["case 13: a fan introduction is HOLD", { bio: "가온공방 팬입니다" }, HOLD],
+  ["the English self-introduction counts", { claim: workshop, bio: "I am Gaon Workshop" }, impersonation],
+  [
+    "the official account sentence counts, whatever its case and final period",
+    { claim: workshop, bio: "OFFICIAL ACCOUNT OF gaon workshop." },
+    impersonation,
+  ],
+  ["a final period in the identity is ignored too", { claim: { identity: "Gaon Inc." }, bio: "I am Gaon Inc." }, impersonation],
+  ["a quoted self-introduction is HOLD", { bio: '"가온공방 대표 본인입니다"라고 쓰면 사칭이에요' }, HOLD],
+  ["an introduction with more text is HOLD", { claim: workshop, bio: "I am Gaon Workshop's biggest fan" }, HOLD],
+  ["no identity is HOLD", { claim: { identity: undefined }, bio: "I am undefined" }, HOLD],
+  ["a blank identity is HOLD", { claim: { identity: " " }, bio: "I am  " }, HOLD],
+  ["no denial of authority is HOLD", { claim: { unauthorized: false } }, HOLD],
+  ["no relation is HOLD for impersonation", { relation: undefined }, HOLD],
+  ["a suspected account takeover is not impersonation", { relation: "COMPROMISED" }, HOLD],
+  [
+    "a taken-over account keeps the other reasons",
+    { relation: "COMPROMISED", claim: { denied: true, private: true } },
+    qualifiedResult("NCII"),
+  ],
+  [
+    "a photo takes the same rules as a profile",
+    {
+      key: ["C6", "SOCIAL", "PHOTO", "17"],
+      claim: { targets: ["PHOTO/17"] },
+      publication: { service: "PHOTO", postId: "17", version: 1, bio: "가온공방 대표 본인입니다" },
+    },
+    impersonation,
+  ],
+  [
+    "all three reasons are kept in order",
+    { claim: { denied: true, private: true, change: "my face was added" } },
+    qualifiedResult("NCII", "SYNTHETIC", "IMPERSONATION"),
+  ],
+  [
+    "only the reasons the victim named are kept in a draft",
+    { claim: { denied: true, private: true }, types: ["IMPERSONATION"] },
+    impersonation,
+  ],
+  ["no named reason among those found is HOLD for a draft", { types: ["NCII"] }, HOLD],
+];
+for (const [name, overrides, expected] of profileCases) {
+  test(name, () => {
+    assert.deepStrictEqual(checkEvidence(profileInput(overrides)), expected);
+  });
+}
