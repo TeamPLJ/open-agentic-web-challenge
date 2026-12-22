@@ -320,11 +320,12 @@ try {
     await reviewer.locator('main .empty').waitFor()
     assert.equal(await remaining.count(), 0)
     await reader.getByText(missing).waitFor()
-    if (app === frame) {
-      await reader.goto(origin + '/#channel/demo')
-      await reader.getByText('No public videos', { exact: true }).waitFor()
-      assert.equal(await reader.locator('main h1').innerText(), 'Channel')
-    }
+    await reader.goto(origin + '/#channel/demo')
+    const emptyChannel = app === frame ? 'No public videos' : 'No public posts'
+    await reader.getByText(emptyChannel, { exact: true }).waitFor()
+    if (app === frame) assert.equal(await reader.locator('main h1').innerText(), 'Channel')
+    await reader.goto(origin + '/#search/doesnotexist')
+    await reader.getByText('No results found', { exact: true }).waitFor()
     await reader.close()
     await reviewer.close()
     console.log('Private, public again, deletion, cancellation, second session, search, links and retained neighbour OK', id)

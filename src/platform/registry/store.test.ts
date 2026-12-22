@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { approveDraft } from '../../desk/approval/approve-draft.ts'
+import { checkEligibility } from '../../desk/eligibility/check-eligibility.ts'
+import { issueGrant } from '../../desk/grants/issue-grant.ts'
 import { Library, type Session } from '../fixtures/catalog.ts'
 import { Inbox } from '../inbox/store.ts'
+import { hashFromDesk } from '../hash/desk.ts'
 import { prepareHash } from '../hash/index.ts'
+import { enrollmentFromDesk } from '../enroll/desk.ts'
 import { prepareEnrollment } from '../enroll/index.ts'
+import { noticeFromDesk } from '../notice/desk.ts'
 import { cancellationFromDesk, confirmationFromDesk } from '../cancel/desk.ts'
 import { prepareCancellation, confirmCancellation } from '../cancel/index.ts'
 
@@ -14,6 +20,38 @@ const hash = { kind: 'HASH', ref: 'H1', requestId: 'QH1' }
 const absent = { code: 'NOT_FOUND' }
 const invalid = { code: 'INVALID', stored: 0 }
 const conflict = { code: 'CONFLICT', stored: 0 }
+
+// These are matching demo references. The three-field request alone cannot prove the selected reason.
+for (const [site, reason, purpose, ref] of [
+  ['SOCIAL', 'NCII', 'HASH', 'H1'],
+  ['SOCIAL', 'SYNTHETIC', 'HASH', 'H2'],
+  ['SOCIAL', 'SYNTHETIC', 'PROTECT', 'T1'],
+  ['SOCIAL', 'IMPERSONATION', 'PROTECT', 'T2'],
+  ['VIDEO', 'SYNTHETIC', 'PROTECT', 'T1'],
+] as const) {
+  test(`P15 accepts independent ${site} ${reason} ${purpose} without a report`, () => {
+    const db = new Inbox(new Library(site))
+    const eligible = checkEligibility({ caseId: 'C6', subject: 'SELF_ADULT', region: 'US',
+      intimate: true, type: reason, types: [reason] })
+    assert.ok('types' in eligible)
+    const consents = purpose === 'HASH' ? { fingerprint: true } : { protect: true }
+    const grantRecord = issueGrant({ caseId: 'C6', sites: [site], grant: 'G1', purposes: [purpose], consents })
+    assert.deepEqual(grantRecord.purposes, [purpose])
+    const prepare = purpose === 'HASH' ? hashFromDesk : enrollmentFromDesk
+    const body = prepare(eligible, grantRecord, site, { purpose, ref }, () => 'Q1')
+    const binding = { caseId: 'C6', reason, site, account: 'U1', session: 'S1', grant: 'G1',
+      origin: site === 'SOCIAL' ? 'social.example' : 'video.example', purpose,
+      action: purpose === 'HASH' ? 'submit_hash' : 'protect', target: ref, version: 1, answerVersion: 1 }
+    const approved = approveDraft({ binding, body, grantRecord, active: true, restored: false, sent: false,
+      approved: true, postVersion: 1 })
+    assert.ok('once' in approved && approved.once)
+    const result = db.submitReference(viewer, purpose, approved.body)
+    assert.ok('reply' in result && result.stored === 1)
+    assert.equal('registration' in result.reply, purpose === 'PROTECT')
+    assert.deepEqual(db.status(viewer, 'Q1'), result.reply)
+    assert.equal(db.size, 0)
+  })
+}
 
 for (const site of ['SOCIAL', 'VIDEO'] as const) {
   test('P15 ' + site + ' preserves original receipts and resolves late P14 responses through P10', () => {
@@ -103,7 +141,7 @@ test('P15 treats a new hash request number separately from a replay of the same 
   assert.deepEqual(db.submitReference(viewer, 'HASH', hash), { reply: first.reply, stored: 0 })
 })
 
-test('P15 rejects a Frame registration in Weave and P14 recovers after a lost Frame reply', () => {
+test('P15 rejects a cross-site cancellation and P13/P14 hold until the delayed Frame attempt resolves', () => {
   const weave = new Inbox(new Library('SOCIAL'))
   const frame = new Inbox(new Library('VIDEO'))
   const initial = frame.submitReference(viewer, 'PROTECT', protect)
@@ -111,16 +149,36 @@ test('P15 rejects a Frame registration in Weave and P14 recovers after a lost Fr
   const { receiptId, registration, requestId, site } = initial.reply
   const scope = { caseId: 'C6', account: 'U1', session: 'S1', site, registration, receiptId, requestId }
   const authority = { scope, active: true, purpose: 'CANCEL', grant: 'GC' } as const
+  const noticeScope = { ...scope, grant: 'GN' }
+  const noticeGrant = issueGrant({ caseId: 'C6', sites: [site], grant: 'GN',
+    purposes: ['NOTICE'], consents: { notice: true } })
+  const incoming = { noticeFor: registration, notice: { site, service: 'VIDEO', postId: '51' } }
+  const notice = (pending: boolean) =>
+    noticeFromDesk(noticeScope, noticeGrant, frame.status(viewer, requestId), pending, incoming)
+  assert.equal(notice(false).state, 'CANDIDATE')
   const cancel = cancellationFromDesk(scope, frame.status(viewer, requestId), authority, true, false, () => 'QC1')
   assert.ok('requestId' in cancel)
   const attempt = { caseId: 'C6', account: 'U1', site, purpose: 'CANCEL', target: registration,
     requestId: cancel.requestId }
   assert.deepEqual(weave.submitReference(viewer, 'CANCEL', cancel), { ...absent, stored: 0 })
   assert.deepEqual(weave.status(viewer, 'QC1'), absent)
-  assert.deepEqual(frame.status(viewer, requestId), initial.reply)
+  // The caller keeps the attempt pending while delivery is uncertain, regardless of lookup count.
+  let issued = 0
+  for (let i = 0; i < 3; i++) {
+    const missing = frame.status(viewer, attempt.requestId)
+    assert.deepEqual(missing, absent)
+    assert.deepEqual(confirmationFromDesk(scope, attempt, missing), { state: 'STOP' })
+    const current = frame.status(viewer, requestId)
+    assert.deepEqual(current, initial.reply)
+    assert.equal(notice(true).state, 'STOP')
+    assert.deepEqual(cancellationFromDesk(scope, current, authority, true, true,
+      () => { issued++; return 'QC2' }), { state: 'STOP' })
+  }
+  assert.equal(issued, 0)
   // Deliberately drop the response. Only the recorded attempt and a fresh lookup may close it.
   frame.submitReference(viewer, 'CANCEL', cancel)
   assert.deepEqual(confirmationFromDesk(scope, attempt, null), { state: 'STOP' })
   assert.deepEqual(confirmationFromDesk(scope, attempt, frame.status(viewer, requestId)), { state: 'STOP' })
   assert.deepEqual(confirmationFromDesk(scope, attempt, frame.status(viewer, 'QC1')), { state: 'CLOSED' })
+  assert.equal(notice(false).state, 'STOP')
 })
