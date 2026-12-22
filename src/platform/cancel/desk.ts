@@ -1,10 +1,12 @@
+import { isPlainRecord } from '../../desk/eligibility/check-eligibility.ts'
 import { identifier, requestNumber } from '../draft/index.ts'
 import type { Site } from '../common.ts'
 import type { Lookup } from '../status/index.ts'
 import { confirmCancellation, matchesReceipt, prepareCancellation, stop } from './index.ts'
 import type { Cancellation, Confirmed, Stop } from './index.ts'
 
-// Trusted tab state at the time of the original registration lookup.
+// Read case, account, site and session from the live tab immediately before each call.
+// Use the saved registration, request and receipt IDs, never IDs copied from the incoming reply.
 export type Scope = {
   caseId: string; account: string; session: string; site: Site
   registration: string; requestId: string; receiptId: string
@@ -16,8 +18,18 @@ export type CancellationAuthority = {
   scope: Scope; purpose: 'CANCEL'; active: true; grant: string
 }
 
+function hasData(value: unknown, keys: string[]): boolean {
+  return isPlainRecord(value) && keys.every(key => {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key)
+    return descriptor !== undefined && Object.hasOwn(descriptor, 'value')
+  })
+}
+
+const scopeKeys = ['caseId', 'account', 'session', 'site', 'registration', 'requestId', 'receiptId']
+
 function sameScope(a: Scope, b: Scope): boolean {
-  return identifier(a.caseId) && identifier(a.account) && identifier(a.session) &&
+  return hasData(a, scopeKeys) && hasData(b, scopeKeys) &&
+    identifier(a.caseId) && identifier(a.account) && identifier(a.session) &&
     a.caseId === b.caseId && a.account === b.account && a.session === b.session &&
     a.site === b.site && a.registration === b.registration &&
     a.requestId === b.requestId && a.receiptId === b.receiptId
@@ -28,7 +40,8 @@ export function cancellationFromDesk(
   consented: boolean, pending: boolean, issue: () => unknown,
 ): Cancellation | Stop {
   try {
-    if (!authority || authority.active !== true || authority.purpose !== 'CANCEL' ||
+    if (!authority || !hasData(authority, ['active', 'purpose', 'grant', 'scope']) ||
+        authority.active !== true || authority.purpose !== 'CANCEL' ||
         !identifier(authority.grant) || !sameScope(scope, authority.scope) ||
         !matchesReceipt(current, scope.site, scope.registration, scope.requestId, true) ||
         !('receiptId' in current) || current.receiptId !== scope.receiptId) return stop()
@@ -48,7 +61,9 @@ export type Attempt = {
 
 export function confirmationFromDesk(scope: Scope, attempt: Attempt, response: unknown): Confirmed | Stop {
   try {
-    if (!identifier(scope.account) || !identifier(scope.caseId) || !requestNumber(scope.requestId) ||
+    if (!hasData(scope, scopeKeys) || !hasData(attempt, ['caseId', 'account', 'site', 'purpose', 'target', 'requestId']) ||
+        !identifier(scope.account) || !identifier(scope.caseId) || !identifier(scope.session) ||
+        !requestNumber(scope.requestId) || !requestNumber(scope.receiptId) ||
         attempt.caseId !== scope.caseId || attempt.account !== scope.account ||
         attempt.site !== scope.site || attempt.purpose !== 'CANCEL' || attempt.target !== scope.registration ||
         attempt.requestId === scope.requestId || attempt.requestId === scope.registration ||

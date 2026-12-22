@@ -84,3 +84,28 @@ test('P14 retains the attempt identity even if the original registration is inac
     { account: 'U2' }, { requestId: 'QC2' }, { target: 'Z2' }])
     assert.deepEqual(confirmationFromDesk(scope, { ...attempt, ...patch }, closed), stop)
 })
+
+test('P14 rejects revoked, inherited, empty or wrong-purpose authorities before issuing a number', () => {
+  let calls = 0
+  for (const invalid of [{ ...authority, active: false }, { ...authority, purpose: 'PROTECT' },
+    { ...authority, grant: '' }, { ...authority, grant: '  ' }, Object.create(authority),
+    { ...authority, get active() { return true } }]) {
+    assert.deepEqual(cancellationFromDesk(scope, active, invalid, true, false,
+      () => { calls++; return 'QC1' }), stop)
+  }
+  assert.equal(calls, 0)
+})
+
+test('P14 successful drafting only returns the cancellation body and does not touch monitored globals', () => {
+  const io = recordGlobalIo(() => {
+    assert.deepEqual(cancellationFromDesk(scope, active, authority, true, false, () => 'QC1'),
+      { kind: 'CANCEL', ref: 'Z1', requestId: 'QC1' })
+  })
+  assert.deepEqual(io, [])
+})
+
+test('P14 uses current tab identity when drafting and checking a late response', () => {
+  assert.deepEqual(cancellationFromDesk({ ...scope, session: 'S2' }, active, authority, true, false, () => 'QC1'), stop)
+  assert.deepEqual(confirmationFromDesk({ ...scope, account: 'U2' }, attempt, closed), stop)
+  assert.deepEqual(confirmationFromDesk(scope, Object.create(attempt), closed), stop)
+})
