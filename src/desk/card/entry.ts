@@ -1,12 +1,27 @@
-import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isPlainRecord } from "../questions/share-answers.ts";
+import { isPostId, isSiteService, isVersion, SITES } from "../candidates/dedup-candidate.ts";
+import { isFilled, isPlainRecord } from "../questions/share-answers.ts";
+
+/** The codes a receipt carries. */
+const RECEIPT_CODES = ["PENDING", "NEED_INFO", "RESOLVED", "DECLINED", "NO_ACTION"] as const;
+
+type EntryCode = (typeof RECEIPT_CODES)[number] | "UNKNOWN_OUTCOME";
+
+export type Invalid = { state: "INVALID" };
+
+/** A new object each time: a result belongs to its caller. */
+export const invalid = (): Invalid => ({ state: "INVALID" });
+
+/** Whether `value` is one of a closed set. */
+export function isOneOf<const T>(values: readonly T[], value: unknown): value is T {
+  return values.some((item) => item === value);
+}
 
 /** One result on the card, identified by `(site, requestId)`. */
 export type Entry = {
   site: string;
   requestId: string;
   receiptId?: string;
-  code: string;
+  code: EntryCode;
   revision: number;
   service?: string;
   postId?: string;
@@ -15,25 +30,20 @@ export type Entry = {
 
 export type Pair = Pick<Entry, "site" | "requestId">;
 
-/** The codes a receipt carries. */
-const RECEIPT_CODES = new Set(["PENDING", "NEED_INFO", "RESOLVED", "DECLINED", "NO_ACTION"]);
-
 /** The field names a platform form can ask for. No other text gets onto the card. */
 const MISSING_NAMES = new Set([
   "capacity", "description", "timeRange", "position", "medium", "change", "displayName",
   "profile", "userName", "relationship", "subject", "kind", "consent", "ageAtCreation",
 ]);
 
-/** A string with something besides whitespace. It is kept and compared untrimmed. */
-export function isFilled(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
-}
+/** The value if it is a filled string. */
+export const readName = (value: unknown) => (isFilled(value) ? value : undefined);
 
 /** A target is a post position `service/postId`, so no other text gets onto the card or into the report. */
 export function isTarget(value: unknown): value is string {
   if (typeof value !== "string") return false;
   const [service, postId, ...rest] = value.split("/");
-  const onSite = isSiteService("SOCIAL", service) || isSiteService("VIDEO", service);
+  const onSite = SITES.some((site) => isSiteService(site, service));
   return rest.length === 0 && onSite && isPostId(postId);
 }
 
@@ -72,7 +82,7 @@ function toReceiptEntry(fields: Fields): Entry | undefined {
   const pair = readPair(fields);
   const { receiptId, code, revision, service, postId } = fields;
   if (!pair || !isFilled(receiptId) || !isVersion(revision)) return undefined;
-  if (typeof code !== "string" || !RECEIPT_CODES.has(code)) return undefined;
+  if (!isOneOf(RECEIPT_CODES, code)) return undefined;
   const entry: Entry = { ...pair, receiptId, code, revision };
   // The post is kept only when both parts can be read.
   const located = isSiteService(pair.site, service) && isPostId(postId);

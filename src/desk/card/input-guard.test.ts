@@ -174,3 +174,25 @@ test("stored entries that are broken or name one pair twice are INVALID in both 
     assert.deepStrictEqual(updateCard({ entries, investigation: [] }), INVALID, JSON.stringify(entries));
   }
 });
+
+test("every INVALID result is a new object", () => {
+  const refused = [
+    null,
+    cardInput({ accountVerified: false }),
+    cardInput({ response: null }),
+    cardInput({ response: { ...PENDING, receiptId: "" } }),
+    cardInput({ state: "UNKNOWN_OUTCOME" }),
+    cardInput({ response: null, state: "UNKNOWN_OUTCOME", requests: [] }),
+    cardInput({ response: null, state: "REJECTED", code: "OTHER" }),
+    cardInput({ response: null, state: "REJECTED", code: "CONFLICT", requests: [] }),
+    cardInput({ response: null, lookupCode: "OTHER" }),
+    { entries: [], investigation: "" },
+    throwing("investigation"),
+  ];
+  for (const input of refused) {
+    const first = updateCard(input);
+    assert.deepStrictEqual(first, INVALID, String(refused.indexOf(input)));
+    Object.assign(first, { state: "CHANGED" });
+    assert.deepStrictEqual(updateCard(input), INVALID, String(refused.indexOf(input)));
+  }
+});
