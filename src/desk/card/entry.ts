@@ -1,5 +1,5 @@
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isRecord } from "../eligibility/check-eligibility.ts";
+import { isPlainRecord } from "../questions/share-answers.ts";
 
 /** One result on the card, identified by `(site, requestId)`. */
 export type Entry = {
@@ -29,6 +29,14 @@ export function isFilled(value: unknown): value is string {
   return typeof value === "string" && value.trim() !== "";
 }
 
+/** A target is a post position `service/postId`, so no other text gets onto the card or into the report. */
+export function isTarget(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const [service, postId, ...rest] = value.split("/");
+  const onSite = isSiteService("SOCIAL", service) || isSiteService("VIDEO", service);
+  return rest.length === 0 && onSite && isPostId(postId);
+}
+
 /** An array whose every item `read` can use. Array.from visits holes, which `map` would skip. */
 export function readList<T>(value: unknown, read: (item: unknown) => T | undefined): T[] | undefined {
   if (!Array.isArray(value)) return undefined;
@@ -37,18 +45,32 @@ export function readList<T>(value: unknown, read: (item: unknown) => T | undefin
 }
 
 export function readPair(value: unknown): Pair | undefined {
-  if (!isRecord(value)) return undefined;
+  if (!isPlainRecord(value)) return undefined;
   const { site, requestId } = value;
   return isFilled(site) && isFilled(requestId) ? { site, requestId } : undefined;
 }
 
 const readMissingName = (value: unknown) => (MISSING_NAMES.has(value as string) ? (value as string) : undefined);
 
+/** The values of one entry, each taken from it once. `missing` is taken for NEED_INFO only. */
+function takeFields(value: unknown) {
+  if (!isPlainRecord(value)) return undefined;
+  const { site, requestId, receiptId, code, revision, service, postId } = value;
+  const missing = code === "NEED_INFO" ? value.missing : undefined;
+  return { site, requestId, receiptId, code, revision, service, postId, missing };
+}
+
+type Fields = NonNullable<ReturnType<typeof takeFields>>;
+
 /** A copy of a receipt with its allowed keys only, or `undefined` if it cannot be read. */
 export function readReceipt(value: unknown): Entry | undefined {
-  if (!isRecord(value)) return undefined;
-  const pair = readPair(value);
-  const { receiptId, code, revision, service, postId } = value;
+  const fields = takeFields(value);
+  return fields && toReceiptEntry(fields);
+}
+
+function toReceiptEntry(fields: Fields): Entry | undefined {
+  const pair = readPair(fields);
+  const { receiptId, code, revision, service, postId } = fields;
   if (!pair || !isFilled(receiptId) || !isVersion(revision)) return undefined;
   if (typeof code !== "string" || !RECEIPT_CODES.has(code)) return undefined;
   const entry: Entry = { ...pair, receiptId, code, revision };
@@ -56,15 +78,17 @@ export function readReceipt(value: unknown): Entry | undefined {
   const located = isSiteService(pair.site, service) && isPostId(postId);
   if (located) Object.assign(entry, { service, postId });
   if (code !== "NEED_INFO") return entry;
-  const missing = readList(value.missing, readMissingName);
+  const missing = readList(fields.missing, readMissingName);
   return located && missing && missing.length > 0 ? { ...entry, missing } : undefined;
 }
 
 /** A stored entry: a receipt, or an unknown outcome, which has no receipt and revision 0. */
 function readEntry(value: unknown): Entry | undefined {
-  if (!isRecord(value) || value.code !== "UNKNOWN_OUTCOME") return readReceipt(value);
-  const pair = readPair(value);
-  if (!pair || value.receiptId !== undefined || value.revision !== 0) return undefined;
+  const fields = takeFields(value);
+  if (!fields) return undefined;
+  if (fields.code !== "UNKNOWN_OUTCOME") return toReceiptEntry(fields);
+  const pair = readPair(fields);
+  if (!pair || fields.receiptId !== undefined || fields.revision !== 0) return undefined;
   return { ...pair, code: "UNKNOWN_OUTCOME", revision: 0 };
 }
 

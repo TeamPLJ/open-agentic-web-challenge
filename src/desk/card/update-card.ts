@@ -1,5 +1,5 @@
-import { isRecord } from "../eligibility/check-eligibility.ts";
-import { isFilled, mergeEntry, readEntries, readList, readPair, readReceipt, samePair } from "./entry.ts";
+import { isPlainRecord } from "../questions/share-answers.ts";
+import { isFilled, isTarget, mergeEntry, readEntries, readList, readPair, readReceipt, samePair } from "./entry.ts";
 import type { Entry, Pair } from "./entry.ts";
 import { reportCase } from "./report.ts";
 import type { ReportOutput } from "./report.ts";
@@ -32,6 +32,8 @@ const LOOKUP_STATES = new Map([
 
 const readName = (value: unknown) => (isFilled(value) ? value : undefined);
 
+const readTarget = (value: unknown) => (isTarget(value) ? value : undefined);
+
 /** The values every result is applied to. Nothing is read for an account that is not verified. */
 function readCard(input: Record<string, unknown>): Card | undefined {
   const { caseId, accountVerified } = input;
@@ -39,7 +41,7 @@ function readCard(input: Record<string, unknown>): Card | undefined {
   const entries = readEntries(input.entries);
   const attempts = readList(input.attempts, readPair);
   const sites = readList(input.sites, readName);
-  const waiting = readList(input.waiting, readName);
+  const waiting = readList(input.waiting, readTarget);
   return entries && attempts && sites && waiting && { caseId, entries, attempts, sites, waiting };
 }
 
@@ -81,21 +83,10 @@ function reportUnwritten(card: Card, requests: unknown, state: UnwrittenOutput["
   return pair ? { ...toOutput(card, card.entries), state, code, requests: [pair], write: false } : INVALID;
 }
 
-/**
- * Puts one result on the case card. Pure: it neither calls a tool nor stores or
- * sends anything. Input it cannot read is INVALID.
- *
- * The caller's part:
- * - Work out `accountVerified`, `attempts` and `sites` from their sources.
- * - Pass the `entries` of this case only: an entry has no `caseId`.
- * - Build `waiting`, and take a target off once it is sent.
- * - Count as received only entries with a `receiptId`. RESOLVED does not confirm
- *   a deletion.
- * - Discard the card on withdrawal or at the end of the case.
- */
-export function updateCard(input: unknown): UpdateResult {
-  if (!isRecord(input)) return INVALID;
-  if (input.investigation !== undefined || input.assessments !== undefined) return reportCase(input);
+function readAndApply(input: unknown): UpdateResult {
+  if (!isPlainRecord(input)) return INVALID;
+  const { investigation, assessments } = input;
+  if (investigation !== undefined || assessments !== undefined) return reportCase(input, investigation, assessments);
   const card = readCard(input);
   if (!card) return INVALID;
   const { response, state, lookupCode } = input;
@@ -111,4 +102,25 @@ export function updateCard(input: unknown): UpdateResult {
   }
   const next = LOOKUP_STATES.get(lookupCode as "NOT_FOUND" | "LOOKUP_FAILED");
   return next ? reportUnwritten(card, input.requests, next, lookupCode as string) : INVALID;
+}
+
+/**
+ * Puts one result on the case card. Pure: it neither calls a tool nor stores or
+ * sends anything. Input it cannot read is INVALID.
+ *
+ * The caller's part:
+ * - Work out `accountVerified`, `attempts` and `sites` from their sources.
+ * - Pass the `entries` of this case only: an entry has no `caseId`.
+ * - Build `waiting`, and take a target off once it is sent.
+ * - Count as received only entries with a `receiptId`. RESOLVED does not confirm
+ *   a deletion.
+ * - Discard the card on withdrawal or at the end of the case.
+ */
+export function updateCard(input: unknown): UpdateResult {
+  try {
+    return readAndApply(input);
+  } catch {
+    // A getter that throws, or a revoked proxy.
+    return INVALID;
+  }
 }
