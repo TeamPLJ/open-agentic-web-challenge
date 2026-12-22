@@ -350,6 +350,7 @@ function apply(next) {
 async function refresh() {
   const seq = ++generation
   try {
+    const requested = { ...latest }
     const res = await fetch(localPath('/state'), {
       cache: 'no-store',
       redirect: 'error',
@@ -357,7 +358,11 @@ async function refresh() {
     })
     if (!res.ok) throw Error()
     const data = await siteResponse(res, document.body.dataset.site)
-    if (seq === generation && !apply(data)) disconnected()
+    if (seq !== generation || apply(data)) return
+    // A tab changed accounts during conflict recovery. Only repeat the read,
+    // and only when a newer event actually arrived during this request.
+    if (superseded(requested)) return refresh()
+    disconnected()
   } catch {
     if (seq === generation) disconnected()
   }
