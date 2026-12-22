@@ -71,7 +71,7 @@ export function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
-function isHarmType(value: unknown): value is HarmType {
+export function isHarmType(value: unknown): value is HarmType {
   return (HARM_TYPES as readonly unknown[]).includes(value);
 }
 
