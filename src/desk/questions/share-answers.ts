@@ -82,8 +82,25 @@ function collectShared(targets: QuestionTarget[]): Map<string, Map<string, Answe
   return groups;
 }
 
+/** What an approval rests on, written so that the order of fields does not matter. */
+function approvalKey({ type, answers, missing, evidence }: PreviousRecord | SharedTarget): string {
+  const sortedAnswers = Object.entries(answers).sort(([a], [b]) => (a < b ? -1 : 1));
+  return JSON.stringify([type, sortedAnswers, [...missing].sort(), evidence ?? null]);
+}
+
+/** The record kept for this target, never a member every object has, such as `constructor`. */
+function recordOf(previous: ShareInput["previous"], target: string): PreviousRecord | undefined {
+  return previous && Object.hasOwn(previous, target) ? previous[target] : undefined;
+}
+
+/** 1 without a previous record, one more than before when something changed. It never goes down. */
+function nextVersion(result: SharedTarget, before?: PreviousRecord): number {
+  if (!before) return 1;
+  return before.answerVersion + (approvalKey(before) === approvalKey(result) ? 0 : 1);
+}
+
 /** The answers and gaps of one target, in the order of its question list. */
-function shareTarget(item: QuestionTarget, shared: Map<string, Answer>): SharedTarget {
+function shareTarget(item: QuestionTarget, shared: Map<string, Answer>, before?: PreviousRecord): SharedTarget {
   const answers: [string, Answer][] = [];
   const missing: string[] = [];
   for (const field of [...item.common, ...item.local]) {
@@ -92,7 +109,11 @@ function shareTarget(item: QuestionTarget, shared: Map<string, Answer>): SharedT
     else answers.push([field, value]);
   }
   // fromEntries defines own properties, so a field named `__proto__` stays a field.
-  return { target: item.target, type: item.type, answers: Object.fromEntries(answers), missing, answerVersion: 1 };
+  const { target, type, facts, evidenceVersion, version } = item;
+  const result: SharedTarget = { target, type, answers: Object.fromEntries(answers), missing, answerVersion: 1 };
+  if (evidenceVersion !== undefined && version !== undefined) result.evidence = [facts, evidenceVersion, version];
+  result.answerVersion = nextVersion(result, before);
+  return result;
 }
 
 /** One entry for each missing `common` field of a group, and one for each missing `local` field. */
@@ -121,11 +142,11 @@ function askQuestions(rows: [QuestionTarget, SharedTarget][]): Question[] {
  */
 export function shareAnswers(input: unknown): ShareResult {
   // The shape is not checked yet: malformed input is not turned into HOLD here.
-  const { targets } = input as ShareInput;
+  const { targets, previous } = input as ShareInput;
   const shared = collectShared(targets);
   const rows = targets.map((item): [QuestionTarget, SharedTarget] => [
     item,
-    shareTarget(item, shared.get(groupKey(item))!),
+    shareTarget(item, shared.get(groupKey(item))!, recordOf(previous, item.target)),
   ]);
   return { targets: rows.map(([, result]) => result), questions: askQuestions(rows) };
 }

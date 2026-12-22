@@ -180,3 +180,110 @@ test("targets and questions keep the input order when groups are interleaved", (
 test("no targets give no rows and no questions", () => {
   assert.deepStrictEqual(shareAnswers({ targets: [] }), { targets: [], questions: [] });
 });
+
+/** The previous record of video 51 with every answer. */
+function record(answerVersion: number, overrides: Record<string, unknown> = {}) {
+  return { type: "NCII", answers: FULL, missing: [], answerVersion, ...overrides };
+}
+
+test("case 5: the same answers keep the previous version", () => {
+  const input = { targets: [target("VIDEO/51", FULL)], previous: { "VIDEO/51": record(3) } };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("VIDEO/51", FULL), answerVersion: 3 }],
+    questions: [],
+  });
+});
+
+test("case 6: a changed answer raises the version by one", () => {
+  const before = record(3, { answers: { ...FULL, timeRange: "00:15" } });
+  const input = { targets: [target("VIDEO/51", FULL)], previous: { "VIDEO/51": before } };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("VIDEO/51", FULL), answerVersion: 4 }],
+    questions: [],
+  });
+});
+
+test("case 8: a changed reason raises the version though the answers are the same", () => {
+  const input = { targets: [target("VIDEO/51", FULL)], previous: { "VIDEO/51": record(4, { type: "SYNTHETIC" }) } };
+  assert.deepStrictEqual(shareAnswers(input), {
+    targets: [{ ...row("VIDEO/51", FULL), answerVersion: 5 }],
+    questions: [],
+  });
+});
+
+/** Video 51 with the evidence and post version of case 10. */
+const EVIDENCED = target("VIDEO/51", FULL, { evidenceVersion: 2, version: 1 });
+
+test("case 10: newer evidence raises the version though the answers are the same", () => {
+  const before = record(1, { target: "VIDEO/51", evidence: ["E1", 1, 1] });
+  assert.deepStrictEqual(shareAnswers({ targets: [EVIDENCED], previous: { "VIDEO/51": before } }), {
+    targets: [{ ...row("VIDEO/51", FULL), answerVersion: 2, evidence: ["E1", 2, 1] }],
+    questions: [],
+  });
+});
+
+test("a new gap raises the version though the answers are the same", () => {
+  const input = {
+    targets: [target("VIDEO/51", FULL, { local: [...LOCAL, "change"] })],
+    previous: { "VIDEO/51": record(3) },
+  };
+  const result = shareAnswers(input);
+  assert.ok("targets" in result);
+  assert.strictEqual(result.targets[0]?.answerVersion, 4);
+});
+
+test("the same gaps in another order keep the version", () => {
+  const before = record(3, { answers: {}, missing: [...ALL_FIELDS].reverse() });
+  const result = shareAnswers({ targets: [target("VIDEO/51", {})], previous: { "VIDEO/51": before } });
+  assert.ok("targets" in result);
+  assert.strictEqual(result.targets[0]?.answerVersion, 3);
+});
+
+for (const name of ["constructor", "__proto__"]) {
+  test(`a target named ${name} without a record of its own starts at version 1`, () => {
+    const input = { targets: [target(name, FULL)], previous: {} };
+    assert.deepStrictEqual(shareAnswers(input), { targets: [row(name, FULL)], questions: [] });
+  });
+}
+
+test("evidence that appears or disappears raises the version", () => {
+  const gained = shareAnswers({ targets: [EVIDENCED], previous: { "VIDEO/51": record(3) } });
+  const lost = shareAnswers({
+    targets: [target("VIDEO/51", FULL)],
+    previous: { "VIDEO/51": record(3, { evidence: ["E1", 2, 1] }) },
+  });
+  assert.ok("targets" in gained && "targets" in lost);
+  assert.strictEqual(gained.targets[0]?.answerVersion, 4);
+  assert.deepStrictEqual(lost.targets, [{ ...row("VIDEO/51", FULL), answerVersion: 4 }]);
+});
+
+test("another post version raises the version", () => {
+  const before = record(3, { evidence: ["E1", 2, 1] });
+  const changed = target("VIDEO/51", FULL, { evidenceVersion: 2, version: 2 });
+  const result = shareAnswers({ targets: [changed], previous: { "VIDEO/51": before } });
+  assert.ok("targets" in result);
+  assert.strictEqual(result.targets[0]?.answerVersion, 4);
+});
+
+test("a previous answer does not fill a gap, and taking it back raises the version", () => {
+  const input = { targets: [target("VIDEO/51", {})], previous: { "VIDEO/51": record(3) } };
+  const result = shareAnswers(input);
+  assert.ok("targets" in result);
+  assert.deepStrictEqual(result.targets, [{ ...row("VIDEO/51", {}, ALL_FIELDS), answerVersion: 4 }]);
+});
+
+test("going back to an earlier answer does not bring its version back", () => {
+  let previous: Record<string, unknown> = {};
+  const versions = ["00:12", "00:15", "00:12"].map((timeRange) => {
+    const result = shareAnswers({ targets: [target("VIDEO/51", { ...FULL, timeRange })], previous });
+    assert.ok("targets" in result);
+    previous = { "VIDEO/51": result.targets[0] };
+    return result.targets[0]?.answerVersion;
+  });
+  assert.deepStrictEqual(versions, [1, 2, 3]);
+});
+
+test("the record of a target that is not in the input is not looked at", () => {
+  const input = { targets: [target("VIDEO/51", FULL)], previous: { "VIDEO/52": record(7) } };
+  assert.deepStrictEqual(shareAnswers(input), { targets: [row("VIDEO/51", FULL)], questions: [] });
+});
