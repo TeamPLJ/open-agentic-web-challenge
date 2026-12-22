@@ -178,11 +178,11 @@ try {
   await oldDialog.waitForElementState('hidden')
   await a.locator('#root[data-role]').waitFor()
   const composer = await a.locator('dialog[open]').count()
-  assert.equal(await moderate('53', 'HIDE'), 200)
-  await a.locator('.player .removed').waitFor()
+  assert.equal(await moderate('53', 'PRIVATE'), 200)
+  await a.getByText('This video is private.').waitFor()
   assert.equal(await a.locator('video').count(), 0)
   assert.equal(await play(), 404)
-  assert.equal(await moderate('53', 'SHOW', 2), 200)
+  assert.equal(await moderate('53', 'PUBLIC', 2), 200)
   assert.equal(await play(), 404)
   await a.locator('video[src$="/play/VIDEO/53/3"]').waitFor()
   await a.keyboard.press('Escape')
@@ -233,53 +233,75 @@ try {
   }
   console.log('Immediate reconnect while a write is pending OK')
   for (const [app, id, version, keep, missing] of [
-    [frame, 'VIDEO/53', 4, 'VIDEO/51', 'Video not found'],
-    [weave, 'PROFILE/17', 2, 'PHOTO/17', 'Post not found'],
+    [frame, 'VIDEO/53', 4, 'VIDEO/51', 'This video has been deleted.'],
+    [weave, 'PROFILE/17', 2, 'PHOTO/17', 'This post has been deleted.'],
   ]) {
     const origin = app.ctx.origin
     const reader = await browser.newPage({ viewport: { width: 390, height: 844 } })
     const reviewer = await browser.newPage({ viewport: { width: 320, height: 720 } })
     const link = origin + '/#post/' + id
     const media = origin + '/local/' + new URL(origin).port
-    const status = async kind => (await reader.request.head(media + '/' + kind + '/' + id + '/' + version)).status()
+    const status = async (kind, v = version) => (await reader.request.head(media + '/' + kind + '/' + id + '/' + v)).status()
+    const visibility = async () => (await reader.request.get(media + '/visibility/' + id)).json()
     for (const page of [reader, reviewer]) {
       page.setDefaultTimeout(5000)
       await page.goto(link)
       await active(page, 'VIEWER')
       await page.locator('[data-post="' + id + '"]').waitFor()
-      assert.equal(await page.locator('[data-op=REMOVE]').count(), 0)
+      assert.equal(await page.locator('[data-op=DELETE]').count(), 0)
     }
     await choose(reviewer, 'OPERATOR')
     await active(reviewer, 'OPERATOR')
-    const remove = reviewer.locator('[data-op=REMOVE][data-id="' + id + '"]')
+    const remove = reviewer.locator('[data-op=DELETE][data-id="' + id + '"]')
     await remove.click()
     const dialog = reviewer.locator('dialog[open]')
     assert.ok((await dialog.innerText()).includes(id + ' · v' + version))
     await dialog.getByText('Cancel').click()
     assert.equal(await status('preview'), 200)
     if (app === frame) assert.equal(await status('play'), 200)
-    await remove.click()
-    await dialog.locator('[data-act=confirm-remove]').click()
-    for (const page of [reader, reviewer]) await page.getByText(missing).waitFor()
+    const checkAbsent = async () => {
+      for (const hash of ['home', 'search/' + encodeURIComponent(id), 'channel/demo']) {
+        await reader.goto(origin + '/#' + hash)
+        await reader.reload()
+        await active(reader, 'VIEWER')
+        assert.equal(await reader.locator('[data-post="' + id + '"], a[href="#post/' + id + '"]').count(), 0)
+      }
+    }
+    await reviewer.locator('[data-op=PRIVATE][data-id="' + id + '"]').click()
+    const privateNotice = app === frame ? 'This video is private.' : 'This post is private.'
+    for (const page of [reader, reviewer]) await page.getByText(privateNotice).waitFor()
+    assert.deepEqual(await visibility(), { status: 'PRIVATE' })
     assert.equal(await status('preview'), 404)
     if (app === frame) assert.equal(await status('play'), 404)
+    await checkAbsent()
+    await reader.goto(link)
+    await reader.getByText(privateNotice).waitFor()
+    await reviewer.goto(origin + '/#home')
+    await account(reviewer).click()
+    await dialog.locator('a[href="#post/' + id + '"]').click()
+    await reviewer.locator('[data-op=PUBLIC]').click()
+    await reader.locator('[data-post="' + id + '"]').waitFor()
+    assert.deepEqual(await visibility(), { status: 'PUBLIC' })
+    assert.equal(await status('preview'), 404)
+    assert.equal(await status('preview', version + 2), 200)
+    await remove.click()
+    await dialog.locator('[data-act=confirm-delete]').click()
+    for (const page of [reader, reviewer]) await page.getByText(missing).waitFor()
+    assert.deepEqual(await visibility(), { status: 'DELETED' })
+    assert.equal(await status('preview', version + 2), 404)
+    if (app === frame) assert.equal(await status('play', version + 2), 404)
     await reader.reload()
     await reader.getByText(missing).waitFor()
-    for (const hash of ['home', 'search/' + encodeURIComponent(id), 'channel/demo']) {
-      await reader.goto(origin + '/#' + hash)
-      await reader.reload()
-      await active(reader, 'VIEWER')
-      assert.equal(await reader.locator('[data-post="' + id + '"], a[href="#post/' + id + '"]').count(), 0)
-    }
+    await checkAbsent()
     await reader.goto(origin + '/#post/' + keep)
     await reader.locator('[data-post="' + keep + '"]').waitFor()
     await reviewer.goto(origin + '/#home')
-    const remaining = reviewer.locator('[data-op=REMOVE]')
+    const remaining = reviewer.locator('[data-op=DELETE]')
     await remaining.first().waitFor()
     const count = await remaining.count()
     for (let i = 0; i < count; i++) {
       await remaining.first().click()
-      await dialog.locator('[data-act=confirm-remove]').click()
+      await dialog.locator('[data-act=confirm-delete]').click()
       await active(reviewer, 'OPERATOR')
     }
     await reviewer.locator('main .empty').waitFor()
@@ -287,7 +309,7 @@ try {
     await reader.getByText(missing).waitFor()
     await reader.close()
     await reviewer.close()
-    console.log('Removal, cancellation, second session, search, links and retained neighbour OK', id)
+    console.log('Private, public again, deletion, cancellation, second session, search, links and retained neighbour OK', id)
   }
 } finally {
   await browser?.close()

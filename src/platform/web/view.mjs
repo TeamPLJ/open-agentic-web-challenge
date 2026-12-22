@@ -29,13 +29,16 @@ export function readChange(raw) {
   return null
 }
 export function checkView(data, site, withChoices) {
+  const operator = withChoices && data?.role === 'OPERATOR'
+  const keys = withChoices ? [...contextKeys, 'choices'] : contextKeys
+  if (operator) keys.push('privatePosts')
   const video = site === 'VIDEO'
   const invalid = () => {
     throw Error('Inconsistent local platform view')
   }
   if (
     (!video && site !== 'SOCIAL') ||
-    !exact(data, withChoices ? [...contextKeys, 'choices'] : contextKeys) ||
+    !exact(data, keys) ||
     data.site !== site ||
     !coordinates(data) ||
     typeof data.role !== 'string' ||
@@ -77,6 +80,20 @@ export function checkView(data, site, withChoices) {
       (x.previewRef !== null && x.previewRef !== '/preview/' + id + '/' + x.version)
     )
       return invalid()
+  }
+  if (operator) {
+    if (!Array.isArray(data.privatePosts)) return invalid()
+    for (const x of data.privatePosts) {
+      if (
+        !exact(x, ['service', 'postId', 'version']) ||
+        (video ? x.service !== 'VIDEO' : !['PROFILE', 'PHOTO'].includes(x.service)) ||
+        typeof x.postId !== 'string' || !/^(0|[1-9]\d{0,17})$/.test(x.postId) ||
+        !positive(x.version)
+      ) return invalid()
+      const id = x.service + '/' + x.postId
+      if (seen.has(id)) return invalid()
+      seen.add(id)
+    }
   }
   if (withChoices)
     for (const x of data.choices) {

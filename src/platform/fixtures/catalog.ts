@@ -174,29 +174,42 @@ export type SiteState = {
   epoch: number
   revision: number
   posts: ViewPost[]
+  privatePosts?: Versioned[]
   choices: Choice[]
 }
 export class Library {
   readonly site: Site
   #rows: Row[]
   #info = new Map<string, Entry>()
-  #hidden = new Set<string>()
+  #private = new Set<string>()
   // Reusing a removed sample's ID would make its old v1 links valid again.
-  #removed = new Set<string>()
+  #deleted = new Map<string, number>()
   revision = 1
   constructor(site: Site) {
     this.site = site
     this.#rows = initial[site].map(row)
     for (const e of initial[site]) this.#info.set(key(e), e)
   }
+  // Private rows remain available for restoration. Only public rows leave the catalog.
   rows() {
-    return this.#rows.map((r) => ({ ...r }))
+    return this.#rows.filter(r => !this.#private.has(key(r))).map(r => ({ ...r }))
+  }
+  #entry(position: Position) {
+    return this.#rows.find(r => same(r, position))
   }
   find(position: Position) {
-    return this.#rows.find((r) => same(r, position))
+    return this.#private.has(key(position)) ? undefined : this.#entry(position)
+  }
+  status(position: Position) {
+    const id = key(position)
+    const version = this.#deleted.get(id)
+    if (version !== undefined) return { status: 'DELETED', version }
+    const row = this.#entry(position)
+    if (!row) return null
+    return { status: this.#private.has(id) ? 'PRIVATE' : 'PUBLIC', version: row.version }
   }
   preview(p: Versioned) {
-    return solve({ allowed: !this.#hidden.has(key(p)), synthetic: true, rows: this.#rows, preview: p })
+    return solve({ allowed: !this.#private.has(key(p)), synthetic: true, rows: this.#rows, preview: p })
   }
   options(session: Session) {
     const actor = accounts[session.identity]
@@ -205,8 +218,8 @@ export class Library {
         actor.role === 'AUTHOR' &&
         validAlias(actor.alias) &&
         e.alias === actor.alias &&
-        !this.#removed.has(key(e)) &&
-        !this.find(e),
+        !this.#deleted.has(key(e)) &&
+        !this.#entry(e),
     )
   }
   state(session: Session): SiteState {
@@ -217,7 +230,11 @@ export class Library {
       alias,
       epoch: session.epoch,
       revision: this.revision,
-      posts: this.#rows.map((r) => ({
+      ...(role === 'OPERATOR' ? {
+        privatePosts: this.#rows.filter(r => this.#private.has(key(r)))
+          .map(({ service, postId, version }) => ({ service, postId, version })),
+      } : {}),
+      posts: this.rows().map((r) => ({
         ...publicPost(r),
         ...display(this.#info.get(key(r))!),
         previewRef: this.preview(r).previewRef ?? null,
@@ -256,19 +273,19 @@ export class Library {
     return true
   }
   moderate(session: Session, p: Versioned, operation: unknown) {
-    const found = this.find(p)
+    const found = this.#entry(p)
     if (accounts[session.identity].role !== 'OPERATOR' || !found || found.version !== p.version) return false
-    if (operation === 'REMOVE') {
-      this.#removed.add(key(p))
-      this.#hidden.delete(key(p))
+    if (operation === 'DELETE') {
+      this.#deleted.set(key(p), found.version + 1)
+      this.#private.delete(key(p))
       this.#info.delete(key(p))
       this.#rows = this.#rows.filter((row) => row !== found)
       this.revision++
       return true
     }
-    if (operation === 'HIDE' && !this.#hidden.has(key(p))) this.#hidden.add(key(p))
-    else if (operation === 'SHOW' && this.#hidden.has(key(p))) this.#hidden.delete(key(p))
-    else if (operation === 'REVISE' && !this.#hidden.has(key(p))) {
+    if (operation === 'PRIVATE' && !this.#private.has(key(p))) this.#private.add(key(p))
+    else if (operation === 'PUBLIC' && this.#private.has(key(p))) this.#private.delete(key(p))
+    else if (operation === 'REVISE' && !this.#private.has(key(p))) {
       const prior = this.#info.get(key(p))!
       // The moderator demo edits the caption only. Keep the original media and duration.
       const caption = prior.caption.endsWith(' · Edited')

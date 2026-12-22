@@ -90,6 +90,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       res.once('close', () => watchers.delete(res))
       return
     }
+    // A shared link can explain its absence without listing private or deleted posts.
+    const link = /^\/visibility\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(path)
+    if (get && link) {
+      const [, service, postId] = link
+      if (!serviceAt(site, service) || !validId(postId)) return fail(res, 404)
+      return json(res, 200, { status: db.status({ service, postId })?.status ?? null })
+    }
     const match = /^\/(preview|choice|play)\/(PROFILE|PHOTO|VIDEO)\/(\d+)\/([1-9][0-9]*)$/.exec(path)
     if (match && (get || req.method === 'HEAD')) {
       const [, type, service, postId, v] = match

@@ -26,6 +26,7 @@ function observe({ epoch, revision }) {
 }
 const key = (p) => p.service + '/' + p.postId
 const find = (k) => state.posts.find((p) => key(p) === k)
+const privatePost = (id) => state.privatePosts?.find(p => key(p) === id)
 const route = () => location.hash.slice(1) || 'home'
 function navigate(hash) {
   if (hash === route()) render()
@@ -67,7 +68,12 @@ function showAccounts() {
       ${current ? '<span class="current-account">Current ' + icon('check', 16) + '</span>' : ''}
     </button>`
   })
-  popup('Switch account', '<div class="account-list">' + choices.join('') +
+  const privateLinks = state.privatePosts?.length
+    ? '<div class="private-list"><strong>Private posts</strong>' + state.privatePosts.map(p =>
+        '<a href="#post/' + key(p) + '">' + key(p) + ' · v' + p.version + icon('right', 16) + '</a>'
+      ).join('') + '</div>'
+    : ''
+  popup('Switch account', '<div class="account-list">' + choices.join('') + privateLinks +
     '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
 }
 function accountButton() {
@@ -95,28 +101,46 @@ const badge = () =>
   '<button data-act="guide" class="sandbox" aria-label="Demo guide" aria-haspopup="dialog">Demo ' +
   icon('down', 12) +
   '</button>'
-const operator = (post) =>
-  state.role !== 'OPERATOR'
-    ? ''
-    : '<div class="manage"><span>' +
-      icon('shield', 16) +
-      'Moderation</span><button data-act="moderate" data-id="' +
-      key(post) +
-      '" data-op="' +
-      (post.previewRef ? 'HIDE' : 'SHOW') +
-      '">' +
-      (post.previewRef
-        ? video
-          ? 'Disable playback'
-          : 'Hide preview'
-        : video
-          ? 'Enable playback'
-          : 'Show preview') +
-      '</button>' +
-      (post.previewRef
-        ? '<button data-act="moderate" data-id="' + key(post) + '" data-op="REVISE">Simulate edit</button>'
-        : '') +
-      '<button data-act="moderate" data-id="' + key(post) + '" data-op="REMOVE">Remove post</button></div>'
+function operator(post, isPrivate = false) {
+  if (state.role !== 'OPERATOR') return ''
+  const action = (op, text) =>
+    '<button data-act="moderate" data-id="' + key(post) + '" data-op="' + op + '">' + text + '</button>'
+  return '<div class="manage"><span>' + icon('shield', 16) +
+    (isPrivate ? 'Private' : 'Public') + '</span>' +
+    (isPrivate
+      ? action('PUBLIC', 'Make public')
+      : action('PRIVATE', 'Make private') + action('REVISE', 'Simulate edit')) +
+    action('DELETE', 'Delete post') + '</div>'
+}
+// A missing public post could be private, deleted or an unknown link.
+// Keep the check local to this particular render so late replies can't replace another post.
+async function explainLink(id) {
+  const label = root.querySelector('.empty b')
+  if (!label || !/^(VIDEO|PROFILE|PHOTO)\/(0|[1-9]\d{0,17})$/.test(id)) return
+  const item = privatePost(id)
+  const subject = video ? 'video' : 'post'
+  const unavailable = label.textContent
+  label.setAttribute('role', 'status')
+  label.textContent = 'Checking ' + subject + '…'
+  try {
+    let status = 'PRIVATE'
+    if (!item) {
+      const res = await fetch(localPath('/visibility/' + id), {
+        cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+      })
+      if (!res.ok && res.status !== 404) throw Error()
+      status = res.ok ? (await res.json()).status : null
+    }
+    if (!label.isConnected) return
+    if (status === 'PRIVATE') {
+      label.textContent = 'This ' + subject + ' is private.'
+      if (item) label.insertAdjacentHTML('afterend', '<small>' + key(item) + ' · v' + item.version + '</small>' + operator(item, true))
+    } else if (status === 'DELETED') label.textContent = 'This ' + subject + ' has been deleted.'
+    else label.textContent = unavailable
+  } catch {
+    label.textContent = 'Couldn’t check this ' + subject + '. Try again later.'
+  }
+}
 const search = (placeholder) =>
   '<form class="search" role="search"><label>' +
   icon('search') +
@@ -183,6 +207,7 @@ function render() {
   root.innerHTML =
     '<a class="skip" href="#content" data-act="skip">Skip to content</a>' +
     (video ? videoPage(helpers) : socialPage(helpers))
+  if (page === 'post' && !post) void explainLink(id + '/' + no)
   root.dataset.page = page
   root.dataset.role = state.role
   root.dataset.alias = state.alias
@@ -227,15 +252,21 @@ function showGuide() {
   const trigger = accountButton()
   const where = trigger?.closest('.bottom') ? 'Account at the bottom right' : 'your profile icon at the top right'
   const steps = video
-    ? '<li>Open <a href="#channel/demo">@demo</a> to see videos 51 and 52.</li><li>Select @demo (Creator), choose Upload, and publish video 53.</li><li>Switch back to @visitor (Viewer), play the new video, and jump to 00:12.</li>'
-    : '<li>Compare <a href="#post/PHOTO/17">the lighthouse photo</a> by @tide with <a href="#post/PROFILE/17">the balloon illustration</a> by @demo. Both have the ID 17.</li><li>Select @demo (Creator), then New post to share a sample image.</li>'
+    ? '<li>Open <a href="#channel/demo">@demo</a> to see public videos.</li>' +
+      (find('VIDEO/53')
+        ? '<li>Play <a href="#post/VIDEO/53">video 53</a> and jump to 00:12.</li>'
+        : '<li>Switch to @demo (Creator) and open Upload to see available samples.</li>')
+    : (find('PHOTO/17') && find('PROFILE/17')
+        ? '<li>Compare <a href="#post/PHOTO/17">the lighthouse photo</a> by @tide with <a href="#post/PROFILE/17">the balloon illustration</a> by @demo. Both have the ID 17.</li>'
+        : '<li>Browse the public posts in your feed.</li>') +
+      '<li>Select @demo (Creator), then New post to share a sample image.</li>'
   popup(
     'Demo guide',
     '<div class="dialog-body guide"><p>' +
       intro +
       '</p><p>To switch accounts, open ' + where + '.</p><ol>' +
       steps +
-      '</ol><p>Select @mod (Moderator) to manage posts. Disabling media keeps the post in search. Remove post also removes it from feeds, search and shared links. Restarting the server resets the demo.</p></div>',
+      '</ol><p>Select @mod (Moderator) to manage posts. Select Make private to hide a post from feeds and search. Find it under Private posts in your account menu to make it public again. Delete post cannot be undone. Restarting the server resets the demo.</p></div>',
   )
 }
 function showLinks(id) {
@@ -556,27 +587,26 @@ document.addEventListener('click', async (event) => {
   }
   if (act === 'become') await role('AUTHOR', true)
   if (act === 'swap') await role(state.alias === 'demo' ? 'STUDIO' : 'AUTHOR', true)
-  if (act === 'confirm-remove') {
-    const { service, postId } = find(id)
-    return mutate('moderate', { service, postId, version: Number(b.dataset.version), operation: 'REMOVE' },
-      () => notify('Post removed'))
-  }
-  if (act === 'moderate') {
-    const { service, postId, version, alias, caption } = find(id)
-    if (op === 'REMOVE') {
-      return popup('Remove post?', `<div class="dialog-body">
-        <strong>@${esc(alias)} · ${esc(id)} · v${version}</strong>
-        <p>${esc(caption)}</p>
-        <p>This post will disappear from feeds and search. Shared links will stop working.
-        You can’t undo this without restarting the demo.</p>
+  if (act === 'confirm-delete' || act === 'moderate') {
+    const item = find(id) ?? privatePost(id)
+    if (!item || state.role !== 'OPERATOR') return
+    const { service, postId, version, alias, caption } = item
+    if (op === 'DELETE') {
+      return popup('Delete post?', `<div class="dialog-body">
+        <strong>${alias ? '@' + esc(alias) + ' · ' : ''}${esc(id)} · v${version}</strong>
+        ${caption ? '<p>' + esc(caption) + '</p>' : ''}
+        <p>This will delete the post. Anyone with a shared link will see a deletion notice.
+        You can’t undo this action.</p>
         <div class="remove-actions">
           <button data-act="close">Cancel</button>
-          <button data-act="confirm-remove" data-id="${esc(id)}" data-version="${version}">Remove post</button>
+          <button data-act="confirm-delete" data-id="${esc(id)}" data-version="${version}">Delete post</button>
         </div></div>`)
     }
-    await mutate('moderate', { service, postId, version, operation: op }, () =>
-      notify('Post updated · v' + find(id).version),
-    )
+    const deleting = act === 'confirm-delete'
+    const operation = deleting ? 'DELETE' : op
+    const messages = { DELETE: 'Post deleted', PRIVATE: 'Post is now private', PUBLIC: 'Post is now public' }
+    return mutate('moderate', { service, postId, version: deleting ? Number(b.dataset.version) : version, operation },
+      () => notify(messages[operation] ?? ('Post updated · v' + (version + 1))))
   }
   if (['liked', 'saved', 'following'].includes(act)) toggle(act, id, b)
   if (act === 'copy') {

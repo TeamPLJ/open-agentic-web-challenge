@@ -260,11 +260,11 @@ small {
   background: var(--soft);
   font-weight: 600;
 }
-.manage button[data-op="REMOVE"], .remove-actions button[data-act="confirm-remove"] {
+.manage button[data-op="DELETE"], .remove-actions button[data-act="confirm-delete"] {
   color: white;
   background: #b32632;
 }
-.manage button[data-op="REMOVE"]:hover, .remove-actions button[data-act="confirm-remove"]:hover {
+.manage button[data-op="DELETE"]:hover, .remove-actions button[data-act="confirm-delete"]:hover {
   background: #911d28;
 }
 dialog {
@@ -634,4 +634,23 @@ dialog header button {
   border-top: 1px solid var(--line);
   color: var(--muted);
   font-size: 13px;
+}
+
+.private-list {
+  margin: 8px 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.private-list a {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0;
+  color: var(--action);
+  font-weight: 600;
+}
+.empty .manage {
+  color: var(--ink);
+  max-width: 100%;
+  justify-content: center;
 }
