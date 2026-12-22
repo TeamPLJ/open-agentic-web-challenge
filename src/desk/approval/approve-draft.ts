@@ -98,11 +98,19 @@ function isApprovedReport({ postId, formId, category }: ReportBody, binding: Bin
  * any mismatch is STOP.
  *
  * The caller's part:
- * - `approved` is true only when the user approved this `binding` and `body` as
- *   shown. Do not offer the approval action to the agent as a tool.
+ * - `approved` is true only when the user directly approved this `binding` and
+ *   `body` as shown. Do not offer the approval action to the agent as a tool.
  * - `account`, `session` and `answerVersion` are compared with nothing here: hand
- *   over those of this tab and of D11, and compare them again before sending.
+ *   over the account and session of the tab as it is now and the answer version of
+ *   D11, and compare them again before sending.
  * - Read `postVersion` again from the current candidates.
+ * - Do not approve a target that D10 holds, or that D11 blocks or is in a call
+ *   that gave CONFLICT or HOLD, and discard the approval already given for it.
+ * - Discard an unused approval when the basis, the scope of permission, the
+ *   settings or the session changes, on an edit or a logout, and on withdrawal or
+ *   at the end of the case.
+ * - Keep approvals in memory only. Discard them when the browser brings the page
+ *   back (`pageshow` with `persisted`).
  * - This does not spend the approval. The same input gives the same result, so the
  *   sending step (R09) must use it at most once.
  */
