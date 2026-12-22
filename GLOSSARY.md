@@ -130,7 +130,7 @@ _Avoid_ 도구 이름, 전송 승인
 
 **조회 도구 제안 (action, args)**
 
-P02가 확인한 조회 방법과 공개 인자입니다. 예를 들어 `PUBLIC`과 `PHOTO/17`을 받으면 `get_post_public`과 사진 위치를 제안할 수 있습니다. 실행 전 R07·R08이 다시 검사합니다. 기기 내 과거 대조는 D06의 기존 `action: "match_past"` 경로를 따릅니다.
+P02·P03이 확인한 조회 방법과 공개 인자입니다. 예를 들어 `PUBLIC`과 `PHOTO/17`을 받으면 `get_post_public`과 사진 위치를 제안할 수 있습니다. 실행 전 R07·R08이 다시 검사합니다. 기기 내 과거 대조는 D06의 기존 `action: "match_past"` 경로를 따릅니다.
 _Avoid_ 접수, 실행 완료
 
 **재계획 (REPLAN)**:
@@ -147,7 +147,7 @@ _Avoid_: 오류 메시지
 
 **조회 제안 단계의 중단**
 
-P02에서 목표가 잘못되면 `INVALID_INPUT`, 제안이 대상을 바꾸거나 사적 인자를 붙이면 `INVALID_PROPOSAL`, 모델 호출 자체가 실패하면 `MODEL_FAILED`입니다. 이 단계에서는 플랫폼 조회를 시도하지 않았습니다. 예를 들어 `PHOTO/17`을 `PROFILE/17`로 바꾼 제안은 사용자 거절로 기록하지 않습니다. [P02의 중단 사유와 처리](src/platform/social-agent/README.md#중단과-오류)를 참고하세요.
+P02·P03에서 목표가 잘못되면 `INVALID_INPUT`, 제안이 대상을 바꾸거나 사적 인자를 붙이면 `INVALID_PROPOSAL`, 모델 호출 자체가 실패하면 `MODEL_FAILED`입니다. 이 단계에서는 플랫폼 조회를 시도하지 않았습니다. 예를 들어 `PHOTO/17`을 `PROFILE/17`로 바꾼 제안은 사용자 거절로 기록하지 않습니다. [P02의 중단 사유와 처리](src/platform/social-agent/README.md#중단과-오류)를 참고하세요.
 
 **결과 미상 (UNKNOWN_OUTCOME)**:
 신고를 보냈지만 접수됐는지 모르는 상태입니다. 다시 보내지 않습니다.
