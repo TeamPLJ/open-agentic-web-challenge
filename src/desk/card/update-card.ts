@@ -1,0 +1,63 @@
+import { isRecord } from "../eligibility/check-eligibility.ts";
+import { isFilled, mergeEntry, readEntries, readList, readPair, readReceipt, samePair } from "./entry.ts";
+import type { Entry, Pair } from "./entry.ts";
+
+/** The card as it was before this result. */
+type Card = { caseId: string; entries: Entry[]; attempts: Pair[]; sites: string[]; waiting: string[] };
+
+type CardOutput = { caseId: string; entries: Entry[]; waiting: string[]; deletionVerified: false };
+
+export type UpdateResult = CardOutput | { state: "INVALID" };
+
+const INVALID = { state: "INVALID" } as const;
+
+const readName = (value: unknown) => (isFilled(value) ? value : undefined);
+
+/** The values every result is applied to. Nothing is read for an account that is not verified. */
+function readCard(input: Record<string, unknown>): Card | undefined {
+  const { caseId, accountVerified } = input;
+  if (accountVerified !== true || !isFilled(caseId)) return undefined;
+  const entries = readEntries(input.entries);
+  const attempts = readList(input.attempts, readPair);
+  const sites = readList(input.sites, readName);
+  const waiting = readList(input.waiting, readName);
+  return entries && attempts && sites && waiting && { caseId, entries, attempts, sites, waiting };
+}
+
+/** A result is taken only for a pair this case and account attempted, on an allowed site. */
+function isAttempted({ attempts, sites }: Card, pair: Pair): boolean {
+  return sites.includes(pair.site) && attempts.some((attempt) => samePair(attempt, pair));
+}
+
+/** The card holding `entries`. `deletionVerified` stays false: a receipt is not a deletion. */
+function toOutput({ caseId, waiting }: Card, entries: Entry[]): CardOutput {
+  return { caseId, entries, waiting, deletionVerified: false };
+}
+
+function applyResponse(card: Card, response: unknown): UpdateResult {
+  const receipt = readReceipt(response);
+  if (!receipt || !isAttempted(card, receipt)) return INVALID;
+  const entries = mergeEntry(card.entries, receipt);
+  return entries ? toOutput(card, entries) : INVALID;
+}
+
+/**
+ * Puts one result on the case card. Pure: it neither calls a tool nor stores or
+ * sends anything. Input it cannot read is INVALID.
+ *
+ * The caller's part:
+ * - Work out `accountVerified`, `attempts` and `sites` from their sources.
+ * - Pass the `entries` of this case only: an entry has no `caseId`.
+ * - Build `waiting`, and take a target off once it is sent.
+ * - Count as received only entries with a `receiptId`. RESOLVED does not confirm
+ *   a deletion.
+ * - Discard the card on withdrawal or at the end of the case.
+ */
+export function updateCard(input: unknown): UpdateResult {
+  if (!isRecord(input)) return INVALID;
+  const card = readCard(input);
+  if (!card) return INVALID;
+  // A response comes alone: with a `state` or a `lookupCode` there would be two results.
+  if (input.state !== undefined || input.lookupCode !== undefined) return INVALID;
+  return applyResponse(card, input.response);
+}
