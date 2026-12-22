@@ -39,9 +39,38 @@ function isVersion(value: unknown): boolean {
   return Number.isSafeInteger(value) && (value as number) > 0;
 }
 
-/** A number the caller prepared: a non-blank string with no surrounding space. */
+/** A candidate number, stored or new: a non-blank string with no surrounding space. */
 function isCandidateNumber(value: unknown): boolean {
   return typeof value === "string" && value !== "" && value === value.trim();
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isText(value: unknown): boolean {
+  return typeof value === "string" && value !== "";
+}
+
+/** Only the shape of the key parts is checked: a row may be about any case or site. */
+function isRow(value: unknown): value is Row {
+  if (!isRecord(value)) return false;
+  const { key, candidate, version } = value;
+  // Array.from turns holes into undefined, which `every` would otherwise skip.
+  if (!Array.isArray(key) || key.length !== 4 || !Array.from(key).every(isText)) return false;
+  return isCandidateNumber(candidate) && isVersion(version);
+}
+
+/**
+ * The whole list must be sound, not just the row being looked up: with a key
+ * stored twice or a number on two rows, a number could point at another post.
+ */
+function isSoundList(value: unknown): value is readonly Row[] {
+  if (!Array.isArray(value)) return false;
+  const rows: unknown[] = Array.from(value);
+  if (!rows.every(isRow)) return false;
+  if (new Set(rows.map((row) => row.candidate)).size !== rows.length) return false;
+  return rows.every((row, index) => rows.findIndex((other) => sameKey(other.key, row.key)) === index);
 }
 
 /**
@@ -49,9 +78,14 @@ function isCandidateNumber(value: unknown): boolean {
  * stores a row, so the caller puts the result back into `rows`.
  */
 export function dedupCandidate(input: Readonly<DedupInput>): DedupResult {
+  if (!isRecord(input)) return HOLD;
   const { caseId, post, rows, issued } = input;
+  if (!isText(caseId) || input.active !== true || !isSoundList(rows)) return HOLD;
+  // Both `post` and `posts` is ambiguous, and neither leaves nothing to judge.
+  if ("posts" in input && input.posts !== undefined) return HOLD;
+  if (!isRecord(post)) return HOLD;
   const { site, service, postId, version, code } = post;
-  if (input.active !== true || code !== "MATCH") return HOLD;
+  if (code !== "MATCH") return HOLD;
   if (!SERVICES.get(site)?.includes(service)) return HOLD;
   if (!isPostId(postId) || !isVersion(version)) return HOLD;
   const key: CandidateKey = [caseId, site, service, postId];

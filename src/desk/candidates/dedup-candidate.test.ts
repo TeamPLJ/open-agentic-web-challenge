@@ -134,3 +134,82 @@ test("judging a post leaves the input unchanged and does no I/O", () => {
 test("the module imports nothing outside the project", () => {
   assert.deepStrictEqual(externalImports(new URL("./dedup-candidate.ts", import.meta.url)), []);
 });
+
+/** A sound row about some other post, so it never matches the looked-up one. */
+const OTHER = { key: ["C7", "VIDEO", "VIDEO", "51"], candidate: "B1", version: 1 };
+
+const storedLists: [string, unknown[]][] = [
+  ["case 7: the looked-up key stored twice", [STORED, { ...STORED, candidate: "A8" }]],
+  ["case 11: a stored number that is empty", [{ ...STORED, candidate: "" }]],
+  ["case 21: two posts sharing one number", [STORED, { ...STORED, key: ["C6", "SOCIAL", "PHOTO", "17"] }]],
+  ["another post's key stored twice", [STORED, OTHER, { ...OTHER, candidate: "B2" }]],
+  ["two other cases' posts sharing one number", [STORED, OTHER, { ...OTHER, key: ["C8", "VIDEO", "VIDEO", "52"] }]],
+];
+for (const [name, rows] of storedLists) {
+  test(`${name} is HOLD`, () => {
+    assert.deepStrictEqual(dedupCandidate(baseInput({ rows, issued: "A2" })), HOLD);
+  });
+}
+
+test("a damaged row about another post is HOLD", () => {
+  const damaged: unknown[] = [
+    null,
+    undefined,
+    "row",
+    [],
+    {},
+    { ...OTHER, key: undefined },
+    { ...OTHER, key: "C7,VIDEO,VIDEO,51" },
+    { ...OTHER, key: ["C7", "VIDEO", "VIDEO"] },
+    { ...OTHER, key: ["C7", "VIDEO", "VIDEO", "51", "x"] },
+    { ...OTHER, key: ["C7", "VIDEO", "VIDEO", ""] },
+    { ...OTHER, key: ["C7", "VIDEO", "VIDEO", 51] },
+    { ...OTHER, key: ["C7", "VIDEO", , "51"] },
+    { ...OTHER, candidate: " B1" },
+    { ...OTHER, candidate: "B1 " },
+    { ...OTHER, candidate: 1 },
+    { ...OTHER, version: 0 },
+    { ...OTHER, version: 1.5 },
+    { ...OTHER, version: "1" },
+    { ...OTHER, version: Number.MAX_SAFE_INTEGER + 1 },
+  ];
+  for (const row of damaged) {
+    const result = dedupCandidate(baseInput({ rows: [STORED, row] }));
+    assert.deepStrictEqual(result, HOLD, JSON.stringify(row) ?? "undefined");
+  }
+});
+
+test("a hole in the stored list is HOLD", () => {
+  assert.deepStrictEqual(dedupCandidate(baseInput({ rows: [STORED, , OTHER] })), HOLD);
+});
+
+test("rows that are not an array are HOLD", () => {
+  for (const rows of [undefined, null, "", {}, { length: 0 }]) {
+    assert.deepStrictEqual(dedupCandidate(baseInput({ rows })), HOLD, JSON.stringify(rows) ?? "undefined");
+  }
+});
+
+test("an input that is not an object is HOLD", () => {
+  for (const input of [undefined, null, 0, "C6", true, []]) {
+    assert.deepStrictEqual(dedupCandidate(input as unknown as DedupInput), HOLD, JSON.stringify(input) ?? "undefined");
+  }
+});
+
+test("a caseId that is not a non-empty string is HOLD", () => {
+  for (const caseId of [undefined, null, "", 6, ["C6"]]) {
+    assert.deepStrictEqual(dedupCandidate(baseInput({ caseId })), HOLD, JSON.stringify(caseId) ?? "undefined");
+  }
+});
+
+test("both post and posts, or neither, is HOLD", () => {
+  const posts = [{ service: "PROFILE", postId: "17", version: 2 }];
+  for (const overrides of [{ posts }, { post: undefined }]) {
+    assert.deepStrictEqual(dedupCandidate(baseInput(overrides)), HOLD);
+  }
+});
+
+test("a post that is not an object is HOLD", () => {
+  for (const value of [null, "17", 17, []]) {
+    assert.deepStrictEqual(dedupCandidate(baseInput({ post: value })), HOLD, JSON.stringify(value));
+  }
+});
