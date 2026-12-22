@@ -107,6 +107,30 @@ stops([
   ["no requestIds is STOP", { grantRecord: grantRecord({ requestIds: undefined }) }],
 ]);
 
+// Every site and purpose of the record is held to the string rule, not only the approved one.
+const badElements: [string, unknown][] = [
+  ["with a trailing space", "STATUS "],
+  ["that is empty", ""],
+  ["that is blank", " "],
+  ["that is a number", 1],
+  ["that is null", null],
+  ["that is undefined", undefined],
+];
+for (const [kind, element] of badElements) {
+  stops([
+    [`a purpose ${kind} beside REPORT is STOP`, { grantRecord: grantRecord({ purposes: ["REPORT", element] }) }],
+    [`a site ${kind} beside VIDEO is STOP`, { grantRecord: grantRecord({ sites: ["VIDEO", element] }) }],
+  ]);
+}
+
+/** A list of `value` followed by a hole. */
+const withHole = (value: string) => Object.assign(new Array<string>(2), { 0: value });
+
+stops([
+  ["purposes with a hole are STOP", { grantRecord: grantRecord({ purposes: withHole("REPORT") }) }],
+  ["sites with a hole are STOP", { grantRecord: grantRecord({ sites: withHole("VIDEO") }) }],
+]);
+
 test("a grant record with more fields than D12 reads still approves", () => {
   const input = baseInput({ grantRecord: grantRecord({ issuedAt: 1 }), review: true });
   assert.deepStrictEqual(approveDraft(input), { once: true, binding: binding(), body: body() });

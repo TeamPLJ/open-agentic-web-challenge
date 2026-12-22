@@ -78,8 +78,8 @@ function shown(version: number) {
 }
 
 /** The input once the user has approved what was shown, with the post version read again. */
-function approved(context: ReturnType<typeof shown>, postVersion: number) {
-  return { ...context, postVersion, restored: false, approved: true, active: true, sent: false };
+function approved(onScreen: ReturnType<typeof shown>, postVersion: number) {
+  return { ...onScreen, postVersion, restored: false, approved: true, active: true, sent: false };
 }
 
 test("a report carried from D05 through D10 and D11 gets a one-time approval", () => {
@@ -105,7 +105,7 @@ test("a report carried from D05 through D10 and D11 gets a one-time approval", (
 
 const STOP = { state: "STOP", calls: 0 };
 
-test("after the post version rises, the approval context made before it is STOP", () => {
+test("after the post version rises, the binding made before it is STOP", () => {
   const before = shown(1);
   // The same post looked up again, now in version 2.
   const { version } = draftTarget(2);

@@ -1,10 +1,10 @@
 import { ALLOWED } from "../address/check-address.ts";
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
-import { isHarmType, isPlainRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isExactText, isHarmType, isPlainRecord, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** What the user saw and approved besides the body. */
 export type Binding = {
-  reason: string;
+  reason: HarmType;
   caseId: string;
   site: string;
   account: string;
@@ -21,10 +21,10 @@ export type Binding = {
 export type ReportBody = { postId: string; formId: string; category: string; requestId: string };
 
 /** A copy fingerprint, a protection or its cancellation. */
-export type RefBody = { kind: string; ref: string; requestId: string };
+export type HashProtectCancelBody = { kind: string; ref: string; requestId: string };
 
 export type ApprovalResult =
-  | { once: true; binding: Binding; body: ReportBody | RefBody }
+  | { once: true; binding: Binding; body: ReportBody | HashProtectCancelBody }
   | { state: "STOP"; calls: 0 };
 
 const STOP = { state: "STOP", calls: 0 } as const;
@@ -42,10 +42,10 @@ const FORMS = new Map<string, Form>([
   ["Y1", { service: "VIDEO", reasons: NOT_IMPERSONATION }],
 ]);
 
-type RefAction = { purpose: string; takes: (site: string, reason: HarmType) => boolean };
+type HashProtectCancelAction = { purpose: string; takes: (site: string, reason: HarmType) => boolean };
 
 /** The actions on a copy or registration: the one purpose of each, and the sites and reasons it takes. */
-const REF_ACTIONS = new Map<string, RefAction>([
+const HASH_PROTECT_CANCEL_ACTIONS = new Map<string, HashProtectCancelAction>([
   ["submit_hash", { purpose: "HASH", takes: (site, reason) => site === "SOCIAL" && reason !== "IMPERSONATION" }],
   ["protect", {
     purpose: "PROTECT",
@@ -60,17 +60,12 @@ const BINDING_KEYS: readonly (keyof Binding)[] = [
   "version", "answerVersion",
 ];
 const REPORT_KEYS: readonly (keyof ReportBody)[] = ["postId", "formId", "category", "requestId"];
-const REF_KEYS: readonly (keyof RefBody)[] = ["kind", "ref", "requestId"];
+const HASH_PROTECT_CANCEL_KEYS: readonly (keyof HashProtectCancelBody)[] = ["kind", "ref", "requestId"];
 
 /** Whether the own keys of `value` are exactly `names`, none missing and none more. */
-function hasOnlyKeys(value: object, names: readonly string[]): boolean {
+function hasExactKeys(value: object, names: readonly string[]): boolean {
   const keys: PropertyKey[] = Reflect.ownKeys(value);
   return keys.length === names.length && names.every((name) => keys.includes(name));
-}
-
-/** A non-blank string with no surrounding space. */
-function isExact(value: unknown): value is string {
-  return isText(value) && value === value.trim();
 }
 
 /*
@@ -79,27 +74,35 @@ function isExact(value: unknown): value is string {
  */
 
 function readBinding(value: unknown): Binding | undefined {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, BINDING_KEYS)) return undefined;
+  if (!isPlainRecord(value) || !hasExactKeys(value, BINDING_KEYS)) return undefined;
   const { reason, caseId, site, account, origin, session, grant, purpose, action, target } = value;
   const { version, answerVersion } = value;
-  if (!isExact(reason) || !isExact(caseId) || !isExact(site) || !isExact(account)) return undefined;
-  if (!isExact(origin) || !isExact(session) || !isExact(grant) || !isExact(purpose)) return undefined;
-  if (!isExact(action) || !isExact(target) || !isVersion(version) || !isVersion(answerVersion)) return undefined;
+  if (!isHarmType(reason) || !isExactText(caseId) || !isExactText(site) || !isExactText(account)) return undefined;
+  if (!isExactText(origin) || !isExactText(session) || !isExactText(grant) || !isExactText(purpose)) return undefined;
+  if (!isExactText(action) || !isExactText(target) || !isVersion(version) || !isVersion(answerVersion)) return undefined;
   return { reason, caseId, site, account, origin, session, grant, purpose, action, target, version, answerVersion };
 }
 
 function readReportBody(value: unknown): ReportBody | undefined {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, REPORT_KEYS)) return undefined;
+  if (!isPlainRecord(value) || !hasExactKeys(value, REPORT_KEYS)) return undefined;
   const { postId, formId, category, requestId } = value;
-  if (!isPostId(postId) || !isExact(formId) || !isExact(category) || !isExact(requestId)) return undefined;
+  if (!isPostId(postId) || !isExactText(formId) || !isExactText(category) || !isExactText(requestId)) return undefined;
   return { postId, formId, category, requestId };
 }
 
-function readRefBody(value: unknown): RefBody | undefined {
-  if (!isPlainRecord(value) || !hasOnlyKeys(value, REF_KEYS)) return undefined;
+function readHashProtectCancelBody(value: unknown): HashProtectCancelBody | undefined {
+  if (!isPlainRecord(value) || !hasExactKeys(value, HASH_PROTECT_CANCEL_KEYS)) return undefined;
   const { kind, ref, requestId } = value;
-  if (!isExact(kind) || !isExact(ref) || !isExact(requestId)) return undefined;
+  if (!isExactText(kind) || !isExactText(ref) || !isExactText(requestId)) return undefined;
   return { kind, ref, requestId };
+}
+
+/** A copy of the list, or `undefined` unless every element passes the string rule. */
+function readTexts(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  // Array.from turns holes into undefined, which `every` would otherwise skip.
+  const items: unknown[] = Array.from(value);
+  return items.every(isExactText) ? items : undefined;
 }
 
 /**
@@ -109,9 +112,11 @@ function readRefBody(value: unknown): RefBody | undefined {
 function isAllowedBy(record: unknown, { caseId, site, grant, purpose }: Binding): boolean {
   if (!isPlainRecord(record) || record.active !== true) return false;
   if (record.grant !== grant || record.caseId !== caseId) return false;
-  const { sites, purposes, requestIds } = record;
-  if (!Array.isArray(sites) || !sites.includes(site)) return false;
-  if (!Array.isArray(purposes) || !purposes.includes(purpose) || purposes.includes("STATUS")) return false;
+  const sites = readTexts(record.sites);
+  const purposes = readTexts(record.purposes);
+  const { requestIds } = record;
+  if (!sites?.includes(site)) return false;
+  if (!purposes?.includes(purpose) || purposes.includes("STATUS")) return false;
   return Array.isArray(requestIds) && requestIds.length === 0;
 }
 
@@ -122,22 +127,25 @@ function isOriginOf(site: string, origin: string): boolean {
 
 /** Whether the report body names the post and the reason that were approved. */
 function isApprovedReport({ postId, formId, category }: ReportBody, binding: Binding): boolean {
-  if (binding.action !== "report" || binding.purpose !== "REPORT") return false;
+  if (binding.purpose !== "REPORT") return false;
   const form = FORMS.get(formId);
   if (!form || !isSiteService(binding.site, form.service)) return false;
   if (binding.target !== `${form.service}/${postId}`) return false;
-  return binding.reason === category && (form.reasons as readonly string[]).includes(category);
+  return binding.reason === category && form.reasons.includes(binding.reason);
 }
 
 /**
  * Whether the body names what was approved, for a site and a reason that take the
  * action. The reference is compared as it is: it is not a post to rebuild.
  */
-function isApprovedRef({ kind, ref }: RefBody, { action, purpose, site, reason, target }: Binding): boolean {
-  const rule = REF_ACTIONS.get(action);
+function isApprovedHashProtectCancel(
+  { kind, ref }: HashProtectCancelBody,
+  { action, purpose, site, reason, target }: Binding,
+): boolean {
+  const rule = HASH_PROTECT_CANCEL_ACTIONS.get(action);
   if (!rule || purpose !== rule.purpose) return false;
   if (kind !== purpose || ref !== target) return false;
-  return isHarmType(reason) && rule.takes(site, reason);
+  return rule.takes(site, reason);
 }
 
 /** The body of a report, when it is the one approved. */
@@ -146,10 +154,10 @@ function approvedReport(value: unknown, binding: Binding): ReportBody | undefine
   return body && isApprovedReport(body, binding) ? body : undefined;
 }
 
-/** The body of any other action, when it is the one approved. */
-function approvedRef(value: unknown, binding: Binding): RefBody | undefined {
-  const body = readRefBody(value);
-  return body && isApprovedRef(body, binding) ? body : undefined;
+/** The body of a copy fingerprint, protection or cancellation, when it is the one approved. */
+function approvedHashProtectCancel(value: unknown, binding: Binding): HashProtectCancelBody | undefined {
+  const body = readHashProtectCancelBody(value);
+  return body && isApprovedHashProtectCancel(body, binding) ? body : undefined;
 }
 
 /** The approval of a readable input, or STOP. Reading it may still throw. */
@@ -160,13 +168,15 @@ function decide(input: unknown): ApprovalResult {
   const binding = readBinding(input.binding);
   if (!binding || postVersion !== binding.version) return STOP;
   if (!isAllowedBy(grantRecord, binding) || !isOriginOf(binding.site, binding.origin)) return STOP;
-  const body = binding.action === "report" ? approvedReport(input.body, binding) : approvedRef(input.body, binding);
+  const body = binding.action === "report"
+    ? approvedReport(input.body, binding)
+    : approvedHashProtectCancel(input.body, binding);
   if (!body) return STOP;
   return { once: true, binding, body };
 }
 
 /**
- * Checks the body the user approved against the grant record and the context of
+ * Checks the body the user approved against the grant record and the `binding` of
  * that approval, and gives a one-time approval for exactly that `binding` and
  * `body`. Pure: it neither calls a tool nor stores or sends anything. A refusal,
  * any mismatch or input it cannot read is STOP, never an exception. Unknown keys of
@@ -180,6 +190,8 @@ function decide(input: unknown): ApprovalResult {
  *   over the account and session of the tab as it is now and the answer version of
  *   D11, and compare them again before sending.
  * - Read `postVersion` again from the current candidates.
+ * - A cancellation needs `CANCEL` in the grant, which D05 does not issue today, so
+ *   with a D05 grant it is STOP. The team has yet to confirm this.
  * - Do not approve a target that D10 holds, or that D11 blocks or is in a call
  *   that gave CONFLICT or HOLD, and discard the approval already given for it.
  * - Discard an unused approval when the basis, the scope of permission, the

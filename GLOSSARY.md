@@ -92,7 +92,7 @@ _Avoid_: 글 ID, 번호
 _Avoid_: 권한, 체크 항목
 
 **목적 (purpose)**:
-위임이 허가하는 동작을 가리키는 코드 값입니다. `ACCOUNT`, `PUBLIC`, `REPORT`, `STATUS`, `HASH`, `FACE_PAST`, `PROTECT`, `NOTICE`가 있습니다. 해지는 목적이 아닙니다.
+위임이 허가하는 동작을 가리키는 코드 값입니다. `ACCOUNT`, `PUBLIC`, `REPORT`, `STATUS`, `HASH`, `FACE_PAST`, `PROTECT`, `NOTICE`가 있으며, D05는 해지 목적을 발급하지 않습니다. 전송 승인(D12)은 해지를 승인할 때 위임 `purposes`에 `CANCEL`을 요구하므로, 지금은 D05 위임으로는 해지가 `STOP`입니다. 이 차이는 팀 확인이 필요합니다.
 _Avoid_: 용도, 사유
 
 **위임 (grant)**:
