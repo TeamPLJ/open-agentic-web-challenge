@@ -7,9 +7,26 @@ type Card = { caseId: string; entries: Entry[]; attempts: Pair[]; sites: string[
 
 type CardOutput = { caseId: string; entries: Entry[]; waiting: string[]; deletionVerified: false };
 
-export type UpdateResult = CardOutput | { state: "INVALID" };
+/** The card of a result that made no entry, with what to check next. */
+type UnwrittenOutput = CardOutput & {
+  state: "REJECTED" | "VERIFY_ACCOUNT" | "RETRY_CHECK";
+  code: string;
+  requests: Pair[];
+  write: false;
+};
+
+export type UpdateResult = CardOutput | UnwrittenOutput | { state: "INVALID" };
 
 const INVALID = { state: "INVALID" } as const;
+
+/** The codes a platform rejects a write with. */
+const REJECT_CODES = new Set(["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"]);
+
+/** What to check next for each code a lookup by the original number fails with. */
+const LOOKUP_STATES = new Map([
+  ["NOT_FOUND", "VERIFY_ACCOUNT"],
+  ["LOOKUP_FAILED", "RETRY_CHECK"],
+] as const);
 
 const readName = (value: unknown) => (isFilled(value) ? value : undefined);
 
@@ -29,6 +46,13 @@ function isAttempted({ attempts, sites }: Card, pair: Pair): boolean {
   return sites.includes(pair.site) && attempts.some((attempt) => samePair(attempt, pair));
 }
 
+/** The one attempted pair that a result without a receipt is about. */
+function readRequest(card: Card, requests: unknown): Pair | undefined {
+  const pairs = readList(requests, readPair);
+  const pair = pairs?.length === 1 ? pairs[0] : undefined;
+  return pair && isAttempted(card, pair) ? pair : undefined;
+}
+
 /** The card holding `entries`. `deletionVerified` stays false: a receipt is not a deletion. */
 function toOutput({ caseId, waiting }: Card, entries: Entry[]): CardOutput {
   return { caseId, entries, waiting, deletionVerified: false };
@@ -39,6 +63,20 @@ function applyResponse(card: Card, response: unknown): UpdateResult {
   if (!receipt || !isAttempted(card, receipt)) return INVALID;
   const entries = mergeEntry(card.entries, receipt);
   return entries ? toOutput(card, entries) : INVALID;
+}
+
+/** A lost response: the pair stays on the card with no receipt, without covering one it already has. */
+function applyUnknown(card: Card, requests: unknown): UpdateResult {
+  const pair = readRequest(card, requests);
+  if (!pair) return INVALID;
+  const entries = mergeEntry(card.entries, { ...pair, code: "UNKNOWN_OUTCOME", revision: 0 });
+  return entries ? toOutput(card, entries) : INVALID;
+}
+
+/** A rejection or a failed lookup: no entry, since nothing is known to be received. */
+function reportUnwritten(card: Card, requests: unknown, state: UnwrittenOutput["state"], code: string): UpdateResult {
+  const pair = readRequest(card, requests);
+  return pair ? { ...toOutput(card, card.entries), state, code, requests: [pair], write: false } : INVALID;
 }
 
 /**
@@ -57,7 +95,17 @@ export function updateCard(input: unknown): UpdateResult {
   if (!isRecord(input)) return INVALID;
   const card = readCard(input);
   if (!card) return INVALID;
-  // A response comes alone: with a `state` or a `lookupCode` there would be two results.
-  if (input.state !== undefined || input.lookupCode !== undefined) return INVALID;
-  return applyResponse(card, input.response);
+  const { response, state, lookupCode } = input;
+  // Exactly one result: a response, or a `state` or a `lookupCode` with no response.
+  if (state === undefined && lookupCode === undefined) return applyResponse(card, response);
+  if (response !== undefined && response !== null) return INVALID;
+  if (state !== undefined && lookupCode !== undefined) return INVALID;
+  if (state === "UNKNOWN_OUTCOME") return applyUnknown(card, input.requests);
+  if (state === "REJECTED") {
+    const { code } = input;
+    if (typeof code !== "string" || !REJECT_CODES.has(code)) return INVALID;
+    return reportUnwritten(card, input.requests, "REJECTED", code);
+  }
+  const next = LOOKUP_STATES.get(lookupCode as "NOT_FOUND" | "LOOKUP_FAILED");
+  return next ? reportUnwritten(card, input.requests, next, lookupCode as string) : INVALID;
 }
