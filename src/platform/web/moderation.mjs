@@ -1,18 +1,8 @@
+import { labels, states } from './status.mjs'
 import { localPath } from './session.mjs'
 import { esc } from './icons.mjs'
 
-const states = {
-  PENDING: 'In review', NEED_INFO: 'Waiting for details', RESOLVED: 'Resolved',
-  DECLINED: 'Declined', NO_ACTION: 'No action',
-}
 const reasons = { NCII: 'Shared without consent', IMPERSONATION: 'Impersonation', SYNTHETIC: 'Altered media' }
-const labels = {
-  capacity: 'Reporting role', kind: 'Report type', consent: 'Sharing permission',
-  ageAtCreation: 'Age at creation', displayName: 'Display name', profile: 'Profile ID',
-  userName: 'Username', subject: 'Person shown', relationship: 'Relationship',
-  position: 'Location', description: 'Description', medium: 'Media type',
-  timeRange: 'Scene time', change: 'What changed',
-}
 
 function actions(row) {
   if (row.code === 'NEED_INFO') return `

@@ -210,3 +210,52 @@ test('two moderator sessions racing on the same revision can apply only one deci
     assert.equal(latest.revision, 2)
   }
 })
+
+test('P10 reads only the current viewer’s latest revision without replaying or changing the report', async t => {
+  const { send, context } = await start(t)
+  const h = await context()
+  const key = { requestId: data.requestId }
+  const lookup = (headers: object, input = key) => send('work/status', input, headers)
+  const first = (await send('work/report', data, h)).result
+  const absent = (await lookup(h, { requestId: 'Q0' })).result
+  assert.deepEqual(absent, { code: 'NOT_FOUND' })
+  assert.equal((await lookup({})).status, 403)
+  assert.equal((await lookup({ cookie: h.cookie })).status, 412)
+  assert.equal((await lookup({ ...h, origin: 'https://other.invalid' })).status, 403)
+  for (const extra of [{ account: 'U1' }, { owner: 'U1' }, { record: first }, { available: true },
+    { site: 'VIDEO' }, { currentRegistration: {} }, { requestId: ' Q1' }, { requestId: [] }]) {
+    assert.equal((await send('work/status', { ...key, ...extra }, h)).status, 400)
+  }
+  const read = await lookup(h)
+  assert.equal(read.headers['cache-control'], 'no-store')
+  assert.deepEqual(read.result, first)
+  const change = async (identity: string, epoch: number) => {
+    assert.equal((await send('role', { identity, epoch }, h)).status, 200)
+    return context()
+  }
+  const stale = await send('work/status', key, h, async () => { await change('GUEST', 1) })
+  assert.equal(stale.status, 412)
+  const guest = await context()
+  assert.deepEqual((await lookup(guest)).result, absent)
+  const second = (await send('work/report', data, guest)).result
+  assert.notEqual(second.receiptId, first.receiptId)
+  assert.deepEqual((await lookup(guest)).result, second)
+  const mod = await change('OPERATOR', 2)
+  assert.equal((await lookup(mod)).status, 403)
+  const move = async (revision: number, transition: string, missing: string[] = []) => {
+    const headers = await context()
+    return (await send('work/transition', { receiptId: first.receiptId, revision, transition, missing }, headers)).result
+  }
+  const ask = await move(1, 'NEED_INFO', ['timeRange'])
+  assert.equal(ask.code, 'NEED_INFO')
+  const back = await change('VIEWER', 3)
+  assert.equal((await lookup(h)).status, 412)
+  for (let i = 0; i < 3; i++) assert.deepEqual((await lookup(back)).result, ask)
+  assert.deepEqual((await send('work/report', data, back)).result, first)
+  await change('OPERATOR', 4)
+  assert.equal((await move(2, 'PENDING')).revision, 3)
+  const done = await move(3, 'RESOLVED')
+  assert.deepEqual((await lookup(await change('GUEST', 5))).result, second)
+  assert.deepEqual((await lookup(await change('VIEWER', 6))).result, { ...first, code: 'RESOLVED', revision: 4 })
+  assert.equal(done.revision, 4)
+})

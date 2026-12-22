@@ -1,3 +1,4 @@
+import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
 import { demoAccounts, readChange, siteResponse } from './view.mjs'
 import { localPath, watchSession } from './session.mjs'
@@ -75,7 +76,9 @@ function showAccounts() {
       ).join('') + '</div>'
     : ''
   const review = state.role === 'OPERATOR'
-    ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>' : ''
+    ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>'
+    : state.role === 'VIEWER'
+      ? '<button data-act="status" class="report-link">' + icon('right', 18) + 'Check report status</button>' : ''
   popup('Switch account', '<div class="account-list">' + review + choices.join('') + privateLinks +
     '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
 }
@@ -556,6 +559,10 @@ document.addEventListener('click', async (event) => {
     return
   }
   if (!state) return
+  if (act === 'status' && state.role === 'VIEWER') {
+    popup('Check report status', '<div class="report-status"></div>')
+    return openStatus(modal.querySelector('.report-status'), state)
+  }
   if (act === 'reports' && state.role === 'OPERATOR') {
     popup('Review reports', '<div class="review-list"></div>')
     return openQueue(modal.querySelector('.review-list'))

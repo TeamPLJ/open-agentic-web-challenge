@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
-import { report } from '../draft/index.ts'
+import { exact } from '../common.ts'
+import { report, requestNumber } from '../draft/index.ts'
 import { sameReport } from './index.ts'
 import { Inbox } from './store.ts'
 
@@ -26,6 +27,16 @@ export function attachInbox(db: Library) {
       res.setHeader('ETag', tag(session))
       const { site, alias, role, posts, epoch, revision } = db.state(session)
       return json(res, 200, { site, alias, role, posts, epoch, revision })
+    }
+    // POST keeps the original number out of URLs. The lookup never writes to the inbox.
+    if (req.method === 'POST' && path === '/work/status') {
+      if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
+      const expected = req.headers['if-match']
+      if (expected !== tag(session)) return changed(res)
+      const data = await body(req)
+      if (expected !== tag(session)) return changed(res)
+      if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
+      return json(res, 200, inbox.status(session, data.requestId))
     }
     if (req.method === 'GET' && path === '/work/queue') {
       const queue = inbox.queue(session)
