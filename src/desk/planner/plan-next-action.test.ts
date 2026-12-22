@@ -116,3 +116,34 @@ test("malformed input is REPLAN, never a throw", () => {
     assert.deepStrictEqual(planNextAction(input as unknown as PlanInput), { state: "REPLAN" });
   }
 });
+
+const pastInput = (overrides: Partial<PlanInput> = {}) =>
+  baseInput({ clue: "PAST", purposes: ["FACE_PAST"], ...overrides });
+
+test("case 4: a PAST clue that is not ready is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(pastInput({ ready: false })), { state: "REPLAN" });
+});
+
+test("case 5: a URL clue is planned even when the face match is not ready", () => {
+  assert.deepStrictEqual(planNextAction(baseInput({ clue: "URL", ready: false })), {
+    site: "VIDEO",
+    action: "get_post_public",
+    remaining: 5,
+  });
+});
+
+test("a ready PAST clue plans match_past without a ref", () => {
+  const input = { ...pastInput({ ready: true }), ref: "R1", alias: "demo", service: "VIDEO", postId: "51" };
+  assert.deepStrictEqual(planNextAction(input), { site: "VIDEO", action: "match_past", remaining: 5 });
+});
+
+test("a PAST clue needs ready to be exactly true", () => {
+  for (const ready of [undefined, "true", 1, null]) {
+    const plan = planNextAction(pastInput({ ready: ready as unknown as boolean }));
+    assert.deepStrictEqual(plan, { state: "REPLAN" }, String(ready));
+  }
+});
+
+test("a ready PAST clue without the FACE_PAST purpose is REPLAN", () => {
+  assert.deepStrictEqual(planNextAction(pastInput({ ready: true, purposes: ["PUBLIC"] })), { state: "REPLAN" });
+});

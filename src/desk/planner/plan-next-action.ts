@@ -10,12 +10,14 @@ export interface PlanInput {
   alias?: string;
   service?: string;
   postId?: string;
+  /** K02 computes it; D06 only reads it, and only for a PAST clue. */
+  ready?: boolean;
 }
 
 /** The next action, with only the arguments the input really had. */
 export interface Plan {
   site: string;
-  action: "lookup_profile" | "get_post_public";
+  action: "lookup_profile" | "get_post_public" | "match_past";
   remaining: number;
   alias?: string;
   service?: string;
@@ -28,7 +30,7 @@ export interface Stop {
 }
 
 /** The purpose each clue needs. R08 checks it again right before the call. */
-const PURPOSE_FOR_CLUE: Record<string, string> = { ACCOUNT: "ACCOUNT", URL: "PUBLIC" };
+const PURPOSE_FOR_CLUE: Record<string, string> = { ACCOUNT: "ACCOUNT", URL: "PUBLIC", PAST: "FACE_PAST" };
 
 function isStringList(value: unknown): boolean {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
@@ -65,6 +67,10 @@ export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   if (input.active !== true) return { state: "REPLAN" };
   if (!input.sites.includes(site) || !input.available.includes(site)) return { state: "REPLAN" };
   if (!input.purposes.includes(PURPOSE_FOR_CLUE[input.clue])) return { state: "REPLAN" };
+  if (input.clue === "PAST") {
+    // The match ref comes from the prepared material, never from this plan.
+    return input.ready === true ? { site, action: "match_past", remaining } : { state: "REPLAN" };
+  }
   if (input.clue === "URL") {
     return {
       site,
