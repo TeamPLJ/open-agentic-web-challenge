@@ -58,7 +58,7 @@ const HOLD = { state: "HOLD" } as const;
  */
 
 /** An object as JSON or a literal makes it, not a Map, a Date or another class instance. */
-function isPlainRecord(value: unknown): value is Record<string, unknown> {
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
   if (typeof value !== "object" || value === null) return false;
   const prototype: unknown = Object.getPrototypeOf(value);
   // The prototype of a plain object, also one of another realm, has none itself.
