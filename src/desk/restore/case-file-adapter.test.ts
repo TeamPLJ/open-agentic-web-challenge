@@ -86,6 +86,12 @@ test("a file that cannot be read or parsed is INVALID, without throwing", async 
   }
 });
 
+test("parseable JSON of the wrong shape is INVALID, without rejecting", async () => {
+  for (const text of ["{}", "null", "[]"]) {
+    assert.deepStrictEqual(await readCaseFile(new Blob([text])), { state: "INVALID" }, text);
+  }
+});
+
 test("the screen copy for saving is provided in English", () => {
   assert.deepStrictEqual(CASE_FILE_COPY, {
     saveButton: "Save case file",
