@@ -1,7 +1,11 @@
+import { handleChat } from "../handle-chat.ts";
 import { stopText } from "../messages.ts";
 import type { ChatStore } from "../types.ts";
 
-/** Ticket 02 shows the reason. Until then every state reads as stopped. */
-export function showState(store: ChatStore, _result: { state: unknown; code?: unknown }): void {
-  store.view.error = { display: "STOP", text: stopText("STOP") };
+export function showState(store: ChatStore, result: { state: unknown; code?: unknown }): void {
+  const output = handleChat({ public: true, state: result.state, code: result.code });
+  // Only a state that is not a string has nothing to display.
+  const display = "display" in output && typeof output.display === "string" ? output.display : "STOP";
+  const code = "code" in output ? output.code : undefined;
+  store.view.error = { display, ...(code === undefined ? {} : { code }), text: stopText(display) };
 }

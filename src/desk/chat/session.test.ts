@@ -45,7 +45,6 @@ for (const [name, answer] of [
   ["a string", () => "Hello"],
   ["an empty reply", () => ({ reply: "" })],
   ["neither reply nor state", () => ({})],
-  ["a state", () => ({ state: "REPLAN", reply: "Hello" })],
   ["an error", () => Promise.reject(new Error("network"))],
 ] as const) {
   test(`an agent answering ${name} adds no reply and stops`, async () => {
