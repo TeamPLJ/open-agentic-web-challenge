@@ -1,5 +1,5 @@
 import { isVersion } from "../candidates/dedup-candidate.ts";
-import { isHarmType, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isHarmType, isPlainRecord, type HarmType } from "../eligibility/check-eligibility.ts";
 
 export type Answer = string | boolean;
 
@@ -56,14 +56,6 @@ const HOLD = { state: "HOLD" } as const;
  * The readers below take each value from the input once and return a plain copy,
  * or `undefined` for what they cannot use. Only the copy is worked on afterwards.
  */
-
-/** An object as JSON or a literal makes it, not a Map, a Date or another class instance. */
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  // The prototype of a plain object, also one of another realm, has none itself.
-  return !Array.isArray(value) && (prototype === null || Object.getPrototypeOf(prototype) === null);
-}
 
 /** A string with something besides whitespace. It is kept and compared untrimmed. */
 export function isFilled(value: unknown): value is string {
