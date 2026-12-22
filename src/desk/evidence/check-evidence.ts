@@ -147,8 +147,9 @@ function connectStatement(input: Record<string, unknown>): EvidenceResult {
  * The caller's part:
  * - `publication` is the allowed public material of the post, looked up now.
  *   Hand on the `key`, `candidate` and `version` D08 gave for that lookup.
- * - `claim` is the statement of this case's own victim. The eligibility check
- *   (D02) returns no `types`, so add them here.
+ * - `claim` is the statement of this case's own victim.
+ * - The eligibility check (D02) returns no `types` with a statement. Add the
+ *   victim's `types` to the input itself: `claim.types` is not read.
  * - Work out `relation` and `conflict` by comparing with the source state. They
  *   are only checked here, and prove no permission.
  * - A `HOLD` carries no candidate number: keep it with its input to report it.
