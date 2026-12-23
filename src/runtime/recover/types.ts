@@ -1,5 +1,14 @@
 // Input and output shapes shared by the two R11 seams: planStatusCheck and settleStatusReply.
 
+import type { Position, Site } from "../../platform/common.ts";
+import type { Candidate } from "../../platform/notice/index.ts";
+import type { Lookup } from "../../platform/status/index.ts";
+
+export type NoticePosition = Position & { site: Site };
+
+// A notification kept back, in the shape P13 takes it.
+export type HeldNotice = { noticeFor: string; notice: NoticePosition };
+
 // The latest lookup state of one request in this tab.
 export type History =
   | "UNKNOWN" // sent, result not known
@@ -83,10 +92,20 @@ export type SettleInput = {
   attempt: Attempt;
   history: History;
   reply: StatusReply;
+  // The rest is for a cancellation only, told apart by `registration`.
+  registration?: string;
+  held?: HeldNotice[];
+  consented?: boolean; // consent to receive this registration's notices
+  account?: string; // the account that read `current`
+  current?: Lookup; // P10 lookup of the enrolment request
+  existingPosts?: NoticePosition[]; // confirmed to still exist, within the allowed lookup
 };
 
 export type SettleResult = {
   history: History;
   autoCheck: boolean;
   holdSubmit: boolean;
+  holdCancel?: boolean;
+  held?: HeldNotice[];
+  deliver?: Candidate[];
 };
