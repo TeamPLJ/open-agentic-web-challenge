@@ -90,3 +90,120 @@ test("makes no fetch, console, or other external call", () => {
     mock.restoreAll();
   }
 });
+
+// R05-02: tool-result and model-response checks (issue cases 3, 6, 7, 10, 11, 12, 14, 15).
+
+/** Asserts that every field in `expected` matches `actual`; other fields are not checked. */
+function assertFields(actual: object, expected: Record<string, unknown>) {
+  for (const [key, value] of Object.entries(expected)) {
+    assert.deepStrictEqual((actual as Record<string, unknown>)[key], value, `field ${key}`);
+  }
+}
+
+test("3: a delegate that is not in allowed is INVALID with calls 0", () => {
+  const result = nextAction(
+    baseInput({ modelAnswer: { delegate: "Unknown", clue: "ACCOUNT" } }),
+  );
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("6: after a MATCH tool result, a model reply is returned as the final answer", () => {
+  assert.deepStrictEqual(
+    nextAction(
+      baseInput({
+        modelAnswer: { reply: "후보를 확인해 주세요." },
+        toolCode: "MATCH",
+      }),
+    ),
+    { reply: "후보를 확인해 주세요." },
+  );
+});
+
+test("7: a tool ERROR is INVALID, so a reply after it is blocked", () => {
+  const result = nextAction(
+    baseInput({ modelAnswer: { reply: "완료" }, toolCode: "ERROR" }),
+  );
+  assertFields(result, { state: "INVALID", calls: 0 });
+  assert.equal("reply" in result, false);
+});
+
+test("10: a tool EMPTY is REPLAN with code EMPTY", () => {
+  const result = nextAction(baseInput({ toolCode: "EMPTY" }));
+  assertFields(result, { code: "EMPTY", state: "REPLAN", calls: 0 });
+});
+
+test("11: an unsupported clue is INVALID", () => {
+  const result = nextAction(
+    baseInput({ modelAnswer: { delegate: "Planner", clue: "WRITE" } }),
+  );
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("12: a follow-up delegate from the authorized agent passes", () => {
+  assert.deepStrictEqual(
+    nextAction(
+      baseInput({
+        agent: "Planner",
+        allowed: ["Drafter"],
+        modelAnswer: { delegate: "Drafter", clue: "URL" },
+        authorizedAgent: "Planner",
+        toolCode: "MATCH",
+      }),
+    ),
+    { delegate: "Drafter", clue: "URL" },
+  );
+});
+
+test("14: a candidateRef listed in publicRefs passes with the delegate and clue", () => {
+  assert.deepStrictEqual(
+    nextAction(
+      baseInput({
+        modelAnswer: { candidateRef: "A51", delegate: "Planner", clue: "URL" },
+        publicRefs: ["A51"],
+        toolCode: "MATCH",
+      }),
+    ),
+    { candidateRef: "A51", delegate: "Planner", clue: "URL" },
+  );
+});
+
+test("15: a candidateRef not listed in publicRefs is INVALID", () => {
+  const result = nextAction(
+    baseInput({
+      modelAnswer: { candidateRef: "A99", delegate: "Planner", clue: "URL" },
+      publicRefs: ["A51"],
+      toolCode: "MATCH",
+    }),
+  );
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+// R05-02 extra checks (ticket checkboxes and R05-01 known issue: no unvalidated pass-through).
+
+test("a candidateRef with no publicRefs is INVALID", () => {
+  const result = nextAction(
+    baseInput({ modelAnswer: { candidateRef: "A51", delegate: "Planner", clue: "URL" } }),
+  );
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("an authorizedAgent that differs from agent is INVALID", () => {
+  const result = nextAction(baseInput({ authorizedAgent: "Someone" }));
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("an answer with no delegate and no reply is INVALID, not an empty pass-through", () => {
+  const result = nextAction(baseInput({ modelAnswer: {} }));
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("a missing modelAnswer is INVALID, not an empty pass-through", () => {
+  const { modelAnswer: _unused, ...rest } = baseInput();
+  const result = nextAction(rest);
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("an unknown toolCode value is INVALID", () => {
+  const result = nextAction(baseInput({ toolCode: "WHATEVER" }));
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
