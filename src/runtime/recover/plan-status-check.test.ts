@@ -55,6 +55,38 @@ for (const [name, overrides] of issueStops) {
   });
 }
 
+// A temporary lookup failure may be read once more in the same tab.
+const retryOfFailed = { history: "LOOKUP_FAILED", retry: true, sameTab: true };
+
+test("4: a confirmed temporary failure is retried once in the same tab", () => {
+  assert.deepStrictEqual(planStatusCheck(baseInput(retryOfFailed)), { ...allowed, retries: 1 });
+});
+
+// Issue #54 case 9: a new grant G4, after G2 and G3 were spent.
+const case9 = {
+  newGrant: grant({ grant: "G4" }),
+  spent: ["G2", "G3"],
+  history: "LOOKUP_FAILED",
+  sameTab: true,
+  retries: 1,
+};
+
+const retryStops: Array<[string, Record<string, unknown>]> = [
+  ["5: a used-up retry stops", { ...retryOfFailed, retries: 1 }],
+  ["9: a new grant for a second retry stops", case9],
+  ["9 with retry: a new grant does not give the retry back, so it stops", { ...case9, retry: true }],
+  ["a retry from another tab stops", { ...retryOfFailed, sameTab: false }],
+  ["a retry that does not know its tab stops", { ...retryOfFailed, sameTab: undefined }],
+  ["a retry of a PENDING request stops", { history: "PENDING", retry: true, sameTab: true }],
+  ["a retry of a NOT_FOUND request stops", { ...retryOfFailed, history: "NOT_FOUND" }],
+];
+
+for (const [name, overrides] of retryStops) {
+  test(name, () => {
+    assert.deepStrictEqual(planStatusCheck(baseInput(overrides)), stopped);
+  });
+}
+
 test("PENDING without an auto-check window passes on a new consent", () => {
   assert.deepStrictEqual(planStatusCheck(baseInput({ history: "PENDING" })), allowed);
 });

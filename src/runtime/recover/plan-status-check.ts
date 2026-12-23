@@ -45,17 +45,31 @@ function meetsCommonConditions(input: PlanInput): boolean {
   return !input.spent.includes(newGrant.grant);
 }
 
+// The extra-read count after this lookup, or nothing when the history does not allow one.
+// Only a temporary failure is retried, once per request and tab: a new grant does not reset the count.
+function retriesAfter(input: PlanInput): number | undefined {
+  switch (input.history) {
+    case "UNKNOWN":
+    case "PENDING":
+      return input.retry ? undefined : input.retries;
+    case "LOOKUP_FAILED":
+      return input.retry && input.sameTab === true && input.retries === 0 ? 1 : undefined;
+    default:
+      return undefined;
+  }
+}
+
 export function planStatusCheck(input: PlanInput): PlanResult {
   if (!isWellFormed(input) || !meetsCommonConditions(input)) return stop();
   // Auto-check is not open yet: a window on either side refuses the lookup.
   if (input.sessionScope !== undefined || input.newGrant.sessionScope !== undefined) return stop();
-  if (input.history !== "UNKNOWN" && input.history !== "PENDING") return stop();
-  if (input.retry) return stop();
+  const retries = retriesAfter(input);
+  if (retries === undefined) return stop();
   return {
     site: input.site,
     action: "report_status",
     args: { requestId: input.requestId },
     statusReads: 1,
-    retries: input.retries,
+    retries,
   };
 }
