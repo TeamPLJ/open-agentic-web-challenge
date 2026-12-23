@@ -6,7 +6,7 @@ import { reportCase } from "./report.ts";
 import type { ReportOutput } from "./report.ts";
 
 /** The codes a platform rejects a write with. */
-const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
+export const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
 
 /** The codes a lookup by the original number fails with. */
 const LOOKUP_CODES = ["NOT_FOUND", "LOOKUP_FAILED"] as const;
