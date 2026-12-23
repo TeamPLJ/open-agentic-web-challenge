@@ -5,7 +5,7 @@ import { STOP } from "./stop.ts";
 const NAMES = new Set<PropertyKey>(["mode", "provider", "model"]);
 
 /** Whether an address names a user, as in `user:password@host`. The scheme may be left out. */
-function namesUser(address: string): boolean {
+export function namesUser(address: string): boolean {
   const [authority = ""] = address.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").split(/[/?#]/);
   if (authority.includes("@")) return true;
   // A browser also reads a user out of forms such as `https:user@host`.
