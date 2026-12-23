@@ -1421,3 +1421,105 @@ test("a repeated partial account list does not turn an unverified disappearance 
     assert.equal(desk.finish(remote).state, "CHECKED");
   }
 });
+
+test("an early timer must not end a live grant or postpone destroying face material until another access", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 1000;
+  t.mock.method(Date, "now", () => now);
+  const { destroyed } = fake(t, ["FACE_PAST"]);
+  for (const keepLookup of [false, true]) {
+    const expires = now + 100;
+    const desk = open({}, () => ({ ...context, expires }));
+    desk.authorize("VIDEO", consent);
+    const ref = candidate(desk).candidate;
+    desk.request("FACE_PAST", face);
+    await desk.match({ candidateRef: ref, kind: "FACE_PAST" }, policy);
+    if (!keepLookup) desk.withdraw("VIDEO");
+    const before = destroyed.length;
+    now = expires - 1;
+    t.mock.timers.tick(100);
+    assert.equal(destroyed.length, before);
+    if (keepLookup) assert.equal(desk.progress(policy).performed.length, 1);
+    now = expires;
+    t.mock.timers.tick(1);
+    assert.equal(destroyed.length, before + 1);
+    assert.equal(desk.publicScope("VIDEO"), undefined);
+    desk.close();
+    assert.equal(destroyed.length, before + 1);
+  }
+});
+
+test("a timer slice before a long deadline does not withdraw a live session or its local consent", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 2000;
+  t.mock.method(Date, "now", () => now);
+  const slice = 2_147_483_647;
+  const expires = now + slice + 100;
+  const { destroyed, module } = fake(t, ["COPY", "FACE_PAST"]);
+  module.current = scope => ({ ...receipt(scope), expiresAt: expires });
+  const desk = open({}, () => ({ ...context, expires }));
+  desk.authorize("VIDEO", consent);
+  const ref = candidate(desk).candidate;
+  desk.request("FACE_PAST", face);
+  desk.request("COPY", copy);
+  for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: ref, kind }, policy);
+  now += slice;
+  t.mock.timers.tick(slice);
+  assert.deepEqual(destroyed, []);
+  assert.equal(desk.progress(policy).performed.length, 2);
+  now = expires;
+  t.mock.timers.tick(100);
+  assert.deepEqual(destroyed.sort(), ["COPY", "FACE_PAST"]);
+  assert.equal(desk.publicScope("VIDEO"), undefined);
+  desk.close();
+  assert.equal(destroyed.length, 2);
+});
+
+test("a shorter receipt tightens the deadline and later extensions cannot revive the same permission", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 3000;
+  t.mock.method(Date, "now", () => now);
+  const { destroyed, module } = fake(t, ["COPY"]);
+  let expiresAt = now + 50;
+  module.current = scope => ({ ...receipt(scope), expiresAt });
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const ref = candidate(desk).candidate;
+  desk.request("COPY", copy);
+  await desk.match({ candidateRef: ref, kind: "COPY" }, policy);
+  expiresAt = now + 20;
+  desk.progress(policy);
+  expiresAt = now + 80;
+  desk.progress(policy);
+  now += 20;
+  t.mock.timers.tick(20);
+  assert.deepEqual(destroyed, ["COPY"]);
+  assert.equal(await desk.match({ candidateRef: ref, kind: "COPY" }, policy), undefined);
+  assert.equal(desk.progress(policy).skipped[0].reason, "MATERIAL");
+  desk.close();
+  assert.equal(destroyed.length, 1);
+});
+
+test("a suspended tab rechecks the original deadline even before a delayed timer can run", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let now = 4000;
+  t.mock.method(Date, "now", () => now);
+  const { destroyed, module, calls } = fake(t, ["COPY"]);
+  module.current = scope => ({ ...receipt(scope), expiresAt: now + 100 });
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const ref = candidate(desk).candidate;
+  desk.request("COPY", copy);
+  await desk.match({ candidateRef: ref, kind: "COPY" }, policy);
+  now += 101;
+  assert.equal(await desk.match({ candidateRef: ref, kind: "COPY" }, policy), undefined);
+  assert.deepEqual(destroyed, ["COPY"]);
+  assert.deepEqual(calls, ["COPY"]);
+  desk.request("COPY", copy);
+  await desk.match({ candidateRef: ref, kind: "COPY" }, policy);
+  t.mock.timers.tick(100);
+  assert.deepEqual(destroyed, ["COPY"]);
+  assert.equal(desk.progress(policy).performed.length, 1);
+  desk.close();
+  assert.deepEqual(destroyed, ["COPY", "COPY"]);
+});

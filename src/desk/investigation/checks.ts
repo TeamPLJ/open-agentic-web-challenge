@@ -11,8 +11,11 @@ import {
 
 export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usage)[] };
 type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
-type FaceAccess = { grant: Grant; valid: () => boolean; timer: ReturnType<typeof setTimeout> };
-type Permission = { scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule };
+type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
+type Permission = {
+  scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule;
+  expiry?: { at: number; cancel: () => void };
+};
 type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
 type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING";
 type Job = {
@@ -21,6 +24,23 @@ type Job = {
 };
 type Identity = { candidateRef: string; version: number; kind: Kind };
 type Ready = { receipt: Receipt; module: DeviceModule; stamp: string; permission: Permission };
+
+/** A timeout may fire early and has a signed 32-bit delay. Always use the
+ * absolute deadline, including when resuming a suspended tab. */
+export function expireAt(at: number, expire: () => void) {
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule() {
+    timer = setTimeout(() => {
+      if (cancelled) return;
+      if (Date.now() < at) schedule();
+      else expire();
+    }, Math.max(1, Math.min(2_147_483_647, at - Date.now())));
+    (timer as unknown as { unref?: () => void }).unref?.();
+  }
+  schedule();
+  return () => { cancelled = true; clearTimeout(timer); };
+}
 
 export function retire(grant: Grant) {
   if ("active" in withdrawGrant({ withdraw: true, grant: grant.grant, current: grant.grant })) {
@@ -39,7 +59,6 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   const waiting = new Map<Kind, "MATERIAL" | "NOT_READY">();
   const permissions = new Map<Kind, Permission>();
   const jobs = new Map<Kind, Map<string, Job>>([["COPY", new Map()], ["FACE_PAST", new Map()]]);
-  const expiry = new Map<Kind, ReturnType<typeof setTimeout>>();
 
   function drop(ref: string, kind: Kind) {
     const group = jobs.get(kind)!;
@@ -54,12 +73,11 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     waiting.delete(kind);
     const old = permissions.get(kind);
     permissions.delete(kind);
-    clearTimeout(expiry.get(kind));
-    expiry.delete(kind);
+    old?.expiry?.cancel();
     for (const ref of jobs.get(kind)!.keys()) drop(ref, kind);
     if (!old) return;
     for (const access of old.face?.values() ?? []) {
-      clearTimeout(access.timer);
+      access.cancel();
       retire(access.grant);
     }
     old.face?.clear();
@@ -75,7 +93,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     for (const [site, entry] of access) {
       if (entry.valid()) continue;
       access.delete(site);
-      clearTimeout(entry.timer);
+      entry.cancel();
       retire(entry.grant);
       for (const [ref, job] of jobs.get("FACE_PAST")!) if (job.site === site) drop(ref, "FACE_PAST");
     }
@@ -111,9 +129,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         const grant = issueGrant({ caseId, sites: [site], account, session, grant: crypto.randomUUID(),
           purposes: ["FACE_PAST"], consents: { pastFace: true } });
         if (!grant.active) continue;
-        const timer = setTimeout(refreshFace, Math.min(2_147_483_647, expires - Date.now()));
-        (timer as unknown as { unref?: () => void }).unref?.();
-        face.set(site, { grant, valid, timer });
+        face.set(site, { grant, valid, cancel: expireAt(expires, refreshFace) });
       }
       if (face.size) permissions.set(kind, { scope, face });
     }
@@ -126,6 +142,8 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const permission = permissions.get(kind);
     if (!permission || (kind === "FACE_PAST" && !permission.face?.get(row.key[1])?.grant.active)) return "NO_CONSENT";
     const { scope } = permission;
+    const deadline = permission.expiry?.at ?? Infinity;
+    if (deadline <= Date.now()) return unavailable(kind, "MATERIAL");
     try {
       const module = device.installed(kind);
       if (permission.owner && module !== permission.owner) {
@@ -136,13 +154,14 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       const receipt = structuredClone(module.current({ ...scope }));
       if (!receipt) return "MATERIAL";
       const now = Date.now();
-      if (receipt.expiresAt <= now) return unavailable(kind, "MATERIAL");
+      if (deadline <= now || receipt.expiresAt <= now) return unavailable(kind, "MATERIAL");
       if (!usable(scope, receipt, now)) return "NOT_READY";
       // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
-      if (!expiry.has(kind)) {
-        const timer = setTimeout(() => unavailable(kind, "MATERIAL"), Math.min(2_147_483_647, receipt.expiresAt - now));
-        (timer as unknown as { unref?: () => void }).unref?.();
-        expiry.set(kind, timer);
+      if (receipt.expiresAt < deadline) {
+        permission.expiry?.cancel();
+        permission.expiry = {
+          at: receipt.expiresAt, cancel: expireAt(receipt.expiresAt, () => unavailable(kind, "MATERIAL")),
+        };
       }
       const stamp = JSON.stringify([row.key, row.version, scope.grant, scope.material, receipt.revision,
         receipt.reference.ref, receipt.evaluation.modelVersion, receipt.expiresAt, receipt.requiresSSCD,

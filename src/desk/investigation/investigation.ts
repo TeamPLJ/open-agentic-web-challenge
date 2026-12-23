@@ -7,7 +7,7 @@ import { checkEvidence } from "../evidence/check-evidence.ts";
 import { selectDraftTarget } from "../selection/select-draft-target.ts";
 import { issueGrant, type Grant } from "../grants/issue-grant.ts";
 import { planNextAction, type Plan } from "../planner/plan-next-action.ts";
-import { localChecks, retire, type Budget } from "./checks.ts";
+import { expireAt, localChecks, retire, type Budget } from "./checks.ts";
 import type { Choice, Kind } from "./device.ts";
 import { bindIntake, invalid, type Clue, type Intake, type Site } from "./intake.ts";
 import { publicResponse } from "./public-response.ts";
@@ -29,7 +29,7 @@ type History = { version?: number; hidden?: boolean; missingAt?: number; facts?:
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
-  timer: ReturnType<typeof setTimeout>;
+  cancel: () => void;
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
 type Ticket = { generation: string; clueRef: string; order: number };
@@ -112,7 +112,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!authority) return;
     sources.delete(site);
     if (!closed) gaps.set(site, reason);
-    clearTimeout(authority.timer);
+    authority.cancel();
     authority.clues.clear();
     authority.history.clear();
     authority.outcomes.clear();
@@ -166,9 +166,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       purposes: ["PUBLIC", "ACCOUNT"], account: ctx.account, session: ctx.session });
     if (!grant.active) return [];
     gaps.delete(site);
-    const timer = setTimeout(() => withdraw(site, "SESSION_LOST"), Math.min(2_147_483_647, ctx.expires - Date.now()));
-    (timer as unknown as { unref?: () => void }).unref?.();
-    sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, timer,
+    const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
+    sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel,
       history: new Map(), outcomes: new Map() });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
   }
