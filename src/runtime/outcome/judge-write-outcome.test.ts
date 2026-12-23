@@ -209,7 +209,7 @@ test("a record with a missing or blank field is invalid and builds no requests",
 });
 
 test("a record with an unknown site or purpose, or another site than the input, is invalid", () => {
-  for (const attempt of [{ ...record, purpose: "STATUS" }, { ...record, site: "SOCIAL" }]) {
+  for (const attempt of [{ ...record, purpose: "STATUS" }, { ...record, purpose: "toString" }, { ...record, site: "SOCIAL" }]) {
     assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempt, response: null })), invalid);
   }
   assert.deepStrictEqual(
@@ -223,6 +223,21 @@ test("requests and attempt are copies of the original record only", () => {
   const result = judgeWriteOutcome(baseInput({ attempt, response: null }));
   attempt.requestId = "CHANGED";
   assert.deepStrictEqual(result, unknown);
+});
+
+test("an array or class instance is not read as the input, the record or the response", () => {
+  class Box {
+    constructor(fields: object) {
+      Object.assign(this, fields);
+    }
+  }
+  const rejection = { code: "CONFLICT", stored: 0 };
+  for (const wrap of [(fields: object) => new Box(fields), (fields: object) => Object.assign([], fields)]) {
+    assert.deepStrictEqual(judgeWriteOutcome(wrap(baseInput())), invalid);
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempt: wrap(record), response: null })), invalid);
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: wrap(receipt) })), invalid);
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: wrap(rejection) })), invalid);
+  }
 });
 
 // No throw, no I/O.
