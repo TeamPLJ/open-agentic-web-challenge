@@ -28,10 +28,19 @@ export type ReportBody = {
   requestId: string;
 };
 
+/** A fingerprint submission: only the fingerprint value's reference and the request number are sent. */
+export type HashBody = {
+  kind: "HASH";
+  ref: string;
+  requestId: string;
+};
+
+export type WriteBody = ReportBody | HashBody;
+
 export type Approval = {
   once: boolean;
   binding: Binding;
-  body: ReportBody;
+  body: WriteBody;
 };
 
 export type GrantRecord = {
@@ -48,7 +57,7 @@ export type WriteInput = {
   grantRecord: GrantRecord | null;
   postVersion: number;
   approval: Approval;
-  body: ReportBody;
+  body: WriteBody;
   active: boolean;
   current: Binding;
   attempted: boolean;
@@ -82,6 +91,7 @@ export type Reservation = {
 
 export type SendOutcome = {
   receiptId?: unknown;
+  rejectCode?: unknown;
 };
 
 /** The router's RESET signal: a provider, model, or key change on the connection. */
@@ -107,20 +117,24 @@ export type WritePorts = {
    */
   reserve(reservation: Reservation): { remaining: number } | null;
   /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
-  send(args: ReportBody): Promise<SendOutcome>;
+  send(args: WriteBody): Promise<SendOutcome>;
+  /** Rejection codes the target site documents as final. Any other code stays unresolved. */
+  documentedRejectCodes?: readonly string[];
 };
 
 export type WriteResult =
   | { state: "STOP"; attempted: boolean; calls: 0 }
   | {
       state: "SENT" | "UNRESOLVED";
-      args: ReportBody;
+      args: WriteBody;
       site: string;
       requestId: string;
       attempt: Attempt;
       attempted: true;
       remaining: number;
       calls: 1;
+      /** Present only when the site answered with a documented rejection code and no receipt. */
+      rejectCode?: string;
     };
 
 const BINDING_KEYS = [
@@ -139,10 +153,18 @@ const BINDING_KEYS = [
 ] as const satisfies readonly (keyof Binding)[];
 
 const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
+const HASH_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof HashBody)[];
 
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
 const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
+
+/** Fingerprint submissions go only to the social site. */
+const HASH_SITES = ["SOCIAL"];
+
+function isHash(body: WriteBody): body is HashBody {
+  return "kind" in body;
+}
 
 /**
  * The origin each site serves from. The examples use virtual hosts; at deploy time the
@@ -155,39 +177,73 @@ function stop(input: WriteInput): WriteResult {
 }
 
 /** True when every binding key matches the tab's current state and the body matches the approved body. */
-function bindingMatches(approval: Approval, body: ReportBody, current: Binding): boolean {
+function bindingMatches(approval: Approval, body: WriteBody, current: Binding): boolean {
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
-  for (const key of BODY_KEYS) {
-    if (approval.body[key] !== body[key]) return false;
+  if (isHash(approval.body) !== isHash(body)) return false;
+  const keys: readonly string[] = isHash(body) ? HASH_BODY_KEYS : BODY_KEYS;
+  const approved = approval.body as Record<string, unknown>;
+  const sent = body as Record<string, unknown>;
+  for (const key of keys) {
+    if (approved[key] !== sent[key]) return false;
   }
   return true;
+}
+
+/** The five fields that define the scope of an unresolved attempt. */
+const SCOPE_KEYS = ["caseId", "site", "account", "purpose", "target"] as const satisfies readonly (keyof Binding)[];
+
+/**
+ * True when an unresolved record blocks this send: its scope is incomplete (so it cannot be
+ * known whether it applies), or every scope field matches the approved binding.
+ * Records on another target or purpose do not block.
+ */
+function unresolvedBlocks(unresolved: unknown[], binding: Binding): boolean {
+  for (const record of unresolved) {
+    if (typeof record !== "object" || record === null) return true;
+    const scope = record as Record<string, unknown>;
+    if (SCOPE_KEYS.some((key) => typeof scope[key] !== "string" || scope[key].trim() === "")) return true;
+    if (SCOPE_KEYS.every((key) => scope[key] === binding[key])) return true;
+  }
+  return false;
 }
 
 /** Every rule that must hold before the one tool call. Any failure is a STOP with no call. */
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
   const { binding } = approval;
+  const hash = isHash(body);
 
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-  if (binding.purpose !== "REPORT" || binding.action !== "report") return false;
+  const purpose = hash ? "HASH" : "REPORT";
+  const action = hash ? "submit_hash" : "report";
+  if (binding.purpose !== purpose || binding.action !== action) return false;
   if (!bindingMatches(approval, body, tab.current)) return false;
 
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
   if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
 
-  // The post number must be the one the approved target names.
-  if (binding.target !== `${binding.site}/${body.postId}`) return false;
+  // No unresolved attempt on the same case, account, site, purpose and target, and no record with an incomplete scope.
+  if (unresolvedBlocks(tab.unresolved, binding)) return false;
   if (body.requestId.trim() === "") return false;
 
-  // Form must belong to the target site, and the reason must match the issued category.
-  const kind = FORM_KIND[body.formId];
-  if (kind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(kind) ?? false)) return false;
-  if (body.category !== binding.reason) return false;
+  if (isHash(body)) {
+    // The fingerprint's reference must be the one the approved target names, on a social site only.
+    if (!HASH_SITES.includes(binding.site)) return false;
+    if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+  } else {
+    // The post number must be the one the approved target names.
+    if (binding.target !== `${binding.site}/${body.postId}`) return false;
+
+    // Form must belong to the target site, and the reason must match the issued category.
+    const formKind = FORM_KIND[body.formId];
+    if (formKind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(formKind) ?? false)) return false;
+    if (body.category !== binding.reason) return false;
+  }
 
   // The grant must be active in the tab's original and match the binding.
   const grant = tab.grantRecord;
@@ -211,6 +267,12 @@ function isReceipted(outcome: SendOutcome | undefined): boolean {
   return typeof outcome?.receiptId === "string" && outcome.receiptId.trim() !== "";
 }
 
+/** A rejection code counts as final only when the site documents it. */
+function documentedRejection(outcome: SendOutcome | undefined, documented: readonly string[]): string | undefined {
+  const code = typeof outcome?.rejectCode === "string" ? outcome.rejectCode : undefined;
+  return code !== undefined && documented.includes(code) ? code : undefined;
+}
+
 /**
  * The R09 write seam for a single report. Reads the tab once, runs every check,
  * reserves quota, approval and the attempt together, and only then makes one call.
@@ -225,12 +287,11 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   }
   if (!mayReport(input, tab)) return stop(input);
 
-  const body: ReportBody = {
-    postId: input.body.postId,
-    formId: input.body.formId,
-    category: input.body.category,
-    requestId: input.body.requestId,
-  };
+  // Only the allowed fields are copied, so nothing else from the input reaches the call.
+  const source = input.body;
+  const body: WriteBody = isHash(source)
+    ? { kind: "HASH", ref: source.ref, requestId: source.requestId }
+    : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
   const { binding } = input.approval;
   const attempt: Attempt = {
     caseId: binding.caseId,
@@ -256,8 +317,10 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   }
   const outcome = settled === RESET ? undefined : settled;
 
+  const receipted = isReceipted(outcome);
+  const rejectCode = receipted ? undefined : documentedRejection(outcome, ports.documentedRejectCodes ?? []);
   return {
-    state: isReceipted(outcome) ? "SENT" : "UNRESOLVED",
+    state: receipted || rejectCode !== undefined ? "SENT" : "UNRESOLVED",
     args: body,
     site: binding.site,
     requestId: body.requestId,
@@ -265,5 +328,6 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     attempted: true,
     remaining: reserved.remaining,
     calls: 1,
+    ...(rejectCode !== undefined ? { rejectCode } : {}),
   };
 }
