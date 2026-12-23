@@ -238,6 +238,33 @@ function stop(input: WriteInput): WriteResult {
   return { state: "STOP", attempted: input.attempted, calls: 0 };
 }
 
+/** The fields that make up a body of the given kind. */
+function bodyKeysOf(kind: "REPORT" | "HASH" | "CANCEL" | "PROTECT"): readonly string[] {
+  return kind === "HASH" ? HASH_BODY_KEYS : kind === "CANCEL" ? CANCEL_BODY_KEYS : kind === "PROTECT" ? PROTECT_BODY_KEYS : BODY_KEYS;
+}
+
+/**
+ * True when the grant's record already holds this request number with a different body, or holds it
+ * as a bare number whose body cannot be shown to match. The same body is not a reuse.
+ */
+function requestIdReused(recorded: unknown[], body: WriteBody): boolean {
+  const keys = bodyKeysOf(kindOf(body));
+  const sent = body as unknown as Record<string, unknown>;
+  for (const entry of recorded) {
+    if (typeof entry !== "object" || entry === null) {
+      if (entry === body.requestId) return true;
+      continue;
+    }
+    const record = entry as Record<string, unknown>;
+    if (record.requestId !== body.requestId) continue;
+    const written = record.body;
+    if (typeof written !== "object" || written === null) return true;
+    const writtenBody = written as Record<string, unknown>;
+    if (keys.some((key) => writtenBody[key] !== sent[key])) return true;
+  }
+  return false;
+}
+
 /** True when every binding key matches the tab's current state and the body matches the approved body. */
 function bindingMatches(approval: Approval, body: WriteBody, current: Binding): boolean {
   for (const key of BINDING_KEYS) {
@@ -279,7 +306,8 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { binding } = approval;
   const kind = kindOf(body);
 
-  if (tab.restored !== false) return false;
+  // A restored tab is read-only: both the input and the tab's original must say it is not restored.
+  if (input.restored !== false || tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
   const purpose = kind === "HASH" ? "HASH" : kind === "CANCEL" ? "CANCEL" : kind === "PROTECT" ? "PROTECT" : "REPORT";
@@ -299,6 +327,16 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
     // The fingerprint's reference must be the one the approved target names, on a social site only.
     if (!HASH_SITES.includes(binding.site)) return false;
     if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+    // The issued fingerprint material must be the one the approval names: same number, version, case, account, site, purpose and reason, and not expired.
+    // A tab with no material record at all (undefined) is not checked here; an explicit null stops.
+    const material = tab.material;
+    if (material === null) return false;
+    if (material !== undefined) {
+      if (material.ref !== body.ref || material.version !== binding.version) return false;
+      if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
+      if (material.site !== binding.site || material.purpose !== "HASH" || material.reason !== binding.reason) return false;
+      if (!materialValid(material, tab.checkedAt)) return false;
+    }
   } else if (isCancel(body)) {
     // The registration must be the one the approved target names.
     if (body.ref.trim() === "" || binding.target !== `${binding.site}/${body.ref}`) return false;
@@ -334,6 +372,9 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
   // A cancel is allowed only for registrations this grant names, one at a time.
   if (isCancel(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
+
+  // A request number written before with a different body is not reused.
+  if (requestIdReused(grant.requestIds, body)) return false;
 
   // The post version must agree across the approval, the tab, and the post itself.
   if (binding.version !== tab.postVersion) return false;

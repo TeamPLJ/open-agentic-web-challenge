@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { sendWrite, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
+import { sendWrite, type Material, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
 
 /** Spec example 20's input: a SOCIAL fingerprint submission for a hash (H1) issued at version 7. */
 function hashInput(): WriteInput {
@@ -66,6 +66,8 @@ function hashPorts(input: WriteInput, sent: unknown[] = []) {
     current: input.current,
     unresolved: input.unresolved,
     remaining: input.remaining,
+    material: input.material,
+    checkedAt: input.checkedAt,
   };
   const ports: WritePorts = {
     readTab: () => {
@@ -83,6 +85,20 @@ function hashPorts(input: WriteInput, sent: unknown[] = []) {
     },
   };
   return { ports, log };
+}
+
+/** The issued fingerprint material H1 at version 7, valid until 2027-01-01, for the NCII reason on SOCIAL. */
+function hashMaterial(): Material {
+  return {
+    ref: "H1",
+    caseId: "C6",
+    account: "U1",
+    site: "SOCIAL",
+    purpose: "HASH",
+    version: 7,
+    reason: "NCII",
+    expiresAt: "2027-01-01T00:00:00Z",
+  };
 }
 
 async function assertStopsWithNoCall(input: WriteInput) {
@@ -175,5 +191,44 @@ test("a fingerprint with a blank request number stops with no call", async () =>
 test("a fingerprint whose approved target differs from its ref stops with no call", async () => {
   const input = hashInput();
   input.approval = { ...input.approval, binding: { ...input.approval.binding, target: "H9" } };
+  await assertStopsWithNoCall(input);
+});
+
+test("a fingerprint with issued material that matches the approval is sent once and reported as SENT", async () => {
+  const input = hashInput();
+  input.material = hashMaterial();
+  input.checkedAt = "2026-12-23T00:00:00Z";
+  const { ports, log } = hashPorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "SENT");
+  assert.equal(result.calls, 1);
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+});
+
+test("a fingerprint whose issued material was replaced (version changed) stops with no call", async () => {
+  const input = hashInput();
+  input.material = { ...hashMaterial(), version: 8 };
+  input.checkedAt = "2026-12-23T00:00:00Z";
+  await assertStopsWithNoCall(input);
+});
+
+test("a fingerprint whose issued material has expired before the check stops with no call", async () => {
+  const input = hashInput();
+  input.material = { ...hashMaterial(), expiresAt: "2026-12-01T00:00:00Z" };
+  input.checkedAt = "2026-12-23T00:00:00Z";
+  await assertStopsWithNoCall(input);
+});
+
+test("a fingerprint whose issued material has an issued reason other than the approval stops with no call", async () => {
+  const input = hashInput();
+  input.material = { ...hashMaterial(), reason: "IMPERSONATION" };
+  input.checkedAt = "2026-12-23T00:00:00Z";
+  await assertStopsWithNoCall(input);
+});
+
+test("a fingerprint whose issued material record is missing from the original stops with no call", async () => {
+  const input = hashInput();
+  input.material = null;
+  input.checkedAt = "2026-12-23T00:00:00Z";
   await assertStopsWithNoCall(input);
 });

@@ -418,6 +418,23 @@ test("spec example 16: a just-restored tab stops with no call", async () => {
   await assertStopsWithNoCall(input);
 });
 
+test("a restored input stops with no call even when the tab original reads restored false", async () => {
+  const input = example1();
+  input.restored = true;
+  const { ports, log } = fakePorts(input, {
+    readTab: () => ({
+      restored: false,
+      grantRecord: input.grantRecord,
+      postVersion: input.postVersion,
+      current: input.current,
+      unresolved: input.unresolved,
+      remaining: input.remaining,
+    }),
+  });
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.ok(!log.includes("reserve") && !log.includes("send"));
+});
+
 test("top-level active true with grantRecord.active false stops with no call", async () => {
   const input = example1();
   input.active = true;
@@ -452,6 +469,33 @@ test("spec example 8: a new request number is still blocked while the same targe
   const { ports, log } = fakePorts(input);
   assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
   assert.ok(!log.includes("reserve") && !log.includes("send"));
+});
+
+test("a request number already written with a different body stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = {
+    ...(input.grantRecord as GrantRecord),
+    requestIds: [{ requestId: "QV1", body: { postId: "52", formId: "Y1", category: "NCII", requestId: "QV1" } }],
+  };
+  await assertStopsWithNoCall(input);
+});
+
+test("a request number already written with the same body is not blocked by the reuse rule", async () => {
+  const input = example1();
+  input.grantRecord = {
+    ...(input.grantRecord as GrantRecord),
+    requestIds: [{ requestId: "QV1", body: { postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" } }],
+  };
+  const { ports } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "SENT");
+  assert.equal(result.calls, 1);
+});
+
+test("a request number recorded without its body cannot be shown to match, so it stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), requestIds: ["QV1"] };
+  await assertStopsWithNoCall(input);
 });
 
 test("spec example 22: an unresolved record without its full scope stops with no call", async () => {
