@@ -38,6 +38,9 @@ export function judgeCounterexamples(base) {
     { scenario: "입력 null", input: null, expected: INVALID },
     { scenario: "입력 배열", input: [structuredClone(base)], expected: INVALID },
     { scenario: "입력 문자열", input: JSON.stringify(base), expected: INVALID },
+    { scenario: "협력 사이트 이름이 상위 경로", input: with_({ peers: [".."] }), expected: INVALID },
+    { scenario: "협력 사이트 이름이 정의 파일 이름", input: with_({ peers: ["social.network.json"] }), expected: INVALID },
+    { scenario: "에이전트 이름에 점", input: with_({ agents: ["Intake", "Plan.ner"], references: [] }), expected: INVALID },
     // 추가 반례
     { scenario: "진입점이 없는 이름 Ghost", input: with_({ front: "Ghost" }), expected: INVALID },
     { scenario: "진입점 공백 한 칸", input: with_({ front: " " }), expected: INVALID },
@@ -50,6 +53,7 @@ export function judgeCounterexamples(base) {
     { scenario: "peers 빠짐", input: without("peers"), expected: INVALID },
     { scenario: "변환 결과 대신 INVALID가 들어옴", input: { state: "INVALID" }, expected: INVALID },
     // 경계: 통과해야 하는 값
+    { scenario: "협력 네트워크 이름에 점", input: with_({ peers: ["my.transit"] }), expected: { start: "Intake", available: ["my.transit"] } },
     { scenario: "도구와 참조 모두 없음", input: with_({ tools: [], references: [] }), expected: { start: "Intake", available: ["SOCIAL", "VIDEO"] } },
     { scenario: "에이전트가 자기 자신 참조", input: with_({ references: ["Intake"] }), expected: { start: "Intake", available: ["SOCIAL", "VIDEO"] } },
     { scenario: "협력 사이트 없음", input: with_({ peers: [] }), expected: { start: "Intake", available: [] } },
@@ -290,7 +294,56 @@ export function converterCases() {
       definitions: defs(deskWith((d) => { d.tools.push({ name: " ", instructions: "x" }); })),
       expected: INVALID,
     },
+    {
+      scenario: "협력 주소가 정의 파일을 가리킴",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").tools = ["https://social.example/social.network.json"]; })),
+      expected: INVALID,
+    },
+    {
+      scenario: "인자 안의 include에 파일 이름이 남음",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").function.parameters = { type: "object", include: "common.hocon" }; })),
+      expected: INVALID,
+      inputHas: { resolved: false },
+    },
     // 통과해야 하는 경계
+    {
+      scenario: "mcp. 호스트는 협력 사이트가 아니라 MCP 서버",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").tools = ["https://mcp.example/search"]; })),
+      expected: OK,
+      inputHas: { peers: ["SOCIAL", "VIDEO"] },
+    },
+    {
+      scenario: ".mcp. 호스트는 대소문자와 점 있는 경로에 상관없이 MCP 서버",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").tools = ["https://Tools.MCP.example/v1.0"]; })),
+      expected: OK,
+      inputHas: { peers: ["SOCIAL", "VIDEO"] },
+    },
+    {
+      scenario: "이름에 mcp가 들어갈 뿐인 호스트는 협력 사이트",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").tools = ["https://mcpartner.example/TRANSIT"]; })),
+      expected: { start: "Intake", available: ["SOCIAL", "VIDEO", "TRANSIT"] },
+    },
+    {
+      scenario: "인자 이름이 include",
+      network: desk(),
+      definitions: defs(deskWith((d) => {
+        agent(d, "Planner").function.parameters = { type: "object", properties: { include: { type: "boolean" } } };
+      })),
+      expected: OK,
+      inputHas: { resolved: true },
+    },
+    {
+      scenario: "점이 있는 협력 네트워크 이름 (https 주소와 /이름)",
+      network: desk(),
+      definitions: defs(deskWith((d) => { agent(d, "Planner").tools = ["https://peer.example/agents/my.transit", "/city.bus"]; })),
+      expected: { start: "Intake", available: ["SOCIAL", "VIDEO", "my.transit", "city.bus"] },
+      inputHas: { resolved: true },
+    },
     {
       scenario: "MCP로 선언한 도구와 https 협력 주소 (다른 쪽 DESK 모양)",
       network: desk(),

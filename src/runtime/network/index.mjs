@@ -7,7 +7,7 @@ import { checkNetworkDefinition } from "./judge.mjs";
 import { fromPublicList } from "./from-public-list.mjs";
 import { checkDefinitionSchema } from "./schema.mjs";
 
-export { checkNetworkDefinition, INPUT_FIELDS, NAME_PATTERN } from "./judge.mjs";
+export { checkNetworkDefinition, INPUT_FIELDS, NAME_PATTERN, PEER_NAME_PATTERN } from "./judge.mjs";
 export { toDefinitionInput, fromPublicList, lookupDefinition, MALFORMED_PREFIX } from "./from-public-list.mjs";
 export { checkDefinitionSchema, isToolEntry } from "./schema.mjs";
 

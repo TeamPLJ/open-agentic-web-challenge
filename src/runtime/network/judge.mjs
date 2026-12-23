@@ -21,12 +21,18 @@ export const INPUT_FIELDS = Object.freeze([
 // Neuro SAN HOCON 규칙: 이름은 영문자·숫자이고 "-"나 "_"로만 단어를 나눕니다. 공백과 다른 문장부호는 안 됩니다.
 export const NAME_PATTERN = /^[A-Za-z0-9]+(?:[-_]+[A-Za-z0-9]+)*$/;
 
+// 협력 사이트 이름은 주소에 쓰는 공개 네트워크 이름이라 대회 규칙대로 "."도 받습니다.
+// ".."처럼 점으로 시작하는 이름과 정의 파일 이름(.json, .hocon)은 네트워크 이름이 아니므로 거절합니다.
+export const PEER_NAME_PATTERN = /^(?!.*\.(?:json|hocon)$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/i;
+
 const invalid = () => ({ state: "INVALID" });
 
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
 const isName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
+
+const isPeerName = (value) => typeof value === "string" && PEER_NAME_PATTERN.test(value);
 
 const isNameList = (value) => Array.isArray(value) && value.every(isName);
 
@@ -41,7 +47,8 @@ export function checkNetworkDefinition(input) {
 
   // 2. 형식: 모든 이름 칸은 이름 규칙에 맞는 문자열이어야 합니다. 기본값으로 채우지 않습니다.
   if (!isName(front)) return invalid();
-  if (![agents, tools, references, peers].every(isNameList)) return invalid();
+  if (![agents, tools, references].every(isNameList)) return invalid();
+  if (!Array.isArray(peers) || !peers.every(isPeerName)) return invalid();
   if (agents.length === 0) return invalid();
 
   // 3. 고유 이름: 에이전트끼리, 도구끼리, 에이전트와 도구 사이에 같은 이름이 있으면 거절합니다.

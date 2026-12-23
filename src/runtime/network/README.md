@@ -34,15 +34,15 @@
 | `agents` | 정의 `tools[]` 항목 중 `class`·`toolbox`가 없는 것의 `name` (검사기와 같은 분류, 순서·중복 그대로) |
 | `tools` | 정의 `tools[]` 항목 중 `class`(코드 도구)나 `toolbox`(툴박스 도구)가 있는 것의 `name` |
 | `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로) |
-| `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름 (MCP 주소는 제외) |
-| `resolved` | 정의가 있고, 어디에도 `${`·include·`llm_info_file`·`toolbox_info_file`·서버 파일 경로(`/a/b.hocon`, `file:`)가 없으면 `true` |
+| `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름. MCP 주소는 제외(경로가 비었거나 경로에 `mcp` 조각이 있음, 주소에 `//mcp.`나 `.mcp.`가 있음) |
+| `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·서버 파일 경로(`/a/b.hocon`, `file:`)가 없으면 `true` |
 | `code` | `tools[]` 항목 중 하나라도 `class`가 있으면 `true` |
 
 `networks`는 입력에 넣지 않습니다. R03의 `network`, `definition`은 자리만 남겼습니다(`from-public-list.mjs` 머리말).
 
 ## 판정 규칙
 
-정확히 `resolved === true`, `code === false` · 모든 이름은 Neuro SAN 이름 규칙(`NAME_PATTERN`) · 에이전트 1개 이상 · 에이전트·도구 이름 전체에서 중복 없음 · `front`는 에이전트 · `references`는 모두 선언된 에이전트나 도구. 통과하면 `{ start, available }`(협력 사이트는 처음 나온 순서로 한 번씩), 아니면 `{ state: "INVALID" }`.
+정확히 `resolved === true`, `code === false` · 에이전트·도구·참조 이름은 Neuro SAN 이름 규칙(`NAME_PATTERN`) · 협력 사이트 이름은 대회 네트워크 이름 규칙(`PEER_NAME_PATTERN`, `.` 허용, `.json`·`.hocon`으로 끝나면 거절) · 에이전트 1개 이상 · 에이전트·도구 이름 전체에서 중복 없음 · `front`는 에이전트 · `references`는 모두 선언된 에이전트나 도구. 통과하면 `{ start, available }`(협력 사이트는 처음 나온 순서로 한 번씩), 아니면 `{ state: "INVALID" }`.
 
 ## 파일
 

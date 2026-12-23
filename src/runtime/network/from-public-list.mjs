@@ -60,7 +60,9 @@ function findsUnresolved(value, depth = 0, seen = new Set()) {
   for (const [key, child] of entries) {
     if (key !== "") {
       const lowered = key.toLowerCase();
-      if (lowered === "include" || lowered.startsWith("include ")) return true;
+      // 남은 include는 파일 이름을 가리킵니다. 이름이 include일 뿐인 인자(값이 스키마 객체)는 세지 않습니다.
+      const namesFile = typeof child === "string" || Array.isArray(child);
+      if ((lowered === "include" && namesFile) || lowered.startsWith("include ")) return true;
       if (PUBLISHER_FILE_KEYS.has(key) || isUnresolvedText(key)) return true;
     }
     if (findsUnresolved(child, depth + 1, seen)) return true;
@@ -69,10 +71,14 @@ function findsUnresolved(value, depth = 0, seen = new Set()) {
   return false;
 }
 
-// MCP 서버 주소 규칙 (Neuro SAN mcp_tools): 경로가 비었거나 경로 조각 중 "mcp"가 있으면 MCP 서버입니다.
+// MCP 서버 주소 규칙
+//   Neuro SAN mcp_tools: 경로가 비었거나 경로 조각 중 "mcp"가 있음
+//   대회 검사기 N8: 주소에 "//mcp."나 ".mcp."가 있음 (https://mcp.example/search)
 function isMcpUrl(url) {
   const segments = url.pathname.split("/").filter(Boolean);
-  return segments.length === 0 || segments.some((segment) => segment.toLowerCase() === "mcp");
+  if (segments.length === 0 || segments.some((segment) => segment.toLowerCase() === "mcp")) return true;
+  const address = `//${url.host}${url.pathname}`.toLowerCase();
+  return address.includes("//mcp.") || address.includes(".mcp.");
 }
 
 // 에이전트의 tools 목록 항목 하나를 분류합니다.
@@ -118,8 +124,8 @@ function classifyReference(entry, out) {
 
   if (entry.startsWith("/")) {
     const path = entry.slice(1);
-    if (path === "" || path.includes("/") || path.includes(".")) {
-      // /opt/nets/a.hocon 같은 서버 파일 경로입니다.
+    if (path === "" || path.includes("/") || /\.(?:json|hocon|conf)$/i.test(path)) {
+      // /opt/nets/a.hocon 같은 서버 파일 경로입니다. "/my.transit"처럼 점만 있는 이름은 협력 네트워크입니다.
       out.localRefs.push(entry);
       return;
     }
