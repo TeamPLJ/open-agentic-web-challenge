@@ -82,6 +82,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     if (!access.size) withdraw("FACE_PAST");
   }
 
+  function unavailable(kind: Kind, reason: "NOT_READY" | "MATERIAL") {
+    withdraw(kind);
+    waiting.set(kind, reason);
+    return reason;
+  }
+
   function request(kind: Kind, choice: Choice, sources: Source[]) {
     if (kind !== "COPY" && kind !== "FACE_PAST") return;
     withdraw(kind);
@@ -123,22 +129,18 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     try {
       const module = device.installed(kind);
       if (permission.owner && module !== permission.owner) {
-        withdraw(kind);
-        return "NOT_READY";
+        return unavailable(kind, "NOT_READY");
       }
       if (!module) return "NOT_READY";
       permission.owner = module;
       const receipt = structuredClone(module.current({ ...scope }));
       if (!receipt) return "MATERIAL";
       const now = Date.now();
-      if (receipt.expiresAt <= now) {
-        withdraw(kind);
-        return "MATERIAL";
-      }
+      if (receipt.expiresAt <= now) return unavailable(kind, "MATERIAL");
       if (!usable(scope, receipt, now)) return "NOT_READY";
       // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
       if (!expiry.has(kind)) {
-        const timer = setTimeout(() => withdraw(kind), Math.min(2_147_483_647, receipt.expiresAt - now));
+        const timer = setTimeout(() => unavailable(kind, "MATERIAL"), Math.min(2_147_483_647, receipt.expiresAt - now));
         (timer as unknown as { unref?: () => void }).unref?.();
         expiry.set(kind, timer);
       }

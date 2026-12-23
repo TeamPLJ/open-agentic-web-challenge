@@ -854,3 +854,72 @@ test("TARGETS without a confirmed clue does not invent a missing session or hold
   missing.authorize("VIDEO", consent);
   assert.deepEqual(missing.finish(remote).unchecked, [{ site: "VIDEO", reason: "NO_SESSION" }]);
 });
+
+test("a later empty refresh revokes evidence and pending approvals, an older failure cannot", async t => {
+  fake(t, ["COPY"]);
+  for (const code of ["EMPTY", "DENIED", "UNSUPPORTED", "LOOKUP_FAILED", "UNKNOWN"]) {
+    for (const order of ["old failure", "new failure", "old success"]) {
+      const desk = open();
+      desk.authorize("VIDEO", consent);
+      desk.request("COPY", copy);
+      const ref = candidate(desk).candidate;
+      await desk.match({ candidateRef: ref, kind: "COPY" }, policy);
+      assert.ok("qualified" in desk.evidence(ref));
+      let discarded = 0;
+      desk.onDiscard(ref, 1, () => discarded++);
+      const first = desk.plan(byUrl, remote), second = desk.plan(byUrl, remote);
+      assert.ok("purpose" in first && "purpose" in second);
+      if (order === "old failure") {
+        desk.receive(second, post);
+        desk.failed(first, code);
+        assert.equal(discarded, 0);
+        assert.ok("qualified" in desk.evidence(ref));
+        assert.equal(desk.finish(remote).state, "CHECKED");
+        continue;
+      }
+      if (order === "new failure") desk.receive(first, post);
+      desk.failed(second, code);
+      if (order === "old success") assert.equal(desk.receive(first, post), undefined);
+      assert.equal(discarded, 1);
+      assert.deepEqual(desk.evidence(ref), { state: "HOLD" });
+      assert.deepEqual(desk.plan(byUrl, remote), invalid);
+      assert.deepEqual(desk.plannerView(policy).publicRefs, []);
+      const final = desk.finish(remote);
+      assert.equal(final.state, "HOLD");
+      assert.deepEqual(final.unchecked, [{ site: "VIDEO", reason: code }]);
+      assert.deepEqual(final.performed, []);
+      assert.equal(discarded, 1);
+    }
+  }
+});
+
+test("empty address before a pending account reply prevents resurrection at the same location", () => {
+  const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+  const [url, account] = desk.authorize("VIDEO", consent);
+  const earlier = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: account.clueRef }, remote);
+  const later = desk.plan({ ...byUrl, clueRef: url.clueRef }, remote);
+  assert.ok("purpose" in earlier && "purpose" in later);
+  desk.failed(later, "EMPTY");
+  assert.equal(desk.receive(earlier, { ...post, alias: "ok" }), undefined);
+  const final = desk.finish(remote);
+  assert.equal(final.investigated, 0);
+  assert.deepEqual(final.unchecked.map(item => item.reason), ["EMPTY", "CHANGED"]);
+});
+
+test("an expired reference gives every candidate a stable MATERIAL reason and is destroyed once", t => {
+  const { module, destroyed } = fake(t, ["COPY"]);
+  const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+  const refs = desk.authorize("VIDEO", consent);
+  for (const [index, { clueRef }] of refs.entries()) {
+    const plan = desk.plan({ ...byUrl, clueRef }, remote);
+    assert.ok("purpose" in plan);
+    assert.ok(desk.receive(plan, { ...post, postId: String(index + 51) }));
+  }
+  module.current = scope => ({ ...receipt(scope), expiresAt: Date.now() - 1 });
+  desk.request("COPY", copy);
+  for (let i = 0; i < 2; i++) {
+    assert.deepEqual(desk.progress(policy).skipped.map(row => row.reason), ["MATERIAL", "MATERIAL"]);
+  }
+  assert.deepEqual(destroyed, ["COPY"]);
+  desk.close();
+});
