@@ -157,7 +157,7 @@ test("spec example 4: a body changed after approval stops with no call", async (
   assert.ok(!log.includes("send"));
 });
 
-test("spec example 5: approval and body changed together to a different post stop, because the target names post 51", async () => {
+test("spec example 5 (target mismatch): approval and body moved to post 52 while the target still names post 51 stops", async () => {
   const input = example1();
   input.approval = { ...input.approval, body: { ...input.approval.body, postId: "52" } };
   input.body = { ...input.body, postId: "52" };
@@ -165,7 +165,7 @@ test("spec example 5: approval and body changed together to a different post sto
   assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
 });
 
-test("spec example 6: a form from another kind (photo form on a video target) stops", async () => {
+test("spec example 6 (form mismatch): a photo form on a video target stops", async () => {
   const input = example1();
   input.approval = { ...input.approval, body: { ...input.approval.body, formId: "I1" } };
   input.body = { ...input.body, formId: "I1" };
@@ -173,7 +173,7 @@ test("spec example 6: a form from another kind (photo form on a video target) st
   assert.equal((await sendWrite(input, ports)).state, "STOP");
 });
 
-test("spec example 7: a blank request number stops", async () => {
+test("spec example 7 (blank request number): an empty requestId stops", async () => {
   const input = example1();
   input.approval = { ...input.approval, body: { ...input.approval.body, requestId: "" } };
   input.body = { ...input.body, requestId: "" };
@@ -189,11 +189,10 @@ test("a reason that differs from the issued category stops", async () => {
   assert.equal((await sendWrite(input, ports)).state, "STOP");
 });
 
-test("an approval that is not once-only stops", async () => {
+test("when approval.once is false, the write stops with no call", async () => {
   const input = example1();
   input.approval = { ...input.approval, once: false };
-  const { ports } = fakePorts(input);
-  assert.equal((await sendWrite(input, ports)).state, "STOP");
+  await assertStopWithoutCall(input);
 });
 
 test("a grant record that is not active stops even when the top-level active is true", async () => {
@@ -240,6 +239,51 @@ test("a response with no receipt is unresolved, not SENT", async () => {
   const input = example1();
   const { ports } = fakePorts(input, { receipt: "" });
   assert.equal((await sendWrite(input, ports)).state, "UNRESOLVED");
+});
+
+/** Runs one example from a fresh input and asserts the STOP-with-no-call shape. */
+async function assertStopWithoutCall(input: WriteInput): Promise<void> {
+  const { ports, log } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "STOP");
+  assert.equal(result.calls, 0);
+  assert.ok(!log.includes("send"), "no tool call may be made");
+}
+
+test("spec example 15 (post version mismatch): a post version that differs from the approved version stops with no call", async () => {
+  const input = example1();
+  input.postVersion = 2;
+  await assertStopWithoutCall(input);
+});
+
+test("spec example 17 (blank session): a session that is only whitespace stops with no call", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, binding: { ...input.approval.binding, session: " " } };
+  input.current = { ...input.current, session: " " };
+  await assertStopWithoutCall(input);
+});
+
+test("spec example 18 (origin mismatch): an approval origin that is not the target site's origin stops with no call", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, binding: { ...input.approval.binding, origin: "social.example" } };
+  input.current = { ...input.current, origin: "social.example" };
+  await assertStopWithoutCall(input);
+});
+
+test("spec example 19 (reason mismatch): a reason that differs from the issued category stops with no call", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, binding: { ...input.approval.binding, reason: "SYNTHETIC" } };
+  input.current = { ...input.current, reason: "SYNTHETIC" };
+  await assertStopWithoutCall(input);
+});
+
+test("a profile form or a photo form on a video target stops, whichever form number is used", async () => {
+  for (const formId of ["F1", "F2", "I1", "I2"]) {
+    const input = example1();
+    input.approval = { ...input.approval, body: { ...input.approval.body, formId } };
+    input.body = { ...input.body, formId };
+    await assertStopWithoutCall(input);
+  }
 });
 
 test("the entry imports nothing outside the injected ports", () => {

@@ -130,6 +130,12 @@ const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfi
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
 const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
 
+/**
+ * The origin each site serves from. The examples use virtual hosts; at deploy time the
+ * full HTTPS origin is compared here instead.
+ */
+const ORIGIN_BY_SITE: Record<string, string> = { SOCIAL: "social.example", VIDEO: "video.example" };
+
 function stop(input: WriteInput): WriteResult {
   return { state: "STOP", attempted: input.attempted, calls: 0 };
 }
@@ -155,6 +161,10 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (approval.once !== true) return false;
   if (binding.purpose !== "REPORT" || binding.action !== "report") return false;
   if (!bindingMatches(approval, body, tab.current)) return false;
+
+  // The approval must name a session and the origin of the target site.
+  if (binding.session.trim() === "") return false;
+  if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
 
   // The post number must be the one the approved target names.
   if (binding.target !== `${binding.site}/${body.postId}`) return false;
