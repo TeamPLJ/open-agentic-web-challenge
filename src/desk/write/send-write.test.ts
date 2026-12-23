@@ -1,0 +1,247 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { externalImports } from "../testing/io-guard.ts";
+import { sendWrite, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
+
+/** Spec example 1's full input. Each test starts from a fresh copy. */
+function example1(): WriteInput {
+  return {
+    restored: false,
+    grantRecord: {
+      caseId: "C6",
+      sites: ["SOCIAL", "VIDEO"],
+      grant: "G1",
+      purposes: ["ACCOUNT", "PUBLIC", "REPORT"],
+      active: true,
+      requestIds: [],
+    },
+    postVersion: 1,
+    approval: {
+      once: true,
+      binding: {
+        reason: "NCII",
+        caseId: "C6",
+        site: "VIDEO",
+        account: "U1",
+        origin: "video.example",
+        session: "S1",
+        grant: "G1",
+        purpose: "REPORT",
+        action: "report",
+        target: "VIDEO/51",
+        version: 1,
+        answerVersion: 1,
+      },
+      body: { postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" },
+    },
+    body: { postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" },
+    active: true,
+    current: {
+      reason: "NCII",
+      caseId: "C6",
+      site: "VIDEO",
+      account: "U1",
+      origin: "video.example",
+      session: "S1",
+      grant: "G1",
+      purpose: "REPORT",
+      action: "report",
+      target: "VIDEO/51",
+      version: 1,
+      answerVersion: 1,
+    },
+    attempted: false,
+    unresolved: [],
+    remaining: 2,
+  };
+}
+
+/** A virtual tab built from the input's tab fields. Every call records what happened. */
+function fakePorts(input: WriteInput, overrides: Partial<WritePorts> & { reserveFails?: boolean; receipt?: unknown; sendThrows?: boolean } = {}) {
+  const log: string[] = [];
+  const tab: TabOriginal = {
+    restored: input.restored,
+    grantRecord: input.grantRecord,
+    postVersion: input.postVersion,
+    current: input.current,
+    unresolved: input.unresolved,
+    remaining: input.remaining,
+  };
+  const ports: WritePorts = {
+    readTab: () => {
+      log.push("readTab");
+      return tab;
+    },
+    reserve: (reservation) => {
+      log.push("reserve");
+      if (overrides.reserveFails) return null;
+      assert.equal(reservation.attempt.requestId, input.body.requestId);
+      return { remaining: tab.remaining - 1 };
+    },
+    send: async (args) => {
+      log.push("send");
+      if (overrides.sendThrows) throw new Error("timeout");
+      return { receiptId: overrides.receipt === undefined ? "R-1" : overrides.receipt };
+    },
+    ...overrides,
+  };
+  return { ports, log };
+}
+
+test("spec example 1: the matching approval and body are sent once and reported as SENT", async () => {
+  const input = example1();
+  const { ports, log } = fakePorts(input);
+  assert.deepStrictEqual(await sendWrite(input, ports), {
+    state: "SENT",
+    args: { postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" },
+    site: "VIDEO",
+    requestId: "QV1",
+    attempt: {
+      caseId: "C6",
+      site: "VIDEO",
+      account: "U1",
+      purpose: "REPORT",
+      target: "VIDEO/51",
+      requestId: "QV1",
+    },
+    attempted: true,
+    remaining: 1,
+    calls: 1,
+  });
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+});
+
+test("the attempt is saved before the one send, and the send carries only the four allowed fields", async () => {
+  const input = example1();
+  const sent: unknown[] = [];
+  const { ports, log } = fakePorts(input, {
+    send: async (args) => {
+      log.push("send");
+      sent.push(args);
+      return { receiptId: "R-1" };
+    },
+  });
+  await sendWrite(input, ports);
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+  assert.deepStrictEqual(sent, [{ postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" }]);
+});
+
+test("spec example 2: a changed answer version in the tab stops before any call", async () => {
+  const input = example1();
+  input.current = { ...input.current, answerVersion: 3 };
+  const { ports, log } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "STOP");
+  assert.equal(result.calls, 0);
+  assert.deepStrictEqual(log, ["readTab"]);
+});
+
+test("spec example 3: a reused approval (attempted already true) stops with no call", async () => {
+  const input = example1();
+  input.attempted = true;
+  const { ports, log } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "STOP");
+  assert.equal(result.calls, 0);
+  assert.equal(result.attempted, true);
+  assert.ok(!log.includes("send") && !log.includes("reserve"));
+});
+
+test("spec example 4: a body changed after approval stops with no call", async () => {
+  const input = example1();
+  input.body = { ...input.body, postId: "52" };
+  const { ports, log } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "STOP");
+  assert.equal(result.calls, 0);
+  assert.ok(!log.includes("send"));
+});
+
+test("spec example 5: approval and body changed together to a different post stop, because the target names post 51", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, body: { ...input.approval.body, postId: "52" } };
+  input.body = { ...input.body, postId: "52" };
+  const { ports } = fakePorts(input);
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+});
+
+test("spec example 6: a form from another kind (photo form on a video target) stops", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, body: { ...input.approval.body, formId: "I1" } };
+  input.body = { ...input.body, formId: "I1" };
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("spec example 7: a blank request number stops", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, body: { ...input.approval.body, requestId: "" } };
+  input.body = { ...input.body, requestId: "" };
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("a reason that differs from the issued category stops", async () => {
+  const input = example1();
+  input.body = { ...input.body, category: "SYNTHETIC" };
+  input.approval = { ...input.approval, body: { ...input.approval.body, category: "SYNTHETIC" } };
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("an approval that is not once-only stops", async () => {
+  const input = example1();
+  input.approval = { ...input.approval, once: false };
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("a grant record that is not active stops even when the top-level active is true", async () => {
+  const input = example1();
+  input.grantRecord = { ...input.grantRecord, active: false };
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("a restored tab is read-only and stops", async () => {
+  const input = example1();
+  input.restored = true;
+  const { ports } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+});
+
+test("an exhausted quota in the tab stops before any reservation", async () => {
+  const input = example1();
+  input.remaining = 0;
+  const { ports, log } = fakePorts(input);
+  assert.equal((await sendWrite(input, ports)).state, "STOP");
+  assert.deepStrictEqual(log, ["readTab"]);
+});
+
+test("when the reservation fails, nothing is sent and the call count is 0", async () => {
+  const input = example1();
+  const { ports, log } = fakePorts(input, { reserveFails: true });
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.deepStrictEqual(log, ["readTab", "reserve"]);
+});
+
+test("a send that throws leaves the attempt unresolved, keeps the request number, and does not retry", async () => {
+  const input = example1();
+  const { ports, log } = fakePorts(input, { sendThrows: true });
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "UNRESOLVED");
+  assert.equal(result.calls, 1);
+  assert.equal(result.requestId, "QV1");
+  assert.equal(result.attempt.requestId, "QV1");
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+});
+
+test("a response with no receipt is unresolved, not SENT", async () => {
+  const input = example1();
+  const { ports } = fakePorts(input, { receipt: "" });
+  assert.equal((await sendWrite(input, ports)).state, "UNRESOLVED");
+});
+
+test("the entry imports nothing outside the injected ports", () => {
+  assert.deepStrictEqual(externalImports(new URL("./send-write.ts", import.meta.url)), []);
+});
