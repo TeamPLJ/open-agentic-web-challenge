@@ -40,6 +40,9 @@ export type Grant = {
   purposes: Purpose[];
   active: boolean;
   requestIds: string[];
+  /** The account and session the grant was issued in. Reads are matched against them (R08). */
+  account?: string;
+  session?: string;
 };
 
 const PURPOSES_BY_CONSENT: Record<keyof Consents, Purpose[]> = {
@@ -101,6 +104,8 @@ export function issueGrant(input: IssueInput): Grant {
     purposes,
     active: true,
     requestIds,
+    ...(input.account !== undefined && { account: input.account }),
+    ...(input.session !== undefined && { session: input.session }),
   };
 }
 
