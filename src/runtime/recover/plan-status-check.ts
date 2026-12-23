@@ -30,6 +30,7 @@ function isWellFormed(input: PlanInput): boolean {
   if (!isTextList(input.spent)) return false;
   if (typeof input.retry !== "boolean") return false;
   if (input.sameTab !== undefined && typeof input.sameTab !== "boolean") return false;
+  if (input.manualRecheck !== undefined && typeof input.manualRecheck !== "boolean") return false;
   return Number.isInteger(input.retries) && input.retries >= 0;
 }
 
@@ -66,6 +67,11 @@ function isWellFormedScope(scope: unknown): scope is SessionScope {
   return typeof scope.enabled === "boolean";
 }
 
+// A window on either side makes the lookup an auto-check one.
+function hasWindow(input: PlanInput): boolean {
+  return input.sessionScope !== undefined || input.newGrant.sessionScope !== undefined;
+}
+
 // Conditions a lookup under auto-check must also meet. It applies as soon as either side carries a window.
 // `remaining` is only checked: R08 spends it, together with the grant, just before sending.
 function meetsAutoCheckConditions(input: PlanInput): boolean {
@@ -80,6 +86,17 @@ function meetsAutoCheckConditions(input: PlanInput): boolean {
   return typeof now === "number" && Number.isInteger(now) && scope.nextAt <= now && now < scope.expires;
 }
 
+// One more look at a request that was not found, only when the visitor chose Check again and consented anew.
+// The attempt on record must be the one being looked up, and no auto-check window may carry over.
+function meetsManualRecheckConditions(input: PlanInput): boolean {
+  const { attempt, account } = input;
+  if (input.manualRecheck !== true || input.retry) return false;
+  if (hasWindow(input)) return false;
+  if (!isRecord(attempt) || !isText(account)) return false;
+  if (attempt.caseId !== input.caseId || attempt.account !== account) return false;
+  return attempt.site === input.site && attempt.requestId === input.requestId;
+}
+
 // The extra-read count after this lookup, or nothing when the history does not allow one.
 // Only a temporary failure is retried, once per request and tab: a new grant does not reset the count.
 function retriesAfter(input: PlanInput): number | undefined {
@@ -89,6 +106,8 @@ function retriesAfter(input: PlanInput): number | undefined {
       return input.retry ? undefined : input.retries;
     case "LOOKUP_FAILED":
       return input.retry && input.sameTab === true && input.retries === 0 ? 1 : undefined;
+    case "NOT_FOUND":
+      return meetsManualRecheckConditions(input) ? input.retries : undefined;
     default:
       return undefined;
   }
@@ -96,8 +115,7 @@ function retriesAfter(input: PlanInput): number | undefined {
 
 export function planStatusCheck(input: PlanInput): PlanResult {
   if (!isWellFormed(input) || !meetsCommonConditions(input)) return stop();
-  const autoCheck = input.sessionScope !== undefined || input.newGrant.sessionScope !== undefined;
-  if (autoCheck && !meetsAutoCheckConditions(input)) return stop();
+  if (hasWindow(input) && !meetsAutoCheckConditions(input)) return stop();
   const retries = retriesAfter(input);
   if (retries === undefined) return stop();
   return {
