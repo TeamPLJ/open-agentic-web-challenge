@@ -391,3 +391,12 @@ test("issuing touches no storage or network global and loads no I/O module", () 
   assert.deepStrictEqual(calls, []);
   assert.deepStrictEqual(externalImports(new URL("./issue-grant.ts", import.meta.url)), []);
 });
+
+test("the grant carries the current account and session so that reads can be matched to them", () => {
+  const grant = issueGrant({
+    caseId: "C6", sites: ["VIDEO"], grant: "G1", purposes: ["PUBLIC"],
+    consents: { lookup: true }, account: "U1", session: "S1",
+  });
+  assert.equal(grant.account, "U1");
+  assert.equal(grant.session, "S1");
+});
