@@ -1,3 +1,4 @@
+import { ALLOWED } from "../address/check-address.ts";
 import { judgeWriteOutcome, type WriteOutcome } from "../../runtime/outcome/judge-write-outcome.ts";
 import { authorizesCancel, isApprovedReport, type CancelAuthority } from "../approval/approve-draft.ts";
 
@@ -223,12 +224,6 @@ function materialValid(material: Material, checkedAt: string | undefined): boole
   return Number.isFinite(expires) && Number.isFinite(now) && now < expires;
 }
 
-/**
- * The origin each site serves from. The examples use virtual hosts; at deploy time the
- * full HTTPS origin is compared here instead.
- */
-const ORIGIN_BY_SITE: Record<string, string> = { SOCIAL: "social.example", VIDEO: "video.example" };
-
 function stop(input: WriteInput): WriteResult {
   return { state: "STOP", attempted: input.attempted, calls: 0 };
 }
@@ -312,7 +307,7 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
-  if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
+  if (!ALLOWED.some((entry) => entry.site === binding.site && entry.host === binding.origin)) return false;
 
   // No unresolved attempt on the same case, account, site, purpose and target, and no record with an incomplete scope.
   if (unresolvedBlocks(tab.unresolved, binding)) return false;
