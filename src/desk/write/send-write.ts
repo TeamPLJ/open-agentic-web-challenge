@@ -35,6 +35,13 @@ export type HashBody = {
   requestId: string;
 };
 
+/** A cancel of one registration: its reference and a new request number, never anything else. */
+export type CancelBody = {
+  kind: "CANCEL";
+  ref: string;
+  requestId: string;
+};
+
 /** A future-protection request: only the protection material's reference and the request number are sent. */
 export type ProtectBody = {
   kind: "PROTECT";
@@ -42,7 +49,7 @@ export type ProtectBody = {
   requestId: string;
 };
 
-export type WriteBody = ReportBody | HashBody | ProtectBody;
+export type WriteBody = ReportBody | HashBody | CancelBody | ProtectBody;
 
 /** The issued protection material the tab holds. `expiresAt` is an ISO time. */
 export type Material = {
@@ -69,6 +76,8 @@ export type GrantRecord = {
   purposes: string[];
   active: boolean;
   requestIds: unknown[];
+  /** Registrations this grant may cancel, one by one. Missing means no cancel scope. */
+  cancelRefs?: string[];
 };
 
 export type WriteInput = {
@@ -116,6 +125,7 @@ export type Reservation = {
 
 export type SendOutcome = {
   receiptId?: unknown;
+  rejectCode?: unknown;
 };
 
 export type WritePorts = {
@@ -128,6 +138,8 @@ export type WritePorts = {
   reserve(reservation: Reservation): { remaining: number } | null;
   /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
   send(args: WriteBody): Promise<SendOutcome>;
+  /** Rejection codes the target site documents as final. Any other code stays unresolved. */
+  documentedRejectCodes?: readonly string[];
 };
 
 export type WriteResult =
@@ -141,6 +153,8 @@ export type WriteResult =
       attempted: true;
       remaining: number;
       calls: 1;
+      /** Present only when the site answered with a documented rejection code and no receipt. */
+      rejectCode?: string;
     };
 
 const BINDING_KEYS = [
@@ -160,8 +174,11 @@ const BINDING_KEYS = [
 
 const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
 const HASH_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof HashBody)[];
+const CANCEL_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof CancelBody)[];
+const PROTECT_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof ProtectBody)[];
 
-type Purpose = "REPORT" | "HASH" | "PROTECT";
+/** Which sites accept a protection for each reason: a synthetic one goes to both, an impersonation one to social only. */
+const PROTECT_SITES_BY_REASON: Record<string, string[]> = { SYNTHETIC: ["SOCIAL", "VIDEO"], IMPERSONATION: ["SOCIAL"] };
 
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
@@ -170,16 +187,25 @@ const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], 
 /** Fingerprint submissions go only to the social site. */
 const HASH_SITES = ["SOCIAL"];
 
-/** The purpose a body belongs to, or null for a body of an unknown kind. */
-function purposeOf(body: WriteBody): Purpose | null {
-  if (!("kind" in body)) return "REPORT";
-  if (body.kind === "HASH") return "HASH";
-  if (body.kind === "PROTECT") return "PROTECT";
-  return null;
+function isHash(body: WriteBody): body is HashBody {
+  return "kind" in body && body.kind === "HASH";
 }
 
-/** Which sites accept a protection for each reason: a synthetic one goes to both, an impersonation one to social only. */
-const PROTECT_SITES_BY_REASON: Record<string, string[]> = { SYNTHETIC: ["SOCIAL", "VIDEO"], IMPERSONATION: ["SOCIAL"] };
+function isCancel(body: WriteBody): body is CancelBody {
+  return "kind" in body && body.kind === "CANCEL";
+}
+
+function isProtect(body: WriteBody): body is ProtectBody {
+  return "kind" in body && body.kind === "PROTECT";
+}
+
+/** The write kind of a body: its literal kind, or REPORT for a body without one. */
+function kindOf(body: WriteBody): "REPORT" | "HASH" | "CANCEL" | "PROTECT" {
+  if (isHash(body)) return "HASH";
+  if (isCancel(body)) return "CANCEL";
+  if (isProtect(body)) return "PROTECT";
+  return "REPORT";
+}
 
 /** True when the material has an expiry that is still after the time the tab was read. */
 function materialValid(material: Material, checkedAt: string | undefined): boolean {
@@ -203,11 +229,12 @@ function bindingMatches(approval: Approval, body: WriteBody, current: Binding): 
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
-  const purpose = purposeOf(body);
-  if (purpose === null || purposeOf(approval.body) !== purpose) return false;
-  const keys: readonly string[] = purpose === "REPORT" ? BODY_KEYS : HASH_BODY_KEYS;
-  const approved = approval.body as Record<string, unknown>;
-  const sent = body as Record<string, unknown>;
+  if (kindOf(approval.body) !== kindOf(body)) return false;
+  const kind = kindOf(body);
+  const keys: readonly string[] =
+    kind === "HASH" ? HASH_BODY_KEYS : kind === "CANCEL" ? CANCEL_BODY_KEYS : kind === "PROTECT" ? PROTECT_BODY_KEYS : BODY_KEYS;
+  const approved = approval.body as unknown as Record<string, unknown>;
+  const sent = body as unknown as Record<string, unknown>;
   for (const key of keys) {
     if (approved[key] !== sent[key]) return false;
   }
@@ -236,13 +263,13 @@ function unresolvedBlocks(unresolved: unknown[], binding: Binding): boolean {
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
   const { binding } = approval;
-  const purpose = purposeOf(body);
-  if (purpose === null) return false;
+  const kind = kindOf(body);
 
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-  const action = purpose === "HASH" ? "submit_hash" : purpose === "PROTECT" ? "protect" : "report";
+  const purpose = kind === "HASH" ? "HASH" : kind === "CANCEL" ? "CANCEL" : kind === "PROTECT" ? "PROTECT" : "REPORT";
+  const action = kind === "HASH" ? "submit_hash" : kind === "CANCEL" ? "cancel" : kind === "PROTECT" ? "protect" : "report";
   if (binding.purpose !== purpose || binding.action !== action) return false;
   if (!bindingMatches(approval, body, tab.current)) return false;
 
@@ -254,25 +281,26 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (unresolvedBlocks(tab.unresolved, binding)) return false;
   if (body.requestId.trim() === "") return false;
 
-  if ("kind" in body) {
+  if (isHash(body)) {
+    // The fingerprint's reference must be the one the approved target names, on a social site only.
+    if (!HASH_SITES.includes(binding.site)) return false;
     if (body.ref.trim() === "" || binding.target !== body.ref) return false;
-
-    if (purpose === "HASH") {
-      // The fingerprint's reference must be the one the approved target names, on a social site only.
-      if (!HASH_SITES.includes(binding.site)) return false;
-    } else {
-      // The protection must be issued for this material: same number, version, case, account, site, purpose and reason.
-      const material = tab.material;
-      if (material === null || material === undefined) return false;
-      if (material.ref !== body.ref || material.version !== binding.version) return false;
-      if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
-      if (material.site !== binding.site || material.purpose !== "PROTECT" || material.reason !== binding.reason) return false;
-      // A synthetic protection goes to both sites; an impersonation protection goes to social only.
-      const sites = PROTECT_SITES_BY_REASON[binding.reason];
-      if (sites === undefined || !sites.includes(binding.site)) return false;
-      // An expired material, or one whose expiry cannot be read, is not sent.
-      if (!materialValid(material, tab.checkedAt)) return false;
-    }
+  } else if (isCancel(body)) {
+    // The registration must be the one the approved target names.
+    if (body.ref.trim() === "" || binding.target !== `${binding.site}/${body.ref}`) return false;
+  } else if (isProtect(body)) {
+    // The approved target must be the protection material, and the material must be the one issued for this approval.
+    if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+    const material = tab.material;
+    if (material === null || material === undefined) return false;
+    if (material.ref !== body.ref || material.version !== binding.version) return false;
+    if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
+    if (material.site !== binding.site || material.purpose !== "PROTECT" || material.reason !== binding.reason) return false;
+    // A synthetic protection goes to both sites; an impersonation protection goes to social only.
+    const sites = PROTECT_SITES_BY_REASON[binding.reason];
+    if (sites === undefined || !sites.includes(binding.site)) return false;
+    // An expired material, or one whose expiry cannot be read, is not sent.
+    if (!materialValid(material, tab.checkedAt)) return false;
   } else {
     // The post number must be the one the approved target names.
     if (binding.target !== `${binding.site}/${body.postId}`) return false;
@@ -290,6 +318,9 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (grant.caseId !== binding.caseId || grant.grant !== binding.grant) return false;
   if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
 
+  // A cancel is allowed only for registrations this grant names, one at a time.
+  if (isCancel(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
+
   // The post version must agree across the approval, the tab, and the post itself.
   if (binding.version !== tab.postVersion) return false;
   if (binding.answerVersion !== tab.current.answerVersion) return false;
@@ -301,6 +332,12 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 /** Only a non-empty receipt number is a confirmed result. Everything else is unresolved. */
 function isReceipted(outcome: SendOutcome | undefined): boolean {
   return typeof outcome?.receiptId === "string" && outcome.receiptId.trim() !== "";
+}
+
+/** A rejection code counts as final only when the site documents it. */
+function documentedRejection(outcome: SendOutcome | undefined, documented: readonly string[]): string | undefined {
+  const code = typeof outcome?.rejectCode === "string" ? outcome.rejectCode : undefined;
+  return code !== undefined && documented.includes(code) ? code : undefined;
 }
 
 /**
@@ -315,10 +352,13 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
 
   // Only the allowed fields are copied, so nothing else from the input reaches the call.
   const source = input.body;
-  const body: WriteBody =
-    "kind" in source
-      ? { kind: source.kind, ref: source.ref, requestId: source.requestId }
-      : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
+  const body: WriteBody = isHash(source)
+    ? { kind: "HASH", ref: source.ref, requestId: source.requestId }
+    : isCancel(source)
+      ? { kind: "CANCEL", ref: source.ref, requestId: source.requestId }
+      : isProtect(source)
+        ? { kind: "PROTECT", ref: source.ref, requestId: source.requestId }
+        : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
   const { binding } = input.approval;
   const attempt: Attempt = {
     caseId: binding.caseId,
@@ -340,8 +380,10 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     outcome = undefined;
   }
 
+  const receipted = isReceipted(outcome);
+  const rejectCode = receipted ? undefined : documentedRejection(outcome, ports.documentedRejectCodes ?? []);
   return {
-    state: isReceipted(outcome) ? "SENT" : "UNRESOLVED",
+    state: receipted || rejectCode !== undefined ? "SENT" : "UNRESOLVED",
     args: body,
     site: binding.site,
     requestId: body.requestId,
@@ -349,5 +391,6 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     attempted: true,
     remaining: reserved.remaining,
     calls: 1,
+    ...(rejectCode !== undefined ? { rejectCode } : {}),
   };
 }
