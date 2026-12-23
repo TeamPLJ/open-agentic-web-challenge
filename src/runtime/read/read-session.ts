@@ -66,7 +66,8 @@ function sessionAllowed(input: SessionInput, scope: SessionScope): boolean {
   if (scope.remaining < 1) return false;
   if (!(scope.interval > 0)) return false;
   if (input.now < scope.nextAt) return false;
-  if (input.now > scope.expires) return false;
+  // The window is closed from `expires` on, as D05 and R11 judge it.
+  if (!(input.now < scope.expires)) return false;
   return true;
 }
 
@@ -95,7 +96,7 @@ export async function runSessionCheckedStatusRead(
   if (!sessionAllowed(input, session.sessionScope)) return { state: "STOP", calls: 0 };
 
   const status = statusTab;
-  if (!checkStatusBeforeSend(input as StatusInput, status.spent)) return { state: "STOP", calls: 0 };
+  if (!checkStatusBeforeSend(input as StatusInput, status)) return { state: "STOP", calls: 0 };
 
   // Session spend happens synchronously, before the await, with the same check that runStatusRead repeats below.
   const current = session.sessionScope;

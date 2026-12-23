@@ -49,6 +49,7 @@ test("3: a status read for a listed request returns args, calls 1, remaining 0, 
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     calls: 1,
     remaining: 0,
     statusReads: 0,
@@ -103,6 +104,7 @@ test("status: a status read with remaining 3 keeps remaining at 3 and spends sta
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     calls: 1,
     remaining: 3,
     statusReads: 1,

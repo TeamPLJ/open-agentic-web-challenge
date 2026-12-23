@@ -72,6 +72,7 @@ test("restored: report_status for the original requestId sends once, statusReads
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     calls: 1,
     remaining: 0,
     statusReads: 1,
@@ -104,6 +105,7 @@ test("restored: spent from the file is kept and a new grant is appended", async 
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     calls: 1,
     remaining: 0,
     statusReads: 0,

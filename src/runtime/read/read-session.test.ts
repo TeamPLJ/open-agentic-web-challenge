@@ -84,6 +84,7 @@ test("12: a status read after one session check returns remaining 5, statusReads
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     remaining: 5,
     statusReads: 0,
     spent: ["GS1"],

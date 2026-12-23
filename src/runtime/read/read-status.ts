@@ -30,13 +30,19 @@ export type StatusInput = {
   bound: boolean;
   active: boolean;
   ready: boolean;
+  // From R11's plan for this lookup: whether it is the extra read after a temporary failure, and the count it returned.
+  retry?: boolean;
+  retries?: number;
 };
 
 // Status-read state held by the tab. Shared by concurrent calls so the check and the spend stay in one step.
-export type StatusTab = { statusReads: number; spent: string[] };
+// One per tab: `retries` counts the extra reads of each request and never goes down.
+export type StatusTab = { statusReads: number; spent: string[]; retries: Record<string, number> };
 
 export type StatusAllowed = {
   args: Record<string, unknown>;
+  // The site's answer as it arrived, for R11's settleStatusReply.
+  reply: unknown;
   calls: 1;
   remaining: number;
   statusReads: number;
@@ -46,7 +52,16 @@ export type StatusStopped = { state: "STOP"; calls: 0 };
 export type StatusResult = StatusAllowed | StatusStopped;
 
 export function createStatusTab(statusReads: number, spent: string[]): StatusTab {
-  return { statusReads, spent: [...spent] };
+  return { statusReads, spent: [...spent], retries: {} };
+}
+
+function requestKey(site: string, requestId: unknown): string {
+  return JSON.stringify([site, requestId]);
+}
+
+// The extra reads this tab already made for one request. R11's planStatusCheck takes it as `retries`.
+export function statusRetries(tab: StatusTab, site: string, requestId: string): number {
+  return tab.retries[requestKey(site, requestId)] ?? 0;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -65,6 +80,9 @@ export function hasStatusShape(input: StatusInput): boolean {
   if (!isRecord(fields.args)) return false;
   if (typeof fields.remaining !== "number" || typeof fields.statusReads !== "number") return false;
   if (!Array.isArray(fields.spent) || !fields.spent.every((grant) => typeof grant === "string")) return false;
+  if (fields.retry !== undefined && typeof fields.retry !== "boolean") return false;
+  const { retries } = fields;
+  if (retries !== undefined && !(Number.isInteger(retries) && (retries as number) >= 0)) return false;
   for (const flag of ["manifest", "discovery", "execute", "bound", "active", "ready"]) {
     if (typeof fields[flag] !== "boolean") return false;
   }
@@ -88,7 +106,7 @@ function sameKeys(args: Record<string, unknown>, allowed: string[]): boolean {
 
 // Pre-send check for report_status. Anything not explicitly allowed here is refused (fail closed).
 // remaining is deliberately not checked: status reads spend statusReads only.
-export function checkStatusBeforeSend(input: StatusInput, spent: string[]): boolean {
+export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boolean {
   const grant = input.grantRecord;
   if (grant === null || !grant.active) return false;
   if (input.active !== true || input.active !== grant.active) return false;
@@ -107,24 +125,31 @@ export function checkStatusBeforeSend(input: StatusInput, spent: string[]): bool
     return false;
   }
 
-  if (spent.includes(grant.grant)) return false;
+  if (tab.spent.includes(grant.grant)) return false;
+  // One extra read per request and tab, whatever new grant the second one carries.
+  if (input.retry === true && statusRetries(tab, input.site, requestId) >= 1) return false;
   return input.statusReads >= 1;
 }
 
 // Runs one status read: check, spend one statusReads and record the grant, then call the remote tool once.
 // The check and the spend happen synchronously before the await, so a second call on the same tab cannot interleave.
 // The tab is required: a per-call fallback would let concurrent calls each spend. Missing tab fails closed.
+// A throw from the remote call keeps the spend and reaches the caller, who then settles with no reply.
 export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab: StatusTab): Promise<StatusResult> {
   if (!hasStatusShape(input)) return { state: "STOP", calls: 0 };
   if (tab === undefined) return { state: "STOP", calls: 0 };
   const current = tab;
-  if (!checkStatusBeforeSend(input, current.spent)) return { state: "STOP", calls: 0 };
+  if (!checkStatusBeforeSend(input, current)) return { state: "STOP", calls: 0 };
 
   current.statusReads -= 1;
   current.spent.push(input.grantRecord!.grant);
-  await deps.callRemote(input.action, input.args);
+  const requestId = input.args.requestId as string;
+  const retries = Math.max(statusRetries(current, input.site, requestId), input.retries ?? 0, input.retry ? 1 : 0);
+  if (retries > 0) current.retries[requestKey(input.site, requestId)] = retries;
+  const reply = await deps.callRemote(input.action, input.args);
   return {
     args: input.args,
+    reply,
     calls: 1,
     remaining: input.remaining,
     statusReads: current.statusReads,
