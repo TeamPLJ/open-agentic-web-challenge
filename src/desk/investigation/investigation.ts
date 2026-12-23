@@ -25,7 +25,7 @@ type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" 
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
-type History = { version?: number; hidden?: boolean; failedAt?: number; missingAt?: number; facts?: Facts };
+type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
@@ -35,7 +35,10 @@ export type PublicPlan = Extract<Plan, { purpose: string }>;
 type Ticket = { generation: string; clueRef: string; order: number };
 type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
-type Candidate = { row: Row; post: PublicPost; authority: Authority; order: number; disposals: Set<() => void> };
+type Candidate = {
+  row: Row; post: PublicPost; authority: Authority; order: number;
+  confirmedBy: Set<string>; disposals: Set<() => void>;
+};
 
 const hold = { state: "HOLD" } as const;
 
@@ -220,6 +223,12 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { authority, order } = checked;
     const found = [...candidates.values()].find(item =>
       item.authority === authority && JSON.stringify(item.row.key) === location);
+    // A transport or clue failure affects just that lookup. An independent confirmation of
+    // this exact version remains usable. Only a missing public address or visibility change
+    // can invalidate the location for all clues and fence unrelated in-flight replies.
+    if (!missing) {
+      if (!found || !found.confirmedBy.delete(checked.clueRef) || found.confirmedBy.size) return;
+    }
     const history = authority.history.get(location);
     // After a failed refresh only a same-version restriction can survive. A former
     // positive relation must never authorize another draft on its own.
@@ -228,11 +237,11 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       if (facts.conflict?.value === false) delete facts.conflict;
       if (facts.relation?.value === "OTHER") delete facts.relation;
     }
-    authority.history.set(location, { ...history, facts, failedAt: Math.max(history?.failedAt ?? 0, order),
-      missingAt: Math.max(history?.missingAt ?? 0, missing ? order : 0),
+    authority.history.set(location, { ...history, facts,
+      missingAt: missing ? Math.max(history?.missingAt ?? 0, order) : history?.missingAt,
       hidden: history?.hidden || (missing && (!found || found.order < order)) });
-    if (found && found.order > order) return;
-    markChanged(authority, location, order);
+    if (missing && found && found.order > order) return;
+    if (missing) markChanged(authority, location, order);
     if (found) remove(found.row.candidate);
   }
 
@@ -348,7 +357,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
     const previous = batch ? batch.previous : checked.authority.outcomes.get(checked.clueRef);
     const history = checked.authority.history.get(location);
-    const stale = (history?.failedAt ?? 0) > checked.order ||
+    const stale = (history?.missingAt ?? 0) > checked.order ||
       (previous && previous.order > checked.order && (batch || (previous.reason && previous.reason !== "CHANGED")));
     // A malformed version cannot order publications. Use the same attempt ordering as a
     // failed lookup, including for private replies that omit a version.
@@ -399,6 +408,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const publication = { site, service, postId, version, code, public: true, bio: post.bio, relation, conflict };
     if (existing && !result.review) {
       const stored = candidates.get(candidate)!;
+      stored.confirmedBy.add(checked.clueRef);
       if (checked.order < stored.order) publication.bio = stored.post.bio;
       stored.order = Math.max(stored.order, checked.order);
       if (stored.post.bio !== publication.bio || stored.post.relation !== relation || stored.post.conflict !== conflict) {
@@ -409,7 +419,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     if (existing) remove(existing.candidate);
     const row = { key, candidate, version };
-    candidates.set(candidate, { row, authority: checked.authority, order: checked.order,
+    candidates.set(candidate, { row, authority: checked.authority, order: checked.order, confirmedBy: new Set([checked.clueRef]),
       disposals: new Set(), post: publication });
     return structuredClone(row);
   }

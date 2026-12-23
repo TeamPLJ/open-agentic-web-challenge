@@ -1282,3 +1282,57 @@ test("the latest explicit value of each D09 field wins independently of four rep
     desk.close();
   }
 });
+
+test("a failed URL attempt does not erase a publication confirmed by an account, in either response order", async t => {
+  fake(t, ["COPY"]);
+  for (const code of ["LOOKUP_FAILED", "DENIED", "UNSUPPORTED", "ERROR"]) {
+    for (const accountFirst of [false, true]) for (const failureFirst of [false, true]) {
+      const { desk, plan } = accountDesk("VIDEO", true);
+      desk.request("COPY", copy);
+      const a = plan(accountFirst ? "ACCOUNT" : "URL"), b = plan(accountFirst ? "URL" : "ACCOUNT");
+      const [account, direct] = accountFirst ? [a, b] : [b, a];
+      if (failureFirst) desk.failed(direct, code);
+      const found = desk.receiveLookup(account, videoLookup(profileTool, framePosts));
+      assert.equal(found.length, 2);
+      let discarded = 0;
+      for (const row of found) {
+        await desk.match({ candidateRef: row.candidate, kind: "COPY" }, policy);
+        desk.onDiscard(row.candidate, row.version, () => discarded++);
+      }
+      if (!failureFirst) desk.failed(direct, code);
+      assert.equal(discarded, 0);
+      assert.ok("qualified" in desk.evidence(found[0].candidate));
+      const current = desk.progress(remote);
+      assert.equal(current.performed.length, 2);
+      assert.equal(current.investigated, 2);
+      assert.deepEqual(current.unchecked, [{ site: "VIDEO", reason: code === "ERROR" ? "UNKNOWN" : code }]);
+      assert.equal(desk.finish(remote).state, "HOLD");
+      assert.equal(discarded, 2);
+    }
+  }
+});
+
+test("overlapping posts keep their other live source when a profile fails or omits a member", () => {
+  for (const change of ["empty", "missing", "failure", "url failure", "url empty", "private"]) {
+    const { desk, plan } = accountDesk("VIDEO", true);
+    const direct = desk.receive(plan("URL"), post);
+    assert.ok(direct);
+    const all = desk.receiveLookup(plan(), videoLookup(profileTool, framePosts));
+    assert.deepEqual(all[0], direct);
+    let discarded = 0;
+    desk.onDiscard(direct.candidate, 1, () => discarded++);
+    if (change === "empty") desk.receiveLookup(plan(), { code: "EMPTY" });
+    if (change === "missing") desk.receiveLookup(plan(), videoLookup(profileTool, [framePosts[1]]));
+    if (change === "failure") desk.failed(plan(), "LOOKUP_FAILED");
+    if (change === "url failure") desk.failed(plan("URL"), "LOOKUP_FAILED");
+    if (change === "url empty") desk.failed(plan("URL"), "EMPTY");
+    if (change === "private") desk.receive(plan("URL"), { ...post, public: false, version: 2 });
+    const removed = change === "url empty" || change === "private";
+    assert.equal(discarded, Number(removed), change);
+    assert.equal("qualified" in desk.evidence(direct.candidate), !removed, change);
+    const report = desk.progress(remote);
+    assert.equal(report.investigated, change === "missing" || change === "url failure" ? 2 : 1, change);
+    if (!removed && change !== "missing") assert.equal(report.unchecked.length, 1);
+    desk.close();
+  }
+});
