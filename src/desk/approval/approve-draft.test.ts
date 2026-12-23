@@ -299,10 +299,10 @@ test("case 19: a copy fingerprint for the video site is STOP", () => {
   assert.deepStrictEqual(approveDraft(refInput({ binding: { site: "VIDEO", origin: "video.example" } })), STOP);
 });
 
-/** A protection or cancellation of the registration `P1`, with the grant of that purpose. */
+/** A protection of `P1` with the grant of that purpose, or its cancellation with the cancel authority. */
 function registration(action: "protect" | "cancel", site: "SOCIAL" | "VIDEO", reason: string) {
   const purpose = action.toUpperCase();
-  return refInput({
+  const input = refInput({
     grantRecord: grantRecord({ purposes: [purpose] }),
     body: { kind: purpose, ref: "P1", requestId: "QP1" },
     binding: {
@@ -314,6 +314,10 @@ function registration(action: "protect" | "cancel", site: "SOCIAL" | "VIDEO", re
       target: "P1",
     },
   });
+  if (action === "protect") return input;
+  const { grant, caseId, account, session } = input.binding as unknown as Record<string, string>;
+  const scope = { caseId, account, session, site, registration: "P1" };
+  return { ...input, grantRecord: undefined, cancelAuthority: { purpose: "CANCEL", active: true, grant, scope } };
 }
 
 const protections: ["SOCIAL" | "VIDEO", string][] = [
@@ -373,12 +377,22 @@ const refused: [string, Record<string, unknown>][] = [
   ["a copy fingerprint from the origin of the other site is STOP", refInput({ binding: { origin: "video.example" } })],
   ["a copy fingerprint of another post version is STOP", refInput({ postVersion: 2 })],
   [
-    "a cancellation on an unknown site is STOP even when the grant lists it",
-    {
-      ...registration("cancel", "SOCIAL", "NCII"),
-      grantRecord: grantRecord({ sites: ["FORUM"], purposes: ["CANCEL"] }),
-      binding: { ...registration("cancel", "SOCIAL", "NCII").binding, site: "FORUM" },
-    },
+    "a cancellation on an unknown site is STOP even when the authority names it",
+    (() => {
+      const input = registration("cancel", "SOCIAL", "NCII") as ReturnType<typeof refInput> & {
+        cancelAuthority: { scope: object };
+      };
+      const { cancelAuthority, binding } = input;
+      return {
+        ...input,
+        binding: { ...binding, site: "FORUM" },
+        cancelAuthority: { ...cancelAuthority, scope: { ...cancelAuthority.scope, site: "FORUM" } },
+      };
+    })(),
+  ],
+  [
+    "a cancellation is STOP with a grant that lists CANCEL and no cancel authority",
+    { ...registration("cancel", "SOCIAL", "NCII"), cancelAuthority: undefined, grantRecord: grantRecord({ purposes: ["CANCEL"] }) },
   ],
 ];
 for (const [name, input] of refused) {

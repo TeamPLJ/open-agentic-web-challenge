@@ -23,6 +23,26 @@ export type ReportBody = { postId: string; formId: string; category: string; req
 /** A copy fingerprint, a protection or its cancellation. */
 export type HashProtectCancelBody = { kind: string; ref: string; requestId: string };
 
+/**
+ * The authority to cancel one registration, held by the tab after the user consented at the time
+ * of cancelling (P14). It is not a D05 grant: a cancellation is not a grant purpose.
+ */
+export type CancelAuthority = {
+  purpose: "CANCEL";
+  active: boolean;
+  grant: string;
+  scope: {
+    caseId: string;
+    account: string;
+    session: string;
+    site: string;
+    registration: string;
+    /** The request and receipt numbers of the registration itself. */
+    requestId: string;
+    receiptId: string;
+  };
+};
+
 export type ApprovalResult =
   | { once: true; binding: Binding; body: ReportBody | HashProtectCancelBody }
   | { state: "STOP"; calls: 0 };
@@ -120,6 +140,21 @@ function isAllowedBy(record: unknown, { caseId, site, grant, purpose }: Binding)
   return Array.isArray(requestIds) && requestIds.length === 0;
 }
 
+/**
+ * Whether the cancel authority covers exactly the registration, case, account, session and site
+ * that were approved. The target of a cancellation is the registration number.
+ */
+export function authorizesCancel(
+  authority: unknown,
+  binding: Pick<Binding, "grant" | "caseId" | "account" | "session" | "site" | "target">,
+): boolean {
+  if (!isPlainRecord(authority) || authority.active !== true || authority.purpose !== "CANCEL") return false;
+  const { grant, scope } = authority;
+  if (grant !== binding.grant || !isPlainRecord(scope)) return false;
+  return scope.caseId === binding.caseId && scope.account === binding.account &&
+    scope.session === binding.session && scope.site === binding.site && scope.registration === binding.target;
+}
+
 /** Whether `origin` is the host of the site, from D04's table. */
 function isOriginOf(site: string, origin: string): boolean {
   return ALLOWED.some((entry) => entry.site === site && entry.host === origin);
@@ -163,11 +198,14 @@ function approvedHashProtectCancel(value: unknown, binding: Binding): HashProtec
 /** The approval of a readable input, or STOP. Reading it may still throw. */
 function decide(input: unknown): ApprovalResult {
   if (!isPlainRecord(input)) return STOP;
-  const { grantRecord, postVersion, restored, approved, active, sent } = input;
+  const { grantRecord, cancelAuthority, postVersion, restored, approved, active, sent } = input;
   if (approved !== true || active !== true || sent !== false || restored !== false) return STOP;
   const binding = readBinding(input.binding);
   if (!binding || postVersion !== binding.version) return STOP;
-  if (!isAllowedBy(grantRecord, binding) || !isOriginOf(binding.site, binding.origin)) return STOP;
+  const allowed = binding.action === "cancel"
+    ? authorizesCancel(cancelAuthority, binding)
+    : isAllowedBy(grantRecord, binding);
+  if (!allowed || !isOriginOf(binding.site, binding.origin)) return STOP;
   const body = binding.action === "report"
     ? approvedReport(input.body, binding)
     : approvedHashProtectCancel(input.body, binding);
@@ -176,8 +214,8 @@ function decide(input: unknown): ApprovalResult {
 }
 
 /**
- * Checks the body the user approved against the grant record and the `binding` of
- * that approval, and gives a one-time approval for exactly that `binding` and
+ * Checks the body the user approved against the grant record (for a cancellation,
+ * the cancel authority) and the `binding` of that approval, and gives a one-time approval for exactly that `binding` and
  * `body`. Pure: it neither calls a tool nor stores or sends anything. A refusal,
  * any mismatch or input it cannot read is STOP, never an exception. Unknown keys of
  * the input and the grant record are ignored; the binding and the body must hold
@@ -186,12 +224,12 @@ function decide(input: unknown): ApprovalResult {
  * The caller's part:
  * - `approved` is true only when the user directly approved this `binding` and
  *   `body` as shown. Do not offer the approval action to the agent as a tool.
- * - `account`, `session` and `answerVersion` are compared with nothing here: hand
- *   over the account and session of the tab as it is now and the answer version of
+ * - `answerVersion` is compared with nothing here, and `account` and `session`
+ *   only with the cancel authority: hand over the account and session of the tab as it is now and the answer version of
  *   D11, and compare them again before sending.
  * - Read `postVersion` again from the current candidates.
- * - A cancellation needs `CANCEL` in the grant, which D05 does not issue today, so
- *   with a D05 grant it is STOP. The team has yet to confirm this.
+ * - A cancellation takes the `cancelAuthority` of the registration, never a D05
+ *   grant.
  * - Do not approve a target that D10 holds, or that D11 blocks or is in a call
  *   that gave CONFLICT or HOLD, and discard the approval already given for it.
  * - Discard an unused approval when the basis, the scope of permission, the

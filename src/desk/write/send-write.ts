@@ -1,3 +1,5 @@
+import { authorizesCancel, type CancelAuthority } from "../approval/approve-draft.ts";
+
 /**
  * The R09 write entry point. It sends at most one report, and only when the
  * approved binding and body match the tab's original as re-read just before sending.
@@ -76,8 +78,6 @@ export type GrantRecord = {
   purposes: string[];
   active: boolean;
   requestIds: unknown[];
-  /** Registrations this grant may cancel, one by one. Missing means no cancel scope. */
-  cancelRefs?: string[];
 };
 
 export type WriteInput = {
@@ -107,6 +107,8 @@ export type TabOriginal = {
   remaining: number;
   material?: Material | null;
   checkedAt?: string;
+  /** Read for CANCEL only, in place of the grant record. */
+  cancelAuthority?: CancelAuthority | null;
 };
 
 export type Attempt = {
@@ -337,7 +339,7 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
     if (!materialValid(material, tab.checkedAt)) return false;
   } else if (isCancel(body)) {
     // The registration must be the one the approved target names.
-    if (body.ref.trim() === "" || binding.target !== `${binding.site}/${body.ref}`) return false;
+    if (body.ref.trim() === "" || binding.target !== body.ref) return false;
   } else if (isProtect(body)) {
     // The approved target must be the protection material, and the material must be the one issued for this approval.
     if (body.ref.trim() === "" || binding.target !== body.ref) return false;
@@ -361,18 +363,24 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
     if (body.category !== binding.reason) return false;
   }
 
-  // The grant must be active in the tab's original and match the binding.
-  const grant = tab.grantRecord;
-  if (grant === null || grant === undefined) return false;
-  if (grant.active !== true || input.active !== grant.active) return false;
-  if (grant.caseId !== binding.caseId || grant.grant !== binding.grant) return false;
-  if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
+  if (isCancel(body)) {
+    // A cancel rests on the consent for this one registration, not on a D05 grant.
+    const authority = tab.cancelAuthority;
+    if (input.active !== true || !authority || !authorizesCancel(authority, binding)) return false;
+    // The numbers already in use are not taken again as the cancel request number.
+    const { requestId, receiptId } = authority.scope;
+    if ([requestId, receiptId, authority.grant, body.ref].includes(body.requestId)) return false;
+  } else {
+    // The grant must be active in the tab's original and match the binding.
+    const grant = tab.grantRecord;
+    if (grant === null || grant === undefined) return false;
+    if (grant.active !== true || input.active !== grant.active) return false;
+    if (grant.caseId !== binding.caseId || grant.grant !== binding.grant) return false;
+    if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
 
-  // A cancel is allowed only for registrations this grant names, one at a time.
-  if (isCancel(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
-
-  // A request number written before with a different body is not reused.
-  if (requestIdReused(grant.requestIds, body)) return false;
+    // A request number written before with a different body is not reused.
+    if (requestIdReused(grant.requestIds, body)) return false;
+  }
 
   // The post version must agree across the approval, the tab, and the post itself.
   if (binding.version !== tab.postVersion) return false;
