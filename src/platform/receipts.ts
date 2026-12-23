@@ -2,7 +2,9 @@ import { record, validSite, type Site } from './common.ts'
 import { requestNumber } from './draft/index.ts'
 
 export type Receipt = { site: Site; requestId: string; receiptId: string; code: 'PENDING'; revision: 1 }
-export type Refused = 'INVALID' | 'NOT_FOUND' | 'CONFLICT' | 'IN_PROGRESS'
+// Every code a site refuses a write with, each time with `stored: 0`. See inbox/README.md.
+export const REFUSED_CODES = ['IN_PROGRESS', 'CONFLICT', 'INVALID', 'NOT_FOUND'] as const
+export type Refused = (typeof REFUSED_CODES)[number]
 export type WriteResult = { reply: Receipt; stored: 0 | 1 } | { code: Refused; stored: 0 }
 export function refused(code: Refused = 'INVALID'): { code: Refused; stored: 0 } {
   return { code, stored: 0 }
