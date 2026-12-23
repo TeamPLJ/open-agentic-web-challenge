@@ -151,8 +151,9 @@ function decideLookup(lookup: Lookup): FollowupResult {
   if (!entry || entry.site !== site || entry.requestId !== requestId) return INVALID;
   if (!matchesReply(lookup, entry)) return INVALID;
   if (entry.code === "NEED_INFO") return decideSupplement(entry, site, target);
-  // Only a looked-up entry has this code, never a reply of the platform. The request may
-  // have arrived, so wait rather than report the same again.
+  // Only an entry of D13 has these two codes, never a reply of the platform. A rejected one
+  // was not stored. An unknown one may have arrived, so wait rather than report the same again.
+  if (entry.code === "REJECTED") return proceed("REJECTED");
   return proceed(entry.code === "UNKNOWN_OUTCOME" ? "WAIT" : NEXT_BY_CODE.get(entry.code));
 }
 

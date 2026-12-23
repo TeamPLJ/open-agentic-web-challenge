@@ -1,8 +1,8 @@
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
 import { isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { isFilled } from "../questions/share-answers.ts";
-import { invalid, isOneOf, isTarget, readEntries, readList, readName } from "./entry.ts";
-import type { Entry, Invalid } from "./entry.ts";
+import { invalid, isOneOf, isTarget, readEntries, readList, readName, readPair, samePair } from "./entry.ts";
+import type { Entry, Invalid, Pair } from "./entry.ts";
 
 export const OUTCOMES = ["HELD", "EXCLUDED", "READY", "WAITING", "UNAVAILABLE"] as const;
 
@@ -13,8 +13,24 @@ type Item = { target: string; outcome: Outcome; reasonCode: string };
 /** A stored entry as the report lists it. An unknown outcome has no `receiptId`. */
 type Receipt = Pick<Entry, "site" | "requestId" | "code" | "receiptId">;
 
+/** The writes that are counted apart. */
+export const PURPOSES = ["REPORT", "HASH", "PROTECT", "CANCEL"] as const;
+
+type Purpose = (typeof PURPOSES)[number];
+
+/** How the writes of one purpose ended. `sent` is the sum of the other three. */
+export type SendCounts = { sent: number; confirmed: number; rejected: number; unknown: number };
+
+type Sent = Pair & { purpose: Purpose };
+
 export type ReportOutput = {
-  report: { counts: Partial<Record<Outcome, number>>; items: Item[]; receipts: Receipt[] };
+  report: {
+    counts: Partial<Record<Outcome, number>>;
+    items: Item[];
+    receipts: Receipt[];
+    /** Only when `attempts` were given. */
+    sends?: Partial<Record<Purpose, SendCounts>>;
+  };
   deletionVerified: false;
 };
 
@@ -80,9 +96,46 @@ function readItems(input: Record<string, unknown>, investigation: unknown, asses
   return new Set(items.map(({ target }) => target)).size === items.length ? items : undefined;
 }
 
+function readSent(value: unknown): Sent | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const { purpose } = value;
+  const pair = readPair(value);
+  return pair && isOneOf(PURPOSES, purpose) ? { ...pair, purpose } : undefined;
+}
+
+/** Which count an entry goes to. A sent pair with no entry has no result yet. */
+function countOf(entry: Entry | undefined): "confirmed" | "rejected" | "unknown" {
+  if (entry?.receiptId !== undefined) return "confirmed";
+  return entry?.code === "REJECTED" ? "rejected" : "unknown";
+}
+
+/**
+ * Each sent pair once, by what its entry says now: a later lookup moves it, it
+ * is not counted again. One with no entry is unknown. `undefined` if a pair has
+ * two purposes, or an entry was never sent.
+ */
+function countSends(attempts: Sent[], entries: Entry[]): ReportOutput["report"]["sends"] {
+  const sent: Sent[] = [];
+  for (const attempt of attempts) {
+    const seen = sent.find((other) => samePair(other, attempt));
+    if (!seen) sent.push(attempt);
+    else if (seen.purpose !== attempt.purpose) return undefined;
+  }
+  if (!entries.every((entry) => sent.some((attempt) => samePair(attempt, entry)))) return undefined;
+  const sends: NonNullable<ReportOutput["report"]["sends"]> = {};
+  for (const attempt of sent) {
+    const counts = (sends[attempt.purpose] ??= { sent: 0, confirmed: 0, rejected: 0, unknown: 0 });
+    const entry = entries.find((other) => samePair(other, attempt));
+    counts.sent += 1;
+    counts[countOf(entry)] += 1;
+  }
+  return sends;
+}
+
 /**
  * Report mode of `updateCard`: what became of every investigated target, sent or
- * not. Besides the two lists, already read, it reads `entries` and `caseId` only.
+ * not. Besides the two lists, already read, it reads `entries`, `caseId` and, to
+ * count what was sent, `attempts` only.
  * What the caller must do is listed on `updateCard`.
  */
 export function reportCase(
@@ -95,5 +148,13 @@ export function reportCase(
   if (!entries || !items) return invalid();
   const counts: ReportOutput["report"]["counts"] = {};
   for (const { outcome } of items) counts[outcome] = (counts[outcome] ?? 0) + 1;
-  return { report: { counts, items, receipts: entries.map(toReceipt) }, deletionVerified: false };
+  const report: ReportOutput["report"] = { counts, items, receipts: entries.map(toReceipt) };
+  const { attempts } = input;
+  if (attempts !== undefined) {
+    const sent = readList(attempts, readSent);
+    const sends = sent && countSends(sent, entries);
+    if (!sends) return invalid();
+    report.sends = sends;
+  }
+  return { report, deletionVerified: false };
 }

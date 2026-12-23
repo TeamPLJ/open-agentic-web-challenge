@@ -95,6 +95,11 @@ function everyKind() {
     cardInput({ ...unwritten, state: "REJECTED", code: "CONFLICT" }),
     cardInput({ ...unwritten, lookupCode: "NOT_FOUND" }),
     { entries: [NEED_INFO, UNKNOWN], investigation: [HELD], caseId: "C6", assessments: [ASSESSMENT] },
+    {
+      entries: [{ ...PAIR, code: "REJECTED", rejectCode: "CONFLICT", revision: 0 }],
+      investigation: [HELD],
+      attempts: [{ ...PAIR, purpose: "REPORT" }],
+    },
   ];
 }
 

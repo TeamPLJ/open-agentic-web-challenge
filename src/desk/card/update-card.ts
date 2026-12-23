@@ -1,12 +1,9 @@
 import { isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { isFilled } from "../questions/share-answers.ts";
-import { invalid, isOneOf, isTarget, mergeEntry, readEntries, readList, readName, readPair, readReceipt, samePair } from "./entry.ts";
+import { invalid, isOneOf, isTarget, mergeEntry, readEntries, readList, readName, readPair, readReceipt, REJECT_CODES, samePair } from "./entry.ts";
 import type { Entry, Invalid, Pair } from "./entry.ts";
 import { reportCase } from "./report.ts";
 import type { ReportOutput } from "./report.ts";
-
-/** The codes a platform rejects a write with. */
-export const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
 
 /** The codes a lookup by the original number fails with. */
 const LOOKUP_CODES = ["NOT_FOUND", "LOOKUP_FAILED"] as const;
@@ -18,7 +15,7 @@ type Card = { caseId: string; entries: Entry[]; attempts: Pair[]; sites: string[
 
 type CardOutput = { caseId: string; entries: Entry[]; waiting: string[]; deletionVerified: false };
 
-/** The card of a result that made no entry, with what to check next. */
+/** The card of a result with no receipt, with what to check next. */
 type UnwrittenOutput = CardOutput & {
   state: "REJECTED" | "VERIFY_ACCOUNT" | "RETRY_CHECK";
   code: UnwrittenCode;
@@ -76,10 +73,17 @@ function applyUnknown(card: Card, requests: unknown): UpdateResult {
   return entries ? toOutput(card, entries) : invalid();
 }
 
-/** A rejection or a failed lookup: no entry, since nothing is known to be received. */
-function toUnwritten(card: Card, requests: unknown, state: UnwrittenOutput["state"], code: UnwrittenCode): UpdateResult {
+/** A rejection or a failed lookup: nothing is known to be received. */
+function toUnwritten(card: Card, pair: Pair, state: UnwrittenOutput["state"], code: UnwrittenCode): UpdateResult {
+  return { ...toOutput(card, card.entries), state, code, requests: [pair], write: false };
+}
+
+/** A rejected attempt stays on the card under its original number, unless the pair already has a result. */
+function applyRejected(card: Card, requests: unknown, rejectCode: (typeof REJECT_CODES)[number]): UpdateResult {
   const pair = readRequest(card, requests);
-  return pair ? { ...toOutput(card, card.entries), state, code, requests: [pair], write: false } : invalid();
+  if (!pair) return invalid();
+  const entries = mergeEntry(card.entries, { ...pair, code: "REJECTED", rejectCode, revision: 0 });
+  return entries ? toUnwritten({ ...card, entries }, pair, "REJECTED", rejectCode) : invalid();
 }
 
 function readAndApply(input: unknown): UpdateResult {
@@ -97,10 +101,11 @@ function readAndApply(input: unknown): UpdateResult {
   if (state === "REJECTED") {
     const { code } = input;
     if (!isOneOf(REJECT_CODES, code)) return invalid();
-    return toUnwritten(card, input.requests, "REJECTED", code);
+    return applyRejected(card, input.requests, code);
   }
   if (!isOneOf(LOOKUP_CODES, lookupCode)) return invalid();
-  return toUnwritten(card, input.requests, LOOKUP_STATES[lookupCode], lookupCode);
+  const pair = readRequest(card, input.requests);
+  return pair ? toUnwritten(card, pair, LOOKUP_STATES[lookupCode], lookupCode) : invalid();
 }
 
 /**
@@ -112,6 +117,10 @@ function readAndApply(input: unknown): UpdateResult {
  *   that a restored request number is this account's before putting it in
  *   `attempts`.
  * - Pass the `entries` of this case only: an entry has no `caseId`.
+ * - To count what was sent, give a report `attempts` too: one record with its
+ *   `purpose` for each write R09 made for this case and account, never for a STOP.
+ * - The case file keeps no purpose and no result. Save reports only, so a restored
+ *   number counts as a REPORT, and as unknown until a lookup gives its receipt.
  * - Build `waiting`, and take a target off once it is sent.
  * - A card restored with no `entries` keeps no number after a failed lookup: keep
  *   the number the case file already holds.

@@ -1,6 +1,5 @@
 import { SITES } from "../../desk/candidates/dedup-candidate.ts";
-import type { Pair } from "../../desk/card/entry.ts";
-import { REJECT_CODES } from "../../desk/card/update-card.ts";
+import { REJECT_CODES, type Pair } from "../../desk/card/entry.ts";
 import { isPlainRecord } from "../../desk/eligibility/check-eligibility.ts";
 import { isFilled } from "../../desk/questions/share-answers.ts";
 import type { Attempt } from "../../desk/write/send-write.ts";

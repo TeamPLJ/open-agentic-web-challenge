@@ -122,3 +122,24 @@ test("an error is gone once a report is shown", () => {
   session.showReport(output([HELD]));
   assert.strictEqual(session.view().error, null);
 });
+
+test("each kind of write sent is shown with how those writes ended", () => {
+  const sends = {
+    CANCEL: { sent: 1, confirmed: 0, rejected: 0, unknown: 1 },
+    REPORT: { sent: 10, confirmed: 7, rejected: 1, unknown: 2 },
+  };
+  const report = shown({ report: { counts: {}, items: [], receipts: [], sends }, deletionVerified: false });
+  assert.deepStrictEqual(report.sends, [
+    "Reports: 10 sent, 7 confirmed, 1 rejected, 2 unknown",
+    "Cancellations: 1 sent, 0 confirmed, 0 rejected, 1 unknown",
+  ]);
+  assert.deepStrictEqual(shown(output()).sends, []);
+});
+
+test("stops on send counts that cannot be read, showing no report", () => {
+  for (const sends of [1, { REPORT: null }, { REPORT: { sent: "10", confirmed: 7, rejected: 1, unknown: 2 } }]) {
+    const { session } = open();
+    session.showReport({ report: { counts: {}, items: [], receipts: [], sends }, deletionVerified: false });
+    assert.strictEqual(session.view().report, null, JSON.stringify(sends));
+  }
+});

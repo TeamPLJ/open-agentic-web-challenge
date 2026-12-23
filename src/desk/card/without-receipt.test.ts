@@ -64,21 +64,41 @@ test("an unknown outcome does not cover a receipt, and a later receipt replaces 
   assert.deepStrictEqual(updateCard(input({ entries: lost.entries, response: PENDING })), card(PENDING));
 });
 
-/** The card of a result that made no entry, with what to check next. */
-function unwritten(state: string, code: string) {
-  return { ...card(), state, code, requests: [PAIR], write: false };
+/** The card of a result with no receipt, with what to check next. */
+function unwritten(state: string, code: string, ...entries: object[]) {
+  return { ...card(...entries), state, code, requests: [PAIR], write: false };
 }
 
+/** The entry a rejected attempt leaves. */
+const rejected = (rejectCode: string) => ({ ...PAIR, code: "REJECTED", rejectCode, revision: 0 });
+
 for (const [number, code] of [[9, "IN_PROGRESS"], [10, "CONFLICT"], [11, "INVALID"], [12, "NOT_FOUND"]] as const) {
-  test(`case ${number}: a write rejected with ${code} makes no entry`, () => {
+  test(`case ${number}: a write rejected with ${code} is kept under its number, with no receipt`, () => {
     const result = updateCard(input({ state: "REJECTED", code, write: false }));
-    assert.deepStrictEqual(result, unwritten("REJECTED", code));
+    assert.deepStrictEqual(result, unwritten("REJECTED", code, rejected(code)));
   });
 }
 
 test("a rejection keeps the stored entries as they are", () => {
   const result = updateCard(input({ state: "REJECTED", code: "CONFLICT", entries: [PENDING] }));
   assert.deepStrictEqual(result, { ...unwritten("REJECTED", "CONFLICT"), entries: [PENDING] });
+});
+
+test("a rejection does not cover an open or received number; a later unknown or receipt replaces it", () => {
+  const rejection = { state: "REJECTED", code: "IN_PROGRESS" };
+  assert.deepStrictEqual(updateCard(input({ ...rejection, entries: [UNKNOWN] })), unwritten("REJECTED", "IN_PROGRESS", UNKNOWN));
+
+  const entries = [rejected("CONFLICT")];
+  assert.deepStrictEqual(updateCard(input({ ...rejection, entries })), unwritten("REJECTED", "IN_PROGRESS", ...entries));
+  assert.deepStrictEqual(updateCard(input({ state: "UNKNOWN_OUTCOME", entries })), card(UNKNOWN));
+  assert.deepStrictEqual(updateCard(input({ entries, response: PENDING })), card(PENDING));
+});
+
+test("a stored rejection needs a known reject code, no receipt and revision 0", () => {
+  for (const broken of [{ rejectCode: undefined }, { rejectCode: "PENDING" }, { receiptId: "RV1" }, { revision: 1 }]) {
+    const entries = [{ ...rejected("CONFLICT"), ...broken }];
+    assert.deepStrictEqual(updateCard(input({ entries, response: PENDING })), INVALID, JSON.stringify(broken));
+  }
 });
 
 test("a rejection needs a known code, no response and an attempted pair", () => {
@@ -99,7 +119,7 @@ test("a rejection needs a known code, no response and an attempted pair", () => 
 test("only the pair's own keys come back in `requests`", () => {
   const requests = [{ ...PAIR, body: "text" }];
   const result = updateCard(input({ state: "REJECTED", code: "CONFLICT", requests }));
-  assert.deepStrictEqual(result, unwritten("REJECTED", "CONFLICT"));
+  assert.deepStrictEqual(result, unwritten("REJECTED", "CONFLICT", rejected("CONFLICT")));
 });
 
 test("case 13: a request number that is not found asks for the account to be checked", () => {

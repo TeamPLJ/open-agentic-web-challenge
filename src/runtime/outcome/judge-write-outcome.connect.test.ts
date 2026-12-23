@@ -48,8 +48,8 @@ test("the receipt of an unknown number, put in twice, stays one entry", () => {
   assert.deepStrictEqual(put(judge({ ...receipt }), first.entries), card(receipt));
 });
 
-test("a rejection is returned with its code and removes no entry", () => {
+test("a rejection is kept under its number with its code and removes no entry", () => {
   const result = put(judge({ code: "CONFLICT", stored: 0 }), [earlier]);
 
-  assert.deepStrictEqual(result, { ...card(earlier), state: "REJECTED", code: "CONFLICT", requests: [pair], write: false });
+  assert.deepStrictEqual(result, { ...card(earlier, { ...pair, code: "REJECTED", rejectCode: "CONFLICT", revision: 0 }), state: "REJECTED", code: "CONFLICT", requests: [pair], write: false });
 });
