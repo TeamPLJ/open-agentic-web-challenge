@@ -34,6 +34,33 @@ test("12: an internal step with remote limit 6 is allowed with remaining 0", () 
   assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 0 });
 });
 
+test("13: a remote attempt that does not include itself (projected remote 0) is blocked by the remote limit", () => {
+  const input = baseInput();
+  input.projected.remote = 0;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
+});
+
+test("14: a restored tab blocks a remote attempt because its general remote limit is 0", () => {
+  const input = baseInput();
+  input.restored = true;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
+});
+
+test("15: a remote limit of 0 blocks the first remote call", () => {
+  const input = baseInput();
+  input.projected.remote = 1;
+  input.limits.remote = 0;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
+});
+
+test("a restored tab still allows an internal step with remaining 0", () => {
+  const input = baseInput();
+  input.restored = true;
+  input.remoteStep = false;
+  input.projected.remote = 0;
+  assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 0 });
+});
+
 // Residual formula: remaining = limit - (projected.remote - 1).
 
 test("residual remote count is limit minus the calls already made before this attempt", () => {
