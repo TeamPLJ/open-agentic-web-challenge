@@ -39,5 +39,14 @@ export function checkBudget(input: BudgetInput): BudgetResult {
     return { allowed: true, remaining: limits.remote - (projected.remote - 1) };
   }
 
+  // Remote blocks (R-2 OVER_BUDGET, limit remote). A restored tab's general remote limit is 0 (test 14).
+  // Ordering against depth/agent/parallel/seconds (R-9) belongs to the ticket that adds those blocks.
+  if (remoteStep && restored) {
+    return { state: "OVER_BUDGET", limit: "remote" };
+  }
+  if (remoteStep && (projected.remote < 1 || projected.remote > limits.remote)) {
+    return { state: "OVER_BUDGET", limit: "remote" };
+  }
+
   throw new Error("checkBudget: blocked outcomes are not implemented yet (R06-02 to R06-05)");
 }
