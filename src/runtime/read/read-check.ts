@@ -92,3 +92,40 @@ export async function runRead(input: ReadInput, deps: ReadDeps): Promise<ReadRes
   await deps.callRemote(input.action, input.args);
   return { args: input.args, remaining, calls: 1 };
 }
+
+// Tab-level quota for public lookups. Held in tab memory only; never saved.
+export type ReadTab = { remaining: number; attempts: string[] };
+export type ReadHeld = { state: "HOLD"; calls: 0 };
+export type ReadFailed = { state: "FAILED"; args: Record<string, unknown>; remaining: number; calls: 1 };
+export type QuotedResult = ReadAllowed | ReadStopped | ReadHeld | ReadFailed;
+
+export function createReadTab(remaining: number): ReadTab {
+  return { remaining, attempts: [] };
+}
+
+// Synchronous check, decrement and attempt record. No await may appear between check and decrement.
+function spendOne(tab: ReadTab, grant: string): "spent" | "held" | "duplicate" {
+  if (tab.remaining < 1) return "held";
+  if (tab.attempts.includes(grant)) return "duplicate";
+  tab.remaining -= 1;
+  tab.attempts.push(grant);
+  return "spent";
+}
+
+// Quota-aware public lookup. Permission checks run first, then the tab's latest remaining decides hold vs send.
+export async function runQuotedRead(input: ReadInput, tab: ReadTab, deps: ReadDeps): Promise<QuotedResult> {
+  // Permission checks run with a placeholder remaining of 1; the real remaining is judged from the tab below.
+  if (!checkBeforeSend({ ...input, remaining: 1 })) return { state: "STOP", calls: 0 };
+
+  const outcome = spendOne(tab, input.grantRecord!.grant);
+  if (outcome === "held") return { state: "HOLD", calls: 0 };
+  if (outcome === "duplicate") return { state: "STOP", calls: 0 };
+
+  try {
+    await deps.callRemote(input.action, input.args);
+  } catch {
+    // Failed or cancelled sends keep the spend: no refund.
+    return { state: "FAILED", args: input.args, remaining: tab.remaining, calls: 1 };
+  }
+  return { args: input.args, remaining: tab.remaining, calls: 1 };
+}
