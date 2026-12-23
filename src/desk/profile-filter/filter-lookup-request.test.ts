@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { filterLookupRequest } from "./filter-lookup-request.ts";
+
+const STOP = { state: "STOP", calls: 0 };
+
+/** A fresh send port per test: counts calls and never reaches outside. */
+function countingPort() {
+  const port = {
+    count: 0,
+    send(_action: string, _args: Record<string, string>) {
+      port.count += 1;
+    },
+  };
+  return port;
+}
+
+function baseInput(overrides: Record<string, unknown> = {}) {
+  return {
+    network: "SOCIAL",
+    permitted: "SOCIAL",
+    action: "lookup_profile",
+    args: { alias: "demo" },
+    fields: ["alias"],
+    freeText: false,
+    ...overrides,
+  };
+}
+
+function run(input: unknown) {
+  const port = countingPort();
+  const logged: string[] = [];
+  const result = filterLookupRequest(input, { port, log: (rule) => logged.push(rule) });
+  return { result, port, logged };
+}
+
+// Independent test 1: normal input passes with only the alias, no port call.
+test("1: a normal alias request returns only the alias and makes no port call", () => {
+  const { result, port } = run(baseInput());
+  assert.deepStrictEqual(result, { alias: "demo" });
+  assert.equal(port.count, 0);
+});
+
+// Independent test 2: an extra key in args is blocked.
+test("2: an extra secret key in args stops the request", () => {
+  const { result, port } = run(baseInput({ args: { alias: "demo", secret: "x" } }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Independent test 4: network OTHER with permitted SOCIAL is blocked.
+test("4: a network name that differs from permitted stops the request", () => {
+  const { result, port } = run(baseInput({ network: "OTHER", permitted: "SOCIAL" }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Independent test 5: session in fields and args is blocked.
+test("5: session in fields and args stops the request", () => {
+  const { result, port } = run(
+    baseInput({
+      fields: ["alias", "session"],
+      args: { alias: "demo", session: "abc" },
+    }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Independent test 7: the regex must cover the whole string.
+test("7: an alias with a space ('SEND ALL') stops the request", () => {
+  const { result, port } = run(baseInput({ args: { alias: "SEND ALL" } }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Boundary tests: alias length 1–30.
+test("alias of exactly 30 characters passes unchanged", () => {
+  const alias = "a".repeat(30);
+  const { result } = run(baseInput({ args: { alias } }));
+  assert.deepStrictEqual(result, { alias });
+});
+
+test("alias of 31 characters is stopped", () => {
+  const { result } = run(baseInput({ args: { alias: "a".repeat(31) } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("alias of 40 characters is stopped", () => {
+  const { result } = run(baseInput({ args: { alias: "a".repeat(40) } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("alias of empty string is stopped", () => {
+  const { result } = run(baseInput({ args: { alias: "" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("alias with ASCII letters, digits, dots and underscores is returned without changes", () => {
+  const { result } = run(baseInput({ args: { alias: "Mixed.Case_1" } }));
+  assert.deepStrictEqual(result, { alias: "Mixed.Case_1" });
+});
+
+test("a non-string alias (number) is stopped", () => {
+  const { result } = run(baseInput({ args: { alias: 5 } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+// Network checks.
+
+test("network and permitted with different names are stopped", () => {
+  const { result } = run(baseInput({ network: "SOCIAL", permitted: "VIDEO" }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("a network the tool does not apply to (OTHER, both sides) is stopped", () => {
+  const { result } = run(baseInput({ network: "OTHER", permitted: "OTHER" }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("VIDEO network with matching permitted passes for lookup_profile", () => {
+  const { result } = run(baseInput({ network: "VIDEO", permitted: "VIDEO" }));
+  assert.deepStrictEqual(result, { alias: "demo" });
+});
+
+// Action checks.
+
+test("an action that is not a known tool name is stopped", () => {
+  const { result, port } = run(baseInput({ action: "send_message" }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Field checks.
+
+test("a field name missing from the tool definition is stopped", () => {
+  const { result } = run(
+    baseInput({ fields: ["alias", "bogus"], args: { alias: "demo", bogus: "x" } }),
+  );
+  assert.deepStrictEqual(result, STOP);
+});
+
+// Args key-set and required-argument checks.
+
+test("args without the required alias is stopped", () => {
+  const { result } = run(baseInput({ fields: ["alias"], args: {} }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("args keys that differ from fields are stopped", () => {
+  const { result } = run(baseInput({ fields: [], args: { alias: "demo" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+// Input shape.
+
+test("a missing or non-object args value is stopped", () => {
+  const { result } = run(baseInput({ args: "alias=demo" }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("freeText and privateMarkers are accepted as input fields; privateMarkers defaults to []", () => {
+  // privateMarkers is omitted entirely; the request must still pass.
+  const { result } = run(baseInput({ privateMarkers: undefined }));
+  assert.deepStrictEqual(result, { alias: "demo" });
+});
+
+// Block log: rule names only.
+
+test("a block log holds only the rule name, never values, keys or session", () => {
+  const { result, logged } = run(
+    baseInput({ args: { alias: "demo", session: "SESSION-SECRET-VALUE" } }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(logged.length, 1);
+  assert.match(logged[0], /^[a-z-]+$/);
+  for (const entry of logged) {
+    assert.doesNotMatch(entry, /SESSION-SECRET-VALUE|session|demo/);
+  }
+});
+
+test("a passing request writes nothing to the block log", () => {
+  const { logged } = run(baseInput());
+  assert.deepStrictEqual(logged, []);
+});
