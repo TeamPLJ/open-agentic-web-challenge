@@ -1,7 +1,7 @@
 import { checkBudget } from "../../runtime/engine/check-budget.ts";
 import { nextAction } from "../../runtime/engine/next-action.ts";
 import { ALLOWED } from "../address/check-address.ts";
-import { dedupCandidate, isPostId, isSiteService, isVersion, sameKey, type Row } from "../candidates/dedup-candidate.ts";
+import { dedupCandidate, isPostId, isSiteService, isVersion, sameKey, type DedupResult, type Row } from "../candidates/dedup-candidate.ts";
 import { isExactText, isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { checkEvidence } from "../evidence/check-evidence.ts";
 import { selectDraftTarget } from "../selection/select-draft-target.ts";
@@ -10,6 +10,7 @@ import { planNextAction, type Plan } from "../planner/plan-next-action.ts";
 import { localChecks, retire, type Budget } from "./checks.ts";
 import type { Choice, Kind } from "./device.ts";
 import { bindIntake, invalid, type Clue, type Intake, type Site } from "./intake.ts";
+import { publicResponse } from "./public-response.ts";
 
 export type Context = {
   caseId: string; person: string; tab: string; space: number;
@@ -22,7 +23,7 @@ export type PublicPost = {
 type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
-type Lookup = { location?: string; reason?: Outcome; order: number };
+type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type History = { version?: number; hidden?: boolean; failedAt?: number; missingAt?: number };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
@@ -31,6 +32,8 @@ type Authority = {
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
 type Ticket = { generation: string; clueRef: string; order: number };
+type Verified = Ticket & { authority: Authority };
+type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = { row: Row; post: PublicPost; authority: Authority; order: number; disposals: Set<() => void> };
 
 const hold = { state: "HOLD" } as const;
@@ -193,27 +196,31 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   // A failed refresh cannot certify that a previous public result is still available.
   // EMPTY carries no version. Fence older replies by attempt order, including a different clue
   // for the same URL. This is not a new post version or proof of deletion.
-  function rejectClue(checked: Ticket & { authority: Authority }, reason: Outcome, reported?: string, hidden = false) {
+  function loseLocation(checked: Verified, location: string, missing: boolean) {
+    const { authority, order } = checked;
+    const found = [...candidates.values()].find(item =>
+      item.authority === authority && JSON.stringify(item.row.key) === location);
+    const history = authority.history.get(location);
+    authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
+      missingAt: Math.max(history?.missingAt ?? 0, missing ? order : 0),
+      hidden: history?.hidden || (missing && (!found || found.order < order)) });
+    if (found && found.order > order) return;
+    markChanged(authority, location, order);
+    if (found) remove(found.row.candidate);
+  }
+
+  function rejectClue(checked: Verified, reason: Outcome, reported?: string, hidden = false) {
     const { authority, clueRef, order } = checked;
     const prior = authority.outcomes.get(clueRef);
     if (prior && (prior.order >= order || reason === "CHANGED")) return;
     const target = authority.clues.get(clueRef);
-    const location = target?.clue === "URL"
-      ? JSON.stringify([caseId, target.site, target.service, target.postId]) : reported ?? prior?.location;
-    if (location && reason !== "CHANGED") {
-      const found = [...candidates.values()].find(item =>
-        item.authority === authority && JSON.stringify(item.row.key) === location);
-      const history = authority.history.get(location);
-      const missing = hidden || (reason === "EMPTY" && target?.clue === "URL");
-      authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
-        missingAt: Math.max(history?.missingAt ?? 0, missing ? order : 0),
-        hidden: history?.hidden || (missing && (!found || found.order < order)) });
-      if (found && found.order > order) {
-        if (!prior) authority.outcomes.set(clueRef, { order, reason });
-        return;
+    if (reason !== "CHANGED") {
+      const locations = new Set(prior?.locations);
+      if (target?.clue === "URL") locations.add(JSON.stringify([caseId, target.site, target.service, target.postId]));
+      if (reported) locations.add(reported);
+      for (const location of locations) {
+        loseLocation(checked, location, (hidden && reported === location) || (reason === "EMPTY" && target?.clue === "URL"));
       }
-      markChanged(authority, location, order);
-      if (found) remove(found.row.candidate);
     }
     authority.outcomes.set(clueRef, { order, reason });
   }
@@ -223,15 +230,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const checked = ticket(plan);
     plans.delete(plan);
     if (!checked) return;
-    const reason = code === "EMPTY" || code === "DENIED" || code === "UNSUPPORTED" || code === "LOOKUP_FAILED"
+    rejectClue(checked, failure(code));
+  }
+
+  function failure(code: string): Outcome {
+    return code === "EMPTY" || code === "DENIED" || code === "UNSUPPORTED" || code === "LOOKUP_FAILED"
       ? code : "UNKNOWN";
-    rejectClue(checked, reason);
   }
 
   function markChanged(authority: Authority, location: string, order = 0) {
     for (const [ref, outcome] of authority.outcomes) {
-      if (outcome.location === location) {
-        authority.outcomes.set(ref, { location, order: Math.max(outcome.order, order), reason: "CHANGED" });
+      if (outcome.locations?.has(location)) {
+        authority.outcomes.set(ref, { ...outcome, order: Math.max(outcome.order, order), reason: "CHANGED" });
       }
     }
   }
@@ -241,31 +251,84 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     markChanged(authority, location);
   }
 
-  /** R08 hands back checked public data, never a proposed target or a predicted version. */
+  /** The executor consumes one complete P04/P05 reply per ticket, never one ticket per item. */
+  function receiveLookup(plan: PublicPlan, response: unknown): Row[] {
+    const checked = ticket(plan);
+    plans.delete(plan);
+    if (!checked) return [];
+    const posts = publicResponse(plan, response);
+    if (typeof posts === "string") {
+      rejectClue(checked, failure(posts));
+      return [];
+    }
+    if (plan.purpose === "PUBLIC") {
+      const row = applyPost(checked, plan, posts[0]);
+      return row ? [row] : [];
+    }
+    const { authority, clueRef, order } = checked;
+    const previous = authority.outcomes.get(clueRef);
+    const before = rows();
+    const batch = dedupCandidate({ caseId, active: true, site: plan.site, code: "MATCH", posts, rows: before,
+      issuedList: posts.map(() => crypto.randomUUID()) });
+    if ("state" in batch) {
+      rejectClue(checked, "UNKNOWN");
+      return [];
+    }
+    const accepted: Row[] = [];
+    const locations = new Set<string>();
+    for (const [index, post] of posts.entries()) {
+      if (live(plan.site as Site) !== authority) return [];
+      locations.add(JSON.stringify([caseId, post.site, post.service, post.postId]));
+      const row = applyPost(checked, plan, post, { previous, before, result: batch.results[index] });
+      if (row) accepted.push(row);
+    }
+    if (live(plan.site as Site) !== authority || (previous && previous.order > order)) return [];
+    let incomplete = accepted.length !== posts.length;
+    for (const previousLocation of previous?.locations ?? []) {
+      if (locations.has(previousLocation)) continue;
+      // No longer in the account result. Do not infer a deletion or fabricate a version.
+      incomplete = true;
+      loseLocation(checked, previousLocation, false);
+    }
+    if (live(plan.site as Site) !== authority) return [];
+    authority.outcomes.set(clueRef, { order, locations, reason: incomplete ? "CHANGED" : undefined });
+    return accepted;
+  }
+
+  /** Only direct addresses and visibility losses can be handled as a single publication.
+   * Reject a split profile reply instead of treating the first item as the whole account. */
   function receive(plan: PublicPlan, post: PublicPost): Row | undefined {
     const checked = ticket(plan);
     plans.delete(plan);
     if (!checked) return;
+    if (plan.purpose === "ACCOUNT" && post?.public !== false) {
+      rejectClue(checked, "UNKNOWN");
+      return;
+    }
+    return applyPost(checked, plan, post);
+  }
+
+  function applyPost(checked: Verified, plan: PublicPlan, post: PublicPost, batch?: BatchItem): Row | undefined {
     // A consumed ticket needs an outcome even if the peer supplied no usable publication.
     const reject = (reason: Outcome, location?: string, hidden?: boolean) => {
-      rejectClue(checked, reason, location, hidden);
+      if (!batch) rejectClue(checked, reason, location, hidden);
       return undefined;
     };
     if (post?.site !== plan.site || !isSiteService(post.site, post.service) || !isPostId(post.postId) ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
           post.service !== plan.service || post.postId !== plan.postId)) return reject("UNKNOWN");
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
-    const previous = checked.authority.outcomes.get(checked.clueRef);
+    const previous = batch ? batch.previous : checked.authority.outcomes.get(checked.clueRef);
     const history = checked.authority.history.get(location);
     const stale = (history?.failedAt ?? 0) > checked.order ||
-      (previous?.reason && previous.reason !== "CHANGED" && previous.order > checked.order);
+      (previous && previous.order > checked.order && (batch || (previous.reason && previous.reason !== "CHANGED")));
     // A malformed version cannot order publications. Use the same attempt ordering as a
     // failed lookup, including for private replies that omit a version.
     if (!isVersion(post.version)) return stale ? reject("CHANGED") : reject("UNKNOWN", location, post.public === false);
     if (history?.version !== undefined && (post.version < history.version ||
         (history.hidden && post.version === history.version))) return reject("CHANGED");
     const last = Math.max(checked.order, previous?.order ?? 0);
-    const all = rows();
+    const all = batch?.before ?? rows();
     if (sources.get(plan.site as Site) !== checked.authority) return;
     const existing = all.find(row => sameKey(row.key, [caseId, post.site, post.service, post.postId]));
     // Attempt order controls admission, post version controls invalidation. A response that
@@ -281,16 +344,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       return reject("CHANGED");
     }
     if (post.public !== true || post.code !== "MATCH") {
-      checked.authority.outcomes.set(checked.clueRef, { location, order: last, reason: "CHANGED" });
+      const locations = new Set(previous?.locations);
+      locations.add(location);
+      checked.authority.outcomes.set(checked.clueRef, { locations, order: last, reason: "CHANGED" });
       recordChange(checked.authority, location, post.version, true);
       if (existing) remove(existing.candidate);
       return;
     }
-    const result = dedupCandidate({ caseId, active: true, post, rows: all, issued: crypto.randomUUID() });
+    const result = batch?.result ?? dedupCandidate({ caseId, active: true, post, rows: all, issued: crypto.randomUUID() });
     if ("state" in result) return reject(existing && post.version < existing.version ? "CHANGED" : "UNKNOWN");
     const { key, candidate, version } = result;
     checked.authority.history.set(location, { ...history, version, hidden: false });
-    checked.authority.outcomes.set(checked.clueRef, { location, order: last });
+    if (!batch) checked.authority.outcomes.set(checked.clueRef, { locations: new Set([location]), order: last });
     const { site, service, postId, code, bio, relation, conflict } = post;
     const publication = { site, service, postId, version, code, public: true, bio, relation, conflict };
     if (existing && !result.review) {
@@ -438,7 +503,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, plan, receive, failed, unavailable, evidence, prepare, onDiscard, request, match,
+  return { authorize, publicScope, plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
     revoke: checks.withdraw, close };
 }

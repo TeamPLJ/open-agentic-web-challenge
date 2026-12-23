@@ -2,6 +2,8 @@ import { bindIntake } from "./intake.ts";
 import { issueGrant } from "../grants/issue-grant.ts";
 import { readFileSync } from "node:fs";
 import { selectVideoTool } from "../../platform/video-agent/index.ts";
+import { lookup as videoLookup } from "../../platform/video-mcp/index.ts";
+import { lookup as socialLookup } from "../../platform/social-mcp/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkEligibility } from "../eligibility/check-eligibility.ts";
@@ -9,7 +11,7 @@ import { checkBudget } from "../../runtime/engine/check-budget.ts";
 import { planNextAction } from "../planner/plan-next-action.ts";
 import { nextAction } from "../../runtime/engine/next-action.ts";
 import type { TestContext } from "node:test";
-import { startInvestigation } from "./investigation.ts";
+import { startInvestigation, type PublicPlan } from "./investigation.ts";
 import { Device, type DeviceModule, type Kind, type Receipt, type LocalScope, type Comparison } from "./device.ts";
 import { recordGlobalIo } from "../testing/io-guard.ts";
 
@@ -88,6 +90,14 @@ function candidate(desk: ReturnType<typeof open>, version = 1) {
   const row = desk.receive(plan, { ...post, version });
   assert.ok(row);
   return row;
+}
+
+// P05 wraps even one matching video in a list. Private notifications have no public envelope.
+function publication(desk: ReturnType<typeof open>, plan: PublicPlan, version: number, visible = true) {
+  if (!visible || plan.purpose === "PUBLIC") return desk.receive(plan, { ...post, version, public: visible, alias: "ok" });
+  return desk.receiveLookup(plan, { site: "VIDEO", code: "MATCH", posts: [
+    { service: "VIDEO", postId: "51", version, alias: "ok" },
+  ] })[0];
 }
 
 function receipt(scope: LocalScope): Receipt {
@@ -668,7 +678,7 @@ test("invalid and stale results on a second clue remain unverified without a ret
     desk.unavailable(row.candidate, 4);
     const second = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: account.clueRef }, remote);
     assert.ok("purpose" in second);
-    assert.equal(desk.receive(second, { ...post, version, alias: "ok" }), undefined);
+    assert.equal(publication(desk, second, version), undefined);
     const end = desk.finish(remote);
     assert.equal(end.state, "HOLD");
     assert.deepEqual(end.unchecked.map(item => item.reason), ["CHANGED", version === 3 ? "CHANGED" : "UNKNOWN"]);
@@ -900,7 +910,7 @@ test("empty address before a pending account reply prevents resurrection at the 
   const later = desk.plan({ ...byUrl, clueRef: url.clueRef }, remote);
   assert.ok("purpose" in earlier && "purpose" in later);
   desk.failed(later, "EMPTY");
-  assert.equal(desk.receive(earlier, { ...post, alias: "ok" }), undefined);
+  assert.equal(publication(desk, earlier, 1), undefined);
   const final = desk.finish(remote);
   assert.equal(final.investigated, 0);
   assert.deepEqual(final.unchecked.map(item => item.reason), ["EMPTY", "CHANGED"]);
@@ -973,7 +983,7 @@ test("an empty refresh cannot lower the version floor for a later clue on the sa
     desk.failed(refresh, "EMPTY");
     const next = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: account.clueRef }, remote);
     assert.ok("purpose" in next);
-    assert.equal(!!desk.receive(next, { ...post, version, alias: "ok" }), version > 3);
+    assert.equal(!!publication(desk, next, version), version > 3);
     desk.close();
   }
 });
@@ -993,10 +1003,10 @@ test("late replies still bound the newest safe version across URL and account fa
         const a = attempt(source), b = attempt(source), c = attempt(source === "URL" ? "ACCOUNT" : "URL");
         let last = "", invalidated = 0;
         for (const step of sequence) {
-          if (step === "a") desk.receive(a, { ...post, alias: "ok", version: 4, public: isPublic });
+          if (step === "a") publication(desk, a, 4, isPublic);
           if (step === "b") desk.failed(b, failure);
           if (step === "c") {
-            const row = desk.receive(c, { ...post, alias: "ok", version });
+            const row = publication(desk, c, version);
             if (row) {
               last = row.candidate;
               desk.onDiscard(last, version, () => invalidated++);
@@ -1027,7 +1037,7 @@ test("a stale account failure cannot roll back a newer private address decision 
       assert.ok("purpose" in plan);
       return plan;
     };
-    if (registered) assert.ok(desk.receive(lookup(true), { ...post, alias: "ok" }));
+    if (registered) assert.ok(publication(desk, lookup(true), 1));
     const a = lookup(true), b = lookup(), c = lookup();
     for (const step of sequence) {
       if (step === "a") {
@@ -1043,4 +1053,162 @@ test("a stale account failure cannot roll back a newer private address decision 
     assert.equal(lookup().purpose, "PUBLIC");
     desk.close();
   }
+});
+
+const profileTool = { action: "lookup_profile", args: { alias: "ok" } } as const;
+const framePosts = ["51", "52"].map(postId => ({ service: "VIDEO", postId, version: 1, alias: "ok" }));
+
+function accountDesk(site: "VIDEO" | "SOCIAL" = "VIDEO", withAddress = false) {
+  const desk = open({ clue: withAddress ? input.clue : undefined, captures: [
+    { ocr: "ok", edited: "ok", confirmed: true, site },
+  ] }, () => ({ ...context, site, origin: site === "VIDEO" ? context.origin : "https://social.example" }));
+  const refs = desk.authorize(site, consent);
+  function plan(clue = "ACCOUNT") {
+    const clueRef = refs.find(entry => entry.clue === clue)?.clueRef;
+    const planned = desk.plan({ site, type: "NCII", clue, clueRef }, remote);
+    assert.ok("purpose" in planned);
+    return planned;
+  }
+  return { desk, plan };
+}
+
+test("P04 and P05 account lists reach D08 as one reply with every location and its own checks", async t => {
+  const { calls } = fake(t, ["COPY"]);
+  for (const site of ["VIDEO", "SOCIAL"] as const) {
+    const { desk, plan } = accountDesk(site);
+    const account = plan();
+    const result = site === "VIDEO" ? videoLookup(profileTool, framePosts) :
+      socialLookup(profileTool, ["PROFILE", "PHOTO"].map(service => ({ service, postId: "17", alias: "ok", version: 1 })));
+    desk.request("COPY", copy);
+    const found = desk.receiveLookup(account, result);
+    assert.equal(found.length, 2);
+    assert.deepEqual(found.map(row => row.key.slice(2)), site === "VIDEO"
+      ? [["VIDEO", "51"], ["VIDEO", "52"]] : [["PROFILE", "17"], ["PHOTO", "17"]]);
+    assert.notEqual(found[0].candidate, found[1].candidate);
+    assert.deepEqual(desk.receiveLookup(account, result), []);
+    assert.deepEqual(desk.receiveLookup(plan(), result), found);
+    assert.equal(desk.progress(remote).skipped.length, 2);
+    await desk.match({ candidateRef: found[0].candidate, kind: "COPY" }, policy);
+    const partial = desk.finish(remote);
+    assert.equal(partial.state, "REPLAN");
+    assert.equal(partial.investigated, 2);
+    assert.equal(partial.skipped[0].candidateRef, found[1].candidate);
+    await desk.match({ candidateRef: found[1].candidate, kind: "COPY" }, policy);
+    assert.equal(desk.finish(remote).state, "CHECKED");
+  }
+  assert.equal(calls.length, 4);
+});
+
+test("an account refresh invalidates missing members, drops late older lists and revokes every remaining row on failure", () => {
+  const { desk, plan } = accountDesk();
+  const all = videoLookup(profileTool, framePosts);
+  const initial = desk.receiveLookup(plan(), all);
+  let discarded = 0;
+  for (const row of initial) desk.onDiscard(row.candidate, row.version, () => discarded++);
+  const previous = plan(), latest = plan();
+  const partial = desk.receiveLookup(latest, videoLookup(profileTool, [framePosts[0]]));
+  assert.deepEqual(partial, [initial[0]]);
+  assert.equal(discarded, 1);
+  assert.deepEqual(desk.receiveLookup(previous, all), []);
+  assert.equal(desk.progress(remote).investigated, 1);
+  assert.equal(desk.progress(remote).state, "HOLD");
+  assert.deepEqual(desk.evidence(initial[1].candidate), { state: "HOLD" });
+  assert.equal(desk.receiveLookup(plan(), all).length, 2);
+  desk.receiveLookup(plan(), videoLookup(profileTool, []));
+  assert.equal(discarded, 2);
+  const report = desk.finish(remote);
+  assert.equal(report.state, "HOLD");
+  assert.equal(report.investigated, 0);
+  assert.deepEqual(report.unchecked, [{ site: "VIDEO", reason: "EMPTY" }]);
+});
+
+test("a mixed or malformed list cannot leave an unearned CHECKED or a partial publication", () => {
+  for (const extra of [null, framePosts[0], { ...framePosts[1], alias: "other" }, { ...framePosts[1], version: 0 },
+    { ...framePosts[1], service: "PHOTO" }, { ...framePosts[1], public: false }, { ...framePosts[1], score: 7 }]) {
+    const { desk, plan } = accountDesk();
+    const request = plan();
+    assert.deepEqual(desk.receiveLookup(request, { site: "VIDEO", code: "MATCH", posts: [framePosts[0], extra] }), []);
+    assert.deepEqual(desk.receiveLookup(request, videoLookup(profileTool, framePosts)), []);
+    const report = desk.finish(remote);
+    assert.equal(report.investigated, 0);
+    assert.equal(report.state, "HOLD");
+    assert.equal(report.unchecked[0].reason, "UNKNOWN");
+  }
+});
+
+test("overlapping URL and account share one candidate, reject cross-site or stale replies and retain the other row", () => {
+  const { desk, plan } = accountDesk("VIDEO", true);
+  const direct = videoLookup({ action: "get_post_public", args: { service: "VIDEO", postId: "51" } }, framePosts);
+  const url = desk.receiveLookup(plan("URL"), direct);
+  const all = desk.receiveLookup(plan(), videoLookup(profileTool, framePosts));
+  assert.equal(all.length, 2);
+  assert.deepEqual(url, [all[0]]);
+  assert.equal(desk.progress(remote).investigated, 2);
+  desk.unavailable(all[0].candidate, 2);
+  const refresh = desk.receiveLookup(plan(), videoLookup(profileTool, framePosts));
+  assert.deepEqual(refresh, [all[1]]);
+  assert.equal(desk.progress(remote).state, "HOLD");
+  const issued = plan();
+  desk.withdraw("VIDEO");
+  desk.authorize("VIDEO", consent);
+  assert.deepEqual(desk.receiveLookup(issued, videoLookup(profileTool, framePosts)), []);
+  assert.equal(desk.progress(remote).investigated, 0);
+  desk.close();
+});
+
+test("URL envelopes accept only the selected location in the P04 single or P05 list shape", () => {
+  const desk = open({ clue: "https://social.example/PHOTO/17" },
+    () => ({ ...context, site: "SOCIAL", origin: "https://social.example" }));
+  desk.authorize("SOCIAL", consent);
+  const request = desk.plan({ ...byUrl, site: "SOCIAL" }, remote);
+  assert.ok("purpose" in request);
+  const social = socialLookup({ action: "get_post_public", args: { service: "PHOTO", postId: "17" } },
+    [{ service: "PHOTO", postId: "17", version: 1 }]);
+  assert.equal(desk.receiveLookup(request, social).length, 1);
+  assert.equal(desk.finish(remote).state, "CHECKED");
+  for (const invalid of [social, videoLookup(profileTool, framePosts),
+    { site: "VIDEO", code: "MATCH", posts: [framePosts[1]] }]) {
+    const { desk, plan } = accountDesk("VIDEO", true);
+    assert.deepEqual(desk.receiveLookup(plan("URL"), invalid), []);
+    assert.equal(desk.progress(policy).investigated, 0);
+    desk.close();
+  }
+});
+
+test("splitting a profile result over the old per-address input cannot pass as a completed lookup", () => {
+  const { desk, plan } = accountDesk();
+  const account = plan();
+  for (const row of framePosts) assert.equal(desk.receive(account, { ...post, ...row }), undefined);
+  const report = desk.finish(remote);
+  assert.equal(report.state, "HOLD");
+  assert.equal(report.investigated, 0);
+  assert.equal(report.unchecked[0].reason, "UNKNOWN");
+});
+
+test("a visibility change for one member does not detach the rest from their account grant", () => {
+  const { desk, plan } = accountDesk();
+  const found = desk.receiveLookup(plan(), videoLookup(profileTool, framePosts));
+  assert.equal(found.length, 2);
+  desk.receive(plan(), { ...post, alias: "ok", public: false, version: 2 });
+  assert.equal(desk.progress(policy).investigated, 1);
+  desk.failed(plan(), "LOOKUP_FAILED");
+  assert.equal(desk.progress(policy).investigated, 0);
+  assert.equal(desk.finish(policy).state, "HOLD");
+});
+
+test("a single P05 result with 100 posts keeps all 80 unperformed checks after the first 20", async t => {
+  const { calls } = fake(t, ["COPY"]);
+  const { desk, plan } = accountDesk();
+  desk.request("COPY", copy);
+  const reply = videoLookup(profileTool, Array.from({ length: 100 }, (_, n) => ({ ...framePosts[0], postId: String(n) })));
+  const found = desk.receiveLookup(plan(), reply);
+  assert.equal(found.length, 100);
+  for (const row of found.slice(0, 20)) await desk.match({ candidateRef: row.candidate, kind: "COPY" }, policy);
+  assert.equal(calls.length, 20);
+  const result = desk.finish(policy);
+  assert.equal(result.state, "REPLAN");
+  assert.equal(result.investigated, 100);
+  assert.equal(result.performed.length, 20);
+  assert.equal(result.skipped.length, 80);
+  assert.equal(desk.finish(policy, "STOP").state, "STOPPED");
 });
