@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>R02 브라우저 시험</title>
+<style>
+  body { font: 14px/1.5 system-ui, sans-serif; margin: 24px; }
+  table { border-collapse: collapse; }
+  td, th { border: 1px solid #ccc; padding: 2px 8px; text-align: left; }
+  .fail { background: #fdd; }
+</style>
+</head>
+<body>
+<h1>R02 브라우저 시험</h1>
+<p id="summary" data-testid="summary">실행 중…</p>
+<table><thead><tr><th>묶음</th><th>시나리오</th><th>결과</th></tr></thead><tbody id="rows"></tbody></table>
+<script type="module">
+  // 시험 장치만 fetch로 명세 파일을 읽습니다. 판정·변환 함수를 돌리는 동안에는 fetch를 감시합니다.
+  import { checkNetworkDefinition, checkPublicNetworks, toDefinitionInput, checkDefinitionSchema } from "../index.mjs";
+  import { judgeCounterexamples, converterCases, schemaCases, schemaCaseDefinition, virtualDeskDefinition, DESK_ENTRY } from "./cases.mjs";
+
+  const spec = await (await fetch("./fixtures/R02.json")).json();
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const results = [];
+  const check = (group, scenario, actual, expected) =>
+    results.push({ group, scenario, pass: same(actual, expected), actual, expected });
+
+  // 감시 시작: 판정·변환 중 네트워크·저장소·로그 접근을 기록합니다.
+  const touched = [];
+  const WATCHED = ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "localStorage", "sessionStorage", "indexedDB", "caches", "Worker"];
+  const saved = WATCHED.map((name) => [name, Object.getOwnPropertyDescriptor(window, name)]);
+  for (const name of WATCHED) {
+    Object.defineProperty(window, name, { configurable: true, get() { touched.push(name); return () => { throw new Error(name); }; } });
+  }
+  const savedConsole = { ...console };
+  for (const m of ["log", "info", "warn", "error", "debug"]) console[m] = () => touched.push(`console.${m}`);
+  const savedBeacon = navigator.sendBeacon;
+  navigator.sendBeacon = () => touched.push("sendBeacon");
+
+  try {
+    for (const { scenario, input, expected } of spec.tests) check("명세", scenario, checkNetworkDefinition(structuredClone(input)), expected);
+    for (const { scenario, input, expected } of judgeCounterexamples(spec.tests[0].input)) check("반례", scenario, checkNetworkDefinition(input), expected);
+    check("변환", "가상 DESK → 명세 정상 입력", toDefinitionInput({ ...DESK_ENTRY }, { "desk.network.json": virtualDeskDefinition() }).input, spec.tests[0].input);
+    for (const { scenario, network, definitions, expected, inputHas } of converterCases()) {
+      const { input } = toDefinitionInput(network, definitions);
+      const picked = Object.fromEntries(Object.keys(inputHas ?? {}).map((k) => [k, input[k]]));
+      check("변환", scenario, { output: checkNetworkDefinition(input), picked }, { output: expected, picked: inputHas ?? {} });
+    }
+    for (const c of schemaCases()) {
+      const { valid, problems } = checkDefinitionSchema(schemaCaseDefinition(c), { front: "Intake" });
+      const fails = [...new Set(problems.filter((p) => p.level === "FAIL").map((p) => p.rule))].sort();
+      check("스키마", c.scenario, { valid, fails }, { valid: c.valid, fails: [...c.fails].sort() });
+    }
+    check("R01 결과", "배포 오류면 빈 배열", checkPublicNetworks({ state: "INVALID" }, {}), []);
+    check("R01 결과", "공개 목록 판정",
+      checkPublicNetworks({ networks: [{ ...DESK_ENTRY }] }, { "desk.network.json": virtualDeskDefinition() }).map((r) => r.output),
+      [{ start: "Intake", available: ["SOCIAL", "VIDEO"] }]);
+  } finally {
+    for (const [name, d] of saved) { if (d) Object.defineProperty(window, name, d); else delete window[name]; }
+    Object.assign(console, savedConsole);
+    navigator.sendBeacon = savedBeacon;
+  }
+  check("부수 효과", "감시한 전역 접근 0회", touched, []);
+
+  const rows = document.getElementById("rows");
+  for (const r of results) {
+    const tr = document.createElement("tr");
+    if (!r.pass) tr.className = "fail";
+    for (const text of [r.group, r.scenario, r.pass ? "통과" : `실패: ${JSON.stringify(r.actual)}`]) {
+      const td = document.createElement("td"); td.textContent = text; tr.append(td);
+    }
+    rows.append(tr);
+  }
+  const failed = results.filter((r) => !r.pass);
+  document.getElementById("summary").textContent = `${results.length}건 중 통과 ${results.length - failed.length}, 실패 ${failed.length}`;
+  window.__r02 = { total: results.length, failed: failed.map((r) => r.scenario), touched };
+</script>
+</body>
+</html>
