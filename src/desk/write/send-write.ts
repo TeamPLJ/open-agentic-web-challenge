@@ -172,6 +172,24 @@ function bindingMatches(approval: Approval, body: WriteBody, current: Binding): 
   return true;
 }
 
+/** The five fields that define the scope of an unresolved attempt. */
+const SCOPE_KEYS = ["caseId", "site", "account", "purpose", "target"] as const satisfies readonly (keyof Binding)[];
+
+/**
+ * True when an unresolved record blocks this send: its scope is incomplete (so it cannot be
+ * known whether it applies), or every scope field matches the approved binding.
+ * Records on another target or purpose do not block.
+ */
+function unresolvedBlocks(unresolved: unknown[], binding: Binding): boolean {
+  for (const record of unresolved) {
+    if (typeof record !== "object" || record === null) return true;
+    const scope = record as Record<string, unknown>;
+    if (SCOPE_KEYS.some((key) => typeof scope[key] !== "string" || scope[key].trim() === "")) return true;
+    if (SCOPE_KEYS.every((key) => scope[key] === binding[key])) return true;
+  }
+  return false;
+}
+
 /** Every rule that must hold before the one tool call. Any failure is a STOP with no call. */
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
@@ -189,6 +207,9 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
   if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
+
+  // No unresolved attempt on the same case, account, site, purpose and target, and no record with an incomplete scope.
+  if (unresolvedBlocks(tab.unresolved, binding)) return false;
   if (body.requestId.trim() === "") return false;
 
   if (isHash(body)) {
