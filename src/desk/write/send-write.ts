@@ -28,10 +28,19 @@ export type ReportBody = {
   requestId: string;
 };
 
+/** The cancel body names one registration (`ref`) and a new request number. */
+export type CancelBody = {
+  kind: string;
+  ref: string;
+  requestId: string;
+};
+
+export type WriteBody = ReportBody | CancelBody;
+
 export type Approval = {
   once: boolean;
   binding: Binding;
-  body: ReportBody;
+  body: WriteBody;
 };
 
 export type GrantRecord = {
@@ -41,6 +50,8 @@ export type GrantRecord = {
   purposes: string[];
   active: boolean;
   requestIds: unknown[];
+  /** Registrations this grant may cancel, one by one. Missing means no cancel scope. */
+  cancelRefs?: string[];
 };
 
 export type WriteInput = {
@@ -48,7 +59,7 @@ export type WriteInput = {
   grantRecord: GrantRecord | null;
   postVersion: number;
   approval: Approval;
-  body: ReportBody;
+  body: WriteBody;
   active: boolean;
   current: Binding;
   attempted: boolean;
@@ -93,14 +104,14 @@ export type WritePorts = {
    */
   reserve(reservation: Reservation): { remaining: number } | null;
   /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
-  send(args: ReportBody): Promise<SendOutcome>;
+  send(args: WriteBody): Promise<SendOutcome>;
 };
 
 export type WriteResult =
   | { state: "STOP"; attempted: boolean; calls: 0 }
   | {
       state: "SENT" | "UNRESOLVED";
-      args: ReportBody;
+      args: WriteBody;
       site: string;
       requestId: string;
       attempt: Attempt;
@@ -124,7 +135,22 @@ const BINDING_KEYS = [
   "answerVersion",
 ] as const satisfies readonly (keyof Binding)[];
 
-const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
+const REPORT_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
+const CANCEL_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof CancelBody)[];
+
+function isReportBody(body: WriteBody): body is ReportBody {
+  return "postId" in body;
+}
+
+function isCancelBody(body: WriteBody): body is CancelBody {
+  return "ref" in body && !("postId" in body);
+}
+
+/** Per purpose: the action name, the body shape it must have, and the body keys it compares. */
+const PURPOSE_RULES = new Map<string, { action: string; keys: readonly string[]; is: (body: WriteBody) => boolean }>([
+  ["REPORT", { action: "report", keys: REPORT_KEYS, is: isReportBody }],
+  ["CANCEL", { action: "cancel", keys: CANCEL_KEYS, is: isCancelBody }],
+]);
 
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
@@ -141,14 +167,24 @@ function stop(input: WriteInput): WriteResult {
 }
 
 /** True when every binding key matches the tab's current state and the body matches the approved body. */
-function bindingMatches(approval: Approval, body: ReportBody, current: Binding): boolean {
+function bindingMatches(approval: Approval, body: WriteBody, current: Binding, keys: readonly string[]): boolean {
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
-  for (const key of BODY_KEYS) {
-    if (approval.body[key] !== body[key]) return false;
+  const approved = approval.body as unknown as Record<string, unknown>;
+  const sent = body as unknown as Record<string, unknown>;
+  for (const key of keys) {
+    if (approved[key] !== sent[key]) return false;
   }
   return true;
+}
+
+/** Copies only the fields the purpose allows, so the send carries nothing else. */
+function copyBody(keys: readonly string[], source: WriteBody): WriteBody {
+  const out: Record<string, unknown> = {};
+  const from = source as unknown as Record<string, unknown>;
+  for (const key of keys) out[key] = from[key];
+  return out as unknown as WriteBody;
 }
 
 /** Every rule that must hold before the one tool call. Any failure is a STOP with no call. */
@@ -159,21 +195,31 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-  if (binding.purpose !== "REPORT" || binding.action !== "report") return false;
-  if (!bindingMatches(approval, body, tab.current)) return false;
+
+  // The purpose picks the action and the body shape. The approved and sent bodies must both have it.
+  const rule = PURPOSE_RULES.get(binding.purpose);
+  if (rule === undefined || binding.action !== rule.action) return false;
+  if (!rule.is(approval.body) || !rule.is(body)) return false;
+  if (!bindingMatches(approval, body, tab.current, rule.keys)) return false;
 
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
   if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
 
-  // The post number must be the one the approved target names.
-  if (binding.target !== `${binding.site}/${body.postId}`) return false;
-  if (body.requestId.trim() === "") return false;
+  if (isReportBody(body)) {
+    // The post number must be the one the approved target names.
+    if (binding.target !== `${binding.site}/${body.postId}`) return false;
+    if (body.requestId.trim() === "") return false;
 
-  // Form must belong to the target site, and the reason must match the issued category.
-  const kind = FORM_KIND[body.formId];
-  if (kind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(kind) ?? false)) return false;
-  if (body.category !== binding.reason) return false;
+    // Form must belong to the target site, and the reason must match the issued category.
+    const kind = FORM_KIND[body.formId];
+    if (kind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(kind) ?? false)) return false;
+    if (body.category !== binding.reason) return false;
+  } else {
+    // The registration must be the one the approved target names.
+    if (binding.target !== `${binding.site}/${body.ref}`) return false;
+    if (body.requestId.trim() === "") return false;
+  }
 
   // The grant must be active in the tab's original and match the binding.
   const grant = tab.grantRecord;
@@ -181,6 +227,9 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (grant.active !== true || input.active !== grant.active) return false;
   if (grant.caseId !== binding.caseId || grant.grant !== binding.grant) return false;
   if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
+
+  // A cancel is allowed only for registrations this grant names, one at a time.
+  if (isCancelBody(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
 
   // The post version must agree across the approval, the tab, and the post itself.
   if (binding.version !== tab.postVersion) return false;
@@ -205,13 +254,9 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const tab = ports.readTab();
   if (!mayReport(input, tab)) return stop(input);
 
-  const body: ReportBody = {
-    postId: input.body.postId,
-    formId: input.body.formId,
-    category: input.body.category,
-    requestId: input.body.requestId,
-  };
   const { binding } = input.approval;
+  const keys = PURPOSE_RULES.get(binding.purpose)?.keys ?? [];
+  const body = copyBody(keys, input.body);
   const attempt: Attempt = {
     caseId: binding.caseId,
     site: binding.site,
@@ -227,7 +272,7 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
 
   let outcome: SendOutcome | undefined;
   try {
-    outcome = await ports.send({ ...body });
+    outcome = await ports.send({ ...body } as WriteBody);
   } catch {
     outcome = undefined;
   }
