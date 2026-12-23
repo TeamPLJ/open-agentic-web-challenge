@@ -15,6 +15,10 @@ export type Receipt = {
   revision: 1;
 };
 
+const REJECTION_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
+
+export type RejectionCode = (typeof REJECTION_CODES)[number];
+
 export type WriteOutcome =
   | { response: Receipt }
   | {
@@ -23,6 +27,13 @@ export type WriteOutcome =
       requests: { site: string; requestId: string }[];
       write: false;
       attempt: Attempt;
+    }
+  | {
+      /** The site said it did not save this attempt. It ends this attempt only. */
+      state: "REJECTED";
+      code: RejectionCode;
+      requests: { site: string; requestId: string }[];
+      write: false;
     }
   | { state: "UNSENT" }
   | { state: "INVALID" };
@@ -65,6 +76,19 @@ function firstReceipt(response: unknown, attempt: Attempt): Receipt | null {
   return { site: attempt.site, requestId: attempt.requestId, receiptId, code, revision };
 }
 
+/**
+ * The code of an explicit rejection of this attempt, or null. A rejection states that nothing was
+ * stored and carries no receipt number. A site or request number it names must be the original one.
+ */
+function rejectionCode(response: unknown, attempt: Attempt): RejectionCode | null {
+  const reply = asRecord(response);
+  if (reply === null) return null;
+  if ("site" in reply && reply.site !== attempt.site) return null;
+  if ("requestId" in reply && reply.requestId !== attempt.requestId) return null;
+  if (reply.stored !== 0 || "receiptId" in reply) return null;
+  return REJECTION_CODES.find((code) => code === reply.code) ?? null;
+}
+
 function judge(input: unknown): WriteOutcome {
   const fields = asRecord(input);
   if (fields === null) return invalid();
@@ -83,6 +107,11 @@ function judge(input: unknown): WriteOutcome {
       write: false,
       attempt: original,
     };
+  }
+
+  const code = rejectionCode(response, original);
+  if (code !== null) {
+    return { state: "REJECTED", code, requests: [{ site: original.site, requestId: original.requestId }], write: false };
   }
 
   const receipt = firstReceipt(response, original);

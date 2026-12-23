@@ -32,6 +32,56 @@ test("4: an attempt stopped before sending is unsent", () => {
   assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempted: false, response: null })), { state: "UNSENT" });
 });
 
+const rejected = (code: string) => ({ state: "REJECTED", code, requests: [{ site: "VIDEO", requestId: "QV1" }], write: false });
+
+test("5: a received IN_PROGRESS rejection is reported with its code", () => {
+  assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: { code: "IN_PROGRESS", stored: 0 } })), rejected("IN_PROGRESS"));
+});
+
+test("6-8: the other rejection codes are reported the same way", () => {
+  for (const code of ["CONFLICT", "INVALID", "NOT_FOUND"]) {
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: { code, stored: 0 } })), rejected(code));
+  }
+});
+
+test("a rejection that names the original site and request number is still a rejection", () => {
+  const response = { site: "VIDEO", requestId: "QV1", code: "CONFLICT", stored: 0 };
+  assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response })), rejected("CONFLICT"));
+});
+
+test("a rejection without the number 0 as stored is invalid", () => {
+  for (const stored of [undefined, 1, "0", false, null]) {
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: { code: "CONFLICT", stored } })), invalid);
+  }
+  assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: { code: "CONFLICT" } })), invalid);
+});
+
+test("a code outside the four rejection codes is invalid", () => {
+  for (const code of ["CHANGED", "conflict", undefined]) {
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response: { code, stored: 0 } })), invalid);
+  }
+});
+
+test("a rejection that carries a receiptId is not a rejection", () => {
+  for (const receiptId of ["RV1", "", null]) {
+    const response = { code: "CONFLICT", stored: 0, receiptId };
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response })), invalid);
+  }
+});
+
+test("a rejection that names another site or request number is invalid", () => {
+  for (const other of [{ site: "SOCIAL" }, { requestId: "QV2" }, { site: null }]) {
+    const response = { code: "CONFLICT", stored: 0, ...other };
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response })), invalid);
+  }
+});
+
+test("a rejection for a disagreeing or unsent attempt is invalid", () => {
+  const response = { code: "CONFLICT", stored: 0 };
+  assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempt: { ...record, requestId: "OTHER" }, response })), invalid);
+  assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempted: false, response })), invalid);
+});
+
 test("9: an original record that disagrees with the input is invalid", () => {
   assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempt: { ...record, requestId: "OTHER" } })), invalid);
 });
