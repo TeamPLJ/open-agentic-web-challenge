@@ -101,3 +101,165 @@ test("harness: each fixture starts from fresh virtual data", async () => {
   const result = await runRead(second, { callRemote });
   assert.equal(result.remaining, 4);
 });
+
+// Ticket 02: pre-send rejection rules (spec steps 2-5, 8, 9). Every STOP must make zero remote calls.
+
+async function assertStopsWithoutCall(input: ReturnType<typeof baseInput>) {
+  const { callRemote, calls } = remoteStub();
+  const result = await runRead(input, { callRemote });
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+}
+
+// Fixed spec tests (R08 issue body, cases 2, 8, 10, 11).
+
+test("2: discovery false returns STOP with calls 0", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), discovery: false });
+});
+
+test("8: missing grantRecord returns STOP with calls 0", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), grantRecord: null });
+});
+
+test("10: PROFILE service is refused even when listed in the grant sites", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "PROFILE", postId: "17" };
+  input.grantRecord.sites.push("PROFILE");
+  await assertStopsWithoutCall(input);
+});
+
+test("11: non-numeric postId returns STOP with calls 0", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "VIDEO", postId: "1a" };
+  await assertStopsWithoutCall(input);
+});
+
+// Step 2: active must agree between the top-level value and the stored grant.
+
+test("step 2: top-level active differing from grantRecord.active returns STOP", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), active: false });
+});
+
+// Step 3: caseId, site and account/session against the grant.
+
+test("step 3: caseId differing from grantRecord.caseId returns STOP", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), caseId: "C7" });
+});
+
+test("step 3: site outside the grant sites returns STOP", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), site: "DESK" });
+});
+
+test("step 3: account differing from the grant account returns STOP", async () => {
+  const input = { ...baseInput(), account: "U2", session: "S1" };
+  input.grantRecord = { ...input.grantRecord, account: "U1", session: "S1" } as typeof input.grantRecord;
+  await assertStopsWithoutCall(input);
+});
+
+test("step 3: session differing from the grant session returns STOP", async () => {
+  const input = { ...baseInput(), account: "U1", session: "S2" };
+  input.grantRecord = { ...input.grantRecord, account: "U1", session: "S1" } as typeof input.grantRecord;
+  await assertStopsWithoutCall(input);
+});
+
+// Step 4: each action needs its own purpose.
+
+test("step 4: lookup_profile without the ACCOUNT purpose returns STOP", async () => {
+  const input = baseInput();
+  input.grantRecord.purposes = ["PUBLIC", "REPORT"];
+  await assertStopsWithoutCall(input);
+});
+
+test("step 4: get_post_public without the PUBLIC purpose returns STOP", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "VIDEO", postId: "17" };
+  input.grantRecord.purposes = ["ACCOUNT", "REPORT"];
+  await assertStopsWithoutCall(input);
+});
+
+test("step 4: an action not in the public lookup list returns STOP", async () => {
+  const input = baseInput();
+  input.action = "report";
+  input.args = { postId: "17" };
+  await assertStopsWithoutCall(input);
+});
+
+// Step 9: match_past needs an explicit FACE_PAST purpose and only the ref argument.
+
+test("9: match_past without FACE_PAST returns STOP even with a STATUS grant", async () => {
+  const input = baseInput();
+  input.action = "match_past";
+  input.args = { ref: "T1" };
+  input.grantRecord.purposes = ["STATUS"];
+  await assertStopsWithoutCall(input);
+});
+
+test("9: match_past with FACE_PAST and ref is allowed and spends one remaining", async () => {
+  const input = baseInput();
+  input.action = "match_past";
+  input.args = { ref: "T1" };
+  input.grantRecord.purposes = ["FACE_PAST"];
+  const { callRemote, calls } = remoteStub();
+  const result = await runRead(input, { callRemote });
+  assert.deepStrictEqual(result, { args: { ref: "T1" }, remaining: 4, calls: 1 });
+  assert.equal(calls.length, 1);
+});
+
+test("9: match_past with extra arguments returns STOP", async () => {
+  const input = baseInput();
+  input.action = "match_past";
+  input.args = { ref: "T1", alias: "demo" };
+  input.grantRecord.purposes = ["FACE_PAST"];
+  await assertStopsWithoutCall(input);
+});
+
+// Step 5: postId and alias formats.
+
+test("step 5: postId \"0\" is accepted", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "VIDEO", postId: "0" };
+  const { callRemote, calls } = remoteStub();
+  const result = await runRead(input, { callRemote });
+  assert.equal(result.calls, 1);
+  assert.equal(calls.length, 1);
+});
+
+test("step 5: postId with a leading zero returns STOP", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "VIDEO", postId: "017" };
+  await assertStopsWithoutCall(input);
+});
+
+test("step 5: postId longer than 18 digits returns STOP", async () => {
+  const input = baseInput();
+  input.action = "get_post_public";
+  input.args = { service: "VIDEO", postId: "1".repeat(19) };
+  await assertStopsWithoutCall(input);
+});
+
+test("step 5: alias longer than 30 characters returns STOP", async () => {
+  const input = baseInput();
+  input.args = { alias: "a".repeat(31) };
+  await assertStopsWithoutCall(input);
+});
+
+test("step 5: alias with a disallowed character returns STOP", async () => {
+  const input = baseInput();
+  input.args = { alias: "demo!" };
+  await assertStopsWithoutCall(input);
+});
+
+// Step 8: discovery, execute, bound and ready must all hold.
+
+test("8: execute false returns STOP with calls 0", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), execute: false });
+});
+
+test("8: ready false returns STOP with calls 0", async () => {
+  await assertStopsWithoutCall({ ...baseInput(), ready: false });
+});
