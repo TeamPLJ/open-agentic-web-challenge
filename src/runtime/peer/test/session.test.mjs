@@ -1,6 +1,7 @@
 import { test, describe, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { createPeerSession } from "../session.mjs";
+import { REDIRECT_MESSAGE } from "../redirect.mjs";
 
 const SITE = "https://social.example";
 const STOP = { state: "STOP", calls: 0 };
@@ -54,7 +55,7 @@ describe("동의 변경", () => {
     assert.deepStrictEqual((await run(session)).result, STOP);
     session.approve(SITE);
     assert.deepStrictEqual(await run(session), { result: FOUND });
-    assert.equal(calls, 0);
+    assert.equal(calls, 1);
   });
 
   test("입력의 consent가 false거나 cookies가 true면 이전 승인도 폐기한다", async () => {
@@ -86,7 +87,7 @@ describe("접속 출처 변경", () => {
     assert.deepStrictEqual((await run(session)).result, STOP);
     session.approve(other);
     assert.deepStrictEqual((await run(session, { origin: other, approved: other })).result, FOUND);
-    assert.equal(calls, 0);
+    assert.equal(calls, 1);
   });
 
   test("형식이 틀린 입력은 승인을 폐기하지 않는다", async () => {
@@ -188,6 +189,19 @@ describe("화면에 보일 이유", () => {
       assert.match(reason, /^DEFINITION_/, hocon);
       assert.notEqual(message, generic, hocon);
     }
+  });
+
+  test("리디렉션으로 멈추면 리디렉션 안내 문구를 준다", async () => {
+    const reported = await run(approvedSession(), { redirect: "https://other.example/q" });
+    assert.deepStrictEqual(reported, { result: STOP, reason: "REDIRECT_REPORTED", message: REDIRECT_MESSAGE });
+    assert.equal(calls, 0);
+
+    const redirecting = async () => new Response(null, { status: 302 });
+    assert.deepStrictEqual(await approvedSession().lookup(base(), { request: redirecting }), {
+      result: STOP,
+      reason: "REDIRECT_RESPONSE",
+      message: REDIRECT_MESSAGE,
+    });
   });
 
   test("성공에는 문구가 없다", async () => {

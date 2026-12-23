@@ -3,6 +3,7 @@
 // 브라우저에서 import할 수 있게 Node 전용 API를 쓰지 않습니다.
 
 import { lookupPeerNetwork } from "./index.mjs";
+import { REDIRECT_MESSAGE } from "./redirect.mjs";
 
 // 형식 오류는 동의나 설정이 바뀐 것이 아니라서 승인을 그대로 둡니다.
 const INPUT_ERRORS = ["BAD_INPUT", "DUPLICATE_NAME"];
@@ -20,6 +21,8 @@ const MESSAGES = {
   DEFINITION_BAD_URL: "The definition address is not a valid URL.",
   DEFINITION_NOT_HTTPS: "Stopped because the definition address does not use HTTPS.",
   DEFINITION_CROSS_ORIGIN: "Stopped because the definition is on a different site from the one you approved.",
+  REDIRECT_REPORTED: REDIRECT_MESSAGE,
+  REDIRECT_RESPONSE: REDIRECT_MESSAGE,
   SETTINGS_CHANGED:
     "Your settings changed, so the earlier approval was discarded. Approve this site again to continue.",
   CONSENT_WITHDRAWN:
