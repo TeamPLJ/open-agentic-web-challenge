@@ -29,6 +29,7 @@ function draw(report: ReportView): Node[] {
   return [
     node("h2", "Case report"),
     node("p", `${report.investigated} investigated, ${report.submitted}`),
+    ...group("Send results", report.sends),
     ...group("Excluded", itemLines(report.excluded)),
     ...group("Held", itemLines(report.held)),
     ...group("Ready for your approval", itemLines(report.ready)),

@@ -406,3 +406,8 @@ test("inputs shaped like the design examples of D13 and P09 give the expected ne
     assert.deepStrictEqual(decideFollowup(output), { next: state, write: false }, state);
   }
 });
+
+test("a rejected entry of D13 is REJECTED, with nothing to send", () => {
+  const entry = { site: "VIDEO", requestId: "QV1", code: "REJECTED", rejectCode: "CONFLICT", revision: 0 };
+  assert.deepStrictEqual(decideFollowup({ site: "VIDEO", requestId: "QV1", entry }), { next: "REJECTED", write: false });
+});

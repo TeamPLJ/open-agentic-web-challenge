@@ -5,7 +5,10 @@ import { isFilled } from "../questions/share-answers.ts";
 /** The codes a receipt carries. */
 const RECEIPT_CODES = ["PENDING", "NEED_INFO", "RESOLVED", "DECLINED", "NO_ACTION"] as const;
 
-type EntryCode = (typeof RECEIPT_CODES)[number] | "UNKNOWN_OUTCOME";
+/** The codes a platform rejects a write with. */
+export const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
+
+type EntryCode = (typeof RECEIPT_CODES)[number] | "UNKNOWN_OUTCOME" | "REJECTED";
 
 export type Invalid = { state: "INVALID" };
 
@@ -27,6 +30,8 @@ export type Entry = {
   service?: string;
   postId?: string;
   missing?: string[];
+  /** Why the platform rejected it. On a REJECTED entry only. */
+  rejectCode?: (typeof REJECT_CODES)[number];
 };
 
 export type Pair = Pick<Entry, "site" | "requestId">;
@@ -68,7 +73,8 @@ function takeFields(value: unknown) {
   if (!isPlainRecord(value)) return undefined;
   const { site, requestId, receiptId, code, revision, service, postId } = value;
   const missing = code === "NEED_INFO" ? value.missing : undefined;
-  return { site, requestId, receiptId, code, revision, service, postId, missing };
+  const rejectCode = code === "REJECTED" ? value.rejectCode : undefined;
+  return { site, requestId, receiptId, code, revision, service, postId, missing, rejectCode };
 }
 
 type Fields = NonNullable<ReturnType<typeof takeFields>>;
@@ -93,14 +99,16 @@ function toReceiptEntry(fields: Fields): Entry | undefined {
   return located && missing && missing.length > 0 ? { ...entry, missing } : undefined;
 }
 
-/** A stored entry: a receipt, or an unknown outcome, which has no receipt and revision 0. */
+/** A stored entry: a receipt, or an unknown or rejected attempt, which has no receipt and revision 0. */
 function readEntry(value: unknown): Entry | undefined {
   const fields = takeFields(value);
   if (!fields) return undefined;
-  if (fields.code !== "UNKNOWN_OUTCOME") return toReceiptEntry(fields);
+  const { code, rejectCode } = fields;
+  if (code !== "UNKNOWN_OUTCOME" && code !== "REJECTED") return toReceiptEntry(fields);
   const pair = readPair(fields);
   if (!pair || fields.receiptId !== undefined || fields.revision !== 0) return undefined;
-  return { ...pair, code: "UNKNOWN_OUTCOME", revision: 0 };
+  if (code === "UNKNOWN_OUTCOME") return { ...pair, code, revision: 0 };
+  return isOneOf(REJECT_CODES, rejectCode) ? { ...pair, code, rejectCode, revision: 0 } : undefined;
 }
 
 export function samePair(left: Pair, right: Pair): boolean {
@@ -117,6 +125,8 @@ export function readEntries(value: unknown): Entry[] | undefined {
 /**
  * The entries with `next` put in: a new pair goes last, and a higher revision
  * replaces the whole entry. `undefined` if the pair's receipt number would change.
+ * An unknown outcome also replaces a rejection, but not the other way round: a
+ * rejection ends its own call only, and the number may still have one open.
  */
 export function mergeEntry(entries: Entry[], next: Entry): Entry[] | undefined {
   const index = entries.findIndex((entry) => samePair(entry, next));
@@ -125,5 +135,6 @@ export function mergeEntry(entries: Entry[], next: Entry): Entry[] | undefined {
   if (stored.receiptId !== undefined && next.receiptId !== undefined && next.receiptId !== stored.receiptId) {
     return undefined;
   }
-  return next.revision > stored.revision ? entries.with(index, next) : entries;
+  const reopened = stored.code === "REJECTED" && next.code === "UNKNOWN_OUTCOME";
+  return next.revision > stored.revision || reopened ? entries.with(index, next) : entries;
 }

@@ -44,10 +44,10 @@ test("another number's receipt stays UNKNOWN_OUTCOME on the card under the origi
   assert.deepStrictEqual(await send(null, [result.attempt]), { state: "STOP", attempted: false, calls: 0 });
 });
 
-test("a rejection from the send is returned by the card with its code and no entry", async () => {
+test("a rejection from the send stays on the card under its number, with its code", async () => {
   const result = await send({ code: "CONFLICT", stored: 0 });
   assert.ok(result.state === "SENT");
-  assert.deepStrictEqual(put(result.outcome), { ...card(), state: "REJECTED", code: "CONFLICT", requests: [pair], write: false });
+  assert.deepStrictEqual(put(result.outcome), { ...card({ ...pair, code: "REJECTED", rejectCode: "CONFLICT", revision: 0 }), state: "REJECTED", code: "CONFLICT", requests: [pair], write: false });
 });
 
 test("a stop before the call carries no outcome, even when the input says an attempt was made", async () => {

@@ -25,6 +25,8 @@ export type ReportView = {
   /** "N submitted", counting `receipts` only. */
   submitted: string;
   receipts: Receipt[];
+  /** One line for each kind of write that was sent, with how those writes ended. */
+  sends: string[];
   /** Sent or tried, with no receipt number to show for it. */
   unconfirmed: Receipt[];
 };
