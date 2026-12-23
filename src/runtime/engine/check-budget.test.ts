@@ -47,3 +47,83 @@ test("the first remote call leaves the whole remote limit as residual", () => {
   input.projected.remote = 1;
   assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 6 });
 });
+
+// Over-budget outcomes (R-2, R-6). Fixed spec tests 3, 4, 5, 6, 7.
+
+test("3: a remote call beyond the remote limit (7 of 6) is blocked as OVER_BUDGET on remote", () => {
+  const input = baseInput();
+  input.projected.remote = 7;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
+});
+
+test("4: a depth of 5 against a depth limit of 4 is blocked as OVER_BUDGET on depth", () => {
+  const input = baseInput();
+  input.projected.depth = 5;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "depth" });
+});
+
+test("5: an agent call count of 13 against a limit of 12 is blocked as OVER_BUDGET on agent", () => {
+  const input = baseInput();
+  input.projected.agent = 13;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "agent" });
+});
+
+test("6: parallel runs of 3 against a limit of 2 are blocked at once as OVER_BUDGET on parallel", () => {
+  const input = baseInput();
+  input.projected.parallel = 3;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "parallel" });
+});
+
+test("7: elapsed seconds of 61 against a limit of 60 are blocked as OVER_BUDGET on seconds", () => {
+  const input = baseInput();
+  input.projected.seconds = 61;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "seconds" });
+});
+
+// Boundary: a value equal to its cap is allowed, one above it is blocked.
+// Other values sit at 1 so only the key under test is near its cap.
+
+const cappedKeys = ["depth", "agent", "parallel", "seconds"] as const;
+
+for (const key of cappedKeys) {
+  test(`${key} equal to its cap is allowed`, () => {
+    const input = baseInput();
+    input.projected = { depth: 1, agent: 1, remote: 1, parallel: 1, seconds: 1 };
+    input.projected[key] = input.limits[key];
+    assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 6 });
+  });
+
+  test(`${key} one above its cap is blocked as OVER_BUDGET`, () => {
+    const input = baseInput();
+    input.projected = { depth: 1, agent: 1, remote: 1, parallel: 1, seconds: 1 };
+    input.projected[key] = input.limits[key] + 1;
+    assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: key });
+  });
+}
+
+// Reporting order when several limits are exceeded at once (R-9):
+// depth, agent, remote, parallel, seconds. The first exceeded item wins.
+
+test("when every limit is exceeded, depth is reported", () => {
+  const input = baseInput();
+  input.projected = { depth: 5, agent: 13, remote: 7, parallel: 3, seconds: 61 };
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "depth" });
+});
+
+test("when agent, remote, parallel and seconds are exceeded, agent is reported", () => {
+  const input = baseInput();
+  input.projected = { depth: 4, agent: 13, remote: 7, parallel: 3, seconds: 61 };
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "agent" });
+});
+
+test("when remote, parallel and seconds are exceeded, remote is reported", () => {
+  const input = baseInput();
+  input.projected = { depth: 4, agent: 12, remote: 7, parallel: 3, seconds: 61 };
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
+});
+
+test("when parallel and seconds are exceeded, parallel is reported", () => {
+  const input = baseInput();
+  input.projected = { depth: 4, agent: 12, remote: 6, parallel: 3, seconds: 61 };
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "parallel" });
+});
