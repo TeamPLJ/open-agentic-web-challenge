@@ -1,6 +1,7 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { lookupPeerNetwork } from "../index.mjs";
+import { REDIRECT_MESSAGE } from "../redirect.mjs";
 
 // 이슈 #30 케이스 1의 전체 입력. 매번 새 가상 자료로 시작합니다.
 const base = () => ({
@@ -14,14 +15,20 @@ const base = () => ({
 });
 
 // 가짜 요청 함수로 접촉 횟수를 셉니다. 전역 fetch도 같은 계수기로 막아 둡니다.
+// answer는 정의 파일 요청에 돌려줄 가짜 응답입니다. 기본은 리디렉션 없는 200입니다.
 let calls;
+let sent;
+let answer;
 let originalFetch;
-const request = async () => {
+const request = async (url, init) => {
   calls += 1;
-  throw new Error("금지된 네트워크 접촉");
+  sent = { url: String(url), init };
+  return answer;
 };
 beforeEach(() => {
   calls = 0;
+  sent = undefined;
+  answer = new Response("{}");
   originalFetch = globalThis.fetch;
   globalThis.fetch = request;
 });
@@ -35,7 +42,7 @@ describe("이슈 케이스", () => {
   test("1 정상: 요청한 이름과 정의 위치를 돌려준다", async () => {
     const { result } = await run();
     assert.deepStrictEqual(result, { network: "SOCIAL", definition: "social.network.json" });
-    assert.equal(calls, 0);
+    assert.equal(calls, 1);
   });
 });
 
@@ -201,8 +208,8 @@ describe("정의 주소 검사", () => {
         { network: "SOCIAL", definition: hocon },
         hocon,
       );
+      assert.equal(sent.url, new URL(hocon, "https://social.example/").href);
     }
-    assert.equal(calls, 0);
   });
 
   test("승인한 출처 자체가 http면 상대 경로도 STOP", async () => {
@@ -212,5 +219,45 @@ describe("정의 주소 검사", () => {
       reason: "DEFINITION_NOT_HTTPS",
     });
     assert.equal(calls, 0);
+  });
+});
+
+describe("리디렉션", () => {
+  test("이슈 2: 입력 redirect가 있으면 STOP, 접촉 0회", async () => {
+    assert.deepStrictEqual(await run({ redirect: "https://other.example" }), {
+      result: STOP,
+      reason: "REDIRECT_REPORTED",
+    });
+    assert.equal(calls, 0);
+  });
+
+  test("리디렉션을 따르지 않는 방식으로 정의 주소를 요청한다", async () => {
+    await run();
+    assert.equal(sent.url, "https://social.example/social.network.json");
+    assert.equal(sent.init.redirect, "manual");
+  });
+
+  const elsewhere = (location) => new Response(null, { status: 302, headers: { location } });
+  const redirects = [
+    // 브라우저의 manual 요청은 대상 주소를 가린 응답을 줍니다.
+    ["브라우저의 불투명 리디렉션 응답", { type: "opaqueredirect", status: 0 }],
+    ["다른 출처로", elsewhere("https://other.example/x.json")],
+    ["같은 출처 안에서", elsewhere("https://social.example/moved.json")],
+    ...[301, 303, 307, 308].map((status) => [`상태 ${status}`, { status }]),
+    ["이미 따라간 응답", { status: 200, redirected: true }],
+  ];
+  for (const [title, response] of redirects) {
+    test(`${title}: STOP, 요청 1회로 끝`, async () => {
+      answer = response;
+      assert.deepStrictEqual(await run(), { result: STOP, reason: "REDIRECT_RESPONSE" });
+      assert.equal(calls, 1);
+    });
+  }
+
+  test("안내 문구는 대상 주소를 보여 주지 않는다고 알린다", () => {
+    assert.equal(
+      REDIRECT_MESSAGE,
+      "Stopped because a redirect occurred. The destination address cannot be seen in this browser.",
+    );
   });
 });

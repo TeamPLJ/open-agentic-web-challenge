@@ -3,6 +3,7 @@
 // 입출력 형식과 reason 코드, 뒤 티켓이 검사를 붙일 자리는 README.md에 적었습니다.
 
 import { checkDefinitionAddress } from "./address.mjs";
+import { requestWithoutRedirect } from "./redirect.mjs";
 
 const invalid = (reason) => ({ result: { state: "INVALID" }, reason });
 const stop = (reason) => ({ result: { state: "STOP", calls: 0 }, reason });
@@ -29,7 +30,7 @@ const isInput = (input) =>
 
 /**
  * @param {unknown} input 이슈 #30의 입력 객체
- * @param {{ request?: typeof fetch }} [options] 접촉에 쓸 요청 함수. 지금은 호출하지 않습니다.
+ * @param {{ request?: typeof fetch }} [options] 접촉에 쓸 요청 함수. 기본은 fetch입니다.
  */
 export async function lookupPeerNetwork(input, options = {}) {
   if (!isInput(input)) return invalid("BAD_INPUT");
@@ -46,5 +47,9 @@ export async function lookupPeerNetwork(input, options = {}) {
   if (!network) return invalid("NAME_NOT_FOUND");
   const rejected = checkDefinitionAddress(network.hocon, origin);
   if (rejected) return (rejected.state === "STOP" ? stop : invalid)(rejected.reason);
+  if (input.redirect !== "") return stop("REDIRECT_REPORTED");
+  const url = new URL(network.hocon, `${origin}/`);
+  const { redirected } = await requestWithoutRedirect(url, options.request ?? globalThis.fetch);
+  if (redirected) return stop("REDIRECT_RESPONSE");
   return { result: { network: network.name, definition: network.hocon } };
 }
