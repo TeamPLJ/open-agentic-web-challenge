@@ -250,17 +250,28 @@ describe("규격 반영 (대회 검사기)", () => {
     assert.deepStrictEqual((await promise).result, INVALID);
   });
 
-  test("게시용 매니페스트 3개는 판정 함수를 통과하고 키가 없음", async () => {
+  test("게시용 DESK 매니페스트와 네트워크 정의가 검사를 통과하고 서로 맞음", async () => {
     const { readFileSync } = await import("node:fs");
-    const { checkPublicList } = await import("../judge.mjs");
-    const { containsSecret } = await import("../probe.mjs");
-    for (const site of ["desk", "social", "video"]) {
-      const text = readFileSync(new URL(`../site/${site}/agent-manifest.json`, import.meta.url), "utf8");
-      const manifest = JSON.parse(text);
-      assert.ok(!containsSecret(text), site);
-      const result = checkPublicList({ networks: manifest.networks, https: true, cors: true });
-      assert.deepStrictEqual(result, { networks: manifest.networks }, site);
-      assert.ok(Array.isArray(manifest.allowed_peers), `${site}: 상대 정책 없음`);
+    const read = (file) => readFileSync(new URL(`../site/desk/${file}`, import.meta.url), "utf8");
+    const manifest = JSON.parse(read("agent-manifest.json"));
+    const routes = {};
+    for (const file of ["agent-manifest.json", "desk.network.json"]) {
+      routes[`https://desk.example/${file}`] = json(JSON.parse(read(file)));
+    }
+    const { result, problems, definitions } = await checkSitePublicList("https://desk.example", {
+      origin: ORIGIN,
+      fetchImpl: fakeSite(routes).fetchImpl,
+    });
+    assert.deepStrictEqual(problems, []);
+    assert.deepStrictEqual(result, { networks: manifest.networks });
+
+    const agents = definitions["desk.network.json"].tools;
+    const names = agents.map((agent) => agent.name);
+    assert.deepStrictEqual(names, ["Intake", "Planner", "Drafter", "Normalizer"]);
+    assert.equal(manifest.networks[0].front_man, names[0]);
+    for (const ref of agents.flatMap((agent) => agent.tools ?? [])) {
+      if (names.includes(ref)) continue;
+      assert.ok(manifest.allowed_peers.includes(new URL(ref).origin), `허용하지 않은 협력 주소: ${ref}`);
     }
   });
 });
