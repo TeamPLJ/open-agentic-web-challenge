@@ -185,6 +185,13 @@ test("a cycle together with a depth overrun reports CYCLE without a limit", () =
   assert.deepStrictEqual(checkBudget(input), { state: "CYCLE" });
 });
 
+test("[new counterexample] INVALID takes precedence over CYCLE when a limit is non-integer (R-11)", () => {
+  const input = baseInput();
+  input.chain = ["DESK", "SOCIAL", "DESK"];
+  input.limits.depth = 2.5;
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
 test("a cycle together with a remote overrun reports CYCLE without a limit", () => {
   const input = baseInput();
   input.chain = ["DESK", "SOCIAL", "DESK"];
@@ -213,6 +220,12 @@ test("9: limits with only remote filled are blocked as OVER_BUDGET with no limit
 test("[new counterexample] a non-integer limit is INVALID", () => {
   const input = baseInput();
   input.limits.depth = 2.5;
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
+test("[new counterexample] a non-integer projected value is INVALID", () => {
+  const input = baseInput();
+  input.projected.remote = 2.5;
   assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
 });
 
