@@ -1,7 +1,27 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { externalImports } from "../testing/io-guard.ts";
-import { sendWrite, type GrantRecord, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
+import { sendWrite, type GrantRecord, type ResetSignal, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
+
+/** A RESET signal that never fires. */
+function neverReset(): ResetSignal {
+  return { fired: () => false, once: new Promise<void>(() => {}) };
+}
+
+/** A RESET signal the test fires on demand, the way the R04 router would. */
+function manualReset() {
+  let on = false;
+  let resolve!: () => void;
+  const once = new Promise<void>((r) => (resolve = r));
+  const signal: ResetSignal = { fired: () => on, once };
+  return {
+    signal,
+    fire: () => {
+      on = true;
+      resolve();
+    },
+  };
+}
 
 /** Spec example 1's full input. Each test starts from a fresh copy. */
 function example1(): WriteInput {
@@ -68,6 +88,13 @@ function fakePorts(input: WriteInput, overrides: Partial<WritePorts> & { reserve
     remaining: input.remaining,
   };
   const ports: WritePorts = {
+    reset: neverReset(),
+    invalidate: () => {
+      log.push("invalidate");
+    },
+    cancel: async () => {
+      log.push("cancel");
+    },
     readTab: () => {
       log.push("readTab");
       return tab;
@@ -284,6 +311,56 @@ test("a profile form or a photo form on a video target stops, whichever form num
     input.body = { ...input.body, formId };
     await assertStopWithoutCall(input);
   }
+});
+
+test("a RESET before sending invalidates unused approvals and grants and sends nothing", async () => {
+  const input = example1();
+  const reset = manualReset();
+  reset.fire();
+  const { ports, log } = fakePorts(input, { reset: reset.signal });
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.deepStrictEqual(log, ["readTab", "invalidate"]);
+});
+
+test("a RESET during the send cancels the call, keeps the request number and attempt, and does not resend", async () => {
+  const input = example1();
+  const reset = manualReset();
+  let sends = 0;
+  const { ports, log } = fakePorts(input, {
+    reset: reset.signal,
+    send: () => {
+      sends += 1;
+      log.push("send");
+      return new Promise(() => {});
+    },
+    cancel: async (requestId: string) => {
+      log.push(`cancel:${requestId}`);
+    },
+  });
+  const pending = sendWrite(input, ports);
+  setImmediate(reset.fire);
+  const guard = new Promise<"HUNG">((r) => setTimeout(() => r("HUNG"), 1000).unref());
+  const result = await Promise.race([pending, guard]);
+  assert.notEqual(result, "HUNG", "a RESET during the send must settle the write");
+  if (result === "HUNG") return;
+  assert.equal(result.state, "UNRESOLVED");
+  assert.equal(result.calls, 1);
+  assert.equal(result.requestId, "QV1");
+  assert.equal(result.attempt.requestId, "QV1");
+  assert.equal(sends, 1);
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send", "cancel:QV1", "invalidate"]);
+});
+
+test("a receipt that arrives before a RESET keeps the result SENT and the receipt, with no cancel", async () => {
+  const input = example1();
+  const reset = manualReset();
+  const { ports, log } = fakePorts(input, { reset: reset.signal, receipt: "R-9" });
+  const result = await sendWrite(input, ports);
+  reset.fire();
+  assert.equal(result.state, "SENT");
+  assert.equal(result.calls, 1);
+  assert.equal(result.requestId, "QV1");
+  assert.ok(!log.includes("cancel"));
 });
 
 test("the entry imports nothing outside the injected ports", () => {

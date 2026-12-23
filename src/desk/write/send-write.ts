@@ -84,7 +84,21 @@ export type SendOutcome = {
   receiptId?: unknown;
 };
 
+/** The router's RESET signal: a provider, model, or key change on the connection. */
+export type ResetSignal = {
+  /** True once a RESET has been seen. */
+  fired(): boolean;
+  /** Resolves when a RESET arrives, including during a send. */
+  once: Promise<void>;
+};
+
 export type WritePorts = {
+  /** The router's RESET signal, checked before reserving and raced against the send. */
+  reset: ResetSignal;
+  /** Invalidates unused approvals and grants of the previous connection. */
+  invalidate(): void;
+  /** Tries to cancel an in-flight call. Its result does not change the returned state. */
+  cancel(requestId: string): Promise<void>;
   /** Re-reads the current tab's original. Called once, right before sending. */
   readTab(): TabOriginal;
   /**
@@ -190,6 +204,8 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   return true;
 }
 
+const RESET = Symbol("reset");
+
 /** Only a non-empty receipt number is a confirmed result. Everything else is unresolved. */
 function isReceipted(outcome: SendOutcome | undefined): boolean {
   return typeof outcome?.receiptId === "string" && outcome.receiptId.trim() !== "";
@@ -203,6 +219,10 @@ function isReceipted(outcome: SendOutcome | undefined): boolean {
  */
 export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<WriteResult> {
   const tab = ports.readTab();
+  if (ports.reset.fired()) {
+    ports.invalidate();
+    return stop(input);
+  }
   if (!mayReport(input, tab)) return stop(input);
 
   const body: ReportBody = {
@@ -225,12 +245,16 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const reserved = ports.reserve({ attempt, approval: input.approval });
   if (reserved === null) return stop(input);
 
-  let outcome: SendOutcome | undefined;
-  try {
-    outcome = await ports.send({ ...body });
-  } catch {
-    outcome = undefined;
+  const sending = ports.send({ ...body }).catch((): undefined => undefined);
+  const interrupted = ports.reset.once.then((): typeof RESET => RESET);
+  const settled = await Promise.race([sending, interrupted]);
+
+  // A RESET during the send: try to cancel, keep the attempt and request number, never resend.
+  if (settled === RESET) {
+    void ports.cancel(body.requestId).catch(() => undefined);
+    ports.invalidate();
   }
+  const outcome = settled === RESET ? undefined : settled;
 
   return {
     state: isReceipted(outcome) ? "SENT" : "UNRESOLVED",
