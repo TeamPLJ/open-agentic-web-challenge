@@ -288,6 +288,31 @@ describe("기록에 키를 남기지 않음", () => {
   test("redactUrl", () => {
     assert.equal(redactUrl("https://a.example/p.json?key=1#x"), "https://a.example/p.json");
   });
+
+  // 주소는 가짜입니다. 계정 정보는 문제 기록 어디에도 남으면 안 됩니다 (#97).
+  const assertNoAccount = (problems) => {
+    const text = JSON.stringify(problems);
+    assert.ok(!text.includes("fake-user"), text);
+    assert.ok(!text.includes("fake-password"), text);
+  };
+
+  test("계정 정보가 든 주소의 네트워크 오류에 계정 정보가 남지 않음", async () => {
+    // 실제 fetch는 요청을 보내기 전에 거절하며, 오류 문장에 주소 전체를 담습니다.
+    const { problems } = await checkSitePublicList("https://fake-user:fake-password@example.invalid", {
+      origin: ORIGIN,
+    });
+    assert.equal(problems[0].kind, "network-error");
+    assertNoAccount(problems);
+  });
+
+  test("스킴 없이 적은 계정 정보도 남지 않음", async () => {
+    const { problems } = await checkSitePublicList("fake-user:fake-password@example.invalid", {
+      origin: ORIGIN,
+      fetchImpl: fakeSite({}).fetchImpl,
+    });
+    assert.equal(problems[0].kind, "not-https");
+    assertNoAccount(problems);
+  });
 });
 
 describe("주소 해석", () => {
