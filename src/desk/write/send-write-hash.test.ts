@@ -86,7 +86,7 @@ function hashPorts(input: WriteInput, sent: unknown[] = []) {
     send: async (args) => {
       log.push("send");
       sent.push(args);
-      return { receiptId: "R-H1" };
+      return { site: "SOCIAL", requestId: args.requestId, receiptId: "R-H1", code: "RESOLVED", revision: 1 };
     },
   };
   return { ports, log };
@@ -132,6 +132,7 @@ test("spec example 20: a SOCIAL fingerprint submission is sent once and reported
     attempted: true,
     remaining: 1,
     calls: 1,
+    outcome: { response: { site: "SOCIAL", requestId: "QH1", receiptId: "R-H1", code: "RESOLVED", revision: 1 } },
   });
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
   assert.deepStrictEqual(sent, [{ kind: "HASH", ref: "H1", requestId: "QH1" }]);
