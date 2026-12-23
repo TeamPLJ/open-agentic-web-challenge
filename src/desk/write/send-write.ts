@@ -28,14 +28,21 @@ export type ReportBody = {
   requestId: string;
 };
 
-/** The cancel body names one registration (`ref`) and a new request number. */
-export type CancelBody = {
-  kind: string;
+/** A fingerprint submission: only the fingerprint value's reference and the request number are sent. */
+export type HashBody = {
+  kind: "HASH";
   ref: string;
   requestId: string;
 };
 
-export type WriteBody = ReportBody | CancelBody;
+/** A cancel of one registration: its reference and a new request number, never anything else. */
+export type CancelBody = {
+  kind: "CANCEL";
+  ref: string;
+  requestId: string;
+};
+
+export type WriteBody = ReportBody | HashBody | CancelBody;
 
 export type Approval = {
   once: boolean;
@@ -135,26 +142,31 @@ const BINDING_KEYS = [
   "answerVersion",
 ] as const satisfies readonly (keyof Binding)[];
 
-const REPORT_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
-const CANCEL_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof CancelBody)[];
-
-function isReportBody(body: WriteBody): body is ReportBody {
-  return "postId" in body;
-}
-
-function isCancelBody(body: WriteBody): body is CancelBody {
-  return "ref" in body && !("postId" in body);
-}
-
-/** Per purpose: the action name, the body shape it must have, and the body keys it compares. */
-const PURPOSE_RULES = new Map<string, { action: string; keys: readonly string[]; is: (body: WriteBody) => boolean }>([
-  ["REPORT", { action: "report", keys: REPORT_KEYS, is: isReportBody }],
-  ["CANCEL", { action: "cancel", keys: CANCEL_KEYS, is: isCancelBody }],
-]);
+const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
+const HASH_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof HashBody)[];
+const CANCEL_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof CancelBody)[];
 
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
 const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
+
+/** Fingerprint submissions go only to the social site. */
+const HASH_SITES = ["SOCIAL"];
+
+function isHash(body: WriteBody): body is HashBody {
+  return "kind" in body && body.kind === "HASH";
+}
+
+function isCancel(body: WriteBody): body is CancelBody {
+  return "kind" in body && body.kind === "CANCEL";
+}
+
+/** The write kind of a body: its literal kind, or REPORT for a body without one. */
+function kindOf(body: WriteBody): "REPORT" | "HASH" | "CANCEL" {
+  if (isHash(body)) return "HASH";
+  if (isCancel(body)) return "CANCEL";
+  return "REPORT";
+}
 
 /**
  * The origin each site serves from. The examples use virtual hosts; at deploy time the
@@ -167,24 +179,19 @@ function stop(input: WriteInput): WriteResult {
 }
 
 /** True when every binding key matches the tab's current state and the body matches the approved body. */
-function bindingMatches(approval: Approval, body: WriteBody, current: Binding, keys: readonly string[]): boolean {
+function bindingMatches(approval: Approval, body: WriteBody, current: Binding): boolean {
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
+  if (kindOf(approval.body) !== kindOf(body)) return false;
+  const kind = kindOf(body);
+  const keys: readonly string[] = kind === "HASH" ? HASH_BODY_KEYS : kind === "CANCEL" ? CANCEL_BODY_KEYS : BODY_KEYS;
   const approved = approval.body as unknown as Record<string, unknown>;
   const sent = body as unknown as Record<string, unknown>;
   for (const key of keys) {
     if (approved[key] !== sent[key]) return false;
   }
   return true;
-}
-
-/** Copies only the fields the purpose allows, so the send carries nothing else. */
-function copyBody(keys: readonly string[], source: WriteBody): WriteBody {
-  const out: Record<string, unknown> = {};
-  const from = source as unknown as Record<string, unknown>;
-  for (const key of keys) out[key] = from[key];
-  return out as unknown as WriteBody;
 }
 
 /** The five fields that define the scope of an unresolved attempt. */
@@ -209,16 +216,15 @@ function unresolvedBlocks(unresolved: unknown[], binding: Binding): boolean {
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
   const { binding } = approval;
+  const kind = kindOf(body);
 
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-
-  // The purpose picks the action and the body shape. The approved and sent bodies must both have it.
-  const rule = PURPOSE_RULES.get(binding.purpose);
-  if (rule === undefined || binding.action !== rule.action) return false;
-  if (!rule.is(approval.body) || !rule.is(body)) return false;
-  if (!bindingMatches(approval, body, tab.current, rule.keys)) return false;
+  const purpose = kind === "HASH" ? "HASH" : kind === "CANCEL" ? "CANCEL" : "REPORT";
+  const action = kind === "HASH" ? "submit_hash" : kind === "CANCEL" ? "cancel" : "report";
+  if (binding.purpose !== purpose || binding.action !== action) return false;
+  if (!bindingMatches(approval, body, tab.current)) return false;
 
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
@@ -226,20 +232,23 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
   // No unresolved attempt on the same case, account, site, purpose and target, and no record with an incomplete scope.
   if (unresolvedBlocks(tab.unresolved, binding)) return false;
+  if (body.requestId.trim() === "") return false;
 
-  if (isReportBody(body)) {
+  if (isHash(body)) {
+    // The fingerprint's reference must be the one the approved target names, on a social site only.
+    if (!HASH_SITES.includes(binding.site)) return false;
+    if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+  } else if (isCancel(body)) {
+    // The registration must be the one the approved target names.
+    if (body.ref.trim() === "" || binding.target !== `${binding.site}/${body.ref}`) return false;
+  } else {
     // The post number must be the one the approved target names.
     if (binding.target !== `${binding.site}/${body.postId}`) return false;
-    if (body.requestId.trim() === "") return false;
 
     // Form must belong to the target site, and the reason must match the issued category.
-    const kind = FORM_KIND[body.formId];
-    if (kind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(kind) ?? false)) return false;
+    const formKind = FORM_KIND[body.formId];
+    if (formKind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(formKind) ?? false)) return false;
     if (body.category !== binding.reason) return false;
-  } else {
-    // The registration must be the one the approved target names.
-    if (binding.target !== `${binding.site}/${body.ref}`) return false;
-    if (body.requestId.trim() === "") return false;
   }
 
   // The grant must be active in the tab's original and match the binding.
@@ -250,7 +259,7 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
 
   // A cancel is allowed only for registrations this grant names, one at a time.
-  if (isCancelBody(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
+  if (isCancel(body) && !(grant.cancelRefs?.includes(body.ref) ?? false)) return false;
 
   // The post version must agree across the approval, the tab, and the post itself.
   if (binding.version !== tab.postVersion) return false;
@@ -275,9 +284,14 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const tab = ports.readTab();
   if (!mayReport(input, tab)) return stop(input);
 
+  // Only the allowed fields are copied, so nothing else from the input reaches the call.
+  const source = input.body;
+  const body: WriteBody = isHash(source)
+    ? { kind: "HASH", ref: source.ref, requestId: source.requestId }
+    : isCancel(source)
+      ? { kind: "CANCEL", ref: source.ref, requestId: source.requestId }
+      : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
   const { binding } = input.approval;
-  const keys = PURPOSE_RULES.get(binding.purpose)?.keys ?? [];
-  const body = copyBody(keys, input.body);
   const attempt: Attempt = {
     caseId: binding.caseId,
     site: binding.site,
@@ -293,7 +307,7 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
 
   let outcome: SendOutcome | undefined;
   try {
-    outcome = await ports.send({ ...body } as WriteBody);
+    outcome = await ports.send({ ...body });
   } catch {
     outcome = undefined;
   }

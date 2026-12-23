@@ -32,9 +32,9 @@ function cancelInput(): WriteInput {
         version: 1,
         answerVersion: 1,
       },
-      body: { kind: "VIDEO", ref: "REG-A", requestId: "QC1" },
+      body: { kind: "CANCEL", ref: "REG-A", requestId: "QC1" },
     },
-    body: { kind: "VIDEO", ref: "REG-A", requestId: "QC1" },
+    body: { kind: "CANCEL", ref: "REG-A", requestId: "QC1" },
     active: true,
     current: {
       reason: "NCII",
@@ -89,7 +89,7 @@ test("cancel: an approval and body that match registration A are sent once and r
   const { ports, log } = fakePorts(input);
   assert.deepStrictEqual(await sendWrite(input, ports), {
     state: "SENT",
-    args: { kind: "VIDEO", ref: "REG-A", requestId: "QC1" },
+    args: { kind: "CANCEL", ref: "REG-A", requestId: "QC1" },
     site: "VIDEO",
     requestId: "QC1",
     attempt: {
@@ -130,8 +130,8 @@ test("cancel: an approval for registration A cannot cancel registration B when o
 test("cancel: an approval for registration A cannot cancel registration B even when approval and body both move to B", async () => {
   const input = cancelInput();
   input.grantRecord = { ...(input.grantRecord as NonNullable<typeof input.grantRecord>), cancelRefs: ["REG-A", "REG-B"] };
-  input.approval = { ...input.approval, body: { kind: "VIDEO", ref: "REG-B", requestId: "QC1" } };
-  input.body = { kind: "VIDEO", ref: "REG-B", requestId: "QC1" };
+  input.approval = { ...input.approval, body: { kind: "CANCEL", ref: "REG-B", requestId: "QC1" } };
+  input.body = { kind: "CANCEL", ref: "REG-B", requestId: "QC1" };
   const { ports, log } = fakePorts(input);
   assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
   assert.ok(!log.includes("send"));
