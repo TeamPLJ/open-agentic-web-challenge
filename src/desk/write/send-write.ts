@@ -103,12 +103,12 @@ export type ResetSignal = {
 };
 
 export type WritePorts = {
-  /** The router's RESET signal, checked before reserving and raced against the send. */
-  reset: ResetSignal;
+  /** The router's RESET signal, checked before reserving and raced against the send. Absent means it never fires. */
+  reset?: ResetSignal;
   /** Invalidates unused approvals and grants of the previous connection. */
-  invalidate(): void;
+  invalidate?(): void;
   /** Tries to cancel an in-flight call. Its result does not change the returned state. */
-  cancel(requestId: string): Promise<void>;
+  cancel?(requestId: string): Promise<void>;
   /** Re-reads the current tab's original. Called once, right before sending. */
   readTab(): TabOriginal;
   /**
@@ -281,8 +281,8 @@ function documentedRejection(outcome: SendOutcome | undefined, documented: reado
  */
 export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<WriteResult> {
   const tab = ports.readTab();
-  if (ports.reset.fired()) {
-    ports.invalidate();
+  if (ports.reset?.fired() === true) {
+    ports.invalidate?.();
     return stop(input);
   }
   if (!mayReport(input, tab)) return stop(input);
@@ -307,13 +307,13 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   if (reserved === null) return stop(input);
 
   const sending = ports.send({ ...body }).catch((): undefined => undefined);
-  const interrupted = ports.reset.once.then((): typeof RESET => RESET);
+  const interrupted: Promise<typeof RESET> = ports.reset ? ports.reset.once.then((): typeof RESET => RESET) : new Promise(() => {});
   const settled = await Promise.race([sending, interrupted]);
 
   // A RESET during the send: try to cancel, keep the attempt and request number, never resend.
   if (settled === RESET) {
-    void ports.cancel(body.requestId).catch(() => undefined);
-    ports.invalidate();
+    void ports.cancel?.(body.requestId).catch(() => undefined);
+    ports.invalidate?.();
   }
   const outcome = settled === RESET ? undefined : settled;
 
