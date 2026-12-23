@@ -9,7 +9,7 @@
     "build": "node scripts/build-ocr.ts && node scripts/build-chat.ts",
     "desk": "node scripts/desk.ts",
     "typecheck": "tsc",
-    "test": "node --test \"src/**/*.test.ts\""
+    "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\""
   },
   "devDependencies": {
     "@types/node": "^24",
