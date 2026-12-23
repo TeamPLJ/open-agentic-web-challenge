@@ -403,3 +403,72 @@ test("spec example 23: an unresolved attempt on a different target does not bloc
   assert.equal(result.calls, 1);
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
 });
+
+test("a documented rejection code from the site is SENT and the rejection is kept", async () => {
+  const input = example1();
+  const { ports, log } = fakePorts(input, {
+    documentedRejectCodes: ["DUPLICATE"],
+    send: async () => {
+      log.push("send");
+      return { rejectCode: "DUPLICATE" };
+    },
+  });
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "SENT");
+  assert.equal(result.calls, 1);
+  assert.equal(result.requestId, "QV1");
+  assert.deepStrictEqual(result.attempt, {
+    caseId: "C6",
+    site: "VIDEO",
+    account: "U1",
+    purpose: "REPORT",
+    target: "VIDEO/51",
+    requestId: "QV1",
+  });
+  assert.equal(result.rejectCode, "DUPLICATE");
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+});
+
+test("a rejection code the site did not document is UNRESOLVED, not SENT", async () => {
+  const input = example1();
+  const { ports } = fakePorts(input, {
+    documentedRejectCodes: ["DUPLICATE"],
+    send: async () => ({ rejectCode: "UNDOCUMENTED_X" }),
+  });
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "UNRESOLVED");
+  assert.equal(result.calls, 1);
+  assert.equal(result.requestId, "QV1");
+});
+
+test("with no documented rejection codes, any rejection is UNRESOLVED", async () => {
+  const input = example1();
+  const { ports } = fakePorts(input, {
+    send: async () => ({ rejectCode: "DUPLICATE" }),
+  });
+  assert.equal((await sendWrite(input, ports)).state, "UNRESOLVED");
+});
+
+test("a receipt wins over a rejection code: SENT with the receipt path", async () => {
+  const input = example1();
+  const { ports } = fakePorts(input, {
+    documentedRejectCodes: ["DUPLICATE"],
+    send: async () => ({ receiptId: "R-9", rejectCode: "DUPLICATE" }),
+  });
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "SENT");
+  assert.equal("rejectCode" in result, false);
+});
+
+test("after an UNRESOLVED result, retrying the same request sends nothing", async () => {
+  const first = example1();
+  const { ports: firstPorts } = fakePorts(first, { sendThrows: true });
+  const unresolved = await sendWrite(first, firstPorts);
+  assert.equal(unresolved.state, "UNRESOLVED");
+
+  const retry = example1();
+  retry.unresolved = [unresolved.attempt];
+  const { ports, log } = fakePorts(retry);
+  assert.deepStrictEqual(await sendWrite(retry, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.ok(!log.includes("reserve") && !log.includes("send"));
+});
