@@ -1336,3 +1336,88 @@ test("overlapping posts keep their other live source when a profile fails or omi
     desk.close();
   }
 });
+
+test("a newer account version followed by a missing member cannot leave the original URL marked complete", async t => {
+  fake(t, ["COPY"]);
+  for (const resume of ["hold", "v1", "v2", "v3", "denied", "empty"]) {
+    const { desk, plan } = accountDesk("VIDEO", true);
+    desk.request("COPY", copy);
+    const first = desk.receive(plan("URL"), post);
+    assert.ok(first);
+    await desk.match({ candidateRef: first.candidate, kind: "COPY" }, policy);
+    const changed = [{ ...framePosts[0], version: 2 }, framePosts[1]];
+    const [current, other] = desk.receiveLookup(plan(), videoLookup(profileTool, changed));
+    assert.equal(current.candidate, first.candidate);
+    assert.equal(current.version, 2);
+    assert.equal(desk.progress(remote).performed.length, 0);
+    for (const row of [current, other]) await desk.match({ candidateRef: row.candidate, kind: "COPY" }, policy);
+    let discarded = 0;
+    desk.onDiscard(current.candidate, 2, () => discarded++);
+    for (let i = 0; i < 3; i++) {
+      assert.deepEqual(desk.receiveLookup(plan(), videoLookup(profileTool, [framePosts[1]])), [other]);
+      assert.equal(discarded, 1);
+      assert.deepEqual(desk.evidence(current.candidate), { state: "HOLD" });
+    }
+    if (resume === "hold") {
+      const final = desk.finish(remote);
+      assert.equal(final.state, "HOLD");
+      assert.equal(final.investigated, 1);
+      assert.deepEqual(final.unchecked, [{ site: "VIDEO", reason: "CHANGED" }]);
+      assert.deepEqual(final.performed.map(row => row.candidateRef), [other.candidate]);
+      continue;
+    }
+    const request = plan("URL");
+    if (resume === "empty" || resume === "denied") {
+      desk.failed(request, resume.toUpperCase());
+      assert.deepEqual(desk.finish(remote).unchecked, [{ site: "VIDEO", reason: resume.toUpperCase() }]);
+      continue;
+    }
+    const newer = desk.receive(request, { ...post, version: Number(resume[1]) });
+    if (resume === "v1") {
+      assert.equal(newer, undefined);
+      assert.equal(desk.finish(remote).state, "HOLD");
+      continue;
+    }
+    assert.ok(newer);
+    assert.equal(desk.finish(remote).state, "REPLAN");
+    await desk.match({ candidateRef: newer.candidate, kind: "COPY" }, policy);
+    assert.equal(desk.finish(remote).state, "CHECKED");
+  }
+});
+
+test("loss of the only current confirmation leaves a gap on the older source, in both directions", () => {
+  for (const from of ["ACCOUNT", "URL"]) for (const code of ["LOOKUP_FAILED", "UNSUPPORTED", "DENIED", "ERROR"]) {
+    const { desk, plan } = accountDesk("VIDEO", true);
+    const two = videoLookup(profileTool, framePosts);
+    if (from === "URL") {
+      desk.receiveLookup(plan(), two);
+      desk.receive(plan("URL"), { ...post, version: 2 });
+    } else {
+      desk.receive(plan("URL"), post);
+      desk.receiveLookup(plan(), videoLookup(profileTool, [{ ...framePosts[0], version: 2 }, framePosts[1]]));
+    }
+    desk.failed(plan(from), code);
+    const report = desk.finish(remote);
+    assert.equal(report.investigated, from === "URL" ? 1 : 0);
+    assert.deepEqual(report.unchecked.map(row => row.reason).sort(), ["CHANGED", code === "ERROR" ? "UNKNOWN" : code]);
+  }
+});
+
+test("a repeated partial account list does not turn an unverified disappearance into success", () => {
+  for (const hidden of [false, true]) {
+    const { desk, plan } = accountDesk();
+    const [first, second] = desk.receiveLookup(plan(), videoLookup(profileTool, framePosts));
+    if (hidden) desk.unavailable(first.candidate, 2);
+    for (let count = 0; count < 3; count++) {
+      assert.deepEqual(desk.receiveLookup(plan(), videoLookup(profileTool, [framePosts[1]])), [second]);
+      const limited = desk.progress(remote);
+      assert.equal(limited.investigated, 1);
+      assert.equal(limited.state, "HOLD");
+      assert.deepEqual(limited.unchecked, [{ site: "VIDEO", reason: "CHANGED" }]);
+      assert.deepEqual(desk.plannerView(remote).clues, []);
+    }
+    const next = videoLookup(profileTool, [{ ...framePosts[0], version: 3 }, framePosts[1]]);
+    assert.equal(desk.receiveLookup(plan(), next).length, 2);
+    assert.equal(desk.finish(remote).state, "CHECKED");
+  }
+});

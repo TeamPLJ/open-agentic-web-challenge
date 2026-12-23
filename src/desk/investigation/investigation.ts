@@ -241,7 +241,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       missingAt: missing ? Math.max(history?.missingAt ?? 0, order) : history?.missingAt,
       hidden: history?.hidden || (missing && (!found || found.order < order)) });
     if (missing && found && found.order > order) return;
-    if (missing) markChanged(authority, location, order);
+    // The last confirmation of this version is gone. A different clue may still
+    // list the address from a previous version, but can no longer count it as
+    // checked. A clue failure must not fence that other clue's independent reply.
+    markChanged(authority, location, missing ? order : 0);
     if (found) remove(found.row.candidate);
   }
 
@@ -321,11 +324,16 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     if (live(plan.site as Site) !== authority || (previous && previous.order > order)) return [];
     let incomplete = accepted.length !== posts.length;
+    const addresses = new Set([...authority.clues.values()].flatMap(clue => clue.clue === "URL"
+      ? [JSON.stringify([caseId, clue.site, clue.service, clue.postId])] : []));
     for (const previousLocation of previous?.locations ?? []) {
       if (locations.has(previousLocation)) continue;
       // No longer in the account result. Do not infer a deletion or fabricate a version.
       incomplete = true;
       loseLocation(checked, previousLocation, false);
+      // A supplied URL has its own outstanding check. Otherwise keep the missing
+      // location on the account until verified, even across repeated partial lists.
+      if (!addresses.has(previousLocation)) locations.add(previousLocation);
     }
     if (live(plan.site as Site) !== authority) return [];
     authority.outcomes.set(clueRef, { order, locations, reason: incomplete ? "CHANGED" : undefined });
@@ -533,6 +541,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const clues = [...sources.keys()].flatMap(site => {
       const authority = live(site);
       if (!authority) return [];
+      // Offer only untried clues. CHANGED remains a gap until the executor
+      // supplies a verified refresh, never an automatic retry by the Planner.
       return [...authority.clues].filter(([id]) => !authority.outcomes.has(id))
         .map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
     });
