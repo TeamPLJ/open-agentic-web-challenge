@@ -505,7 +505,13 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { key, candidate, version } = result;
     const facts = mergeFacts(history, post, checked.order);
     checked.authority.history.set(location, { ...history, version, hidden: false, facts });
-    if (!batch && plan.purpose !== "LIST") checked.authority.outcomes.set(checked.clueRef, { locations: new Set([location]), order: last });
+    if (!batch) {
+      // One page can establish many positions. Keep the page outcome after
+      // D08 removes a changed post so a partial scan never looks negative.
+      const locations = new Set(plan.purpose === "LIST" ? previous?.locations : undefined);
+      locations.add(location);
+      checked.authority.outcomes.set(checked.clueRef, { locations, order: last });
+    }
     const { site, service, postId, code } = post;
     const relation = facts.relation?.value, conflict = facts.conflict?.value;
     const publication = { site, service, postId, version, code, public: true, bio: post.bio, alias: post.alias, relation, conflict };

@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { copyAdapter } from "../investigation/copy-adapter.ts";
 import { once } from "node:events";
 import { test, type TestContext } from "node:test";
 import { createSite } from "../../platform/server/site.ts";
@@ -364,4 +366,51 @@ test("an unconfirmed image, redirect, invalid format or rate limit never reaches
       assert.equal(q.continuation(), undefined);
     });
   }
+});
+
+test("a changed page-only candidate cannot vanish from a negative search summary", async t => {
+  const { desk, db, q, counts } = await scene(t, { noLocation: true,
+    match: async () => ({ verdict: "NO_MATCH", performed: ["pdq", "sscd"] }) });
+  desk.request("COPY", copy);
+  assert.equal((await q.list("SOCIAL")).state, "MATCH");
+  assert.equal(q.progress().investigated, 7);
+  assert.ok(db.moderate(operator, location, "REVISE"));
+  for (let n = 0; q.progress().state === "REPLAN" && n < 10; n++) {
+    await q.step(async () => assert.fail("no model-selected page or check"));
+  }
+  const final = q.finish();
+  assert.equal(counts.copy, 6);
+  assert.equal(final.state, "HOLD");
+  assert.deepEqual(final.unchecked, [{ site: "SOCIAL", reason: "CHANGED" }]);
+});
+
+test("the actual derivative of the permitted original can support D09 after a progress read", async t => {
+  for (const name of ["isle", "rail"]) await t.test(name, async t => {
+    const { desk, q, one, match, pictures } = await scene(t, { unprepared: true });
+    const module = copyAdapter({
+      approved: () => ({ ready: true, copyValidation: true, requiresSSCD: false, installed: "v", modelVersion: "v" }),
+      loadSSCD: async () => assert.fail("PDQ only"),
+      async prepareCopy(_, scope) {
+        return { accepted: true, receipt: { scope, revision: 1, expiresAt: Date.now() + 60_000, requiresSSCD: false,
+          evaluation: { module: "HASH", ready: true, modelVersion: "v" }, reference: { source: "COPY", purpose: "HASH",
+            ref: "opaque", module: "HASH", released: true, ready: true, allowed: true, consented: true,
+            installed: "v", modelVersion: "v" } } };
+      },
+      async freeOriginal() { return { original_destroyed: true }; },
+      async compareCopy() { return { verdict: "MATCH", basis: "pdq", performed: ["pdq"] }; },
+      dispose() {},
+    });
+    t.mock.method(Device.prototype, "installed", () => module);
+    const ref = await one();
+    desk.request("COPY", copy);
+    assert.equal(q.progress().skipped[0].reason, "MATERIAL");
+    const raw = await readFile(new URL("../../platform/media/" + name + ".jpg", import.meta.url));
+    assert.ok(await desk.prepareCopy(raw));
+    assert.ok(raw.every(b => !b));
+    assert.equal(await match(ref), "MATCH");
+    assert.equal(pictures().length, 2);
+    assert.equal("qualified" in desk.evidence(ref), name === "isle");
+    desk.revoke("COPY");
+    assert.deepEqual(desk.evidence(ref), hold);
+  });
 });

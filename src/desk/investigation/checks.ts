@@ -14,6 +14,7 @@ export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usa
 type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
 type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
 type Permission = {
+  preparing?: boolean;
   scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule;
   expiry?: { at: number; cancel: () => void };
 };
@@ -284,14 +285,21 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
 
   async function prepareCopy(bytes: Uint8Array) {
     const permission = permissions.get("COPY");
+    let started = false;
     try {
       const module = device.installed("COPY");
-      if (!permission || permission.owner || !module?.prepareCopy) return false;
+      if (!permission || permission.preparing || !module?.prepareCopy ||
+          (permission.owner && permission.owner !== module) || module.current({ ...permission.scope })) return false;
+      permission.preparing = true;
+      started = true;
       permission.owner = module;
       const prepared = await module.prepareCopy({ ...permission.scope }, bytes);
       return prepared && permissions.get("COPY") === permission && device.installed("COPY") === module;
     } catch { return false; }
-    finally { bytes.fill(0); }
+    finally {
+      if (permission && started) permission.preparing = false;
+      bytes.fill(0);
+    }
   }
 
   function sameContent(ref: string) {

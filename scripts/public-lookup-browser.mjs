@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
@@ -353,6 +354,24 @@ try {
   await click("Withdraw Frame permission");
   await see("Public posts checked: 0");
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
+  // Both ends must obtain the very same derivative from the existing
+  // synthetic sources. Do not upload either the source or its digest.
+  const manifest = JSON.parse(await readFile("dist/compare/manifest.json", "utf8"));
+  const inputs = Object.keys(manifest).filter(key => key.endsWith(".SMALL"));
+  assert.equal(inputs.length, 7);
+  for (const key of inputs) {
+    const input = await readFile("src/platform/media/" + key.split(".")[0] + ".jpg");
+    const matches = await page.evaluate(async ({ source, id }) => {
+      const { normalizeCopy } = await import("/platform/compare/normalize.js");
+      const raw = Uint8Array.from(atob(source), value => value.charCodeAt(0));
+      const bytes = await normalizeCopy(raw);
+      try {
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return Array.from(hash, x => x.toString(16).padStart(2, "0")).join("") === id;
+      } finally { raw.fill(0); bytes.fill(0); }
+    }, { source: input.toString("base64"), id: manifest[key].id });
+    assert.ok(matches);
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);
   console.log("PASS D17: origin, both peers, view, double click, withdrawal, 429, cap, finish, session loss, model error, settings, window, mobile.");

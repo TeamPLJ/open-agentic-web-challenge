@@ -1,4 +1,5 @@
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { normalizeCopy } from "../src/platform/compare/normalize.ts";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
 import { digest, files, root } from "../src/platform/compare/assets.ts";
@@ -12,9 +13,10 @@ for (const name of files) {
   const input = new URL("../src/platform/media/" + name + ".jpg", import.meta.url);
   for (const quality of ["SMALL", "DETAIL"] as const) {
     const size = longestSide[quality];
-    const bytes = await sharp(fileURLToPath(input)).rotate().resize(size, size, { fit: "inside", withoutEnlargement: true })
-      .jpeg({ quality: quality === "SMALL" ? 76 : 88, progressive: false }).toBuffer();
-    if (!allowedImage(bytes, quality)) throw Error("Unexpected comparison output for " + name);
+    const bytes = quality === "SMALL" ? await normalizeCopy(await readFile(input)) :
+      await sharp(fileURLToPath(input)).rotate().resize(size, size, { fit: "inside", withoutEnlargement: true })
+        .jpeg({ quality: 88, progressive: false }).toBuffer();
+    if (!bytes || !allowedImage(bytes, quality)) throw Error("Unexpected comparison output for " + name);
     const id = digest(bytes);
     await writeFile(new URL(id + ".jpg", root), bytes);
     manifest[name + "." + quality] = { id, length: bytes.length };

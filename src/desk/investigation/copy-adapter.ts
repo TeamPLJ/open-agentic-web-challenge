@@ -2,6 +2,7 @@ import { usable, type DeviceModule, type LocalScope, type Receipt } from "./devi
 import type { ImageResult } from "./photographs.ts";
 import { preparePublicModels } from "./public-models.ts";
 import { expireAt } from "./checks.ts";
+import { normalizeCopy } from "../../platform/compare/normalize.ts";
 
 /** No face or submission operation exists on this interface. K01/K05 own
  * the implementation, verified module identity, thresholds and feature data. */
@@ -92,7 +93,16 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
         if (!config.requiresSSCD || !live()) throw Error();
       }
       if (!live()) throw Error();
-      const identity = await digest(bytes);
+      // Only the tab processes the permitted original. Use the same public
+      // SMALL transform as the platform. No fingerprint crosses the boundary.
+      let normalized: Uint8Array | undefined;
+      try { normalized = await normalizeCopy(bytes, signal); }
+      catch { signal.throwIfAborted(); } // Other formats allow only exact byte equality.
+      let identity: Uint8Array;
+      try {
+        if (!live()) throw Error();
+        identity = await digest(normalized ?? bytes);
+      } finally { normalized?.fill(0); }
       if (!live()) { identity.fill(0); throw Error(); }
       entry.digest = identity;
       intake = true;
