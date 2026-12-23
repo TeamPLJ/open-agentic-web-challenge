@@ -1,0 +1,141 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U1",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1"
+    },
+    "expected": {
+      "kind": "CANCEL",
+      "ref": "Z1",
+      "requestId": "QC1"
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U1",
+      "account": "U1",
+      "pending": true,
+      "registration": "Z1",
+      "issued": "QC1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U2",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "해지 동의 철회",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": false,
+      "owner": "U1",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "완료",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U1",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1",
+      "confirmation": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z1",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      }
+    },
+    "expected": {
+      "state": "CLOSED"
+    }
+  },
+  {
+    "scenario": "다른 해지 응답",
+    "input": {
+      "purpose": "CANCEL",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U1",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1",
+      "confirmation": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z2",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      }
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "해지 전용 권한 아님",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "enabled": true,
+      "consented": true,
+      "owner": "U1",
+      "account": "U1",
+      "pending": false,
+      "registration": "Z1",
+      "issued": "QC1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  }
+]

@@ -1,0 +1,46 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { request } from 'node:http'
+import test from 'node:test'
+import { createSite } from './site.ts'
+
+test('default HTTP port keeps its session path and distinguishes account, post and permission errors', async t => {
+  // Use browser-style default-port headers without requiring permission to bind port 80.
+  const { server, disconnect } = createSite('VIDEO', 80)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); disconnect() })
+  const address = server.address()
+  assert.ok(address && typeof address !== 'string')
+  const { port } = address
+  let cookie = ''
+  async function post(path: string, data: object, status: number, error?: string) {
+    const req = request({
+      hostname: '127.0.0.1', port, path: '/local/80/' + path, method: 'POST',
+      headers: { host: '127.0.0.1', origin: 'http://127.0.0.1', cookie, 'content-type': 'application/json' },
+    })
+    const response = once(req, 'response')
+    req.end(JSON.stringify(data))
+    const [res] = await response
+    let body = ''
+    for await (const chunk of res) body += chunk
+    assert.equal(res.statusCode, status, path)
+    if (error) assert.deepEqual(JSON.parse(body), { error })
+    if (path === 'session') {
+      const value = res.headers['set-cookie'][0]
+      assert.match(value, /; Path=\/local\/80\/;/)
+      cookie = value.split(';')[0]
+    }
+  }
+  await post('session', {}, 204)
+  await post('role', { identity: 'OPERATOR', epoch: 1 }, 200)
+  const target = { service: 'VIDEO', postId: '51', epoch: 2, version: 1, operation: 'PRIVATE' }
+  await post('moderate', { ...target, epoch: 1 }, 409, 'CHANGED')
+  await post('moderate', { ...target, operation: 'REVISE' }, 200)
+  await post('moderate', target, 409, 'POST_CHANGED')
+  await post('role', { identity: 'AUTHOR', epoch: 2 }, 200)
+  await post('moderate', { ...target, epoch: 3 }, 403, 'DENIED')
+  await post('role', { identity: 'OPERATOR', epoch: 3 }, 200)
+  await post('moderate', { ...target, epoch: 4, version: 2, operation: 'DELETE' }, 200)
+  await post('moderate', { ...target, epoch: 4 }, 409, 'POST_DELETED')
+})

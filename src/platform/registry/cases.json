@@ -1,0 +1,448 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z1",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "stored": 1
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z2",
+      "previous": null
+    },
+    "expected": {
+      "code": "INVALID",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": {
+        "owner": "U1",
+        "site": "VIDEO",
+        "args": {
+          "kind": "CANCEL",
+          "ref": "Z1",
+          "requestId": "QC1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "receiptId": "RC1",
+          "requestId": "QC1",
+          "registration": "Z1",
+          "enabled": false,
+          "code": "RESOLVED",
+          "revision": 1
+        }
+      }
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z1",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "기존 번호의 변조",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": {
+        "owner": "U1",
+        "site": "VIDEO",
+        "args": {
+          "kind": "CANCEL",
+          "ref": "Z2",
+          "requestId": "QC1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "receiptId": "RC1",
+          "requestId": "QC1",
+          "registration": "Z1",
+          "enabled": false,
+          "code": "RESOLVED",
+          "revision": 1
+        }
+      }
+    },
+    "expected": {
+      "code": "CONFLICT",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "등록 소유 범위 불일치",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U2",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "등록 소유 범위 불일치",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "SOCIAL",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "등록 소유 범위 불일치",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z2",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "동영상 사칭 보호 불가",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "PROTECT",
+        "ref": "T1",
+        "requestId": "QP1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "T1",
+      "type": "IMPERSONATION",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "INVALID",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "이미 해지한 등록",
+    "input": {
+      "registered": false,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "INVALID",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "미결 또는 활성 보호 중복",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "PROTECT",
+        "ref": "T1",
+        "requestId": "QP2"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "T1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "code": "IN_PROGRESS",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "지문은 보호 등록 아님",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "HASH",
+        "ref": "H1",
+        "requestId": "QH1"
+      },
+      "site": "SOCIAL",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "SOCIAL",
+      "recordRef": "H1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "stored": 1,
+      "reply": {
+        "site": "SOCIAL",
+        "requestId": "QH1",
+        "receiptId": "RC1",
+        "code": "RESOLVED",
+        "revision": 1
+      }
+    }
+  },
+  {
+    "scenario": "타인 이전 기록 거부",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": {
+        "owner": "U2",
+        "site": "VIDEO",
+        "args": {
+          "kind": "CANCEL",
+          "ref": "Z1",
+          "requestId": "QC1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "receiptId": "RC1",
+          "requestId": "QC1",
+          "registration": "Z1",
+          "enabled": false,
+          "code": "RESOLVED",
+          "revision": 1
+        }
+      }
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "보호 최초 등록",
+    "input": {
+      "registered": false,
+      "args": {
+        "kind": "PROTECT",
+        "ref": "T1",
+        "requestId": "QP1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "T1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QP1",
+        "registration": "Z1",
+        "enabled": true,
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "stored": 1
+    }
+  },
+  {
+    "scenario": "해지와 동시에 서버의 활성 상태 갱신",
+    "input": {
+      "registered": true,
+      "args": {
+        "kind": "CANCEL",
+        "ref": "Z1",
+        "requestId": "QC1"
+      },
+      "site": "VIDEO",
+      "verified": true,
+      "account": "U1",
+      "owner": "U1",
+      "recordSite": "VIDEO",
+      "recordRef": "Z1",
+      "type": "SYNTHETIC",
+      "receipt": "RC1",
+      "registration": "Z1",
+      "previous": null,
+      "trackRegistration": true
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z1",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "stored": 1,
+      "currentRegistration": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "owner": "U1",
+        "enabled": false
+      }
+    }
+  }
+]

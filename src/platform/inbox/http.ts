@@ -1,0 +1,92 @@
+import { randomUUID } from 'node:crypto'
+import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
+import { body, fail, json, type Req, type Res } from '../server/http.ts'
+import { exact } from '../common.ts'
+import { report, requestNumber } from '../draft/index.ts'
+import { sameReport } from './index.ts'
+import { Inbox } from './store.ts'
+
+// The local session route runs after createSite's host, origin and cookie checks.
+// A tag identifies a view of the account and catalog. It never substitutes for R09 approval.
+export function attachInbox(db: Library) {
+  const inbox = new Inbox(db)
+  const views = new WeakMap<Session, { epoch: number; revision: number; tag: string }>()
+  function tag(session: Session) {
+    const last = views.get(session)
+    if (last && last.epoch === session.epoch && last.revision === db.revision) return last.tag
+    const value = '"' + randomUUID() + '"'
+    views.set(session, { epoch: session.epoch, revision: db.revision, tag: value })
+    return value
+  }
+  // Reading an existing receipt depends on this login, not on unrelated posts.
+  const statusViews = new WeakMap<Session, { epoch: number; tag: string }>()
+  function statusTag(session: Session) {
+    const last = statusViews.get(session)
+    if (last?.epoch === session.epoch) return last.tag
+    const tag = '"' + randomUUID() + '"'
+    statusViews.set(session, { epoch: session.epoch, tag })
+    return tag
+  }
+  // A stale tag may only retrieve an acknowledgement for an identical delivery
+  // previously accepted under that tag in this login. It can never reach submit.
+  const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
+  const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
+  return async (req: Req, res: Res, path: string, session: Session) => {
+    if (req.method === 'GET' && path === '/work/context') {
+      res.setHeader('ETag', tag(session))
+      const { site, alias, role, posts, epoch, revision } = db.state(session)
+      return json(res, 200, { site, alias, role, posts, epoch, revision })
+    }
+    if (req.method === 'GET' && path === '/work/status-context') {
+      const { alias, role } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
+      res.setHeader('ETag', statusTag(session))
+      return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
+    }
+    // POST keeps the original number out of URLs. The lookup never writes to the inbox.
+    if (req.method === 'POST' && path === '/work/status') {
+      if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
+      const expected = req.headers['if-match']
+      if (expected !== statusTag(session)) return changed(res)
+      const data = await body(req)
+      if (expected !== statusTag(session)) return changed(res)
+      if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
+      return json(res, 200, inbox.status(session, data.requestId))
+    }
+    if (req.method === 'GET' && path === '/work/queue') {
+      const queue = inbox.queue(session)
+      if (!queue) return fail(res, 403)
+      res.setHeader('ETag', tag(session))
+      return json(res, 200, { queue })
+    }
+    if (req.method === 'POST' && path === '/work/transition') {
+      if (accounts[session.identity].role !== 'OPERATOR') return fail(res, 403)
+      const expected = req.headers['if-match']
+      if (expected !== tag(session)) return changed(res)
+      const data = await body(req)
+      if (expected !== tag(session)) return changed(res)
+      return json(res, 200, inbox.change(session, data))
+    }
+    if (req.method !== 'POST' || path !== '/work/report') return fail(res, 404)
+    if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
+    const expected = req.headers['if-match']
+    const epoch = session.epoch
+    if (!expected) return changed(res)
+    const data = await body(req)
+    if (session.epoch !== epoch) return changed(res)
+    const prior = delivered.get(session)
+    const tags = prior?.epoch === epoch ? prior.tags : new Map<string, string>()
+    if (expected !== tag(session)) {
+      if (!report(data) || tags.get(data.requestId) !== expected) return changed(res)
+      const entry = inbox.original(accounts[session.identity].account, data.requestId)
+      if (!entry || !sameReport(entry.body, data)) return changed(res)
+      return json(res, 200, entry.reply)
+    }
+    const result = inbox.submit(session, data)
+    if (result.stored === 1) {
+      tags.set(result.reply.requestId, expected)
+      delivered.set(session, { epoch, tags })
+    }
+    return json(res, 200, 'reply' in result ? result.reply : result)
+  }
+}

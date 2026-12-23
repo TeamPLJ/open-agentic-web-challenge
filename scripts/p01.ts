@@ -1,11 +1,15 @@
+import { attachInbox } from '../src/platform/inbox/http.ts'
 import { once } from 'node:events'
 import { pathToFileURL } from 'node:url'
+import { socialMcp } from '../src/platform/social-mcp/server.ts'
+import { videoMcp } from '../src/platform/video-mcp/server.ts'
 import { createSite } from '../src/platform/server/site.ts'
 
 export async function launch(port = 4311) {
   if (!Number.isInteger(port) || port < 1 || port > 65534)
     throw new RangeError('Choose the first of two available ports (1–65534).')
-  const apps = [createSite('SOCIAL', port), createSite('VIDEO', port + 1)]
+  const desk = 'http://127.0.0.1:4320'
+  const apps = [createSite('SOCIAL', port, desk, socialMcp, attachInbox), createSite('VIDEO', port + 1, desk, videoMcp, attachInbox)]
   const stop = () => Promise.all(apps.map(async ({ server, disconnect }) => {
     if (!server.listening) return
     const closed = once(server, 'close')

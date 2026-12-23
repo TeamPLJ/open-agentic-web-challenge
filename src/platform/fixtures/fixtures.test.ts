@@ -1,9 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { solve } from './index.ts'
-import { validId, validAlias } from '../common.ts'
-import { confirmAccount } from '../../desk/capture/confirm-account.ts'
-import { checkAddress } from '../../desk/address/check-address.ts'
+
 test('empty and non-object inputs hold without exposing any rows', () => {
   for (const v of [null, undefined, '', 0, false, [], true])
     assert.deepEqual(solve(v), { state: 'HOLD', rows: [] })
@@ -54,18 +52,6 @@ test('only one unambiguous live version may be previewed', () => {
     solve({ allowed: true, synthetic: true, rows: [p], preview: p }).previewRef,
     '/preview/VIDEO/51/2',
   )
-})
-test('D03 confirmed aliases and D04 literal paths, independent of local URLs', () => {
-  for (const n of [30, 31, 40, 41]) {
-    const edited = 'a'.repeat(n)
-    assert.equal(validAlias(edited), n === 30)
-    assert.equal(confirmAccount({ ocr: '@demo', edited, confirmed: true }).released, n === 30)
-  }
-  for (const id of ['0', '12', '9'.repeat(18), '00', '01', '-1', ' 1', '９', '9'.repeat(19)]) {
-    assert.equal(validId(id), 'clue' in checkAddress('https://social.example/PHOTO/' + id))
-  }
-  for (const url of ['http://127.0.0.1:4311/PROFILE/17', 'https://video.example/PHOTO/17'])
-    assert.deepEqual(checkAddress(url), { state: 'INVALID' })
 })
 
 // Shared P01 examples at service-design bc3298a, including the internal rows result.

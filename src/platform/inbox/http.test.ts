@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { request } from 'node:http'
+import { test, type TestContext } from 'node:test'
+import { createSite } from '../server/site.ts'
+import { socialMcp } from '../social-mcp/server.ts'
+import { videoMcp } from '../video-mcp/server.ts'
+import { attachInbox } from './http.ts'
+
+const data = { postId: '51', formId: 'Y1', category: 'NCII', requestId: 'Q1' }
+
+async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO') {
+  const { server, disconnect, ctx } = createSite(site, 80, '', site === 'VIDEO' ? videoMcp : socialMcp, attachInbox)
+  server.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { server.close(); disconnect() })
+  const addr = server.address()
+  assert.ok(addr && typeof addr !== 'string')
+  const { port } = addr
+  async function send(path: string, payload?: object, headers = {}, duringUpload?: () => Promise<void>) {
+    const req = request({
+      hostname: '127.0.0.1', port, path: path === '/mcp' ? path : '/local/80/' + path, method: payload ? 'POST' : 'GET',
+      headers: { host: '127.0.0.1', origin: ctx.origin, 'content-type': 'application/json', ...headers },
+    })
+    const response = once(req, 'response')
+    const raw = JSON.stringify(payload)
+    if (duringUpload) {
+      const arrived = once(server, 'request')
+      req.write(raw.slice(0, 1))
+      await arrived
+      await duringUpload()
+      req.end(raw.slice(1))
+    } else req.end(raw)
+    const [res] = await response
+    let text = ''
+    for await (const chunk of res) text += chunk
+    return { status: res.statusCode, headers: res.headers, result: text ? JSON.parse(text) : null }
+  }
+  const login = await send('session', {})
+  const cookie: string = login.headers['set-cookie'][0].split(';')[0]
+  const context = async (path = 'work/context') => {
+    const view = await send(path, undefined, { cookie })
+    assert.equal(view.status, 200)
+    assert.ok(view.headers.etag)
+    return { cookie, 'if-match': view.headers.etag }
+  }
+  return { send, context, db: ctx.db }
+}
+
+test('concurrent deliveries reuse one receipt and block other numbers for the same open target', async t => {
+  const { send, context } = await start(t)
+  const headers = await context()
+  const submit = (requestId: string) => send('work/report', { ...data, requestId }, headers)
+  const deliveries = await Promise.all(Array.from({ length: 12 }, (_, i) => submit('Q' + (i % 3))))
+  const accepted = deliveries.filter(x => x.result.code === 'PENDING')
+  assert.equal(accepted.length, 4)
+  const { requestId, receiptId } = accepted[0].result
+  assert.ok(receiptId)
+  for (const [i, { result, status }] of deliveries.entries()) {
+    assert.equal(status, 200)
+    assert.deepEqual(result, 'Q' + (i % 3) === requestId
+      ? { requestId, site: 'VIDEO', receiptId, revision: 1, code: 'PENDING' }
+      : { code: 'IN_PROGRESS', stored: 0 })
+  }
+})
+
+test('the server binds four fields to its own login, site and current catalog', async t => {
+  const { send, context, db } = await start(t)
+  const h = await context()
+  assert.equal((await send('work/report', data)).status, 403)
+  assert.equal((await send('work/report', data, { ...h, origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await send('work/report', data, { cookie: h.cookie })).status, 412)
+  for (const patch of [{ account: 'U2' }, { verified: true }, { approval: true }, { formId: 'F1' }, { receipt: 'R2' }])
+    assert.deepEqual((await send('work/report', { ...data, ...patch }, h)).result, { code: 'INVALID', stored: 0 })
+  const changed = await send('work/report', data, h, async () => {
+    const switched = await send('role', { identity: 'GUEST', epoch: 1 }, { cookie: h.cookie })
+    assert.equal(switched.status, 200)
+  })
+  assert.equal(changed.status, 412)
+  const guest = await context()
+  assert.equal((await send('work/report', data, h)).status, 412)
+  assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 }, { service: 'VIDEO', postId: '51', version: 1 }, 'PRIVATE'))
+  assert.equal((await send('work/report', data, guest)).status, 412)
+  assert.deepEqual((await send('work/report', data, await context())).result, { code: 'NOT_FOUND', stored: 0 })
+  await send('role', { identity: 'AUTHOR', epoch: 2 }, { cookie: h.cookie })
+  assert.equal((await send('work/report', data, await context())).status, 403)
+})
+
+test('a completed delivery survives an unrelated edit, but its old view cannot authorize new work', async t => {
+  const { send, context, db } = await start(t)
+  const h = await context()
+  const first = await send('work/report', data, h)
+  assert.equal(first.result.code, 'PENDING')
+  const edit = () => db.moderate({ identity: 'OPERATOR', epoch: 1 },
+    { service: 'VIDEO', postId: '52', version: 1 }, 'REVISE')
+  assert.ok(edit())
+  const current = await context()
+  assert.notEqual(current['if-match'], h['if-match'])
+  const duplicate = await send('work/report', data, h)
+  assert.equal(duplicate.status, 200)
+  assert.deepEqual(duplicate.result, first.result)
+  for (const patch of [{ requestId: 'Q2' }, { postId: '52' }, { category: 'SYNTHETIC' }, { account: 'U1' }]) {
+    const stale = await send('work/report', { ...data, ...patch }, h)
+    assert.equal(stale.status, 412)
+    assert.deepEqual(stale.result, { error: 'CHANGED' })
+  }
+  assert.equal((await send('work/report', data, { ...h, 'if-match': '"unknown"' })).status, 412)
+  await send('role', { identity: 'GUEST', epoch: 1 }, { cookie: h.cookie })
+  assert.equal((await send('work/report', data, h)).status, 412)
+  await send('role', { identity: 'VIEWER', epoch: 2 }, { cookie: h.cookie })
+  assert.equal((await send('work/report', data, h)).status, 412)
+  assert.deepEqual((await send('work/report', data, await context())).result, first.result)
+})
+
+test('an edit during the first upload prevents storage', async t => {
+  const { send, context, db } = await start(t)
+  const h = await context()
+  const response = await send('work/report', data, h, async () => {
+    assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
+      { service: 'VIDEO', postId: '51', version: 1 }, 'REVISE'))
+  })
+  assert.equal(response.status, 412)
+  assert.equal((await send('work/report', { ...data, requestId: 'Q2' }, await context())).result.code, 'PENDING')
+})
+
+test('Weave receives both 17s through its session while MCP only lists reads', async t => {
+  const { send, context } = await start(t, 'SOCIAL')
+  const headers = await context()
+  const ids = new Set()
+  for (const formId of ['F1', 'I1']) {
+    const input = { ...data, formId, postId: '17', requestId: 'Q' + formId }
+    const { result } = await send('work/report', input, headers)
+    assert.equal(result.code, 'PENDING')
+    ids.add(result.receiptId)
+    assert.deepEqual((await send('work/report', input, headers)).result, result)
+  }
+  assert.equal(ids.size, 2)
+  const rpc = await send('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
+    { accept: 'application/json, text/event-stream' })
+  assert.equal(rpc.status, 200)
+  assert.deepEqual(rpc.result.result.tools.map((v: { name: string }) => v.name), ['lookup_profile', 'get_post_public'])
+})
+
+test('P09 queue and changes require the current moderator and the exact receipt revision', async t => {
+  const { send, context } = await start(t)
+  const viewer = await context()
+  const first = (await send('work/report', data, viewer)).result
+  const ask = { receiptId: first.receiptId, transition: 'NEED_INFO', missing: ['description'], revision: 1 }
+  assert.equal((await send('work/queue', undefined, viewer)).status, 403)
+  assert.equal((await send('work/transition', ask, viewer)).status, 403)
+  await send('role', { identity: 'OPERATOR', epoch: 1 }, viewer)
+  const list = await send('work/queue', undefined, viewer)
+  const mod = { cookie: viewer.cookie, 'if-match': list.headers.etag }
+  assert.deepEqual(list.result.queue, [{
+    receiptId: first.receiptId, revision: 1, code: 'PENDING', service: 'VIDEO', postId: '51',
+    formId: 'Y1', category: 'NCII', fields: ['capacity', 'description', 'position', 'medium', 'timeRange'], missing: [],
+  }])
+  assert.equal((await send('work/transition', ask, viewer)).status, 412)
+  const change = (patch: object) => send('work/transition', { ...ask, ...patch }, mod)
+  for (const patch of [
+    { postId: '52' }, { authorized: true }, { missing: ['change'] }, { receiptId: 'other' }, { owner: 'U1' },
+    { missing: [] }, { transition: 'RESOLVED' }, { missing: ['description', 'description'] },
+  ]) assert.deepEqual((await change(patch)).result, { code: 'INVALID' })
+  const concurrent = await Promise.all([change({}), change({})])
+  assert.deepEqual(concurrent.map(x => x.result.code).sort(), ['INVALID', 'NEED_INFO'])
+  assert.deepEqual(concurrent.find(x => x.result.code === 'NEED_INFO')?.result,
+    { ...first, revision: 2, code: 'NEED_INFO', postId: '51', service: 'VIDEO', missing: ['description'] })
+  assert.equal((await change({ transition: 'RESOLVED', missing: [], revision: 2 })).result.code, 'INVALID')
+  const resume = { ...ask, transition: 'PENDING', revision: 2, missing: [] }
+  const abandoned = await send('work/transition', resume, mod, async () => {
+    await send('role', { identity: 'GUEST', epoch: 2 }, mod)
+  })
+  assert.equal(abandoned.status, 412)
+  await send('role', { identity: 'OPERATOR', epoch: 3 }, mod)
+  const current = await context()
+  assert.deepEqual((await send('work/transition', resume, current)).result, { ...first, revision: 3 })
+  assert.deepEqual((await send('work/transition', { ...resume, transition: 'RESOLVED', revision: 3 }, current)).result,
+    { ...first, revision: 4, code: 'RESOLVED' })
+  assert.deepEqual((await send('work/queue', undefined, current)).result.queue[0],
+    { ...list.result.queue[0], revision: 4, code: 'RESOLVED' })
+})
+
+test('two moderator sessions racing on the same revision can apply only one decision', async t => {
+  const { send, context } = await start(t)
+  const viewer = await context()
+  const { receiptId } = (await send('work/report', data, viewer)).result
+  const other = await send('session', {})
+  const cookie: string = other.headers['set-cookie'][0].split(';')[0]
+  assert.notEqual(cookie, viewer.cookie)
+  async function moderator(cookie: string) {
+    const role = await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })
+    assert.equal(role.status, 200)
+    const list = await send('work/queue', undefined, { cookie })
+    assert.equal(list.result.queue[0].revision, 1)
+    return { cookie, 'if-match': list.headers.etag }
+  }
+  const [a, b] = await Promise.all([moderator(viewer.cookie), moderator(cookie)])
+  const report = { receiptId, revision: 1 }
+  const results = await Promise.all([
+    send('work/transition', { ...report, transition: 'NEED_INFO', missing: ['description'] }, a),
+    send('work/transition', { ...report, transition: 'DECLINED', missing: [] }, b),
+  ])
+  assert.ok(results.every(r => r.status === 200))
+  const codes = results.map(r => r.result.code)
+  const winner = codes[0] === 'INVALID' ? 'DECLINED' : 'NEED_INFO'
+  assert.deepEqual(codes, winner === 'DECLINED' ? ['INVALID', winner] : [winner, 'INVALID'])
+  for (const session of [a, b]) {
+    const latest = (await send('work/queue', undefined, session)).result.queue[0]
+    assert.equal(latest.code, winner)
+    assert.equal(latest.revision, 2)
+  }
+})
+
+test('P10 reads only the current viewer’s latest revision without replaying or changing the report', async t => {
+  const { send, context } = await start(t)
+  const h = await context()
+  const login = () => context('work/status-context')
+  const original = await login()
+  const key = { requestId: data.requestId }
+  const lookup = (headers: object, input = key) => send('work/status', input, headers)
+  const first = (await send('work/report', data, h)).result
+  const absent = (await lookup(original, { requestId: 'Q0' })).result
+  assert.deepEqual(absent, { code: 'NOT_FOUND' })
+  assert.equal((await lookup({})).status, 403)
+  assert.equal((await lookup({ cookie: h.cookie })).status, 412)
+  assert.equal((await lookup({ ...original, origin: 'https://other.invalid' })).status, 403)
+  for (const extra of [{ account: 'U1' }, { owner: 'U1' }, { record: first }, { available: true },
+    { site: 'VIDEO' }, { currentRegistration: {} }, { requestId: ' Q1' }, { requestId: [] }]) {
+    assert.equal((await send('work/status', { ...key, ...extra }, original)).status, 400)
+  }
+  assert.equal((await lookup(h)).status, 412)
+  assert.equal((await send('work/report', data, original)).status, 412)
+  const read = await lookup(original)
+  assert.equal(read.headers['cache-control'], 'no-store')
+  assert.deepEqual(read.result, first)
+  const change = async (identity: string, epoch: number) => {
+    assert.equal((await send('role', { identity, epoch }, h)).status, 200)
+    return identity === 'OPERATOR' ? context() : login()
+  }
+  const stale = await send('work/status', key, original, async () => { await change('GUEST', 1) })
+  assert.equal(stale.status, 412)
+  const guest = await login()
+  assert.deepEqual((await lookup(guest)).result, absent)
+  const second = (await send('work/report', data, await context())).result
+  assert.notEqual(second.receiptId, first.receiptId)
+  assert.deepEqual((await lookup(guest)).result, second)
+  const mod = await change('OPERATOR', 2)
+  assert.equal((await lookup(mod)).status, 403)
+  const move = async (revision: number, transition: string, missing: string[] = []) => {
+    const headers = await context()
+    return (await send('work/transition', { receiptId: first.receiptId, revision, transition, missing }, headers)).result
+  }
+  const ask = await move(1, 'NEED_INFO', ['timeRange'])
+  assert.equal(ask.code, 'NEED_INFO')
+  const back = await change('VIEWER', 3)
+  assert.equal((await lookup(original)).status, 412)
+  for (let i = 0; i < 3; i++) assert.deepEqual((await lookup(back)).result, ask)
+  assert.deepEqual((await send('work/report', data, await context())).result, first)
+  await change('OPERATOR', 4)
+  assert.equal((await move(2, 'PENDING')).revision, 3)
+  const done = await move(3, 'RESOLVED')
+  assert.deepEqual((await lookup(await change('GUEST', 5))).result, second)
+  assert.deepEqual((await lookup(await change('VIEWER', 6))).result, { ...first, code: 'RESOLVED', revision: 4 })
+  assert.equal(done.revision, 4)
+})
+
+test('P10 is bound to a login, not to unrelated catalog revisions or another session of the same account', async t => {
+  const { send, context, db } = await start(t)
+  const first = (await send('work/report', data, await context())).result
+  const h = await context('work/status-context')
+  const key = { requestId: data.requestId }
+  const response = await send('work/status', key, h, async () => {
+    assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
+      { service: 'VIDEO', postId: '52', version: 1 }, 'REVISE'))
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.result, first)
+  assert.deepEqual(await context('work/status-context'), h)
+  const other = await send('session', {})
+  const cookie = other.headers['set-cookie'][0].split(';')[0]
+  assert.equal((await send('work/status', key, { ...h, cookie })).status, 412)
+  const switched = await send('role', { identity: 'OPERATOR', epoch: 1 }, h)
+  assert.equal(switched.status, 200)
+  assert.equal((await send('work/status-context', undefined, h)).status, 403)
+})

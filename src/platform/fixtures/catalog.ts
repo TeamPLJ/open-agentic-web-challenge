@@ -198,7 +198,10 @@ export class Library {
     return this.#rows.find(r => same(r, position))
   }
   find(position: Position) {
-    return this.#private.has(key(position)) ? undefined : this.#entry(position)
+    if (this.#private.has(key(position))) return
+    // A saved result must keep the version the caller saw, even after moderation.
+    const row = this.#entry(position)
+    return row && { ...row }
   }
   status(position: Position) {
     const id = key(position)

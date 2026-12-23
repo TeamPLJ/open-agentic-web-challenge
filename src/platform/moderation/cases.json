@@ -1,0 +1,269 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "NEED_INFO",
+      "revision": 2,
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ]
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": false,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  },
+  {
+    "scenario": "보완 뒤 접수",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "NEED_INFO",
+        "revision": 2
+      },
+      "transition": "PENDING",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "PENDING",
+      "revision": 3
+    }
+  },
+  {
+    "scenario": "보완 정보 누락",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  },
+  {
+    "scenario": "종결 후 미결 해제",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "DECLINED",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "DECLINED",
+      "revision": 2
+    }
+  },
+  {
+    "scenario": "대상 또는 양식 불일치",
+    "input": {
+      "service": "VIDEO",
+      "postId": "52",
+      "missing": [
+        "description"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  },
+  {
+    "scenario": "대상 또는 양식 불일치",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "displayName"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  },
+  {
+    "scenario": "대상 또는 양식 불일치",
+    "input": {
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "change"
+      ],
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "transition": "NEED_INFO",
+      "authorized": true,
+      "original": {
+        "requestId": "QV1",
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII"
+      }
+    },
+    "expected": {
+      "code": "INVALID"
+    }
+  }
+]

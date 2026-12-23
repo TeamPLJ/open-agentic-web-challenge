@@ -1,0 +1,456 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "stored": 1
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": {
+        "owner": "U1",
+        "site": "VIDEO",
+        "body": {
+          "postId": "52",
+          "formId": "Y1",
+          "category": "NCII",
+          "requestId": "QV1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "PENDING",
+          "revision": 1
+        }
+      },
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "CONFLICT",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "같은 요청 재도착",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": {
+        "owner": "U1",
+        "site": "VIDEO",
+        "body": {
+          "postId": "51",
+          "formId": "Y1",
+          "category": "NCII",
+          "requestId": "QV1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "PENDING",
+          "revision": 1
+        }
+      },
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "진행 중 추가 저장 금지",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": {
+        "owner": "U1",
+        "site": "VIDEO",
+        "body": {
+          "postId": "51",
+          "formId": "Y1",
+          "category": "NCII",
+          "requestId": "QV1"
+        },
+        "code": "IN_PROGRESS"
+      },
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "IN_PROGRESS",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "새 번호 같은 대상",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [
+        {
+          "site": "VIDEO",
+          "service": "VIDEO",
+          "account": "U1",
+          "postId": "51"
+        }
+      ],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1b"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "IN_PROGRESS",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "다른 계정의 미결",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [
+        {
+          "site": "VIDEO",
+          "service": "VIDEO",
+          "account": "U2",
+          "postId": "51"
+        }
+      ],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "reply": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "stored": 1
+    }
+  },
+  {
+    "scenario": "다른 번호 같은 위치의 다른 서비스",
+    "input": {
+      "site": "SOCIAL",
+      "account": "U1",
+      "pendingTargets": [
+        {
+          "site": "SOCIAL",
+          "service": "PROFILE",
+          "account": "U1",
+          "postId": "17"
+        }
+      ],
+      "rows": [
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ],
+      "body": {
+        "postId": "17",
+        "formId": "I1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "reply": {
+        "site": "SOCIAL",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "stored": 1
+    }
+  },
+  {
+    "scenario": "존재하지 않는 글",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "999",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "이전 기록 소유자 불일치",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": {
+        "owner": "U2",
+        "site": "VIDEO",
+        "body": {
+          "postId": "51",
+          "formId": "Y1",
+          "category": "NCII",
+          "requestId": "QV1"
+        },
+        "reply": {
+          "site": "VIDEO",
+          "requestId": "QV1",
+          "receiptId": "RV1",
+          "code": "PENDING",
+          "revision": 1
+        }
+      },
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "NOT_FOUND",
+      "stored": 0
+    }
+  },
+  {
+    "scenario": "같은 글 미결에 다른 사유",
+    "input": {
+      "site": "VIDEO",
+      "account": "U1",
+      "pendingTargets": [
+        {
+          "site": "VIDEO",
+          "service": "VIDEO",
+          "account": "U1",
+          "postId": "51",
+          "category": "SYNTHETIC"
+        }
+      ],
+      "rows": [
+        {
+          "service": "VIDEO",
+          "postId": "51",
+          "version": 1,
+          "alias": "demo"
+        },
+        {
+          "service": "VIDEO",
+          "postId": "52",
+          "version": 1,
+          "alias": "demo"
+        }
+      ],
+      "body": {
+        "postId": "51",
+        "formId": "Y1",
+        "category": "NCII",
+        "requestId": "QV1"
+      },
+      "previous": null,
+      "verified": true,
+      "receipt": "RV1"
+    },
+    "expected": {
+      "code": "IN_PROGRESS",
+      "stored": 0
+    }
+  }
+]
