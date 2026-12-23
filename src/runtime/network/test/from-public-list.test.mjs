@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { toDefinitionInput, fromPublicList } from "../from-public-list.mjs";
 import { checkPublicNetworks, checkNetworkDefinition } from "../index.mjs";
-import { converterCases, virtualDeskDefinition, DESK_ENTRY } from "./cases.mjs";
+import { converterCases, virtualDeskDefinition, DESK_ENTRY, DESK_WARNINGS } from "./cases.mjs";
 
 const spec = JSON.parse(readFileSync(new URL("./fixtures/R02.json", import.meta.url), "utf8"));
 const deskDefinitions = () => ({ "desk.network.json": virtualDeskDefinition() });
@@ -76,7 +76,7 @@ describe("R01 결과 전체 처리", () => {
           { name: "SOCIAL", ref: "/SOCIAL" },
           { name: "VIDEO", ref: "/VIDEO" },
         ],
-        problems: [],
+        problems: DESK_WARNINGS,
       },
     ]);
   });
@@ -94,7 +94,7 @@ describe("R01 결과 전체 처리", () => {
       name: "BROKEN",
       output: { state: "INVALID" },
       peerRefs: [],
-      problems: [{ level: "FAIL", rule: "front.not_agent", path: "input.front" }],
+      problems: [...DESK_WARNINGS, { level: "FAIL", rule: "front.not_agent", path: "input.front" }],
     });
   });
 });

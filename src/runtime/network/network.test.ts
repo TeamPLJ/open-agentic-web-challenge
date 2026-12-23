@@ -6,3 +6,4 @@ import "./test/schema.test.mjs";
 import "./test/platform.test.mjs";
 import "./test/site.test.mjs";
 import "./test/purity.test.mjs";
+import "./test/peers.test.mjs";

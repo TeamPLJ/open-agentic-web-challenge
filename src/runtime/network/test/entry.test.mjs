@@ -3,7 +3,7 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import { checkPublicNetworks } from "../index.mjs";
-import { virtualDeskDefinition, DESK_ENTRY } from "./cases.mjs";
+import { virtualDeskDefinition, DESK_ENTRY, DESK_WARNINGS } from "./cases.mjs";
 
 const agent = (definition, name) => definition.tools.find((entry) => entry.name === name);
 
@@ -89,9 +89,9 @@ describe("checkPublicNetworks: 거절에는 사유가 붙는다", () => {
     assert.doesNotMatch(JSON.stringify(problems), /sk-/);
   });
 
-  test("통과한 정의에는 사유가 없다", () => {
+  test("통과한 정의에는 거절 사유가 없다", () => {
     const { output, problems } = run();
     assert.deepEqual(output, { start: "Intake", available: ["SOCIAL", "VIDEO"] });
-    assert.deepEqual(problems, []);
+    assert.deepEqual(problems, DESK_WARNINGS);
   });
 });

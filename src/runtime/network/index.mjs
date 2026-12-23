@@ -11,6 +11,27 @@ export { checkNetworkDefinition, INPUT_FIELDS, NAME_PATTERN, PEER_NAME_PATTERN }
 export { toDefinitionInput, fromPublicList, lookupDefinition, MALFORMED_PREFIX } from "./from-public-list.mjs";
 export { checkDefinitionSchema, isToolEntry } from "./schema.mjs";
 
+// 통과는 시키되 알려야 하는 것들입니다. 판정 결과(output)는 바꾸지 않습니다.
+function findWarnings(definition, input, peerRefs) {
+  const problems = [];
+  // Neuro SAN은 첫 항목을, 다른 런타임은 다른 기준으로 진입점을 고르므로 거절하지 않고 알립니다.
+  // front가 에이전트가 아니면 판정 함수가 거절하므로 여기서는 보지 않습니다.
+  if (input.agents.includes(input.front) && definition.tools[0]?.name !== input.front) {
+    problems.push({ level: "WARN", rule: "front.not_first", path: "input.front" });
+  }
+  // peerRefs와 input.peers는 같은 순서로 하나씩 쌓이므로 위치가 일치합니다.
+  const seen = new Set();
+  peerRefs.forEach(({ name, ref }, index) => {
+    const path = `input.peers[${index}]`;
+    // "/이름"은 Neuro SAN 전용 문법입니다. 공개 정의에는 전체 https 주소를 적습니다.
+    if (ref.startsWith("/")) problems.push({ level: "WARN", rule: "peer.same_site", path });
+    // available은 이름을 한 번씩만 내므로, 지워지는 쪽을 경고로 남깁니다.
+    if (seen.has(name)) problems.push({ level: "WARN", rule: "peer.duplicate", path });
+    seen.add(name);
+  });
+  return problems;
+}
+
 // R01이 넘긴 두 값(result, definitions)으로 네트워크마다 판정합니다.
 // 스키마 검증(지시문·허용 규칙·입출력 스키마)과 판정 함수(명세 입력 7칸)를 모두 통과해야 합니다.
 // 반환 [{ name, output, peerRefs, problems }]
@@ -26,7 +47,8 @@ export function checkPublicNetworks(result, definitions) {
     const judged = checkNetworkDefinition(input);
     const output = schema.valid ? judged : { state: "INVALID" };
     const rejection = findRejection(input);
-    const problems = rejection ? [...schema.problems, { level: "FAIL", ...rejection }] : schema.problems;
+    const problems = [...schema.problems, ...findWarnings(definition, input, peerRefs)];
+    if (rejection) problems.push({ level: "FAIL", ...rejection });
     return { name, output, peerRefs: "start" in output ? peerRefs : [], problems };
   });
 }
