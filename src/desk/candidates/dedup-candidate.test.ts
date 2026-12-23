@@ -360,7 +360,7 @@ function followUpInput(rows: PlanInput["candidates"], candidateRef: string): Pla
 
 /** The plan for the post in `service` numbered 17. */
 function expectedPlan(service: string) {
-  return { site: "SOCIAL", action: "get_post_public", remaining: 5, service, postId: "17" };
+  return { site: "SOCIAL", purpose: "PUBLIC", remaining: 5, service, postId: "17" };
 }
 
 test("a single post's verdict, put into rows, is the target D06 plans for", () => {

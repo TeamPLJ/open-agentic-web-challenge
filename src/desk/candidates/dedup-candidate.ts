@@ -1,5 +1,5 @@
 import { ALLOWED, POST_ID_PATTERN } from "../address/check-address.ts";
-import { isRecord, isText } from "../eligibility/check-eligibility.ts";
+import { isExactText, isRecord, isText } from "../eligibility/check-eligibility.ts";
 
 export type CandidateKey = [caseId: string, site: string, service: string, postId: string];
 
@@ -42,6 +42,8 @@ const HOLD = { state: "HOLD" } as const;
 /** The services each site has, from D04's table. Any other pair is not a public post. */
 const SERVICES = new Map<string, readonly string[]>(ALLOWED.map(({ site, services }) => [site, services]));
 
+export const SITES: readonly string[] = [...SERVICES.keys()];
+
 /** Whether `service` is one that `site` has. */
 export function isSiteService(site: unknown, service: unknown): boolean {
   return SERVICES.get(site as string)?.includes(service as string) ?? false;
@@ -62,7 +64,7 @@ export function isVersion(value: unknown): value is number {
 
 /** A candidate number, stored or new: a non-blank string with no surrounding space. */
 export function isCandidateNumber(value: unknown): value is string {
-  return isText(value) && value === value.trim();
+  return isExactText(value);
 }
 
 /** Only the shape of the key parts is checked: a row may be about any case or site. */

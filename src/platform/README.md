@@ -18,7 +18,13 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 
 서버는 실행 중에 공개 상태와 버전을 관리한다. 비공개 글은 다시 공개할 수 있도록 보관한다. 삭제하면 해당 게시물의 식별자와 마지막 버전으로 삭제 상태만 기록한다. 공용 시연 파일은 그대로 둔다. 재시작하면 전체 시연이 초기화된다.
 
-계정과 게시물은 시연용이다. 풍경 일러스트와 무음 애니메이션은 프로젝트에서 직접 제작한 합성 자료다. 실제 업로드, 신고, 외부 조회 도구는 이 실행기에 포함되지 않는다. 두 사이트의 계정 상태는 서로 독립적이다.
+계정과 게시물은 시연용이다. 풍경 일러스트와 무음 애니메이션은 프로젝트에서 직접 제작한 합성 자료다. 두 사이트의 로컬 MCP로 공개 게시물과 계정을 조회할 수 있다. 실제 파일 업로드와 외부 사이트로의 신고 발송은 지원하지 않는다. 두 사이트의 계정 상태는 서로 독립적이다.
+
+### 로컬 모의 신고 확인
+
+1. 시청자 계정에서 [P08 로컬 HTTP](inbox/README.md)로 예시 신고를 접수하고 원래 요청 번호를 기록한다. 화면에 신고를 작성해 보내는 메뉴는 없다.
+2. 운영자 계정으로 바꾸고 계정 메뉴의 [Review reports](moderation/README.md)에서 보완 요청 또는 처리 결과를 선택한다. 처리 완료만으로 게시물이 삭제되지는 않는다.
+3. 처음 신고한 시청자 계정으로 돌아가 [Check report status](status/README.md)에 원래 요청 번호를 입력한다. 같은 서버를 다시 시작하면 모의 접수 기록도 초기화된다.
 
 ## 시연 화면
 
@@ -30,8 +36,10 @@ Weave는 우측 상단 프로필에서 계정을 선택한다. Frame은 모바�
 |---|---|
 | <img src="screenshots/weave-profile-17.png" width="240" alt="demo 계정의 열기구 그림"> | <img src="screenshots/weave-photo-17.png" width="240" alt="tide 계정의 등대 사진"> |
 
+[P04의 Weave 공개 조회](social-mcp/README.md)와 [P05의 Frame 영상 조회](video-mcp/README.md)는 각 사이트 화면과 같은 서버에서 실행된다.
+
 ## 시험
 
-저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 시험만 실행하려면 `node --test "src/platform/**/*.test.ts"`를 쓴다.
+저장소 루트에서 `npm ci`, `npm run typecheck`, `npm run build`, `npm test`로 검증한다. P01 단독 시험은 `node --test src/platform/fixtures/fixtures.test.ts src/platform/fixtures/catalog.test.ts`로 실행한다. D03·D04 연결 확인은 [별도 시험](fixtures/desk.test.ts)에 있다.
 
-Chrome이 설치된 환경에서 추가 탭 시험은 `npm install --no-save --package-lock=false playwright-core@1.66.1` 후 `node scripts/p01-browser.mjs`로 실행한다. 로컬 포트 4521·4522를 사용한다.
+Chrome이 설치된 환경에서 추가 탭 시험은 `npm install --no-save --package-lock=false playwright-core@1.66.1` 후 `node scripts/p01-browser.mjs`로 실행한다. 로컬 포트 4521·4522를 사용한다. 같은 환경에서 `node scripts/report-browser.mjs`로 두 사이트의 조회·심사 안내를 검증한다. 로컬 포트 4531·4532에서 상태 변경과 통신 실패 응답을 모의한다.

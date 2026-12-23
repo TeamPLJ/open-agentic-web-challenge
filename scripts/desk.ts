@@ -1,0 +1,22 @@
+/** Serves the built chat screen on this machine. Usage: node scripts/desk.ts [port, default 4320] */
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { extname, join, normalize } from "node:path";
+
+const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const port = Number(process.argv[2] ?? 4320);
+
+createServer(async (request, response) => {
+  const { pathname } = new URL(request.url ?? "/", "http://localhost");
+  // normalize() on a rooted path cannot climb above the root.
+  const path = normalize(pathname === "/" ? "/index.html" : pathname);
+  const type = TYPES[extname(path)];
+  try {
+    if (!type) throw new Error("not served");
+    const content = await readFile(join("dist/desk", path));
+    response.writeHead(200, { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "no-store" });
+    response.end(content);
+  } catch {
+    response.writeHead(404).end();
+  }
+}).listen(port, "127.0.0.1", () => console.log(`Desk http://127.0.0.1:${port}`));

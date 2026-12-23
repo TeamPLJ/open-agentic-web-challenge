@@ -232,6 +232,7 @@ export function videoPage({
     icon('video', 36) +
     '<b>' +
     ({
+      channel: 'No public videos',
       saved: 'No saved videos yet',
       following: 'No subscriptions yet',
       history: 'No watch history yet',
@@ -240,7 +241,7 @@ export function videoPage({
     '</b><a href="#home">Back to home</a></div>'
   if (page === 'post') return head + (post ? watch(post) : empty) + bottom
   const member = members.find((m) => m.alias === id)
-  const headline = nav.find((n) => n[0] === page)?.[2]
+  const headline = page === 'channel' ? 'Channel' : nav.find((n) => n[0] === page)?.[2]
   const intro =
     page === 'channel' && member
       ? '<section class="channel-page">' +

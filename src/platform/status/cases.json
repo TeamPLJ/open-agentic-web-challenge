@@ -1,0 +1,250 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "PENDING",
+      "revision": 1
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "account": "U2",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "code": "NOT_FOUND"
+    }
+  },
+  {
+    "scenario": "일시 장애",
+    "input": {
+      "site": "VIDEO",
+      "available": false,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "code": "LOOKUP_FAILED"
+    }
+  },
+  {
+    "scenario": "없는 요청",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": null,
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "code": "NOT_FOUND"
+    }
+  },
+  {
+    "scenario": "타 사이트",
+    "input": {
+      "site": "SOCIAL",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "code": "NOT_FOUND"
+    }
+  },
+  {
+    "scenario": "보호 등록 확인",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "receiptId": "RC1",
+        "requestId": "QC1",
+        "registration": "Z1",
+        "enabled": false,
+        "code": "RESOLVED",
+        "revision": 1
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QC1"
+    },
+    "expected": {
+      "site": "VIDEO",
+      "receiptId": "RC1",
+      "requestId": "QC1",
+      "registration": "Z1",
+      "enabled": false,
+      "code": "RESOLVED",
+      "revision": 1
+    }
+  },
+  {
+    "scenario": "저장소의 계정과 내부 자료 제외",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "PENDING",
+        "revision": 1,
+        "owner": "U1",
+        "internal": "marker"
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "PENDING",
+      "revision": 1
+    }
+  },
+  {
+    "scenario": "보완 요청 조회",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "requestId": "QV1",
+        "receiptId": "RV1",
+        "code": "NEED_INFO",
+        "revision": 2,
+        "service": "VIDEO",
+        "postId": "51",
+        "missing": [
+          "description"
+        ]
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QV1"
+    },
+    "expected": {
+      "site": "VIDEO",
+      "requestId": "QV1",
+      "receiptId": "RV1",
+      "code": "NEED_INFO",
+      "revision": 2,
+      "service": "VIDEO",
+      "postId": "51",
+      "missing": [
+        "description"
+      ]
+    }
+  },
+  {
+    "scenario": "원등록 접수증을 다시 읽어도 해지 상태 유지",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "requestId": "QP1",
+        "receiptId": "RP1",
+        "code": "RESOLVED",
+        "revision": 1,
+        "enabled": true
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QP1",
+      "currentRegistration": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "owner": "U1",
+        "enabled": false
+      }
+    },
+    "expected": {
+      "site": "VIDEO",
+      "registration": "Z1",
+      "requestId": "QP1",
+      "receiptId": "RP1",
+      "code": "RESOLVED",
+      "revision": 1,
+      "enabled": false
+    }
+  },
+  {
+    "scenario": "다른 계정의 등록 상태 차단",
+    "input": {
+      "site": "VIDEO",
+      "available": true,
+      "record": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "requestId": "QP1",
+        "receiptId": "RP1",
+        "code": "RESOLVED",
+        "revision": 1,
+        "enabled": true
+      },
+      "account": "U1",
+      "owner": "U1",
+      "requestId": "QP1",
+      "currentRegistration": {
+        "site": "VIDEO",
+        "registration": "Z1",
+        "owner": "OTHER",
+        "enabled": false
+      }
+    },
+    "expected": {
+      "code": "NOT_FOUND"
+    }
+  }
+]

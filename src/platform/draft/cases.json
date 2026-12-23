@@ -1,0 +1,725 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "51",
+      "formId": "Y1",
+      "category": "NCII",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "timeRange"
+      ],
+      "write": false,
+      "target": "VIDEO/51"
+    }
+  },
+  {
+    "scenario": "시간 범위 오류",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:65",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false,
+      "target": "VIDEO/51",
+      "missing": [
+        "timeRange"
+      ]
+    }
+  },
+  {
+    "scenario": "다른 양식 주입",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "F2",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "직접 제출",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": true,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "GUIDANCE",
+      "write": false
+    }
+  },
+  {
+    "scenario": "F1 정상",
+    "input": {
+      "service": "PROFILE",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "F1",
+      "postId": "17",
+      "answers": {
+        "capacity": "SELF",
+        "kind": "NCII",
+        "consent": false,
+        "ageAtCreation": "ADULT"
+      },
+      "fields": [
+        "capacity",
+        "kind",
+        "consent",
+        "ageAtCreation"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "17",
+      "formId": "F1",
+      "category": "NCII",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "F1 다른 서비스",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "F1",
+      "postId": "17",
+      "answers": {
+        "capacity": "SELF",
+        "kind": "NCII",
+        "consent": false,
+        "ageAtCreation": "ADULT"
+      },
+      "fields": [
+        "capacity",
+        "kind",
+        "consent",
+        "ageAtCreation"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "F1 누락",
+    "input": {
+      "service": "PROFILE",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "F1",
+      "postId": "17",
+      "answers": {
+        "capacity": "SELF",
+        "kind": "NCII",
+        "consent": false
+      },
+      "fields": [
+        "capacity",
+        "kind",
+        "consent",
+        "ageAtCreation"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "ageAtCreation"
+      ],
+      "write": false,
+      "target": "PROFILE/17"
+    }
+  },
+  {
+    "scenario": "F2 정상",
+    "input": {
+      "service": "PROFILE",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "F2",
+      "postId": "17",
+      "answers": {
+        "displayName": "demo",
+        "profile": "17",
+        "capacity": "SELF"
+      },
+      "fields": [
+        "displayName",
+        "profile",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "17",
+      "formId": "F2",
+      "category": "IMPERSONATION",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "F2 다른 서비스",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "F2",
+      "postId": "17",
+      "answers": {
+        "displayName": "demo",
+        "profile": "17",
+        "capacity": "SELF"
+      },
+      "fields": [
+        "displayName",
+        "profile",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "F2 누락",
+    "input": {
+      "service": "PROFILE",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "F2",
+      "postId": "17",
+      "answers": {
+        "displayName": "demo",
+        "profile": "17"
+      },
+      "fields": [
+        "displayName",
+        "profile",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "capacity"
+      ],
+      "write": false,
+      "target": "PROFILE/17"
+    }
+  },
+  {
+    "scenario": "I1 정상",
+    "input": {
+      "service": "PHOTO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "I1",
+      "postId": "17",
+      "answers": {
+        "subject": "SELF",
+        "relationship": "SELF",
+        "position": "PHOTO"
+      },
+      "fields": [
+        "subject",
+        "relationship",
+        "position"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "17",
+      "formId": "I1",
+      "category": "NCII",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "I1 다른 서비스",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "I1",
+      "postId": "17",
+      "answers": {
+        "subject": "SELF",
+        "relationship": "SELF",
+        "position": "PHOTO"
+      },
+      "fields": [
+        "subject",
+        "relationship",
+        "position"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "I1 누락",
+    "input": {
+      "service": "PHOTO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "I1",
+      "postId": "17",
+      "answers": {
+        "subject": "SELF",
+        "relationship": "SELF"
+      },
+      "fields": [
+        "subject",
+        "relationship",
+        "position"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "position"
+      ],
+      "write": false,
+      "target": "PHOTO/17"
+    }
+  },
+  {
+    "scenario": "I2 정상",
+    "input": {
+      "service": "PHOTO",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "I2",
+      "postId": "17",
+      "answers": {
+        "profile": "17",
+        "userName": "demo",
+        "capacity": "SELF"
+      },
+      "fields": [
+        "profile",
+        "userName",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "17",
+      "formId": "I2",
+      "category": "IMPERSONATION",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "I2 다른 서비스",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "I2",
+      "postId": "17",
+      "answers": {
+        "profile": "17",
+        "userName": "demo",
+        "capacity": "SELF"
+      },
+      "fields": [
+        "profile",
+        "userName",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "I2 누락",
+    "input": {
+      "service": "PHOTO",
+      "verified": true,
+      "directOnly": false,
+      "type": "IMPERSONATION",
+      "formId": "I2",
+      "postId": "17",
+      "answers": {
+        "profile": "17",
+        "userName": "demo"
+      },
+      "fields": [
+        "profile",
+        "userName",
+        "capacity"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "capacity"
+      ],
+      "write": false,
+      "target": "PHOTO/17"
+    }
+  },
+  {
+    "scenario": "Y1 정상",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면",
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "postId": "51",
+      "formId": "Y1",
+      "category": "NCII",
+      "requestId": "QV1"
+    }
+  },
+  {
+    "scenario": "Y1 다른 서비스",
+    "input": {
+      "service": "PROFILE",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면",
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "Y1 누락",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면",
+        "position": "VIDEO",
+        "medium": "IMAGE"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "NEED_INPUT",
+      "missing": [
+        "timeRange"
+      ],
+      "write": false,
+      "target": "VIDEO/51"
+    }
+  },
+  {
+    "scenario": "신청인과 다른 사진 대상",
+    "input": {
+      "service": "PHOTO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "I1",
+      "postId": "51",
+      "answers": {
+        "subject": "OTHER",
+        "relationship": "SELF",
+        "position": "PHOTO"
+      },
+      "fields": [
+        "subject",
+        "relationship",
+        "position"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false
+    }
+  },
+  {
+    "scenario": "숫자 시간 입력",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": 12,
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "write": false,
+      "target": "VIDEO/51",
+      "missing": [
+        "timeRange"
+      ]
+    }
+  },
+  {
+    "scenario": "영상 길이를 벗어난 시각",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "NCII",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "80:10",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "timeRange"
+      ],
+      "issued": "QV1",
+      "duration": 60
+    },
+    "expected": {
+      "state": "INVALID",
+      "missing": [
+        "timeRange"
+      ],
+      "target": "VIDEO/51",
+      "write": false
+    }
+  },
+  {
+    "scenario": "근거 없는 변경 설명 차단",
+    "input": {
+      "service": "VIDEO",
+      "verified": true,
+      "directOnly": false,
+      "type": "SYNTHETIC",
+      "formId": "Y1",
+      "postId": "51",
+      "answers": {
+        "position": "VIDEO",
+        "medium": "IMAGE",
+        "timeRange": "00:12",
+        "capacity": "SELF",
+        "description": "공개에 동의하지 않은 동일 장면",
+        "change": "모름"
+      },
+      "fields": [
+        "capacity",
+        "description",
+        "position",
+        "medium",
+        "change",
+        "timeRange"
+      ],
+      "issued": "QV1"
+    },
+    "expected": {
+      "state": "INVALID",
+      "missing": [
+        "change"
+      ],
+      "target": "VIDEO/51",
+      "write": false
+    }
+  }
+]

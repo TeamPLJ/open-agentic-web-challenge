@@ -1,0 +1,155 @@
+[
+  {
+    "input": {
+      "service": "PROFILE",
+      "postId": "17",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ]
+    },
+    "expected": {
+      "site": "SOCIAL",
+      "code": "MATCH",
+      "service": "PROFILE",
+      "postId": "17",
+      "version": 2
+    }
+  },
+  {
+    "input": {
+      "service": "VIDEO",
+      "postId": "17",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ]
+    },
+    "expected": {
+      "code": "UNSUPPORTED"
+    }
+  },
+  {
+    "input": {
+      "service": "PROFILE",
+      "postId": "99",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2
+        }
+      ]
+    },
+    "expected": {
+      "code": "EMPTY"
+    }
+  },
+  {
+    "input": {
+      "service": "PROFILE",
+      "postId": "17",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2,
+          "alias": "demo"
+        }
+      ],
+      "alias": "demo"
+    },
+    "expected": {
+      "site": "SOCIAL",
+      "code": "MATCH",
+      "posts": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2,
+          "alias": "demo"
+        }
+      ]
+    }
+  },
+  {
+    "input": {
+      "service": "PROFILE",
+      "postId": "17",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 2,
+          "internalTest": "hidden",
+          "author": "private",
+          "fixture": "mock"
+        },
+        {
+          "service": "PHOTO",
+          "postId": "17",
+          "version": 2,
+          "internalTest": "hidden",
+          "author": "private",
+          "fixture": "mock"
+        }
+      ]
+    },
+    "expected": {
+      "site": "SOCIAL",
+      "code": "MATCH",
+      "service": "PROFILE",
+      "postId": "17",
+      "version": 2
+    }
+  },
+  {
+    "input": {
+      "service": "PROFILE",
+      "postId": "17",
+      "rows": [
+        {
+          "service": "PROFILE",
+          "postId": "17",
+          "version": 1,
+          "bio": "가온공방 본인입니다",
+          "displayName": "가온",
+          "alias": "demo",
+          "author": "U2",
+          "fixture": "profile17"
+        }
+      ]
+    },
+    "expected": {
+      "service": "PROFILE",
+      "postId": "17",
+      "version": 1,
+      "bio": "가온공방 본인입니다",
+      "displayName": "가온",
+      "alias": "demo",
+      "site": "SOCIAL",
+      "code": "MATCH"
+    }
+  }
+]

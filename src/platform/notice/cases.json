@@ -1,0 +1,127 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "notice": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "postId": "51"
+      },
+      "enabled": true,
+      "consented": true,
+      "cancelling": false,
+      "registration": "Z1",
+      "noticeFor": "Z1"
+    },
+    "expected": {
+      "state": "CANDIDATE",
+      "write": false,
+      "clue": "URL",
+      "site": "VIDEO",
+      "service": "VIDEO",
+      "postId": "51"
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "notice": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "postId": "51"
+      },
+      "enabled": false,
+      "consented": true,
+      "cancelling": false,
+      "registration": "Z1",
+      "noticeFor": "Z1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "notice": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "postId": "51"
+      },
+      "enabled": true,
+      "consented": true,
+      "cancelling": true,
+      "registration": "Z1",
+      "noticeFor": "Z1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "다른 등록의 알림",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "notice": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "postId": "51"
+      },
+      "enabled": true,
+      "consented": true,
+      "cancelling": false,
+      "registration": "Z1",
+      "noticeFor": "Z2"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "위치가 다른 출처",
+    "input": {
+      "purpose": "NOTICE",
+      "site": "VIDEO",
+      "notice": {
+        "site": "SOCIAL",
+        "service": "PROFILE",
+        "postId": "17"
+      },
+      "enabled": true,
+      "consented": true,
+      "cancelling": false,
+      "registration": "Z1",
+      "noticeFor": "Z1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  },
+  {
+    "scenario": "알림 전용 권한 아님",
+    "input": {
+      "purpose": "PROTECT",
+      "site": "VIDEO",
+      "notice": {
+        "site": "VIDEO",
+        "service": "VIDEO",
+        "postId": "51"
+      },
+      "enabled": true,
+      "consented": true,
+      "cancelling": false,
+      "registration": "Z1",
+      "noticeFor": "Z1"
+    },
+    "expected": {
+      "state": "STOP"
+    }
+  }
+]

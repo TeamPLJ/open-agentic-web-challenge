@@ -1,0 +1,18 @@
+{
+  "networks": [
+    {
+      "name": "DESK",
+      "front_man": "Intake",
+      "hocon": "desk.network.json"
+    }
+  ],
+  "llm_router": {
+    "base_url": "/llm",
+    "publisher_funded": true,
+    "mock": false
+  },
+  "allowed_peers": [
+    "https://social.example",
+    "https://video.example"
+  ]
+}

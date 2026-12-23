@@ -67,11 +67,24 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+/** An object as JSON or a literal makes it, not a Map, a Date or another class instance. */
+export function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  // The prototype of a plain object, also one of another realm, has none itself.
+  return !Array.isArray(value) && (prototype === null || Object.getPrototypeOf(prototype) === null);
+}
+
 export function isText(value: unknown): value is string {
   return typeof value === "string" && value !== "";
 }
 
-function isHarmType(value: unknown): value is HarmType {
+/** A non-blank string with no surrounding space. */
+export function isExactText(value: unknown): value is string {
+  return isText(value) && value === value.trim();
+}
+
+export function isHarmType(value: unknown): value is HarmType {
   return (HARM_TYPES as readonly unknown[]).includes(value);
 }
 
