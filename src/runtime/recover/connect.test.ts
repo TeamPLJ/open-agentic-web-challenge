@@ -108,3 +108,13 @@ test("a reply that does not answer the attempt ends CHECKING, so a new consent c
     assert.ok(!("state" in planStatusCheck(planInput({ history: settled.history as History }))));
   }
 });
+
+test("a plan handed to R08 without saying whether it is a retry is not sent", async () => {
+  const tab = createStatusTab(1, []);
+  const calls = remote(found);
+  const { retry: _retry, ...unsaid } = readInput(planInput());
+
+  assert.deepStrictEqual(await runStatusRead(unsaid, calls, tab), { state: "STOP", calls: 0 });
+  assert.strictEqual(calls.calls.length, 0);
+  assert.strictEqual(tab.statusReads, 1);
+});

@@ -30,7 +30,8 @@ export type StatusInput = {
   bound: boolean;
   active: boolean;
   ready: boolean;
-  // From R11's plan for this lookup: whether it is the extra read after a temporary failure, and the count it returned.
+  // For an R11 lookup: whether it is the extra read after a temporary failure, and the count its plan returned.
+  // The plan carries `retries` only, so a count without the flag is refused rather than read as no retry.
   retry?: boolean;
   retries?: number;
 };
@@ -83,6 +84,7 @@ export function hasStatusShape(input: StatusInput): boolean {
   if (fields.retry !== undefined && typeof fields.retry !== "boolean") return false;
   const { retries } = fields;
   if (retries !== undefined && !(Number.isInteger(retries) && (retries as number) >= 0)) return false;
+  if (retries !== undefined && fields.retry === undefined) return false;
   for (const flag of ["manifest", "discovery", "execute", "bound", "active", "ready"]) {
     if (typeof fields[flag] !== "boolean") return false;
   }
@@ -144,6 +146,7 @@ export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab: Sta
   current.statusReads -= 1;
   current.spent.push(input.grantRecord!.grant);
   const requestId = input.args.requestId as string;
+  // The highest of what the tab has, what the plan says and this very read: the count only goes up.
   const retries = Math.max(statusRetries(current, input.site, requestId), input.retries ?? 0, input.retry ? 1 : 0);
   if (retries > 0) current.retries[requestKey(input.site, requestId)] = retries;
   const reply = await deps.callRemote(input.action, input.args);
