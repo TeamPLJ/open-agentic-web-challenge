@@ -1,6 +1,6 @@
 // Consent withdrawal for public lookups (R08 ticket 08).
 // Tab memory only: no storage writes, no console output.
-import { checkBeforeSend, createReadTab, type ReadInput, type ReadTab } from "./read-check.ts";
+import { checkBeforeSend, createReadTab, spendOne, type ReadInput, type ReadTab } from "./read-check.ts";
 import { reflectResponse, type ReadResponse, type ReadTrace, type StoredResult, type ReadMemory } from "./read-response.ts";
 
 export type WithdrawTab = {
@@ -134,10 +134,9 @@ export async function runWithdrawableRead(
   if (grant === undefined || tab.withdrawn.has(grant)) return { state: "STOP", calls: 0 };
   if (!checkBeforeSend({ ...input, remaining: 1 })) return { state: "STOP", calls: 0 };
 
-  if (tab.quota.remaining < 1) return { state: "HOLD", calls: 0 };
-  if (tab.quota.attempts.includes(grant)) return { state: "STOP", calls: 0 };
-  tab.quota.remaining -= 1;
-  tab.quota.attempts.push(grant);
+  const outcome = spendOne(tab.quota, input);
+  if (outcome === "held") return { state: "HOLD", calls: 0 };
+  if (outcome === "duplicate") return { state: "STOP", calls: 0 };
 
   const token = ++tab.nextToken;
   tab.inflight.set(token, { grant });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createReadTab, runQuotedRead, runRead, type ReadDeps, type ReadInput } from "./read-check.ts";
+import { createReadTab, runQuotedRead, type ReadDeps, type ReadInput } from "./read-check.ts";
 import { runRestoredTab } from "./read-restore.ts";
 import { createSessionTab, runSessionCheckedStatusRead, type SessionInput, type SessionScope } from "./read-session.ts";
 import { createStatusTab, runStatusRead, type StatusAllowed, type StatusInput } from "./read-status.ts";
@@ -44,6 +44,9 @@ function remote() {
   };
   return { callRemote, calls };
 }
+
+// One entry for public lookups (runQuotedRead). The tab starts with the fixture's remaining.
+const runRead = (input: ReadInput, deps: ReadDeps) => runQuotedRead(input, createReadTab(input.remaining), deps);
 
 // Routing mirrors the entry gates: restored tabs go to the status-only gate, report_status to the status path,
 // and everything else to the general public-lookup path.

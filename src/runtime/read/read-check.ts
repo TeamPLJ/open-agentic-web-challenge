@@ -34,7 +34,6 @@ export type ReadDeps = {
 
 export type ReadAllowed = { args: Record<string, unknown>; remaining: number; calls: 1 };
 export type ReadStopped = { state: "STOP"; calls: 0 };
-export type ReadResult = ReadAllowed | ReadStopped;
 
 // Public lookup actions and the purpose code each one needs (D05 consent item).
 const PUBLIC_ACTIONS: Record<string, { purpose: string; allowedArgs: string[] }> = {
@@ -113,41 +112,38 @@ export function checkBeforeSend(input: ReadInput): boolean {
   return input.remaining >= 1;
 }
 
-// Runs one public lookup: check, spend one general remaining, then call the remote tool exactly once.
-export async function runRead(input: ReadInput, deps: ReadDeps): Promise<ReadResult> {
-  if (!checkBeforeSend(input)) return { state: "STOP", calls: 0 };
-
-  // Spend happens before the await, so no other request can interleave between check and debit.
-  const remaining = input.remaining - 1;
-  await deps.callRemote(input.action, input.args);
-  return { args: input.args, remaining, calls: 1 };
-}
-
 // Tab-level quota for public lookups. Held in tab memory only; never saved.
-export type ReadTab = { remaining: number; attempts: string[] };
+// `attempts` lists the grants spent from; `requests` holds each request already processed.
+export type ReadTab = { remaining: number; attempts: string[]; requests: Set<string> };
 export type ReadHeld = { state: "HOLD"; calls: 0 };
 export type ReadFailed = { state: "FAILED"; args: Record<string, unknown>; remaining: number; calls: 1 };
 export type QuotedResult = ReadAllowed | ReadStopped | ReadHeld | ReadFailed;
 
 export function createReadTab(remaining: number): ReadTab {
-  return { remaining, attempts: [] };
+  return { remaining, attempts: [], requests: new Set() };
 }
 
 // Synchronous check, decrement and attempt record. No await may appear between check and decrement.
-function spendOne(tab: ReadTab, grant: string): "spent" | "held" | "duplicate" {
+// Only a repeat of the same request (grant, site, tool and arguments) is a duplicate: one consent
+// covers further posts in the same scope.
+export function spendOne(tab: ReadTab, input: ReadInput): "spent" | "held" | "duplicate" {
   if (tab.remaining < 1) return "held";
-  if (tab.attempts.includes(grant)) return "duplicate";
+  const grant = input.grantRecord!.grant;
+  const args = Object.keys(input.args).sort().map((key) => [key, input.args[key]]);
+  const request = JSON.stringify([grant, input.site, input.action, args]);
+  if (tab.requests.has(request)) return "duplicate";
   tab.remaining -= 1;
-  tab.attempts.push(grant);
+  tab.requests.add(request);
+  if (!tab.attempts.includes(grant)) tab.attempts.push(grant);
   return "spent";
 }
 
-// Quota-aware public lookup. Permission checks run first, then the tab's latest remaining decides hold vs send.
+// The one entry for a public lookup without withdrawal handling. Permission checks run first, then the tab's latest remaining decides hold vs send.
 export async function runQuotedRead(input: ReadInput, tab: ReadTab, deps: ReadDeps): Promise<QuotedResult> {
   // Permission checks run with a placeholder remaining of 1; the real remaining is judged from the tab below.
   if (!checkBeforeSend({ ...input, remaining: 1 })) return { state: "STOP", calls: 0 };
 
-  const outcome = spendOne(tab, input.grantRecord!.grant);
+  const outcome = spendOne(tab, input);
   if (outcome === "held") return { state: "HOLD", calls: 0 };
   if (outcome === "duplicate") return { state: "STOP", calls: 0 };
 

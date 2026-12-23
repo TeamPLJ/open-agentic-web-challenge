@@ -89,7 +89,7 @@ test("quota 4: a failed send after the spend keeps the decrement (no refund)", a
   assert.equal(tab.remaining, 0);
 });
 
-test("quota 5: an already-processed grant is not sent again", async () => {
+test("quota 5: the same request under one grant is not sent again", async () => {
   const { callRemote, calls } = remoteStub();
   const tab = createReadTab(5);
   await runQuotedRead(baseInput(), tab, { callRemote });
@@ -112,4 +112,45 @@ test("quota 6: the quota path saves nothing and prints nothing", async () => {
   } finally {
     mock.restoreAll();
   }
+});
+
+const post = (postId: string, over: Record<string, unknown> = {}) =>
+  ({ ...baseInput(), action: "get_post_public", args: { service: "VIDEO", postId }, ...over }) as unknown as ReturnType<typeof baseInput>;
+
+test("quota 7: a different post under the same grant is sent, and the grant is recorded once", async () => {
+  const { callRemote, calls } = remoteStub();
+  const tab = createReadTab(5);
+  const grant = { ...baseInput().grantRecord!, purposes: ["PUBLIC"] };
+  await runQuotedRead(post("51", { grantRecord: grant }), tab, { callRemote });
+  const second = await runQuotedRead(post("52", { grantRecord: grant }), tab, { callRemote });
+
+  assert.equal(calls.length, 2);
+  assert.equal(tab.remaining, 3);
+  assert.deepStrictEqual(tab.attempts, [grant.grant]);
+  assert.ok(!("state" in second));
+});
+
+test("quota 8: the order of argument keys does not make a new request", async () => {
+  const { callRemote, calls } = remoteStub();
+  const tab = createReadTab(5);
+  const grant = { ...baseInput().grantRecord!, purposes: ["PUBLIC"] };
+  await runQuotedRead(post("51", { grantRecord: grant }), tab, { callRemote });
+  const again = await runQuotedRead(
+    post("51", { grantRecord: grant, args: { postId: "51", service: "VIDEO" } }),
+    tab,
+    { callRemote },
+  );
+
+  assert.deepStrictEqual(again, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 1);
+});
+
+test("quota 9: the same arguments on another site are a different request", async () => {
+  const { callRemote, calls } = remoteStub();
+  const tab = createReadTab(5);
+  const grant = { ...baseInput().grantRecord!, sites: ["SOCIAL", "VIDEO"] };
+  await runQuotedRead({ ...baseInput(), site: "VIDEO", grantRecord: grant }, tab, { callRemote });
+  await runQuotedRead({ ...baseInput(), site: "SOCIAL", grantRecord: grant }, tab, { callRemote });
+
+  assert.equal(calls.length, 2);
 });

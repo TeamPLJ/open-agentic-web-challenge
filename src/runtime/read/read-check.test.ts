@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { runRead, type ReadAllowed, type ReadInput, type ReadResult } from "./read-check.ts";
+import { createReadTab, runQuotedRead, type ReadAllowed, type ReadInput, type QuotedResult } from "./read-check.ts";
+
+// One entry for public lookups (runQuotedRead). The tab starts with the fixture's remaining.
+const runRead = (input: ReadInput, deps: Parameters<typeof runQuotedRead>[2]) => runQuotedRead(input, createReadTab(input.remaining), deps);
+
 
 // Fresh fixture on every call so no test can leak state into another.
 // Typed as ReadInput with a non-null grantRecord so tests can edit grant fields directly.
@@ -30,7 +34,7 @@ function baseInput(): ReadInput & { grantRecord: NonNullable<ReadInput["grantRec
 }
 
 // Narrows an allowed result; fails the test if the read was stopped or held.
-function allowedResult(result: ReadResult): ReadAllowed {
+function allowedResult(result: QuotedResult): ReadAllowed {
   assert.ok(!("state" in result), "expected an allowed read, got a stop");
   return result;
 }

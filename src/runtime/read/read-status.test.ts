@@ -140,10 +140,10 @@ test("failure: a status read whose send throws keeps the spend", async () => {
 
 // A status grant cannot authorize match_past (spec step 9). Handled by the general pre-send check.
 test("9: match_past with a STATUS-only grant is refused by the general check with calls 0", async () => {
-  const { runRead } = await import("./read-check.ts");
+  const { createReadTab, runQuotedRead } = await import("./read-check.ts");
   const { callRemote, calls } = remoteStub();
   const input = statusInput({ action: "match_past", args: { ref: "T1" }, remaining: 1 });
-  const result = await runRead(input, { callRemote });
+  const result = await runQuotedRead(input, createReadTab(input.remaining), { callRemote });
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
