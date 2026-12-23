@@ -89,6 +89,19 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         item.value = exact ? "TARGETS" : "LIST";
         label.append(item, " " + purpose(key, exact ? "TARGETS" : "LIST"));
         options.append(label);
+        if (exact) {
+          const extra = document.createElement("label");
+          const expand = document.createElement("input");
+          expand.type = "checkbox";
+          expand.name = "explore-" + key;
+          expand.disabled = true;
+          item.addEventListener("change", () => {
+            if (!item.checked) expand.checked = false;
+            expand.disabled = !item.checked;
+          });
+          extra.append(expand, " " + purpose(key, "LIST"));
+          options.append(extra);
+        }
       }
     }
 
@@ -163,7 +176,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       for (const key of ["SOCIAL", "VIDEO"] as const) {
         const scope = data.get(key);
         if (scope !== "TARGETS" && scope !== "LIST") continue;
-        permissions.set(key, { lookup: true, scope, explore: scope === "LIST" });
+        const explore = scope === "LIST" || data.has("explore-" + key);
+        permissions.set(key, { lookup: true, scope: explore ? "LIST" : "TARGETS", explore });
       }
       lookup = lookupPanel(desk, permissions, runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {

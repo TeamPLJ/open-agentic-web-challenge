@@ -10,6 +10,7 @@ type Offer = NonNullable<ReturnType<Reads["continuation"]>> & {
 };
 
 const reasons = {
+  HOLD: "comparison inconclusive", ERROR: "comparison failed",
   NOT_READY: "module unavailable", NO_CONSENT: "permission missing or withdrawn",
   MATERIAL: "reference material missing or expired", CHANGED: "target changed",
   UNKNOWN: "incomplete check or unknown failure", BUDGET: "additional allowance required",
@@ -27,6 +28,40 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
   summary.textContent = "Public posts checked: " + report.investigated + ". Local checks performed: " +
     report.performed.length + ". Not checked: " + report.skipped.length + ".";
   area.replaceChildren(summary);
+  const matched = new Set(report.performed.filter(item => item.result === "MATCH").map(item => item.candidateRef));
+  const recheck = report.performed.filter(item => item.finding?.recheck).length;
+  const partial = report.performed.filter(item => item.finding?.missing === "SSCD").length +
+    report.skipped.filter(item => item.missing === "SSCD").length;
+  if (partial) {
+    const note = document.createElement("p");
+    note.textContent = "PDQ checked " + partial + " image(s) without SSCD. Edited or cropped copies may be missed.";
+    area.append(note);
+  }
+  if (report.performed.length || report.skipped.length) {
+    const counts = document.createElement("p");
+    counts.textContent = "Possible matches: " + matched.size + ". Face checks still needed: " + recheck +
+      ". A similarity alone does not establish harm.";
+    area.append(counts);
+    if (report.performed.length && !matched.size && !recheck && !report.skipped.length &&
+        !report.unchecked.length && report.performed.every(item => item.result === "NO_MATCH")) {
+      const note = document.createElement("p");
+      note.textContent = "No related posts were found in the material checked.";
+      area.append(note);
+    }
+  }
+  if (report.investigated && report.representativeOnly) {
+    const frame = document.createElement("p");
+    frame.textContent = "Frame image checks cover representative images only. Video footage remains unchecked.";
+    area.append(frame);
+  }
+  for (const code of ["NO_FACE", "NO_MATCH"] as const) {
+    const total = report.performed.filter(item => item.result === code).length;
+    if (total) {
+      const line = document.createElement("p");
+      line.textContent = (code === "NO_FACE" ? "No face detected" : "No match") + " (" + total + ")";
+      area.append(line);
+    }
+  }
   const counts = new Map<string, number>();
   for (const item of report.unchecked) {
     const detail = item.reason === "BUDGET" && report.state === "HOLD" ? "lookup paused" : reasons[item.reason];

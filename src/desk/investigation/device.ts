@@ -1,5 +1,6 @@
 import { isExactText, isPlainRecord } from "../eligibility/check-eligibility.ts";
 import type { Row } from "../candidates/dedup-candidate.ts";
+import type { PhotoModule } from "./photographs.ts";
 
 export type Kind = "COPY" | "FACE_PAST";
 export type Choice = { material?: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
@@ -29,6 +30,8 @@ export type Comparison = {
 
 /** Synchronous metadata only. The desk never receives a template, hash, image or score. */
 export interface DeviceModule {
+  prepareCopy?: (scope: LocalScope, bytes: Uint8Array) => Promise<boolean>;
+  photos?: PhotoModule;
   current(scope: LocalScope): Receipt | undefined;
   compare(row: Row, receipt: Receipt, signal: AbortSignal): Promise<Comparison>;
   destroy(scope: LocalScope): void;

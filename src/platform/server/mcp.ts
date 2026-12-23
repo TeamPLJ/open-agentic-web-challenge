@@ -1,4 +1,6 @@
 import { readFileSync } from 'node:fs'
+import { pageTool, pageSchema } from '../public-page.ts'
+import { publicPage } from './public-pages.ts'
 import { exact, record, type Row, type Site } from '../common.ts'
 import { body, fail, json, type Req, type Res } from './http.ts'
 import type { Context, Extension } from './site.ts'
@@ -68,11 +70,17 @@ async function mcp(req: Req, res: Res, { origin, desk, db }: Context, options: O
   if (!(exact(params, ['name', 'arguments']) ||
         (exact(params, ['name', 'arguments', '_meta']) && record(params._meta))))
     return error(id, -32602, 'Invalid tool request')
-  const tool = options.prepare(params.name, params.arguments)
-  if (!tool) return error(id, -32602, 'Unsupported tool or invalid arguments')
+  const list = params.name === pageTool
+  const tool = list ? undefined : options.prepare(params.name, params.arguments)
+  if (!tool && !list) return error(id, -32602, 'Unsupported tool or invalid arguments')
   let value: Outcome
   try {
-    value = tool(db.rows())
+    if (tool) value = tool(db.rows())
+    else {
+      const page = publicPage(db, source ?? '', params.arguments)
+      if (!page) return error(id, -32602, 'Invalid or expired page')
+      value = page
+    }
   } catch {
     value = { code: 'LOOKUP_FAILED' }
   }
@@ -101,6 +109,12 @@ export function publicMcp(options: Options): Extension {
         type: 'object', properties: { service: properties.service, postId: properties.postId },
         required: ['service', 'postId'], additionalProperties: false,
       },
+      annotations: { readOnlyHint: true },
+    },
+    {
+      name: pageTool,
+      description: 'Read a page of public locations. Only the authorized desk supplies page arguments.',
+      inputSchema: pageSchema,
       annotations: { readOnlyHint: true },
     },
   ]

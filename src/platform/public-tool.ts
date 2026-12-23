@@ -1,4 +1,5 @@
 import { exact, record, text, type Service } from "./common.ts";
+import { pageTool } from "./public-page.ts";
 
 type Account = { alias: string };
 type Post<S extends Service> = { service: S; postId: string };
@@ -40,6 +41,7 @@ function readAgent<S extends Service>(expectedName: string, { agent, mcpUrl, ava
   if (!Array.isArray(names) || new Set(names).size !== names.length) return;
   const tools: Tool[] = [];
   for (const name of names) {
+    if (name === pageTool) continue; // Executor only. Never a model option.
     if (name !== "lookup_profile" && name !== "get_post_public") return;
     if (available.includes(name)) tools.push(name);
   }

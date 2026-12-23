@@ -1,5 +1,5 @@
 import { isCandidateNumber, isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
-import { isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
+import { isExactText, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
 /** `version` is the post version the reasons apply to. */
 export type ReasonResult = { candidate: string; version: number; reasons: HarmType[] };
@@ -103,13 +103,62 @@ function hasWellTypedReasonFields(claim: Record<string, unknown>): boolean {
   );
 }
 
-/** The statement applies only to the posts it names and does not except. */
-function namesPost(claim: Record<string, unknown>, post: string): boolean {
-  const { targets, exceptions } = claim;
-  if (!Array.isArray(targets) || !targets.includes(post)) return false;
+/** Exclusions also take precedence over a newly verified material link. */
+function permitsPost(claim: Record<string, unknown>, post: string): boolean {
+  const { exceptions } = claim;
   if (exceptions === undefined) return true;
   // An entry that cannot be read might have meant this post.
-  return Array.isArray(exceptions) && exceptions.every(isText) && !exceptions.includes(post);
+  return Array.isArray(exceptions) && Array.from(exceptions).every(isExactText) && !exceptions.includes(post);
+}
+
+/** Issued inside the tab only, from an independent equality check. Neither a
+ * K04 similarity nor a field in an incoming claim or model proposal can supply it. */
+export type MaterialProof = {
+  key: readonly string[]; version: number; candidate: string; person: string;
+  facts: string; revision: number; material: string; reference: string;
+  basis: "SAME_CONTENT"; materialRevision: number;
+};
+
+/** These facts come from the subject, never from the similarity of two aliases. */
+export function accountFacts(claim: Record<string, unknown>, site: string, alias: unknown) {
+  if (claim.accounts === undefined) return;
+  if (!Array.isArray(claim.accounts)) return "UNKNOWN";
+  const seen = new Set<string>();
+  let result: "AUTHORIZED" | "OTHER" | "COMPROMISED" | "UNKNOWN" | undefined;
+  for (const fact of claim.accounts) {
+    if (!isRecord(fact) || (fact.site !== "VIDEO" && fact.site !== "SOCIAL") || !isExactText(fact.alias) ||
+        !/^[A-Za-z0-9_.]{1,30}$/.test(fact.alias) || typeof fact.own !== "boolean" ||
+        typeof fact.allowed !== "boolean" || typeof fact.takenOver !== "boolean" ||
+        (fact.takenOver && (!fact.own || fact.allowed))) return "UNKNOWN";
+    const ref = fact.site + "/" + fact.alias;
+    if (seen.has(ref)) return "UNKNOWN";
+    seen.add(ref);
+    if (site === fact.site && alias === fact.alias) {
+      result = fact.takenOver ? "COMPROMISED" : fact.own || fact.allowed ? "AUTHORIZED" : "OTHER";
+    }
+  }
+  return result;
+}
+
+function extendedReasons(input: Record<string, unknown>, claim: Record<string, unknown>, publication: Record<string, unknown>,
+  reasons: HarmType[], proof?: MaterialProof) {
+  if (!Array.isArray(input.types) || !Array.isArray(claim.targets) || !Array.from(claim.targets).every(isExactText) ||
+      input.conflict !== false || publication.public !== true || publication.code !== "MATCH" ||
+      publication.site !== input.site || !isExactText(publication.alias)) return [];
+  const relation = accountFacts(claim, String(input.site), publication.alias);
+  const scope = claim.copies;
+  const same = proof?.basis === "SAME_CONTENT" && isRecord(scope) && isExactText(scope.material) &&
+    proof.material === scope.material && isExactText(proof.reference) && isVersion(proof.materialRevision) &&
+    proof.person === input.person && proof.revision === claim.revision && proof.facts === claim.id &&
+    proof.candidate === input.candidate && proof.version === input.version && Array.isArray(proof.key) &&
+    Array.isArray(input.key) && sameKey(proof.key, input.key);
+  return reasons.filter(reason => {
+    if (reason === "IMPERSONATION") return relation === "OTHER" && input.relation === relation;
+    if (!same || !isRecord(scope) || !Array.isArray(scope.sites) ||
+        !scope.sites.every(site => site === "SOCIAL" || site === "VIDEO") || !scope.sites.includes(input.site)) return false;
+    if (reason === "NCII") return scope.denied === true;
+    return describesChange(scope.change) && scope.change === claim.change;
+  });
 }
 
 /** The reasons the statement and the public post support, in a fixed order. */
@@ -124,15 +173,20 @@ function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: u
 }
 
 /** Connects a statement to the post looked up now, to say what a draft may cover. */
-function connectStatement(input: Record<string, unknown>): EvidenceResult {
+function connectStatement(input: Record<string, unknown>, proof?: MaterialProof): EvidenceResult {
   const { candidate, version, person, claim, publication, relation } = input;
   if (!isCandidateNumber(candidate) || !isText(person) || !isRecord(claim) || !isRecord(publication)) return HOLD;
   if (!hasWellTypedReasonFields(claim)) return HOLD;
   const post = boundPost(input);
-  if (post === null || !isVersion(version) || !namesPost(claim, post)) return HOLD;
+  if (post === null || !isVersion(version) || !Array.isArray(claim.targets) || !permitsPost(claim, post)) return HOLD;
   const { id, revision } = claim;
   if (!isText(id) || !isVersion(revision)) return HOLD;
-  const reasons = narrowReasons(input, statedReasons(claim, relation, publication.bio));
+  const facts = accountFacts(claim, String(input.site), publication.alias);
+  if (facts === "AUTHORIZED" || facts === "UNKNOWN" ||
+      (facts && relation !== undefined && relation !== facts)) return HOLD;
+  const found = statedReasons(claim, relation, publication.bio);
+  const applicable = claim.targets.includes(post) ? found : extendedReasons(input, claim, publication, found, proof);
+  const reasons = narrowReasons(input, applicable);
   if (!reasons) return HOLD;
   return { qualified: true, basisFor: candidate, basisVersion: version, reasons, person, facts: id, evidenceVersion: revision };
 }
@@ -155,7 +209,7 @@ function connectStatement(input: Record<string, unknown>): EvidenceResult {
  * - A `HOLD` carries no candidate number: keep it with its input to report it.
  * - A result is derived data: discard it on withdrawal or at the end of the case.
  */
-export function checkEvidence(input: unknown): EvidenceResult {
+export function checkEvidence(input: unknown, proof?: MaterialProof): EvidenceResult {
   if (!isRecord(input)) return HOLD;
-  return input.claim === undefined ? classifyReasons(input) : connectStatement(input);
+  return input.claim === undefined ? classifyReasons(input) : connectStatement(input, proof);
 }

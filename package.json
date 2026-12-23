@@ -6,13 +6,16 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node scripts/build-ocr.ts && node scripts/build-chat.ts",
+    "build": "node scripts/build-ocr.ts && node scripts/build-chat.ts && node scripts/build-comparison.ts",
     "desk": "node scripts/desk.ts",
+    "build:models": "node scripts/build-models.ts",
+    "pretest": "node scripts/build-comparison.ts",
     "typecheck": "tsc",
     "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\""
   },
   "devDependencies": {
     "@types/node": "^24",
+    "sharp": "0.35.2",
     "typescript": "^5.9"
   },
   "dependencies": {

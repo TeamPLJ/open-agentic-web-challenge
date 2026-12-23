@@ -12,12 +12,16 @@
  * `byNetwork`, when present, replaces `pattern` for that network (for example,
  * `service` allows PROFILE/PHOTO on SOCIAL but only VIDEO on VIDEO).
  */
+import { pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
+import { validSite } from "../../platform/common.ts";
+
 type FieldRule = {
   pattern: RegExp;
   byNetwork?: Readonly<Record<string, RegExp>>;
 };
 
 type ToolDefinition = {
+  executorOnly?: typeof pageRequest;
   /** Networks this tool applies to. */
   networks: readonly string[];
   /** Every field here is required: `fields` must name all of them. */
@@ -29,6 +33,7 @@ type ToolDefinition = {
  * arguments. Tools not listed here are stopped with the `action-unknown` rule.
  */
 export const TOOL_DEFINITIONS: Readonly<Record<string, ToolDefinition>> = {
+  [pageTool]: { networks: ["SOCIAL", "VIDEO"], fields: {}, executorOnly: pageRequest },
   lookup_profile: {
     networks: ["SOCIAL", "VIDEO"],
     fields: {
@@ -108,7 +113,7 @@ export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterRes
   const definition = Object.hasOwn(TOOL_DEFINITIONS, shape.action)
     ? TOOL_DEFINITIONS[shape.action]
     : undefined;
-  if (definition === undefined) return block("action-unknown");
+  if (definition === undefined || definition.executorOnly) return block("action-unknown");
   if (!definition.networks.includes(shape.network)) return block("network-not-applicable");
 
   // Step 4: every requested field must exist in the definition.
@@ -150,6 +155,16 @@ export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterRes
   }
 
   return passed;
+}
+
+/** Only the executor can provide the original page bound by D06. No coercion of nulls or counts. */
+export function filterPage(site: string, permitted: string, original: Readonly<PageRequest>, args: unknown,
+  markers: readonly string[]): PageRequest | undefined {
+  const rule = TOOL_DEFINITIONS[pageTool];
+  if (site !== permitted || !validSite(site) || !rule.networks.includes(site) || !rule.executorOnly?.(args) ||
+      !pageRequest(original) || original.cursor !== args.cursor || original.limit !== args.limit ||
+      markers.some(marker => !marker || args.cursor?.includes(marker))) return;
+  return { limit: original.limit, cursor: original.cursor };
 }
 
 type Shape = {

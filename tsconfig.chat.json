@@ -10,5 +10,5 @@
     "outDir": "dist/desk",
     "rewriteRelativeImportExtensions": true
   },
-  "include": ["src/desk/chat/ui/main.ts"]
+  "include": ["src/desk/chat/ui/main.ts", "src/desk/investigation/copy-adapter.ts"]
 }

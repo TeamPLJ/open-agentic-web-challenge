@@ -1,5 +1,19 @@
 import { checkBudget, type BudgetInput } from "../../runtime/engine/check-budget.ts";
 import { isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
+import { nextPublicPage } from "../../runtime/engine/next-action.ts";
+import { pageRequest, pageTool } from "../../platform/public-page.ts";
+import type { Grant } from "../grants/issue-grant.ts";
+
+/** The page position comes from tab state only. It cannot replace an ACCOUNT, URL or PAST clue. */
+export function planPage(site: string, scope: string, grant: Grant, delegate: string,
+  cursor: string | null, limit: number, budget: BudgetInput) {
+  const args = { cursor, limit };
+  if (!pageRequest(args) || !grant.purposes.includes("PUBLIC") || grant.sites.length !== 1 ||
+      !grant.sites.includes(site) || !budget.remoteStep || budget.restored || budget.chain.at(-1) !== delegate) return;
+  const result = checkBudget(budget);
+  const decision = nextPublicPage(scope, grant.active, delegate, [delegate], budget.chain.slice(0, -1), "allowed" in result);
+  if ("action" in decision && decision.action === pageTool) return Object.freeze(args);
+}
 
 /** What D06 receives. Optional fields are passed on only when they are present. */
 export interface PlanInput {

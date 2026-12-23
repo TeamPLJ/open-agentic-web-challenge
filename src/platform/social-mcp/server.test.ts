@@ -49,7 +49,7 @@ test('P04 read-only MCP on the P01 Weave server', async t => {
   assert.equal((await send({ jsonrpc: '2.0', method: 'notifications/initialized' })).status, 202)
   const tools = (await rpc('tools/list')).result.tools
   const available = tools.map((tool: { name: string }) => tool.name)
-  assert.deepEqual(available, ['lookup_profile', 'get_post_public'])
+  assert.deepEqual(available, ['lookup_profile', 'get_post_public', 'list_public_posts'])
   assert.deepEqual(available, agent.tools[0].tools)
   await t.test('P02 selection reaches the public catalog', async () => {
     const selection = await selectSocialTool({ site: 'SOCIAL', purpose: 'PUBLIC', ...post, remaining: 1 }, {

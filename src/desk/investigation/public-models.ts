@@ -1,0 +1,91 @@
+import { models, partSize, publicPart, type ModelName } from "./model-versions.ts";
+
+type Permit = {
+  purpose: "FACE_PAST" | "COPY"; ready: boolean; modelVersion: string; installed: string;
+  current: () => boolean; signal: AbortSignal; needSSCD?: boolean;
+};
+type Load = (name: ModelName, bytes: ArrayBuffer) => Promise<void>;
+
+async function hash(data: ArrayBuffer) {
+  const bytes = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
+  return Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
+}
+
+async function modelDirectory() {
+  try {
+    const root = await navigator.storage.getDirectory();
+    return await root.getDirectoryHandle("public-models", { create: true });
+  } catch { return undefined; }
+}
+
+async function cached(dir: FileSystemDirectoryHandle, key: string, size: number, expected: string) {
+  try {
+    const file = await (await dir.getFileHandle(key)).getFile();
+    if (file.size !== size) return;
+    const bytes = await file.arrayBuffer();
+    if (await hash(bytes) === expected) return bytes;
+  } catch { /* storage is optional */ }
+}
+
+async function remember(dir: FileSystemDirectoryHandle, key: string, bytes: ArrayBuffer) {
+  try {
+    const handle = await dir.getFileHandle(key, { create: true });
+    const writer = await handle.createWritable();
+    try { await writer.write(bytes); await writer.close(); }
+    catch { await writer.abort(); }
+  } catch { /* memory-only execution */ }
+}
+
+/** The manifest is part of the trusted build. Callers have no URL, bytes,
+ * OPFS name or expected digest parameter. A worker receives only complete models. */
+export async function preparePublicModels(permit: Permit, load: Load) {
+  const { purpose, needSSCD, signal, modelVersion } = permit;
+  const wanted: ModelName[] = purpose === "FACE_PAST" ? ["det", "auraface", "sface"] :
+    purpose === "COPY" && needSSCD === true ? ["sscd"] : [];
+  const check = () => {
+    signal.throwIfAborted();
+    if ((purpose !== "COPY" && purpose !== "FACE_PAST") || !modelVersion || permit.purpose !== purpose ||
+        permit.modelVersion !== modelVersion || permit.installed !== modelVersion || permit.ready !== true ||
+        permit.needSSCD !== needSSCD || !permit.current()) throw Error("Model not authorized");
+  };
+  check();
+  if (!wanted.length) return; // PDQ is code. It never requires a face model.
+  const dir = await modelDirectory();
+  for (const name of wanted) {
+    check();
+    const { size, id, parts } = models[name];
+    const all = new Uint8Array(size);
+    try {
+      for (const [i, digest] of parts.entries()) {
+        const key = id + "-" + i;
+        const length = Math.min(size - i * partSize, partSize);
+        check();
+        let bytes = dir && await cached(dir, key, length, digest);
+        if (!bytes) {
+          const url = new URL("/" + publicPart(name, i), location.origin);
+          check();
+          const response = await fetch(url, { signal, credentials: "omit", redirect: "error", cache: "no-store",
+            referrerPolicy: "no-referrer" });
+          if (response.url !== url.href || response.redirected || response.status !== 200 ||
+              response.headers.get("content-length") !== String(length)) {
+            await response.body?.cancel();
+            throw Error("Missing model part");
+          }
+          bytes = await response.arrayBuffer();
+          if (bytes.byteLength !== length || await hash(bytes) !== digest) throw Error("Damaged model part");
+          check();
+          if (dir) await remember(dir, key, bytes);
+        }
+        check();
+        all.set(new Uint8Array(bytes), i * partSize);
+      }
+      if (await hash(all.buffer) !== id) throw Error("Wrong model");
+      check();
+      await load(name, all.buffer);
+      check();
+    } finally {
+      // The inference worker may have taken ownership via transfer.
+      if (all.byteLength) all.fill(0);
+    }
+  }
+}

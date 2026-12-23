@@ -1,4 +1,9 @@
 import { exact, validSite, type Service, type Site } from "../../platform/common.ts";
+import { pageLimit, pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
+import { checkBeforeSend } from "../../runtime/read/read-check.ts";
+import { filterPage } from "../profile-filter/filter-lookup-request.ts";
+import { receivePhoto, type ScopeReader } from "./receive-photo.ts";
+import { scopePattern } from "../../platform/compare/contracts.ts";
 import type { Selection } from "../../platform/public-tool.ts";
 import { nextAction, type LookupFailure } from "../../runtime/engine/next-action.ts";
 import type { BudgetBlocked } from "../../runtime/engine/check-budget.ts";
@@ -13,6 +18,7 @@ import { bounded, createPublicPeer, PeerError } from "./public-peer.ts";
 import { Blocked, createReadLedger, localLimits, type Extension, type Limits, type ReadLedger } from "./read-ledger.ts";
 
 type Channel = {
+  listing?: boolean; pageSize?: number; uncertain?: boolean;
   site: Site; grant: string; signal: AbortSignal; peer: Peer;
   latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT"; message?: string;
 };
@@ -24,7 +30,8 @@ type Job = {
 };
 type Event = { site: Site; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
 type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
-type Options = { propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[] };
+type Options = { propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
+  photoScope?: ScopeReader };
 const stop = { state: "STOP" } as const;
 const held = { state: "HOLD" } as const;
 const confirmed = (value: unknown): value is LookupFailure =>
@@ -73,6 +80,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (access?.grant.active && access.grant.grant === channel.grant && access.signal === channel.signal) return access;
   }
   function unresolved() {
+    if ([...channels.values()].some(c => c.uncertain && live(c))) return true;
     return [...jobs.values()].some(job => job.status === "ERROR" && live(job.channel));
   }
   function permitted(channel: Channel) {
@@ -141,6 +149,76 @@ export function createPublicLookup(desk: Desk, options: Options) {
         keyFor({ service: row.key[2], postId: row.key[3] }) === job.key;
     }
     return access.clues.some(item => item.clueRef === binding.ref && keyFor(item) === job.key);
+  }
+
+  function pendingPage() {
+    for (const channel of channels.values()) {
+      const { site, peer } = channel;
+      if (permitted(channel) && !channel.listing && desk.pageState(site) === "PENDING" &&
+          peer.supports(pageTool) && !ledger.obstacle(peer.delegate, peer.callsToResult(), 0)) return channel;
+    }
+  }
+
+  // The executor owns the page size and cursor. No planner input can enter this request.
+  async function list(site: Site, limit?: number) {
+    const channel = channels.get(site);
+    const size = limit === undefined ? channel?.pageSize ?? pageLimit : limit;
+    if (!channel || channel.listing || !permitted(channel) || desk.pageState(site) !== "PENDING" ||
+        !pageRequest({ cursor: null, limit: size }) || (channel.pageSize && channel.pageSize !== size)) return stop;
+    const { peer, signal } = channel;
+    let page: PageRequest | undefined;
+    channel.listing = true;
+    channel.pageSize = size;
+    try {
+      return await ledger.run(signal, async () => {
+        if (!permitted(channel) || desk.pageState(site) !== "PENDING") return stop;
+        await peer.connect();
+        const access = live(channel);
+        if (!access || !permitted(channel) || access.scope !== "LIST") return stop;
+        if (!peer.supports(pageTool)) {
+          channel.message = "Public page lookup is unavailable.";
+          return held;
+        }
+        const { context, grant } = access;
+        page = desk.nextPage(site, size, ledger.preview("list", site, peer.delegate));
+        if (!page) return stop;
+        const original = page;
+        const current = () => permitted(channel) && desk.pageCurrent(site, original);
+        const args = filterPage(site, context.site, original, { ...original }, markers);
+        if (!args || !peer.accepts(pageTool, args) ||
+            !checkBeforeSend({ ...context, action: pageTool, args, remaining: ledger.tab.quota.remaining,
+              restored: ledger.budget().restored, manifest: true, discovery: true, execute: true,
+              active: grant.active, bound: current(), ready: true, grantRecord: grant,
+              page: { original, scope: access.scope, grant: channel.grant, current } })) {
+          desk.receivePage(site, original, undefined);
+          return stop;
+        }
+        let sent!: ReturnType<Peer["call"]>;
+        if (!ledger.remote("list", site, peer.delegate, () => { sent = peer.call(pageTool, args); })) {
+          desk.receivePage(site, original, undefined);
+          return stop;
+        }
+        const reply = await sent;
+        const rows = desk.receivePage(site, original, current() ? reply : undefined);
+        if (!rows) return held;
+        return { state: "MATCH", rows } as const;
+      });
+    } catch (error) {
+      if (!live(channel)) return stop;
+      if (page) desk.receivePage(site, page, undefined);
+      if (error instanceof Blocked) return error.reason;
+      channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
+      if (error instanceof PeerError && error.code === "RATE_LIMIT") {
+        channel.blocked = "RATE_LIMIT";
+        ledger.limit(site);
+        return { state: "RATE_LIMIT" } as const;
+      }
+      if (error instanceof PeerError && error.code === "SITE_DENIED") channel.blocked = "DENIED";
+      else channel.uncertain = true;
+      return held;
+    } finally {
+      channel.listing = false;
+    }
   }
 
   function routes() {
@@ -412,27 +490,54 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return { pending, clues, blocked };
   }
 
+  function photoAllowed(channel: Channel) {
+    return !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
+  }
+
+  function pendingPhoto() {
+    for (const check of desk.progress(ledger.budget()).skipped) {
+      if (check.reason !== "PENDING" || !check.next) continue;
+      const row = desk.candidate(check.candidateRef);
+      const channel = row && channels.get(row.key[1] as Site);
+      if (!channel || !photoAllowed(channel) || !channel.peer.supports("get_post_public")) continue;
+      const calls = check.next === "photo permission" ? 3 : check.next === "photo" ? 2 : 1;
+      const access = live(channel);
+      let scope;
+      try { scope = options.photoScope?.(channel.site); } catch { /* no verified photo scope */ }
+      const active = access && scope && scope.site === channel.site && scope.grant === channel.grant &&
+        scope.origin === access.context.origin && scope.session === access.context.session &&
+        scope.space === access.context.space && scope.expiresAt > Date.now() && scopePattern.test(scope.scope);
+      if (!active || ledger.obstacle(channel.peer.delegate, calls, 0)) {
+        channel.message = active ? "The remaining budget cannot cover the image check." : "Photo permission is unavailable.";
+        continue;
+      }
+      return { channel, check, next: check.next };
+    }
+  }
+
   function continuation(): Offer | undefined {
     if (closed || unresolved() || ledger.budget().projected.parallel > 0) return;
     const { pending, clues } = unfinished();
     const checks = desk.progress(ledger.budget()).skipped.filter(check =>
-      check.reason === "PENDING" || check.reason === "BUDGET");
+      !check.next && (check.reason === "PENDING" || check.reason === "BUDGET"));
+    const picture = pendingPhoto();
+    const page = !picture && !pending.length && !clues.length && pendingPage();
     const local = checks.length && !ledger.obstacle(undefined, 0, concluding ? 0 : 1)
       ? desk.candidate(checks[0].candidateRef) : undefined;
-    const localChoice = local && !pending.length && !clues.length;
-    const job = pending[0];
-    const channel = job?.channel ?? clues[0]?.channel ?? (local && channels.get(local.key[1] as Site));
+    const localChoice = local && !pending.length && !clues.length && !page && !picture;
+    const job = picture ? undefined : pending[0];
+    const channel = picture?.channel ?? job?.channel ?? clues[0]?.channel ?? (page || undefined) ?? (local && channels.get(local.key[1] as Site));
     if (!channel) return;
-    const next = localChoice ? "on-device check" : channel.peer.next();
+    const next = picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
     const projection = localChoice ? ledger.project(undefined, false, !concluding) : ledger.project(channel.peer.delegate, true);
     const decision = ledger.judge(projection);
     if (concluding && "allowed" in decision) return;
-    const limit = "allowed" in decision ? job?.limit ?? (job?.choice ? undefined : "agent") : decision.limit;
-    if (!job && local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
+    const limit = "allowed" in decision ? job?.limit ?? (job?.choice || page || picture ? undefined : "agent") : decision.limit;
+    if (!job && !picture && local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
         "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
     const change = ledger.extension(limit);
-    if (!change || !(localChoice ? live(channel) : permitted(channel))) return;
-    const remainingWork = localChoice ? checks.length : pending.length + clues.length;
+    if (!change || !(localChoice ? live(channel) : picture ? photoAllowed(channel) : permitted(channel))) return;
+    const remainingWork = localChoice ? checks.length : page || picture ? 1 : pending.length + clues.length;
     if (offer?.channel === channel && offer.job === job && offer.item.next === next &&
         offer.item.change.cap === change.cap && offer.item.change.limit === change.limit &&
         offer.item.change.used === change.used && offer.item.remainingWork === remainingWork) return offer.item;
@@ -446,7 +551,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (!item || item !== continuation() || !offer) return stop;
     const { job, channel } = offer;
     offer = undefined;
-    if (!(item.next === "on-device check" ? live(channel) : permitted(channel)) ||
+    if (!(item.next === "on-device check" ? live(channel) :
+        ["photo", "verify post", "photo permission"].includes(item.next) ? photoAllowed(channel) : permitted(channel)) ||
         (job && !current(job)) || !ledger.extend(item.change)) return stop;
     for (const queued of jobs.values()) {
       if (queued.status !== "PAUSED" || queued.limit !== item.change.limit) continue;
@@ -463,10 +569,13 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (ledger.budget().projected.parallel > 0) return { ...report, state: "WAIT" };
     if (unresolved()) return { ...report, state: "HOLD" };
     if (continuation()) return { ...report, state: "CONTINUE" };
+    if (pendingPhoto() && !concluding) return { ...report, state: "REPLAN" };
     if (concluding) {
       const missing = report.unchecked.length || report.skipped.length || !report.investigated;
       return { ...report, state: missing ? "HOLD" : "CHECKED" };
     }
+    const page = pendingPage();
+    if (page && "allowed" in ledger.judge(ledger.project(page.peer.delegate, true))) return { ...report, state: "REPLAN" };
     const { pending, clues } = unfinished();
     if (pending.length || clues.length) {
       const source = pending[0]?.channel ?? clues[0].channel;
@@ -476,7 +585,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
     }
     const local = report.skipped.some(check => check.reason === "RUNNING" ||
-      (check.reason === "PENDING" && !ledger.obstacle(undefined, 0, 1)));
+      (!check.next && check.reason === "PENDING" && !ledger.obstacle(undefined, 0, 1)));
     const unavailable = [...channels.values()].some(channel => channel.blocked);
     if (!local && (hardLimit || unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
       return { ...report, state: "HOLD" };
@@ -537,10 +646,19 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (closed || planning || unresolved()) return held;
     if (concluding) return progress();
     if (continuation()) return { state: "CONTINUE" } as const;
+    if (ledger.budget().projected.parallel > 0) return { state: "WAIT" } as const;
+    const picture = pendingPhoto();
+    if (picture) {
+      const { kind, candidateRef } = picture.check;
+      await match({ kind, candidateRef });
+      return { state: "REPLAN" } as const;
+    }
     const queued = unfinished().pending.find(job => job.status === "NEW");
     if (queued) return plannedRun(queued.handle);
     const report = progress();
     if (report.state !== "REPLAN") return report;
+    const page = pendingPage();
+    if (page && !unfinished().clues.length && !report.skipped.some(item => item.reason === "PENDING" && !item.next)) return list(page.site);
     const action = new AbortController();
     planning = action;
     // Pin the actual R05 allowlist before handing out the mutable, redacted
@@ -607,12 +725,32 @@ export function createPublicLookup(desk: Desk, options: Options) {
     try {
       return await ledger.run(new AbortController().signal, async () => {
         ledger.internal("local");
-        return desk.match(proposal, ledger.budget());
+        return desk.match(proposal, ledger.budget(), async task => {
+          const site = task.row.key[1] as Site;
+          const channel = channels.get(site);
+          const access = channel && live(channel);
+          if (!channel || !access || !options.photoScope || !photoAllowed(channel)) {
+            return { finding: { code: "HOLD", recheck: false }, same: false };
+          }
+          try {
+            return await receivePhoto({ site, desk, access, scope: options.photoScope, peer: channel.peer, ledger,
+              markers, permitted: () => photoAllowed(channel) }, task);
+          } catch (error) {
+            if (live(channel) && error instanceof PeerError) {
+              if (error.code === "RATE_LIMIT") {
+                ledger.limit(site);
+                channel.blocked = "RATE_LIMIT";
+                channel.message = "This site has limited requests. Further image checks are on hold.";
+              } else channel.message = "The site declined this image check.";
+            }
+            return { finding: { code: "ERROR", recheck: false }, same: false };
+          }
+        });
       });
     } catch { return; }
   }
 
-  return { approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step,
+  return { approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;
