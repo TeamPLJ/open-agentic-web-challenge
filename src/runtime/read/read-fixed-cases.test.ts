@@ -96,6 +96,7 @@ test("fixed 3: status read for a listed request returns args, calls 1, remaining
   });
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     calls: 1,
     remaining: 0,
     statusReads: 0,
@@ -290,6 +291,7 @@ test("fixed 12: status read after one session check returns remaining 5, statusR
   });
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
+    reply: { ok: true },
     remaining: 5,
     statusReads: 0,
     spent: ["GS1"],

@@ -46,7 +46,10 @@ function result(history: History, autoCheck: boolean): SettleResult {
 
 // The three fields every reply settles. `code` is absent when the reply does not answer this attempt.
 function settleHistory(previous: History | undefined, code: History | undefined): SettleResult {
-  if (previous === undefined || code === undefined) return result(previous ?? "UNKNOWN", false);
+  if (previous === undefined) return result("UNKNOWN", false);
+  // A lookup that got no answer for this attempt is over. CHECKING would stop every later one,
+  // so the request goes back to unknown, where only a new consent can look it up again.
+  if (code === undefined) return result(previous === "CHECKING" ? "UNKNOWN" : previous, false);
   // A reply to a manual recheck never turns the auto-check on, and only a found request moves NOT_FOUND.
   if (previous === "NOT_FOUND") return result(code === "LOOKUP_FAILED" ? previous : code, false);
   return result(code, code === "PENDING" || code === "LOOKUP_FAILED");
