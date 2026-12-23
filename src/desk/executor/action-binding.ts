@@ -8,16 +8,23 @@
  * - `recheckAndSend` is a STUB of R08: the real R08 is not on this branch.
  * - `current` supplies the R08 state for the recheck (R08 owns it in production).
  * - `publicRefs` is a membership list passed in by the caller (R05 seam).
+ * - `permitted` is the consent the caller holds, passed through to R07 unchanged.
+ *   It is never derived from the handle's own source.
  * - Candidate case/source matching is done here only as a comparison; the
  *   real check belongs to D06 and the tab check, which are not on this branch.
  *
  * Rules: a block (STOP) always makes zero port calls. A blocked or already
  * sent request is never sent again from the same handle; a retry is a new request.
+ * A dispatch that is awaiting R08 holds its handle: a second dispatch on the
+ * same handle is refused with zero port calls.
  */
 
 import {
   filterLookupRequest,
+  stopResult,
   TOOL_DEFINITIONS,
+  type BlockResult,
+  type FilterRule,
   type SendPort,
 } from "../profile-filter/filter-lookup-request.ts";
 
@@ -50,22 +57,33 @@ export type Current = {
   budget: number;
 };
 
-export type Outcome = { state: "SENT" } | { state: "STOP"; calls: 0 };
+export type Outcome = { state: "SENT" } | BlockResult;
+
+/** Rule names the executor can log, in addition to the filter's. Names only. */
+export type ExecutorRule =
+  | "binding-swap"
+  | "tool-mismatch"
+  | "args-mismatch"
+  | "candidate-missing"
+  | "candidate-mismatch"
+  | "public-ref-missing"
+  | "r08-refused";
 
 export type ExecutorDeps = {
   port: SendPort;
+  /** The consent the caller holds. Passed to R07 as `permitted`, unchanged. */
+  permitted: string;
   current: (handoff: Handoff) => Current | Promise<Current>;
   /** Receives rule names only. */
-  log?: (rule: string) => void;
+  log?: (rule: FilterRule | ExecutorRule) => void;
 };
+
+type Status = "open" | "in-flight" | "sent" | "blocked";
 
 type Record_ = {
   handle: Handle;
-  blocked: boolean;
-  sent: boolean;
+  status: Status;
 };
-
-const STOP: Outcome = { state: "STOP", calls: 0 };
 
 /**
  * STUB of R08's recheck and call. Compares the handoff with the current R08
@@ -77,17 +95,18 @@ export function recheckAndSend(
   port: SendPort,
 ): "SENT" | "REFUSED" {
   if (current.tool !== handoff.tool) return "REFUSED";
-  if (
-    current.target.caseId !== handoff.target.caseId ||
-    current.target.source !== handoff.target.source ||
-    current.target.ref !== handoff.target.ref
-  ) {
+  if (!sameTarget(current.target, handoff.target) || current.target.ref !== handoff.target.ref) {
     return "REFUSED";
   }
   if (current.delegation !== "active") return "REFUSED";
   if (current.budget < 1) return "REFUSED";
   port.send(handoff.tool, handoff.args);
   return "SENT";
+}
+
+/** Same case and same source. The ref is not part of this comparison. */
+function sameTarget(a: Pick<Target, "caseId" | "source">, b: Pick<Target, "caseId" | "source">): boolean {
+  return a.caseId === b.caseId && a.source === b.source;
 }
 
 function sameArgs(a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): boolean {
@@ -115,22 +134,31 @@ export function createExecutor(deps: ExecutorDeps) {
       source: spec.source,
       args: Object.freeze({ ...spec.args }),
     });
-    records.set(handle.id, { handle, blocked: false, sent: false });
+    records.set(handle.id, { handle, status: "open" });
     return handle;
   }
 
-  const log = (rule: string) => deps.log?.(rule);
+  const log = (rule: FilterRule | ExecutorRule) => deps.log?.(rule);
 
-  function block(record: Record_, rule: string): Outcome {
-    record.blocked = true;
-    log(rule);
-    return STOP;
+  /**
+   * Marks the record blocked. Pass a rule to log it here; a filter block is
+   * already logged by R07, so it passes none.
+   */
+  function block(record: Record_, rule?: ExecutorRule): BlockResult {
+    record.status = "blocked";
+    if (rule !== undefined) log(rule);
+    return stopResult();
+  }
+
+  /** Reads the status through a call, so TypeScript does not narrow it after the in-flight mark. */
+  function isBlocked(record: Record_): boolean {
+    return record.status === "blocked";
   }
 
   /** The other live request whose stored tool and args equal the proposal. */
   function crossMatch(self: Record_, proposal: Proposal): Record_ | undefined {
     for (const other of records.values()) {
-      if (other === self || other.blocked || other.sent) continue;
+      if (other === self || other.status === "blocked" || other.status === "sent") continue;
       if (other.handle.tool === proposal.tool && sameArgs(other.handle.args, proposal.args)) {
         return other;
       }
@@ -140,17 +168,18 @@ export function createExecutor(deps: ExecutorDeps) {
 
   async function dispatch(handle: Handle, proposal: Proposal): Promise<Outcome> {
     const record = records.get(handle.id);
-    if (record === undefined) return STOP;
-    // Blocked and sent requests are never sent again from this handle.
-    if (record.blocked) return STOP;
-    if (record.sent) return STOP;
+    if (record === undefined) return stopResult();
+    // Blocked, sent and in-flight requests are never sent again from this handle.
+    // The in-flight mark is set before any await, so a concurrent dispatch stops here.
+    if (record.status !== "open") return stopResult();
+    record.status = "in-flight";
 
     // Binding: the proposed tool and args must be the stored ones.
     if (proposal.tool !== handle.tool || !sameArgs(proposal.args, handle.args)) {
       const other = crossMatch(record, proposal);
       if (other !== undefined) {
         // Args or tools were swapped between two requests: block both.
-        other.blocked = true;
+        other.status = "blocked";
         return block(record, "binding-swap");
       }
       return block(record, proposal.tool !== handle.tool ? "tool-mismatch" : "args-mismatch");
@@ -158,7 +187,7 @@ export function createExecutor(deps: ExecutorDeps) {
 
     // Candidate: a case or source mismatch is not sent. publicRefs is a membership check only.
     if (proposal.candidate === undefined) return block(record, "candidate-missing");
-    if (proposal.candidate.caseId !== handle.caseId || proposal.candidate.source !== handle.source) {
+    if (!sameTarget(proposal.candidate, handle)) {
       return block(record, "candidate-mismatch");
     }
     if (!proposal.publicRefs.includes(proposal.candidate.ref)) {
@@ -172,7 +201,7 @@ export function createExecutor(deps: ExecutorDeps) {
     const filtered = filterLookupRequest(
       {
         network: handle.source,
-        permitted: handle.source,
+        permitted: deps.permitted,
         action: handle.tool,
         args: proposal.args,
         fields,
@@ -183,8 +212,7 @@ export function createExecutor(deps: ExecutorDeps) {
     );
     if ("state" in filtered) {
       // R07 already logged the rule name.
-      record.blocked = true;
-      return STOP;
+      return block(record);
     }
 
     // Handoff to R08, which rechecks just before the call. A swap detected
@@ -195,12 +223,12 @@ export function createExecutor(deps: ExecutorDeps) {
       args: filtered,
     };
     const current = await deps.current(handoff);
-    if (record.blocked) return STOP;
+    if (isBlocked(record)) return stopResult();
 
     if (recheckAndSend(handoff, current, deps.port) === "REFUSED") {
       return block(record, "r08-refused");
     }
-    record.sent = true;
+    record.status = "sent";
     return { state: "SENT" };
   }
 

@@ -247,6 +247,13 @@ test("an empty privateMarkers array blocks nothing", () => {
   assert.deepStrictEqual(result, { alias: "demoTAG7" });
 });
 
+test("an empty string in privateMarkers is an input-shape stop with zero calls", () => {
+  const { result, port, logged } = run(baseInput({ privateMarkers: [""] }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+  assert.deepStrictEqual(logged, ["input-shape"]);
+});
+
 test("a privateMarker absent from every arg value passes", () => {
   const { result } = run(baseInput({ privateMarkers: ["TAG7"] }));
   assert.deepStrictEqual(result, { alias: "demo" });
