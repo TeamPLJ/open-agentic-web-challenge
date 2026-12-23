@@ -92,13 +92,23 @@ for (const [name, change] of [
     assert.deepStrictEqual(session.view(), {
       replies: [],
       report: null,
-      keyHeld: false,
+      // Only the key just entered in place of the old one stays.
+      keyHeld: name === "key",
       model: { route: "none", ready: false },
       error: { display: "RESET", text: RESET_TEXT },
     });
     assert.strictEqual(await session.send("again"), false);
   });
 }
+
+test("a replaced key is entered once: saving the settings again sets it up", async () => {
+  const session = await ready();
+  await session.saveKey("sk-second");
+  await session.saveSettings({ ...BYOK });
+  assert.deepStrictEqual(session.view().model, { route: "BYOK", ready: true });
+  assert.strictEqual(session.view().keyHeld, true);
+  assert.strictEqual(await session.send("again"), true);
+});
 
 test("after a reset, saving a key or the settings sets the new ones up", async () => {
   const session = await ready();
@@ -174,4 +184,61 @@ test("saving what is already set up does not cancel the call on its way", async 
   assert.strictEqual(signals[0]!.aborted, false);
   answers[0]!({ reply: "kept" });
   assert.strictEqual(await taken, true);
+});
+
+// "demo" is the model's name and "model" is in the provider's address.
+for (const key of ["demo", "model"]) {
+  test(`replacing the key in use with one the settings hold ends the conversation: ${key}`, async () => {
+    const session = await ready();
+    await session.send("hello");
+    session.showReport({ report: { counts: {}, items: [], receipts: [] }, deletionVerified: false });
+    await session.saveKey(key);
+    assert.deepStrictEqual(session.view(), {
+      replies: [],
+      report: null,
+      keyHeld: true,
+      model: { route: "none", ready: false },
+      error: { display: "RESET", text: RESET_TEXT },
+    });
+    assert.strictEqual(await session.send("again"), false);
+  });
+}
+
+/** R05 that keeps the route of each call. */
+function routed() {
+  const routes: unknown[] = [];
+  const runAgent: RunAgent = async (_input, { modelRoute }) => {
+    routes.push(modelRoute);
+    return { reply: "ok" };
+  };
+  return { runAgent, routes };
+}
+
+test("R05 gets the caller's route, provider and model, and never the key", async () => {
+  const { runAgent, routes } = routed();
+  const session = await ready(runAgent);
+  await session.send("hello");
+  assert.deepStrictEqual(routes, [{ route: "BYOK", provider: BYOK.provider, model: "demo", ready: true }]);
+  assert.ok(!JSON.stringify(routes).includes("sk-first"));
+});
+
+test("on the default route R05 gets no provider or model", async () => {
+  const { runAgent, routes } = routed();
+  const session = await ready(runAgent);
+  await session.saveSettings({ mode: "DEFAULT" });
+  await session.saveSettings({ mode: "DEFAULT" });
+  await session.send("hello");
+  assert.deepStrictEqual(routes, [{ route: "DEFAULT", ready: true }]);
+});
+
+test("what R05 does to the route does not reach the next call", async () => {
+  const seen: string[] = [];
+  const session = await ready(async (_input, { modelRoute }) => {
+    seen.push(modelRoute!.provider!);
+    modelRoute!.provider = "https://other.example";
+    return { reply: "ok" };
+  });
+  await session.send("one");
+  await session.send("two");
+  assert.deepStrictEqual(seen, [BYOK.provider, BYOK.provider]);
 });

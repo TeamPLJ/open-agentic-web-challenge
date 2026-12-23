@@ -19,6 +19,7 @@ export function clear(store: ChatStore): void {
   delete store.key;
   delete store.provider;
   delete store.settings;
+  delete store.route;
   store.saving = false;
   store.view = emptyView();
 }

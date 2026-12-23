@@ -14,7 +14,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     saving: false,
     changes: 0,
     moves: 0,
-    keys: 0,
+    keyVersion: 0,
     calls: new Set(),
     view: emptyView(),
   };

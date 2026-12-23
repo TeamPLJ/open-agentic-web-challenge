@@ -135,3 +135,46 @@ for (const [name, answer] of [
     assert.deepStrictEqual(written, []);
   });
 }
+
+for (const host of ["localhost:8080", "127.0.0.1", "[::1]:8080"]) {
+  test(`plain HTTP to this machine is used: ${host}`, async () => {
+    const { fetch, requests } = fakeFetch(answered(200, completion));
+    const route = { ...ROUTE, provider: `http://${host}/v1` };
+    assert.deepStrictEqual(await callByokModel(route, MESSAGES, readKey, fetch, TYPED), { reply: "hi" });
+    assert.equal(requests.length, 1);
+  });
+}
+
+for (const provider of [
+  "http://model.example/v1",
+  "http://localhost.example/v1",
+  "http://127.0.0.1.example/v1",
+  "http://192.168.0.2/v1",
+  "ftp://model.example/v1",
+]) {
+  test(`no key is sent without encryption to another machine: ${provider}`, async () => {
+    const { fetch, requests } = fakeFetch(answered(200, completion));
+    assert.deepStrictEqual(await callByokModel({ ...ROUTE, provider }, MESSAGES, readKey, fetch, TYPED), SETUP);
+    assert.equal(requests.length, 0);
+  });
+}
+
+test("a signal given with the call cancels its request, which stops", async () => {
+  const call = new AbortController();
+  let given: AbortSignal | null | undefined;
+  const fetch = async (_url: string | URL | Request, init: RequestInit = {}) => {
+    given = init.signal;
+    call.abort();
+    throw new DOMException("aborted", "AbortError");
+  };
+  const result = await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, call.signal);
+  assert.equal(given, call.signal);
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+});
+
+test("a call that is already cancelled sends nothing", async () => {
+  const { fetch, requests } = fakeFetch(answered(200, completion));
+  const result = await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, AbortSignal.abort());
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(requests.length, 0);
+});

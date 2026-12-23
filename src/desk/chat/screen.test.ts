@@ -17,3 +17,15 @@ for (const [area, named] of [
     assert.match(page, named);
   });
 }
+
+const settings = /<section id="model-settings"[\s\S]*?<\/section>/.exec(page)?.[0] ?? "";
+
+for (const [name, said] of [
+  ["where the key goes", /Your key is sent only to the provider you select\./],
+  ["that a provider may block browser calls", /Some providers \(for example, Anthropic\) need direct browser access to be allowed, and your organization's settings may block it\./],
+  ["that the default route is a real one", /The default model route also uses real tools and the network\./],
+] as const) {
+  test(`the settings say ${name}`, () => {
+    assert.match(settings, said);
+  });
+}

@@ -19,10 +19,11 @@ R04의 판정은 `connect-router.ts`로 연결했어요. R05는 아직이라 `ui
 - `provider`가 바뀌면 저장된 키를 버려요. 그 전에 받은 `readKey`는 그 뒤에 새 키를 돌려주지 않아요. 같은 `provider`를 다시 저장하면 키는 남고, `provider`가 없는 저장(`DEFAULT` 등)을 거쳐도 다음 `provider`를 직전 것과 비교해요.
 
 - `settingsChanged`는 R04가 `ready`로 답한 설정과 비교해 `provider`·`model`·모드가 달라졌거나, 그때 쓰던 키가 달라졌을 때만 참이에요. 키를 처음 저장하는 것, 아직 `ready`가 아닌 설정을 고치는 것은 변경이 아니에요.
-- `state: "RESET"`이면 키, 대화, 보고서를 버리고 진행 중인 호출을 취소해요. 새 설정을 저장하거나 키를 다시 넣기 전까지 메시지를 보내지 않아요. 위임과 승인은 이 화면이 갖고 있지 않아요.
+- `state: "RESET"`이면 키, 대화, 보고서를 버리고 진행 중인 호출을 취소해요. 다만 쓰던 키를 새 키로 바꿔서 생긴 RESET에서는 방금 넣은 키를 남겨요(`provider`·`model`·모드가 바뀌었으면 버려요). 새 설정을 저장하거나 키를 다시 넣기 전까지 메시지를 보내지 않아요. 위임과 승인은 이 화면이 갖고 있지 않아요.
+- `runAgent(input, { signal, modelRoute })`의 `modelRoute`는 R04가 `ready`로 답한 `route`·`provider`·`model`이에요(`provider`·`model`은 BYOK에만 있어요). 키는 없어요.
 - `runAgent(input, { signal })`의 `signal`은 설정·키 변경과 자료 지우기 때 바로 abort돼요. R05·R09는 이 `signal`을 모델 호출과 쓰기 전송에 넘겨야 해요.
 - 하위 에이전트는 `runtime/router/inherit-model-route.ts`로 호출자의 라우터 결과를 그대로 받아요.
-- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요. 다섯 번째 인자 `address`의 `origin: "TYPED"`는 방문자가 설정 폼에 직접 입력한 주소에만 써요(지금 이 화면의 주소는 모두 폼에서 와요). 아직 `signal`을 받지 않아서, 연결할 때 취소를 함께 붙여야 해요.
+- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요. 다섯 번째 인자 `address`의 `origin: "TYPED"`는 방문자가 설정 폼에 직접 입력한 주소에만 써요(지금 이 화면의 주소는 모두 폼에서 와요). 여섯 번째 인자 `signal`(선택)은 `fetch`에 그대로 넘어가요. `http://` 주소는 `localhost`, `127.0.0.1`, `[::1]`만 쓰고, 그 밖에는 키를 보내지 않고 `SETUP`이에요.
 
 ## 자료 지우기
 

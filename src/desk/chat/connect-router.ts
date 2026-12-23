@@ -1,6 +1,8 @@
 /** Connects the chat session to R04's decision (`runtime/router`). */
 
 import { decideModelRoute } from "../../runtime/router/decide-model-route.ts";
+import { inheritModelRoute } from "../../runtime/router/inherit-model-route.ts";
+import { NO_ROUTE } from "./no-route.ts";
 import type { ConfigureModel } from "./types.ts";
 
 /** What R04 is told that the visitor does not enter. Neither is checked here. */
@@ -24,8 +26,7 @@ export function connectRouter({ defaultAvailable, direct }: RouterChecks): Confi
       peerChange: false,
       settingsChanged,
     });
-    return "route" in result
-      ? { route: result.route, ready: result.ready }
-      : { route: "none", ready: false, state: result.state };
+    // The route goes on to R05 as R04 decided it. No result of R04 holds the key.
+    return "route" in result ? inheritModelRoute(result) : { ...NO_ROUTE, state: result.state };
   };
 }

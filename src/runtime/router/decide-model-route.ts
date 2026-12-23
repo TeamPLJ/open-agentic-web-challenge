@@ -4,7 +4,8 @@
  * key is held; the key itself is not an input, so no result can carry it.
  */
 
-import { namesUser } from "../../desk/chat/rules/settings.ts";
+import { halt } from "./halt.ts";
+import { namesUser } from "./names-user.ts";
 
 export type RouterInput = {
   /** "DEFAULT" or "BYOK". Anything else stops. */
@@ -29,8 +30,6 @@ export type RouterResult =
   | { state: "SETUP" | "STOP"; calls: 0 }
   /** The caller drops everything named in `cleared`; this function holds none of it. */
   | { state: "RESET"; active: false; cleared: ["session", "grant", "approval", "key"]; calls: 0 };
-
-const halt = (state: "SETUP" | "STOP"): RouterResult => ({ state, calls: 0 });
 
 export function decideModelRoute(input: RouterInput): RouterResult {
   const { mode, defaultAvailable, keyReady, provider, model, direct } = input;

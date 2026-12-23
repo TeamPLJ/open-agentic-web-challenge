@@ -11,6 +11,7 @@
  */
 
 import type { RouterResult } from "./decide-model-route.ts";
+import { halt } from "./halt.ts";
 
 export type ByokRoute = Extract<RouterResult, { route: "BYOK" }>;
 
@@ -33,8 +34,6 @@ export type ProviderAddress = {
   readonly confirm?: (destination: string) => boolean | Promise<boolean>;
 };
 
-const halt = (state: "SETUP" | "STOP"): ModelCallResult => ({ state, calls: 0 });
-
 /** No answer is a no: a missing or failing question does not send. */
 async function mayReceiveKey(address: ProviderAddress | undefined, destination: string): Promise<boolean> {
   if (address?.origin === "TYPED") return true;
@@ -45,9 +44,16 @@ async function mayReceiveKey(address: ProviderAddress | undefined, destination: 
   }
 }
 
-/** A provider given without a scheme is an HTTPS one, never a path on this site. */
-function completionsUrl(provider: string): string {
+/** Plain HTTP does not leave this machine on these, so a key may go over it. */
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/**
+ * A provider given without a scheme is an HTTPS one, never a path on this site.
+ * Nothing is returned where the key would travel unencrypted to another machine.
+ */
+function completionsUrl(provider: string): string | undefined {
   const url = new URL(provider.includes("://") ? provider : `https://${provider}`);
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) return undefined;
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/chat/completions`;
   return url.href;
 }
@@ -59,19 +65,23 @@ export async function callByokModel(
   readKey: () => string | undefined,
   fetch: typeof globalThis.fetch,
   address: ProviderAddress,
+  /** Aborts when nothing more may be sent for this message (D17). */
+  signal?: AbortSignal,
 ): Promise<ModelCallResult> {
   if (!readKey()) return halt("SETUP");
   // Fixed before the visitor is asked, so what they confirm is what gets the key.
-  let destination: string;
+  let destination: string | undefined;
   try {
     destination = completionsUrl(route.provider);
   } catch {
     return halt("SETUP");
   }
+  if (!destination) return halt("SETUP");
   if (!(await mayReceiveKey(address, destination))) return halt("STOP");
   // Read after the answer: the key may have been dropped while the visitor was asked.
   const key = readKey();
   if (!key) return halt("SETUP");
+  if (signal?.aborted) return halt("STOP");
   let response: Response;
   try {
     response = await fetch(destination, {
@@ -80,8 +90,11 @@ export async function callByokModel(
       body: JSON.stringify({ model: route.model, messages }),
       credentials: "omit",
       redirect: "error",
+      signal,
     });
   } catch {
+    // Cancelled by the caller: there is nothing to set up.
+    if (signal?.aborted) return halt("STOP");
     // A page is not told why: a CORS block, a redirect and a dead network look alike.
     return halt("SETUP");
   }

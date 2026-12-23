@@ -48,10 +48,16 @@ export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
  */
 export type RunAgent = (
   input: { agent: "Intake"; message: string },
-  options: { signal: AbortSignal },
+  options: { signal: AbortSignal; modelRoute?: CallerRoute },
 ) => Promise<unknown>;
 
-export type ModelRoute = { route: string; ready: boolean; state?: string };
+export type ModelRoute = { route: string; ready: boolean; state?: string; provider?: string; model?: string };
+
+/**
+ * The route R04 answered ready for, for R05 and its sub-agents to ask the model the same
+ * way. `provider` and `model` come with BYOK only. It never holds the key.
+ */
+export type CallerRoute = { route: string; ready: true; provider?: string; model?: string };
 
 /** R04. The key is not part of the settings; it is read through `readKey`. */
 export type ConfigureModel = (input: {
@@ -97,9 +103,11 @@ export type ChatStore = {
   /** The settings last given to R04. */
   settings?: Settings;
   /** How many times a different key was entered. */
-  keys: number;
+  keyVersion: number;
   /** What R04 last answered ready for. Without it there is nothing a change could end. */
-  setUp?: { settings: Settings; keys?: number };
+  setUp?: { settings: Settings; keyVersion?: number };
+  /** The route of the settings in use, as R04 answered it. */
+  route?: CallerRoute;
   /** One for each call to R05 still on its way. */
   calls: Set<AbortController>;
 };

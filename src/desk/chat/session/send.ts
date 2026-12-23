@@ -25,7 +25,9 @@ export async function send(store: ChatStore, message: string): Promise<boolean> 
   const call = new AbortController();
   store.calls.add(call);
   try {
-    const result = await store.deps.runAgent(output, { signal: call.signal });
+    // A copy: what R05 does to it does not reach the next call.
+    const modelRoute = store.route && { ...store.route };
+    const result = await store.deps.runAgent(output, { signal: call.signal, ...(modelRoute && { modelRoute }) });
     if (dropped()) return false;
     if (!isPlainRecord(result)) return refuse(store, { state: "STOP" });
     const { reply, state, code } = result;
