@@ -24,7 +24,8 @@ type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean }
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
-type History = { version?: number; hidden?: boolean; failedAt?: number; missingAt?: number };
+type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
+type History = { version?: number; hidden?: boolean; failedAt?: number; missingAt?: number; facts?: Facts };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
@@ -50,6 +51,21 @@ function sameContext(a: Context, b: Context) {
     a.origin === b.origin && a.expires === b.expires;
 }
 
+/** The account/public tools cannot resolve the desk's relation and conflict checks.
+ * Each explicit check supersedes only its own field for that particular post version. */
+function mergeFacts(history: History | undefined, post: PublicPost, order: number): Facts {
+  const facts: Facts = history?.version === post.version ? { ...history.facts } : {};
+  if (post.conflict !== undefined && order > (facts.conflict?.order ?? 0)) {
+    facts.conflict = { order, value: post.conflict !== false };
+  }
+  if (post.relation !== undefined && order > (facts.relation?.order ?? 0)) {
+    const relation = post.relation;
+    facts.relation = { order, value: relation === "OTHER" || relation === "COMPROMISED" || relation === "AUTHORIZED"
+      ? relation : "UNKNOWN" };
+  }
+  return facts;
+}
+
 /** 'read' and 'receive' are desk/executor interfaces. Only plan, match proposals and a redacted
  * view may cross the Planner boundary. No public tool is called by this module. */
 export function startInvestigation(input: unknown, read: (site: Site) => Context | undefined) {
@@ -70,7 +86,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   let closed = false;
 
   function invalidate(ref: string) {
-    const actions = candidates.get(ref)?.disposals;
+    disposeActions(candidates.get(ref)?.disposals);
+  }
+
+  function disposeActions(actions?: Set<() => void>) {
     if (!actions) return;
     for (const revoke of [...actions]) {
       actions.delete(revoke);
@@ -79,9 +98,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function remove(ref: string) {
-    checks.forget(ref);
-    invalidate(ref);
+    const actions = candidates.get(ref)?.disposals;
     candidates.delete(ref);
+    checks.forget(ref);
+    disposeActions(actions);
   }
 
   function withdraw(site: Site, reason: Gap = "WITHDRAWN") {
@@ -201,7 +221,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const found = [...candidates.values()].find(item =>
       item.authority === authority && JSON.stringify(item.row.key) === location);
     const history = authority.history.get(location);
-    authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
+    // After a failed refresh only a same-version restriction can survive. A former
+    // positive relation must never authorize another draft on its own.
+    const facts = { ...history?.facts };
+    if (!found || found.order <= order) {
+      if (facts.conflict?.value === false) delete facts.conflict;
+      if (facts.relation?.value === "OTHER") delete facts.relation;
+    }
+    authority.history.set(location, { ...history, facts, failedAt: Math.max(history?.failedAt ?? 0, order),
       missingAt: Math.max(history?.missingAt ?? 0, missing ? order : 0),
       hidden: history?.hidden || (missing && (!found || found.order < order)) });
     if (found && found.order > order) return;
@@ -246,8 +273,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
   }
 
-  function recordChange(authority: Authority, location: string, version: number, hidden: boolean) {
-    authority.history.set(location, { ...authority.history.get(location), version, hidden });
+  function recordChange(authority: Authority, location: string, version: number, hidden: boolean, facts?: Facts) {
+    const history = authority.history.get(location);
+    authority.history.set(location, { ...history, version, hidden, facts });
     markChanged(authority, location);
   }
 
@@ -337,9 +365,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (stale) {
       const hidden = post.public !== true || post.code !== "MATCH" ||
         ((history?.missingAt ?? 0) > checked.order && (!existing || existing.version < post.version));
+      const facts = mergeFacts(history, { ...post, conflict: post.conflict === false ? undefined : post.conflict,
+        relation: post.relation === "OTHER" ? undefined : post.relation }, checked.order);
       if (hidden || !existing || existing.version < post.version) {
-        recordChange(checked.authority, location, post.version, hidden);
+        recordChange(checked.authority, location, post.version, hidden, hidden ? undefined : facts);
         if (existing) remove(existing.candidate);
+      } else {
+        const stored = candidates.get(existing.candidate)!;
+        checked.authority.history.set(location, { ...history, facts });
+        if (stored.post.conflict !== facts.conflict?.value || stored.post.relation !== facts.relation?.value) {
+          stored.post = { ...stored.post, conflict: facts.conflict?.value, relation: facts.relation?.value };
+          invalidate(existing.candidate);
+        }
       }
       return reject("CHANGED");
     }
@@ -354,17 +391,19 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const result = batch?.result ?? dedupCandidate({ caseId, active: true, post, rows: all, issued: crypto.randomUUID() });
     if ("state" in result) return reject(existing && post.version < existing.version ? "CHANGED" : "UNKNOWN");
     const { key, candidate, version } = result;
-    checked.authority.history.set(location, { ...history, version, hidden: false });
+    const facts = mergeFacts(history, post, checked.order);
+    checked.authority.history.set(location, { ...history, version, hidden: false, facts });
     if (!batch) checked.authority.outcomes.set(checked.clueRef, { locations: new Set([location]), order: last });
-    const { site, service, postId, code, bio, relation, conflict } = post;
-    const publication = { site, service, postId, version, code, public: true, bio, relation, conflict };
+    const { site, service, postId, code } = post;
+    const relation = facts.relation?.value, conflict = facts.conflict?.value;
+    const publication = { site, service, postId, version, code, public: true, bio: post.bio, relation, conflict };
     if (existing && !result.review) {
       const stored = candidates.get(candidate)!;
-      if (checked.order < stored.order) return structuredClone(existing);
-      stored.order = checked.order;
-      if (stored.post.bio !== bio || stored.post.relation !== relation || stored.post.conflict !== conflict) {
-        invalidate(candidate);
+      if (checked.order < stored.order) publication.bio = stored.post.bio;
+      stored.order = Math.max(stored.order, checked.order);
+      if (stored.post.bio !== publication.bio || stored.post.relation !== relation || stored.post.conflict !== conflict) {
         stored.post = publication;
+        invalidate(candidate);
       }
       return structuredClone(existing);
     }

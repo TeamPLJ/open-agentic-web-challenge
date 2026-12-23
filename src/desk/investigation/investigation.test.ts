@@ -1212,3 +1212,73 @@ test("a single P05 result with 100 posts keeps all 80 unperformed checks after t
   assert.equal(result.skipped.length, 80);
   assert.equal(desk.finish(policy, "STOP").state, "STOPPED");
 });
+
+test("missing fields in a P05 envelope do not release same-version D09 or D10 holds", () => {
+  for (const flags of [{ conflict: true }, { relation: "AUTHORIZED" }, { relation: "UNKNOWN" }]) {
+    for (const order of ["first", "last", "retry"]) {
+      const { desk, plan } = accountDesk("VIDEO", true);
+      const direct = plan("URL"), account = plan();
+      const result = videoLookup(profileTool, framePosts);
+      let row;
+      if (order === "last") {
+        row = desk.receiveLookup(account, result)[0];
+        desk.receive(direct, { ...post, ...flags });
+      } else {
+        row = desk.receive(direct, { ...post, ...flags });
+        if (order === "retry") {
+          desk.failed(plan("URL"), "LOOKUP_FAILED");
+          desk.receiveLookup(account, result);
+          row = desk.receiveLookup(plan(), result)[0];
+        } else desk.receiveLookup(account, result);
+      }
+      assert.ok(row);
+      const grant = issueGrant({ caseId: "C6", grant: "Report-1", account: context.account, session: context.session,
+        purposes: ["REPORT"], sites: ["VIDEO"], consents: { report: true } });
+      assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" }, order);
+      assert.deepEqual(desk.prepare(row.candidate, "NCII", "/preview/VIDEO/51/1", () => grant), { state: "HOLD" });
+      desk.close();
+    }
+  }
+});
+
+test("only a fresh, explicit D09 check clears a conflict or authorized relation in the same version", () => {
+  const { desk, plan } = accountDesk("VIDEO", true);
+  const row = desk.receive(plan("URL"), { ...post, conflict: true, relation: "AUTHORIZED" });
+  assert.ok(row);
+  const late = plan("URL");
+  desk.receive(plan("URL"), { ...post, conflict: false });
+  assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" });
+  desk.receive(plan("URL"), { ...post, relation: "OTHER" });
+  assert.ok("qualified" in desk.evidence(row.candidate));
+  let revoked = 0;
+  desk.onDiscard(row.candidate, 1, () => revoked++);
+  desk.receive(late, { ...post, relation: "AUTHORIZED", conflict: true });
+  assert.ok("qualified" in desk.evidence(row.candidate));
+  assert.equal(revoked, 0);
+  desk.receive(plan("URL"), { ...post, conflict: true });
+  assert.equal(revoked, 1);
+  desk.receive(plan("URL"), post);
+  assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" });
+  desk.close();
+});
+
+test("the latest explicit value of each D09 field wins independently of four replies' arrival order", () => {
+  function* permutations(items: number[]): Generator<number[]> {
+    if (!items.length) yield [];
+    for (const n of items) for (const rest of permutations(items.filter(other => other !== n))) yield [n, ...rest];
+  }
+  for (const arrival of permutations([0, 1, 2, 3])) for (const blocked of [false, true]) {
+    const { desk, plan } = accountDesk("VIDEO", true);
+    const pending = [plan("URL"), plan("URL"), plan("URL"), plan()];
+    const facts = [{ relation: "AUTHORIZED", conflict: !blocked }, { conflict: blocked },
+      { relation: blocked ? "AUTHORIZED" : "OTHER" }];
+    for (const i of arrival) {
+      if (i === 3) desk.receiveLookup(pending[i], videoLookup(profileTool, framePosts.slice(0, 1)));
+      else desk.receive(pending[i], { ...post, ...facts[i] });
+    }
+    const [ref] = desk.plannerView(policy).publicRefs;
+    assert.ok(ref);
+    assert.equal("qualified" in desk.evidence(ref), !blocked, arrival.join());
+    desk.close();
+  }
+});
