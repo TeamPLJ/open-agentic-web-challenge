@@ -87,7 +87,7 @@ function protectPorts(input: WriteInput, sent: unknown[] = []) {
     send: async (args) => {
       log.push("send");
       sent.push(args);
-      return { receiptId: "R-P1" };
+      return { site: input.approval.binding.site, requestId: args.requestId, receiptId: "R-P1", code: "RESOLVED", revision: 1, registration: "REG-P1", enabled: true };
     },
   };
   return { ports, log };
@@ -119,6 +119,7 @@ test("PROTECT: the material version matches the approval, so the request is sent
     attempted: true,
     remaining: 1,
     calls: 1,
+    outcome: { response: { site: "SOCIAL", requestId: "QP1", receiptId: "R-P1", code: "RESOLVED", revision: 1, registration: "REG-P1", enabled: true } },
   });
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
   assert.deepStrictEqual(sent, [{ kind: "PROTECT", ref: "P1", requestId: "QP1" }]);

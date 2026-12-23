@@ -1,3 +1,4 @@
+import { judgeWriteOutcome, type WriteOutcome } from "../../runtime/outcome/judge-write-outcome.ts";
 import { authorizesCancel, isApprovedReport, type CancelAuthority } from "../approval/approve-draft.ts";
 
 /**
@@ -125,11 +126,6 @@ export type Reservation = {
   approval: Approval;
 };
 
-export type SendOutcome = {
-  receiptId?: unknown;
-  rejectCode?: unknown;
-};
-
 /** The router's RESET signal: a provider, model, or key change on the connection. */
 export type ResetSignal = {
   /** True once a RESET has been seen. */
@@ -152,10 +148,11 @@ export type WritePorts = {
    * Returns the quota left after the take, or null if any part failed.
    */
   reserve(reservation: Reservation): { remaining: number } | null;
-  /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
-  send(args: WriteBody): Promise<SendOutcome>;
-  /** Rejection codes the target site documents as final. Any other code stays unresolved. */
-  documentedRejectCodes?: readonly string[];
+  /**
+   * Makes the one tool call and returns the site's reply as it arrived: the receipt, or
+   * `{ code, stored }` for a rejection, or `null` for a lost connection. A throw is a lost connection.
+   */
+  send(args: WriteBody): Promise<unknown>;
 };
 
 export type WriteResult =
@@ -169,8 +166,11 @@ export type WriteResult =
       attempted: true;
       remaining: number;
       calls: 1;
-      /** Present only when the site answered with a documented rejection code and no receipt. */
-      rejectCode?: string;
+      /**
+       * The R10 judgment of this call, as `updateCard` takes it: a confirmed receipt, REJECTED or
+       * UNKNOWN_OUTCOME. It is INVALID only when the attempt record itself cannot be judged.
+       */
+      outcome: WriteOutcome;
     };
 
 const BINDING_KEYS = [
@@ -383,15 +383,15 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
 const RESET = Symbol("reset");
 
-/** Only a non-empty receipt number is a confirmed result. Everything else is unresolved. */
-function isReceipted(outcome: SendOutcome | undefined): boolean {
-  return typeof outcome?.receiptId === "string" && outcome.receiptId.trim() !== "";
-}
-
-/** A rejection code counts as final only when the site documents it. */
-function documentedRejection(outcome: SendOutcome | undefined, documented: readonly string[]): string | undefined {
-  const code = typeof outcome?.rejectCode === "string" ? outcome.rejectCode : undefined;
-  return code !== undefined && documented.includes(code) ? code : undefined;
+/**
+ * R10's judgment of the one call. A reply it cannot accept is dropped and the attempt is judged as
+ * unanswered, so it keeps its original number for a lookup. An incomplete record stays INVALID.
+ */
+function judgeSent(attempt: Attempt, response: unknown): WriteOutcome {
+  const { site, requestId } = attempt;
+  const judge = (reply: unknown) => judgeWriteOutcome({ attempt, site, requestId, attempted: true, response: reply });
+  const outcome = judge(response);
+  return "state" in outcome && outcome.state === "INVALID" ? judge(null) : outcome;
 }
 
 /**
@@ -399,6 +399,9 @@ function documentedRejection(outcome: SendOutcome | undefined, documented: reado
  * reserves quota, approval and the attempt together, and only then makes one call.
  * The input's `remaining`, `current`, and `active` are checked against the tab's
  * original; the tab's values win.
+ *
+ * SENT means a confirmed receipt or an explicit rejection: only then may the caller release
+ * the pending attempt. UNRESOLVED keeps it. A STOP made no call and has no outcome to count.
  */
 export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<WriteResult> {
   const tab = ports.readTab();
@@ -431,7 +434,7 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const reserved = ports.reserve({ attempt, approval: input.approval });
   if (reserved === null) return stop(input);
 
-  const sending = ports.send({ ...body }).catch((): undefined => undefined);
+  const sending = ports.send({ ...body }).catch((): null => null);
   const interrupted: Promise<typeof RESET> = ports.reset ? ports.reset.once.then((): typeof RESET => RESET) : new Promise(() => {});
   const settled = await Promise.race([sending, interrupted]);
 
@@ -440,12 +443,10 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     void ports.cancel?.(body.requestId).catch(() => undefined);
     ports.invalidate?.();
   }
-  const outcome = settled === RESET ? undefined : settled;
-
-  const receipted = isReceipted(outcome);
-  const rejectCode = receipted ? undefined : documentedRejection(outcome, ports.documentedRejectCodes ?? []);
+  const outcome = judgeSent(attempt, settled === RESET ? null : settled);
+  const settledBySite = "response" in outcome || outcome.state === "REJECTED";
   return {
-    state: receipted || rejectCode !== undefined ? "SENT" : "UNRESOLVED",
+    state: settledBySite ? "SENT" : "UNRESOLVED",
     args: body,
     site: binding.site,
     requestId: body.requestId,
@@ -453,6 +454,6 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     attempted: true,
     remaining: reserved.remaining,
     calls: 1,
-    ...(rejectCode !== undefined ? { rejectCode } : {}),
+    outcome,
   };
 }

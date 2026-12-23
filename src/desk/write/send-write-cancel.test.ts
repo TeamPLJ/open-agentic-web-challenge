@@ -83,9 +83,10 @@ function fakePorts(input: WriteInput, cancelAuthority: CancelAuthority | null = 
       log.push("reserve");
       return { remaining: tab.remaining - 1 };
     },
-    send: async () => {
+    send: async (args) => {
       log.push("send");
-      return { receiptId: "R-1" };
+      const { requestId } = args;
+      return { site: "VIDEO", requestId, receiptId: "R-1", code: "RESOLVED", revision: 1, registration: "REG-A", enabled: false };
     },
   };
   return { ports, log };
@@ -110,6 +111,7 @@ test("cancel: an approval and body that match registration A are sent once and r
     attempted: true,
     remaining: 1,
     calls: 1,
+    outcome: { response: { site: "VIDEO", requestId: "QC1", receiptId: "R-1", code: "RESOLVED", revision: 1, registration: "REG-A", enabled: false } },
   });
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
 });

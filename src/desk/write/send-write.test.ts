@@ -76,6 +76,9 @@ function example1(): WriteInput {
   };
 }
 
+/** The receipt the site gives for example 1's report. */
+const RECEIPT = { site: "VIDEO", requestId: "QV1", receiptId: "R-1", code: "PENDING", revision: 1 };
+
 /** A virtual tab built from the input's tab fields. Every call records what happened. */
 function fakePorts(input: WriteInput, overrides: Partial<WritePorts> & { reserveFails?: boolean; receipt?: unknown; sendThrows?: boolean } = {}) {
   const log: string[] = [];
@@ -108,7 +111,7 @@ function fakePorts(input: WriteInput, overrides: Partial<WritePorts> & { reserve
     send: async (args) => {
       log.push("send");
       if (overrides.sendThrows) throw new Error("timeout");
-      return { receiptId: overrides.receipt === undefined ? "R-1" : overrides.receipt };
+      return { ...RECEIPT, receiptId: overrides.receipt === undefined ? "R-1" : overrides.receipt };
     },
     ...overrides,
   };
@@ -134,6 +137,7 @@ test("spec example 1: the matching approval and body are sent once and reported 
     attempted: true,
     remaining: 1,
     calls: 1,
+    outcome: { response: { ...RECEIPT } },
   });
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
 });
@@ -145,7 +149,7 @@ test("the attempt is saved before the one send, and the send carries only the fo
     send: async (args) => {
       log.push("send");
       sent.push(args);
-      return { receiptId: "R-1" };
+      return RECEIPT;
     },
   });
   await sendWrite(input, ports);
@@ -347,6 +351,7 @@ test("a RESET during the send cancels the call, keeps the request number and att
   assert.equal(result.calls, 1);
   assert.equal(result.requestId, "QV1");
   assert.equal(result.attempt.requestId, "QV1");
+  assert.ok("state" in result.outcome && result.outcome.state === "UNKNOWN_OUTCOME");
   assert.equal(sends, 1);
   assert.deepStrictEqual(log, ["readTab", "reserve", "send", "cancel:QV1", "invalidate"]);
 });
@@ -525,60 +530,55 @@ test("spec example 23: an unresolved attempt on a different target does not bloc
   assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
 });
 
-test("a documented rejection code from the site is SENT and the rejection is kept", async () => {
-  const input = example1();
-  const { ports, log } = fakePorts(input, {
-    documentedRejectCodes: ["DUPLICATE"],
-    send: async () => {
-      log.push("send");
-      return { rejectCode: "DUPLICATE" };
-    },
-  });
+const REQUESTS = [{ site: "VIDEO", requestId: "QV1" }];
+const ATTEMPT = { caseId: "C6", site: "VIDEO", account: "U1", purpose: "REPORT", target: "VIDEO/51", requestId: "QV1" };
+
+/** A call with no usable reply: unresolved, judged against the original record and its number. */
+const UNKNOWN = { state: "UNKNOWN_OUTCOME", requests: REQUESTS, write: false, attempt: ATTEMPT };
+
+/** Example 1 sent once, with `reply` as what the site answered. */
+async function sentWith(reply: unknown, input: WriteInput = example1()) {
+  const { ports } = fakePorts(input, { send: async () => reply });
   const result = await sendWrite(input, ports);
-  assert.equal(result.state, "SENT");
-  assert.equal(result.calls, 1);
-  assert.equal(result.requestId, "QV1");
-  assert.deepStrictEqual(result.attempt, {
-    caseId: "C6",
-    site: "VIDEO",
-    account: "U1",
-    purpose: "REPORT",
-    target: "VIDEO/51",
-    requestId: "QV1",
+  assert.ok(result.state !== "STOP");
+  return { state: result.state, outcome: result.outcome };
+}
+
+for (const code of ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"]) {
+  test(`a ${code} reply with stored 0 is an explicit rejection, which settles the attempt`, async () => {
+    assert.deepStrictEqual(await sentWith({ code, stored: 0 }), {
+      state: "SENT",
+      outcome: { state: "REJECTED", code, requests: REQUESTS, write: false },
+    });
   });
-  assert.equal(result.rejectCode, "DUPLICATE");
-  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+}
+
+test("a reply that cannot be accepted leaves the original attempt unresolved as UNKNOWN_OUTCOME", async () => {
+  const replies = [
+    null,
+    undefined,
+    {},
+    { ...RECEIPT, requestId: "QV2" },
+    { ...RECEIPT, site: "SOCIAL" },
+    { ...RECEIPT, receiptId: " " },
+    { receiptId: "R-1" },
+    { code: "CONFLICT" },
+    { code: "CONFLICT", stored: 1 },
+    { code: "UNDOCUMENTED_X", stored: 0 },
+    { error: "CHANGED" },
+  ];
+  for (const reply of replies) {
+    assert.deepStrictEqual(await sentWith(reply), { state: "UNRESOLVED", outcome: UNKNOWN }, JSON.stringify(reply));
+  }
 });
 
-test("a rejection code the site did not document is UNRESOLVED, not SENT", async () => {
+test("an attempt record that cannot be judged stays INVALID, with no number to look up", async () => {
   const input = example1();
-  const { ports } = fakePorts(input, {
-    documentedRejectCodes: ["DUPLICATE"],
-    send: async () => ({ rejectCode: "UNDOCUMENTED_X" }),
-  });
-  const result = await sendWrite(input, ports);
-  assert.equal(result.state, "UNRESOLVED");
-  assert.equal(result.calls, 1);
-  assert.equal(result.requestId, "QV1");
-});
-
-test("with no documented rejection codes, any rejection is UNRESOLVED", async () => {
-  const input = example1();
-  const { ports } = fakePorts(input, {
-    send: async () => ({ rejectCode: "DUPLICATE" }),
-  });
-  assert.equal((await sendWrite(input, ports)).state, "UNRESOLVED");
-});
-
-test("a receipt wins over a rejection code: SENT with the receipt path", async () => {
-  const input = example1();
-  const { ports } = fakePorts(input, {
-    documentedRejectCodes: ["DUPLICATE"],
-    send: async () => ({ receiptId: "R-9", rejectCode: "DUPLICATE" }),
-  });
-  const result = await sendWrite(input, ports);
-  assert.equal(result.state, "SENT");
-  assert.equal("rejectCode" in result, false);
+  input.approval = { ...input.approval, binding: { ...input.approval.binding, account: " " } };
+  input.current = { ...input.current, account: " " };
+  for (const reply of [RECEIPT, null]) {
+    assert.deepStrictEqual(await sentWith(reply, structuredClone(input)), { state: "UNRESOLVED", outcome: { state: "INVALID" } });
+  }
 });
 
 test("after an UNRESOLVED result, retrying the same request sends nothing", async () => {

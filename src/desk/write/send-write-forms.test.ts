@@ -34,7 +34,7 @@ function ports(input: WriteInput): WritePorts {
     unresolved: input.unresolved,
     remaining: input.remaining,
   };
-  return { readTab: () => tab, reserve: () => ({ remaining: 0 }), send: async () => ({ receiptId: "R-1" }) };
+  return { readTab: () => tab, reserve: () => ({ remaining: 0 }), send: async (args) => ({ site: input.approval.binding.site, requestId: args.requestId, receiptId: "R-1", code: "PENDING", revision: 1 }) };
 }
 
 // The #39 decision as P06 holds it: the service of each form and the reasons it takes.
