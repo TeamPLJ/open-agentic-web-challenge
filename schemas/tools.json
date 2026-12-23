@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
   "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "$defs": {
     "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
     "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },
@@ -71,7 +71,8 @@
           "case_id": { "$ref": "#/$defs/caseId" },
           "image_url": { "$ref": "#/$defs/imageUrl" },
           "image_base64": { "$ref": "#/$defs/imageBase64" },
-          "file_name": { "type": "string", "maxLength": 200 }
+          "file_name": { "type": "string", "maxLength": 200 },
+          "role": { "enum": ["original", "face"], "default": "original", "description": "사진의 쓰임. original = 퍼진 사진의 원본(일부만 잘라 올린 사본까지 찾도록 조각 지문을 만듦, 느림) · face = 얼굴을 알려 주는 사진(새로 찍은 사진, 빠름)" }
         },
         "required": ["case_id"],
         "anyOf": [{ "required": ["image_url"] }, { "required": ["image_base64"] }],
@@ -176,7 +177,7 @@
           "type": "object",
           "properties": {
             "case_id": { "$ref": "#/$defs/caseId" }, "algorithm": { "type": "string" }, "expires_in": { "type": "integer" },
-            "records": { "type": "array" }, "template": { "type": ["object", "null"] }
+            "records": { "type": "array" }, "template": { "type": ["object", "null"] }, "originals_pending": { "type": "integer", "description": "조각 지문을 만드는 중이라 아직 지우지 않은 원본 수" }
           },
           "required": ["case_id", "algorithm", "expires_in", "records"]
         }, { "$ref": "#/$defs/error" }]

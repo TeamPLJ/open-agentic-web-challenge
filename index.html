@@ -99,13 +99,15 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <button id="startBtn">사건 시작</button><span id="caseMsg" class="muted"></span></div>
 <h3>② 본인 사진 접수</h3>
 <p class="muted">본인 얼굴만 나온 사진 2장 이상 (예: 한 사람의 정면 · 사선 −45° · 사선 +45°). 사진은 어디에도 올라가거나 저장되지 않습니다.</p>
+<div class="row" role="radiogroup" aria-label="사진의 쓰임"><label><input type="radio" name="role" value="face" checked> <b>얼굴을 알려 주는 사진</b> <span class="muted">— 새로 찍은 정면·사선 사진 (빠름)</span></label>
+<label><input type="radio" name="role" value="original"> <b>퍼진 사진의 원본</b> <span class="muted">— 일부만 잘라 올린 사본까지 찾음 (조각 지문은 뒤에서 이어서 만듦)</span></label></div>
 <div class="row"><input type="file" id="selfies" accept="image/*" multiple disabled><button id="intakeBtn" disabled>접수</button><span id="intakeMsg" class="muted"></span></div>
 <div id="intakeList"></div></div>
 
 <!-- 02 -->
 <div class="box" id="s2" hidden><h2><span class="stage">02</span>특징값·지문 추출</h2>
 <div class="flow"><span>YuNet 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>AuraFace 512차원</span><span>SFace 128차원</span>
-<i>＋</i><span>PDQ 이미지 지문 256비트</span><span>SSCD 사본 지문 512차원 × 조각 15개 (선택)</span></div>
+<i>＋</i><span>PDQ 이미지 지문 256비트</span><span>SSCD 사본 지문 512차원 (퍼진 사진의 원본은 조각 15개 · 선택)</span></div>
 <p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (AuraFace 512칸 · SFace 128칸 · SSCD 512칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. SSCD 띠와 오른쪽 격자는 얼굴이 아니라 <b>사진 전체</b>의 지문입니다.</p>
 <div id="embList"></div>
 <div id="pairBox" hidden><h3>얼굴 임베딩과 이미지 지문은 무엇이 다른가</h3>
@@ -205,7 +207,7 @@ async function api(url, opt = {}) {
   let m;
   if (path === "/api/health") return svc.health();
   if (path === "/api/cases" && method === "POST") return svc.createCase(body);
-  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/intake$/))) { const f = body.get("file"); return svc.intake(m[1], f, f.name); }
+  if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/intake$/))) { const f = body.get("file"); return svc.intake(m[1], f, f.name, body.get("role")); }
   if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/record$/))) return svc.makeRecord(m[1]);
   if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/log\/verify$/))) return svc.verifyLog(m[1]);
   if ((m = path.match(/^\/api\/cases\/([0-9a-f]+)\/log$/))) return svc.caseLog(m[1]);
@@ -263,11 +265,12 @@ $("startBtn").onclick = async () => {
 $("intakeBtn").onclick = async () => {
   const files = [...$("selfies").files]; if (!files.length) { $("intakeMsg").textContent = "사진을 골라 주세요"; return; }
   $("intakeBtn").disabled = true;
+  const role = document.querySelector("input[name=role]:checked").value;   // 한 번에 고른 사진은 쓰임이 같음
   for (const f of files) {
-    $("intakeMsg").textContent = `${f.name} 처리 중…${models.has("sscd") ? " (잘린 사본을 찾을 조각 지문 15개를 만드느라 한 장에 10~20초 걸립니다)" : ""}`;
+    $("intakeMsg").textContent = `${f.name} 처리 중…`;
     const card = document.createElement("div"); card.className = "card"; $("intakeList").appendChild(card);
     try {
-      const fd = new FormData(); fd.append("file", f);
+      const fd = new FormData(); fd.append("file", f); fd.append("role", role);
       const r = await api(`/api/cases/${caseId}/intake`, {method: "POST", body: fd});
       card.innerHTML = intakeCard(r);
       if (r.accepted) { accepted.push(r); renderEmb(); }
@@ -276,6 +279,21 @@ $("intakeBtn").onclick = async () => {
   $("intakeMsg").textContent = `접수 완료 — 통과 ${accepted.length}장`; $("selfies").value = ""; $("intakeBtn").disabled = false;
   refreshVault(); refreshLog();
 };
+
+// 뒤에서 만드는 조각 지문의 진행 상황 (퍼진 사진의 원본만). 끝나야 원본도 지워짐
+const tileState = new Map();
+function tileChips(id) {
+  const t = tileState.get(id) || {state: "running", done: 1, total: 15};
+  if (t.state === "done") return `<span class="chip ok">✓ 조각 지문 ${t.total}개</span><span class="chip ok">✓ 원본 파기</span>`;
+  if (t.state === "running") return `<span class="chip warn">… 조각 지문 ${t.done}/${t.total}</span><span class="chip">조각을 다 만들면 원본 파기</span>`;
+  return `<span class="chip no">✗ 조각 지문을 못 만듦 (잘린 사본을 놓칠 수 있음)</span><span class="chip ok">✓ 원본 파기</span>`;
+}
+svc.onTileProgress(t => {
+  if (t.case_id !== caseId) return;
+  tileState.set(t.record, t);
+  const el = document.querySelector(`#intakeList [data-tiles="${t.record}"]`); if (el) el.innerHTML = tileChips(t.record);
+  if (t.state !== "running") refreshLog().catch(() => {});
+});
 
 function intakeCard(r) {
   const q = r.steps.quality, m = r.steps.metadata;
@@ -286,7 +304,7 @@ function intakeCard(r) {
   return `<div class="t">${esc(r.file)}<span class="${r.accepted ? "pass" : "fail"}">${r.accepted ? "접수 — 레코드 " + r.record.id + "번" : "거절"}</span></div>
     <div class="chips"><span class="chip ok">✓ 동의 확인</span><span class="chip ${qs}">${qs === "no" ? "✗" : "✓"} 품질 확인</span>
       <span class="chip ok">✓ 메타데이터 제거</span><span class="chip ${r.accepted ? "ok" : ""}">${r.accepted ? "✓ 특징값·지문 생성" : "– 특징값 생성 안 함"}</span>
-      <span class="chip ok">✓ 원본 파기</span></div>
+      ${r.tiles_pending ? `<span class="chips" style="margin:0" data-tiles="${r.record.id}">${tileChips(r.record.id)}</span>` : `<span class="chip ok">✓ 원본 파기</span>`}</div>
     <table class="q"><tr><th>품질 항목</th><th>값</th><th>결과</th><th></th></tr>${q.checks.map(c =>
       `<tr><td>${esc(c.item)}</td><td>${esc(c.value)}</td><td class="${c.status}">${icon[c.status]}</td><td class="muted">${esc(c.note)}</td></tr>`).join("")}</table>
     <div style="margin-top:8px;font-size:13px"><b>메타데이터</b> — 제거 전 ${before.length}개${m.before.sensitive.length ? ` <span class="fail">(추적 가능: ${m.before.sensitive.map(esc).join(", ")})</span>` : ""}
@@ -366,7 +384,7 @@ async function refreshVault() {
       $("vaultInfo").textContent = `사건 번호   ${v.case_id}\n암호 방식   ${v.algorithm}\n보관 위치   ${v.where}\n` +
         (v.records.length ? v.records.map(r => `레코드 ${r.id}    ${r.cipher_bytes}바이트  ${r.cipher_preview_hex.match(/.{1,8}/g).join(" ")} …`).join("\n") : "레코드      없음") +
         (v.template ? `\n템플릿      ${v.template.cipher_bytes}바이트  ${v.template.cipher_preview_hex.slice(0, 48).match(/.{1,8}/g).join(" ")} … (레코드 ${v.template.from_records}개 평균)` : "") +
-        `\n원본 사진   보관 안 함 (접수 직후 파기)\n자동 파기   ${mm}:${ss} 남음`;
+        `\n원본 사진   ${v.originals_pending ? `${v.originals_pending}장은 조각 지문을 다 만들면 바로 파기` : "보관 안 함 (파기함)"}\n자동 파기   ${mm}:${ss} 남음`;
     } catch (e) { $("vaultInfo").textContent = `보관소 확인: ${e.message}`; clearInterval(vaultTimer); }
   };
   await tick(); vaultTimer = setInterval(tick, 1000);
@@ -403,7 +421,7 @@ async function destroyAll(reasonText, already = false) {
     try { await api(`/api/cases/${caseId}`); msg += "(확인: 아직 남아 있음!)"; }
     catch (e) { msg += `보관소에 다시 물어보니 '${e.message}'라고 답했습니다. `; }
   }
-  clearInterval(vaultTimer); const cid = caseId; caseId = null; accepted = []; recordDone = false;
+  clearInterval(vaultTimer); const cid = caseId; caseId = null; accepted = []; tileState.clear(); recordDone = false;
   stopBatchUi(); batch = {jid: null, items: [], next: 0, timer: null, filter: "all"};
   $("batchList").innerHTML = ""; $("batchFilter").hidden = true; $("batchBarWrap").hidden = true; $("batchProg").textContent = "";
   ["intakeList", "embList", "pairs", "tplFaces", "tplBars", "rank", "scatter", "legend"].forEach(id => $(id).innerHTML = "");
@@ -467,7 +485,7 @@ async function pollBatch() {
     const j = await api(`/api/cases/${caseId}/batch/${batch.jid}?since=${batch.next}`);
     batch.items.push(...j.items); batch.next = j.next;
     if (j.total) { $("batchBar").style.width = (100 * j.done / j.total) + "%";
-      $("batchProg").textContent = j.status === "running" ? `${j.done} / ${j.total}장 분석 중…` : $("batchProg").textContent; }
+      $("batchProg").textContent = j.status === "waiting" ? "잘린 사본을 찾을 조각 지문이 다 만들어지기를 기다리는 중…" : j.status === "running" ? `${j.done} / ${j.total}장 분석 중…` : $("batchProg").textContent; }
     if (j.items.length) renderBatch();
     if (["done", "cancelled", "error", "stopped"].includes(j.status)) {
       stopBatchUi(); if (j.status === "done") $("batchBar").style.width = "100%";

@@ -94,9 +94,10 @@ function makeImpl(hooks) {
     },
     async face_intake_image(input) {
       let bytes = await imageFromInput(input);
-      const r = await svc.intake(input.case_id, new Blob([bytes]), input.file_name || (input.image_url ? input.image_url.split("/").pop() : "image"));
+      const r = await svc.intake(input.case_id, new Blob([bytes]), input.file_name || (input.image_url ? input.image_url.split("/").pop() : "image"), input.role);
       bytes.fill(0); bytes = null;
       hooks.onIntake && hooks.onIntake(r);
+      if (r.tiles_pending) await svc.tilesReady(input.case_id);   // 원본까지 지워진 뒤에 답함
       const m = r.steps.metadata.before;
       return { accepted: r.accepted, record_id: r.accepted ? r.record.id : null, det_score: r.accepted ? r.det_score : null,
                quality: r.steps.quality.checks, metadata_removed: m.exif_tags.length + m.other.length, original_destroyed: true };

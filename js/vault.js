@@ -113,6 +113,25 @@ export class CaseVault {
     return rec;
   }
 
+  /** 레코드의 SSCD 지문을 바꿔 새로 암호화 (뒤에서 만든 조각 지문을 넣을 때). 그사이 파기됐으면 false */
+  async setSscd(cid, id, sscd) {
+    const c = this.cases.get(cid), rec = c && c.records.find(r => r.id === id);
+    if (!rec) return false;
+    const raw = await this._dec(c, cid, rec.iv, rec.ct), head = (rec.dimA + rec.dimB) * 4;
+    const plain = new Uint8Array(head + sscd.byteLength + 32);
+    plain.set(raw.subarray(0, head)); plain.set(new Uint8Array(sscd.buffer, sscd.byteOffset, sscd.byteLength), head);
+    plain.set(raw.subarray(raw.byteLength - 32), head + sscd.byteLength);
+    raw.fill(0);
+    if (this.cases.get(cid) !== c) { plain.fill(0); return false; }
+    const { iv, ct } = await this._enc(c, cid, plain);
+    plain.fill(0);
+    if (this.cases.get(cid) !== c) { ct.fill(0); return false; }
+    const old = rec.ct;
+    Object.assign(rec, { iv, ct, dimC: sscd.length });
+    old.fill(0);
+    return true;
+  }
+
   async buildTemplate(cid) {
     const c = this.get(cid);
     if (c.records.length < 2) throw new Error("품질 확인을 통과한 사진이 2장 이상 필요합니다");
@@ -153,7 +172,7 @@ export class CaseVault {
     return {
       case_id: cid, algorithm: "AES-256-GCM (사건별 키 · 꺼낼 수 없는 키)", where: "이 브라우저 탭의 메모리",
       expires_in: Math.max(0, Math.round((c.expires - Date.now()) / 1000)),
-      records: c.records.map(r => ({ id: r.id, cipher_bytes: r.ct.byteLength, cipher_preview_hex: hex(r.ct.subarray(0, 16)), sscd: r.dimC > 0 })),
+      records: c.records.map(r => ({ id: r.id, cipher_bytes: r.ct.byteLength, cipher_preview_hex: hex(r.ct.subarray(0, 16)), sscd: r.dimC > 0, tiles: r.dimC / 512 })),
       template: c.template ? { from_records: c.template.n, dims: [c.template.dimA, c.template.dimB], cipher_bytes: c.template.ct.byteLength,
                                cipher_preview_hex: hex(c.template.ct.subarray(0, 24)) } : null,
     };

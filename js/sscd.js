@@ -71,11 +71,14 @@ export const SSCD_DIM = 512;
 export const SSCD_TILES = [[1, 0, 0], [0.7, 0, 0], [0.7, 0.3, 0], [0.7, 0.15, 0.15], [0.7, 0, 0.3], [0.7, 0.3, 0.3],
   ...[0, 0.25, 0.5].flatMap(y => [0, 0.25, 0.5].map(x => [0.5, x, y]))];
 
-/** 접수한 사진 → 조각 지문을 차례로 이은 배열 (맨 앞 512개가 사진 전체의 지문). 모델이 없으면 null */
-export async function sscdTiles(img) {
+/** 접수한 사진 → 조각 지문을 차례로 이은 배열 (맨 앞 512개가 사진 전체의 지문). 모델이 없으면 null
+ *  whole: 이미 만든 사진 전체의 지문 · before(k): 조각마다 먼저 부름, false 를 돌려주면 그만두고 null */
+export async function sscdTiles(img, { whole = null, before = null } = {}) {
   if (!models.has("sscd")) return null;
   const out = new Float32Array(SSCD_TILES.length * SSCD_DIM);
   for (const [k, [s, x, y]] of SSCD_TILES.entries()) {
+    if (k === 0 && whole) { out.set(whole); continue; }
+    if (before && !(await before(k))) { out.fill(0); return null; }
     const t = s === 1 ? img : crop(img, x * img.w, y * img.h, s * img.w, s * img.h);
     const d = await sscdDescriptor(t);
     out.set(d, k * SSCD_DIM); d.fill(0);

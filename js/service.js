@@ -5,7 +5,7 @@ import { readMetadata } from "./metadata.js";
 import { qualityCheck } from "./quality.js";
 import { extract, remeasure, dot } from "./face.js";
 import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
-import { sscdDescriptor, sscdTiles, tilesSimilarity, SSCD_DIM } from "./sscd.js";
+import { sscdDescriptor, sscdTiles, tilesSimilarity, SSCD_TILES } from "./sscd.js";
 import { AuditLog, CaseVault, sha256hex } from "./vault.js";
 import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
 import { evaluate, evaluateCopies, identify, isTurned, needsRecheck, COPY_VARIANTS } from "./experiment.js";
@@ -15,7 +15,7 @@ import * as models from "./models.js";
 // 둘 다 넘어야 '후보'라서 타인 484건 중 후보 0건 · 사람 확인 4건, 본인 28건 중 후보 24 · 사람 확인 4 · 놓침 0 (옆얼굴 다시 재기 포함)
 // SSCD 0.75: 공식 저장소 값(DISC2021 정밀도 90%). 같은 67장 실험 4(2026-12-21)에서 다른 사람 22,572쌍 중 0.75 이상 0쌍(최고 0.733),
 // 가로·세로를 70% 만 남기고 잘라 낸 사본 51/67 · 흰 테두리를 붙인 사본 13/67 을 찾음 (PDQ 는 둘 다 0)
-// 2026-12-23: 접수할 때 조각 15개의 지문을 만들고 테두리를 뗀 사진도 함께 비교 (임계값은 그대로). 67장에서 아무 데나 자른 사본을 찾은 비율:
+// 2026-12-23: 퍼진 사진의 원본은 조각 15개의 지문을 만들고 테두리를 뗀 사진도 함께 비교 (임계값은 그대로). 67장에서 아무 데나 자른 사본을 찾은 비율:
 // 가로·세로 70% 남김 46 → 100% · 60% 1 → 99% · 50% 0 → 77%, 테두리를 붙인 사본 100%. 다른 사람 73,872쌍 중 0.75 이상 0쌍(최고 0.739)
 export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75,
   // 옆으로 돌린 얼굴 표시 (실험 5, 2026-12-22): 두 눈·두 입꼬리가 옆으로 벌어진 정도(평균)가 눈~입 거리의 0.5배 이하.
@@ -56,8 +56,47 @@ export async function createCase({ consent }) {
 function needModels() { if (!models.ready()) throw new Error("모델이 아직 준비되지 않았습니다. 화면 위쪽에서 모델 파일을 불러오세요"); }
 
 // ---------------------------------------------------------------- 01 접수 → 02 추출 → 03 레코드
-export async function intake(cid, blob, fileName = "image") {
+// 사진의 쓰임: original = 퍼진 사진의 원본(잘린 사본까지 찾도록 조각 지문 15개) · face = 얼굴을 알려 주는 사진(사진 전체의 지문 1개만)
+export const ROLES = { original: "퍼진 사진의 원본", face: "얼굴을 알려 주는 사진" };
+
+// 조각 지문은 시간이 걸려(한 장에 14번 더 계산) 접수를 끝낸 뒤 뒤에서 만듦. 접수·대조 같은 급한 일이 있으면 조각 사이에서 비켜 줌
+const pendingTiles = new Map();   // 사건 → Set(진행 중인 약속)
+let urgent = 0, tileQueue = Promise.resolve(), onTiles = null;
+/** 조각 지문 진행 알림: ({case_id, record, done, total, state: running | done | stopped | error}) */
+export function onTileProgress(cb) { onTiles = cb; }
+const urgently = async fn => { urgent++; try { return await fn(); } finally { urgent--; } };
+const alive = cid => { vault.purgeExpired(); return vault.cases.has(cid); };
+
+/** img 는 이 함수가 넘겨받아 조각 지문을 다 만들면(또는 파기하면) 지움 */
+function tilesLater(cid, recId, img, whole) {
+  const total = SSCD_TILES.length, tell = (state, done) => { try { onTiles && onTiles({ case_id: cid, record: recId, done, total, state }); } catch (_) {} };
+  const job = tileQueue = tileQueue.then(async () => {
+    let tiles = null, state = "stopped";
+    try {
+      tiles = await sscdTiles(img, { whole, before: async k => {
+        while (urgent > 0 && alive(cid)) await new Promise(r => setTimeout(r, 50));
+        tell("running", k);
+        return alive(cid);
+      } });
+      if (tiles && await vault.setSscd(cid, recId, tiles)) state = "done";
+    } catch (_) { state = "error"; }
+    finally { img.data.fill(0); whole.fill(0); if (tiles) tiles.fill(0); }
+    if (alive(cid)) await log.append(cid, state === "done" ? "조각 지문 완성" : "조각 지문 실패",
+      { "레코드": recId, "사본 지문": state === "done" ? `SSCD 조각 ${total}개` : "SSCD 1개 (사진 전체)", "원본": "파기" });
+    tell(state, state === "done" ? total : 1);
+    return state === "done";
+  });
+  const set = pendingTiles.get(cid) || new Set(); pendingTiles.set(cid, set); set.add(job);
+  job.finally(() => { set.delete(job); if (!set.size) pendingTiles.delete(cid); });
+  return job;
+}
+/** 만들고 있는 조각 지문을 모두 기다림 (대조 전에 불러 잘린 사본을 놓치지 않게 함) */
+export async function tilesReady(cid) { while (pendingTiles.has(cid)) await Promise.all(pendingTiles.get(cid)); }
+
+export function intake(cid, blob, fileName = "image", role = "original") { return urgently(() => intakeNow(cid, blob, fileName, role)); }
+async function intakeNow(cid, blob, fileName, role) {
   vault.get(cid); needModels();
+  if (!Object.hasOwn(ROLES, role)) throw new Error("사진의 쓰임은 original 또는 face 여야 합니다");
   let data = new Uint8Array(await blob.arrayBuffer());
   if (data.byteLength > MAX_BYTES) throw new Error(`${fileName}: 10MB 이하만 가능합니다`);
   const steps = {};
@@ -78,19 +117,23 @@ export async function intake(cid, blob, fileName = "image") {
     if (q.passed) {
       const f = faces[0];
       const pdq = pdqHash(img);   // 02 이미지 지문 1: PDQ (그대로 복사·회전·반전한 사본)
-      const sscd = await sscdTiles(img);   // 02 이미지 지문 2: SSCD 조각 지문 15개 (잘라 내거나 화질을 바꾼 사본, 모델이 없으면 null)
+      const sscd = await sscdDescriptor(img);   // 02 이미지 지문 2: SSCD 사진 전체의 지문 (크기·화질을 바꾼 사본, 모델이 없으면 null)
+      const later = sscd !== null && role === "original";   // 나머지 조각 14개(잘린 사본용)는 접수 뒤에 만듦
       const rec = await vault.addRecord(cid, f.auraface, f.sface, pdq.hex, sscd);   // 03 암호화 레코드
       const ctHash = await sha256hex(rec.ct);
       Object.assign(result, {
         crop: await toDataUrl(f.aligned), det_score: Math.round(f.det_score * 1000) / 1000, bbox: f.bbox,
         auraface: Array.from(f.auraface, v => Math.round(v * 1e4) / 1e4), sface: Array.from(f.sface, v => Math.round(v * 1e4) / 1e4),
-        pdq, sscd: sscd ? Array.from(sscd.subarray(0, SSCD_DIM), v => Math.round(v * 1e4) / 1e4) : null,
+        pdq, sscd: sscd ? Array.from(sscd, v => Math.round(v * 1e4) / 1e4) : null,
+        role, tiles_pending: later,
         record: { id: rec.id, cipher_bytes: rec.ct.byteLength, cipher_sha256: ctHash },
       });
-      if (sscd) sscd.fill(0);
-      await log.append(cid, "사진 접수", { "레코드": rec.id, "품질": "통과", "제거한 메타데이터": before.exif_tags.length + before.other.length,
-                                          "사본 지문": sscd ? `PDQ + SSCD 조각 ${sscd.length / SSCD_DIM}개` : "PDQ",
-                                          "암호문 SHA-256": ctHash.slice(0, 16) + "…", "원본": "파기" });
+      await log.append(cid, "사진 접수", { "레코드": rec.id, "쓰임": ROLES[role], "품질": "통과", "제거한 메타데이터": before.exif_tags.length + before.other.length,
+                                          "사본 지문": sscd ? "PDQ + SSCD 1개" + (later ? " (조각은 이어서 만듦)" : "") : "PDQ",
+                                          "암호문 SHA-256": ctHash.slice(0, 16) + "…", "원본": later ? "조각 지문을 만든 뒤 파기" : "파기" });
+      if (later) { const keep = img; img = null; tilesLater(cid, rec.id, keep, sscd); }   // 픽셀은 조각 지문을 다 만들 때까지만 메모리에 둠
+      else if (sscd) sscd.fill(0);
+      steps.original_destroyed = !later;
     } else {
       await log.append(cid, "사진 거절", { "사유": q.checks.filter(c => c.status === "fail").map(c => c.item), "원본": "파기" });
     }
@@ -100,16 +143,16 @@ export async function intake(cid, blob, fileName = "image") {
     data.fill(0); if (img) img.data.fill(0); if (cleaned) cleaned.fill(0);
     faces.forEach(f => f.aligned && f.aligned.data.fill(0));
     data = img = cleaned = null;
-    steps.original_destroyed = true;
+    steps.original_destroyed ??= true;
   }
 }
 
 export async function makeRecord(cid) {
   const t = await vault.buildTemplate(cid);
   await log.append(cid, "템플릿 생성", { "사용 레코드 수": t.n, "암호문 SHA-256": (await sha256hex(t.ct)).slice(0, 16) + "…" });
-  return vault.info(cid);
+  return caseInfo(cid);
 }
-export const caseInfo = cid => vault.info(cid);
+export const caseInfo = cid => ({ ...vault.info(cid), originals_pending: pendingTiles.has(cid) ? pendingTiles.get(cid).size : 0 });
 export async function caseLog(cid) { await log.ready; return { public_key: log.publicHex, algorithm: log.algName, entries: log.get(cid) }; }
 export const verifyLog = cid => log.verify(cid);
 
@@ -143,8 +186,12 @@ async function matchCopy(img, pdqs, tiles) {
 }
 
 /** 이미지 → 1차 사본 지문(PDQ → SSCD) · 2차 얼굴 대조 (일괄 대조와 에이전트 도구가 같이 씀) */
-export async function compareBytes(cid, bytes, { withCrops = true } = {}) {
+export async function compareBytes(cid, bytes, opt = {}) {
   needModels();
+  await tilesReady(cid);   // 조각 지문이 덜 만들어졌으면 기다림
+  return urgently(() => compareNow(cid, bytes, opt));
+}
+async function compareNow(cid, bytes, { withCrops = true }) {
   const m = await vault.matcher(cid);
   let img = await decodeImage(new Blob([bytes]));
   try {
@@ -185,7 +232,10 @@ async function runBatch(jid, cid, url) {
     const { rawUrl, text } = await fetchPage(url, job.ctrl.signal);
     const links = extractImageLinks(text, rawUrl);
     if (!links.length) throw new FetchError("페이지에서 이미지 링크를 찾지 못했습니다");
-    Object.assign(job, { total: links.length, status: "running" });
+    Object.assign(job, { total: links.length, status: "waiting" });
+    await tilesReady(cid);
+    if (job.cancel || !vault.cases.has(cid)) { job.status = "cancelled"; return; }
+    job.status = "running";
     const u = new URL(url);
     await log.append(cid, "일괄 대조 시작", { "주소": (u.hostname + decodeURIComponent(u.pathname)).slice(0, 80), "이미지 수": links.length });
     for (let i = 0; i < links.length; i++) {
@@ -211,7 +261,7 @@ async function runBatch(jid, cid, url) {
 export async function startBatch(cid, { url }) {
   await vault.matcher(cid).then(m => { m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); });   // 템플릿이 있는지 먼저 확인
   needModels();
-  for (const j of jobs.values()) if (j.case === cid && ["starting", "running"].includes(j.status)) throw new Error("이미 일괄 대조가 진행 중입니다");
+  for (const j of jobs.values()) if (j.case === cid && ["starting", "waiting", "running"].includes(j.status)) throw new Error("이미 일괄 대조가 진행 중입니다");
   normalizePageUrl(url);
   const jid = rid();
   jobs.set(jid, { case: cid, status: "starting", total: 0, done: 0, items: [], cancel: false, ctrl: new AbortController() });
@@ -234,7 +284,7 @@ export async function waitBatch(cid, jid, signal) {
   for (;;) {
     const j = jobs.get(jid);
     if (!j) throw new Error("일괄 대조 작업이 없거나 파기되었습니다");
-    if (!["starting", "running"].includes(j.status)) return batchStatus(cid, jid, 0);
+    if (!["starting", "waiting", "running"].includes(j.status)) return batchStatus(cid, jid, 0);
     if (signal && signal.aborted) { cancelBatch(cid, jid); throw new DOMException("취소됨", "AbortError"); }
     await new Promise(r => setTimeout(r, 300));
   }
