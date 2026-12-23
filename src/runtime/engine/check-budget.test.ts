@@ -13,7 +13,7 @@ function baseInput() {
   };
 }
 
-// Fixed spec tests (R06 issue body, cases 1, 10, 12).
+// Fixed spec tests (R06 issue body). Cases 1, 10, 11, 12, 13, 14, 15 are here; 2-9 are grouped below.
 
 test("1: a remote call within every limit is allowed with the residual remote count", () => {
   assert.deepStrictEqual(checkBudget(baseInput()), { allowed: true, remaining: 1 });
@@ -25,6 +25,13 @@ test("10: an internal step with remote limit 0 is allowed with remaining 0", () 
   input.projected.remote = 0;
   input.limits.remote = 0;
   assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 0 });
+});
+
+test("11: a remote attempt with projected remote 0 and remote limit 0 is blocked as OVER_BUDGET on remote", () => {
+  const input = baseInput();
+  input.projected.remote = 0;
+  input.limits.remote = 0;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "remote" });
 });
 
 test("12: an internal step with remote limit 6 is allowed with remaining 0", () => {
@@ -196,7 +203,8 @@ test("8: empty projected and limits are blocked as OVER_BUDGET with no limit fie
 
 test("9: limits with only remote filled are blocked as OVER_BUDGET with no limit field", () => {
   const input = baseInput();
-  input.limits = { remote: 6 } as Usage;
+  input.projected = { remote: 1 } as Usage;
+  input.limits = { remote: 1 } as Usage;
   assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET" });
 });
 
