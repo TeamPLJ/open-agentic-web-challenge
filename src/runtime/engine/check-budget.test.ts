@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { checkBudget } from "./check-budget.ts";
+import { checkBudget, type Usage } from "./check-budget.ts";
 
 // Fresh fixture on every call so no test can leak state into another.
 function baseInput() {
@@ -156,4 +156,51 @@ test("a cycle together with a remote overrun reports CYCLE without a limit", () 
   input.chain = ["DESK", "SOCIAL", "DESK"];
   input.projected.remote = 7;
   assert.deepStrictEqual(checkBudget(input), { state: "CYCLE" });
+});
+
+// Missing limit values (R-3, fixed tests 8 and 9). No limit field: the limit cannot be checked.
+
+test("8: empty projected and limits are blocked as OVER_BUDGET with no limit field", () => {
+  const input = baseInput();
+  input.projected = {} as Usage;
+  input.limits = {} as Usage;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET" });
+});
+
+test("9: limits with only remote filled are blocked as OVER_BUDGET with no limit field", () => {
+  const input = baseInput();
+  input.limits = { remote: 6 } as Usage;
+  assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET" });
+});
+
+// New counterexamples for input shape (R-3). Not fixed tests: expectations derived from R-3 and R-11.
+
+test("[new counterexample] a non-integer limit is INVALID", () => {
+  const input = baseInput();
+  input.limits.depth = 2.5;
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
+test("[new counterexample] a string limit is INVALID", () => {
+  const input: any = baseInput();
+  input.limits.remote = "6";
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
+test("[new counterexample] chain that is not an array is INVALID", () => {
+  const input: any = baseInput();
+  input.chain = "DESK";
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
+test("[new counterexample] a non-boolean remoteStep is INVALID", () => {
+  const input: any = baseInput();
+  input.remoteStep = "yes";
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
+});
+
+test("[new counterexample] INVALID takes precedence over a missing limit (R-11)", () => {
+  const input: any = baseInput();
+  input.limits = { remote: "6" };
+  assert.deepStrictEqual(checkBudget(input), { state: "INVALID" });
 });
