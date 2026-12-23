@@ -1,3 +1,4 @@
+import type { SessionScope as IssuedScope } from "../../runtime/recover/types.ts";
 import { autoLookupAllowed, type SessionScope } from "./session-scope.ts";
 
 /** The seven consent items. "lookup" is one item that allows two purposes. */
@@ -20,8 +21,11 @@ export type IssueInput = {
   purposes: Purpose[];
   consents?: Partial<Consents>;
   requestIds?: unknown[];
-  /** Same-tab auto-check window. Absent or null means no auto-check was granted. */
-  sessionScope?: SessionScope | null;
+  /**
+   * Same-tab auto-check window. Absent or null means no auto-check was granted. A later issuance
+   * passes the tab's copy, which also names the request it was consented for and `enabled`.
+   */
+  sessionScope?: (SessionScope & Partial<Pick<IssuedScope, "caseId" | "site" | "requestId" | "enabled">>) | null;
   sameTab?: boolean;
   session?: string;
   /** The current account. An auto-check made for a different account is refused. */
@@ -43,6 +47,11 @@ export type Grant = {
   /** The account and session the grant was issued in. Reads are matched against them (R08). */
   account?: string;
   session?: string;
+  /**
+   * On an auto-check STATUS grant only: the window verified at this issuance, bound to its one
+   * site and request number. R08 and R11 compare it with the tab's copy before each lookup.
+   */
+  sessionScope?: IssuedScope;
 };
 
 const PURPOSES_BY_CONSENT: Record<keyof Consents, Purpose[]> = {
@@ -91,11 +100,16 @@ export function issueGrant(input: IssueInput): Grant {
     const { sessionScope, now, sameTab, session, account } = input;
     if (
       now === undefined ||
-      !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "", account ?? "")
+      !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "", account ?? "") ||
+      // R11 and R08 refuse a window with no gap between lookups.
+      !(sessionScope.interval > 0) ||
+      !isForThisRequest(input, requestIds)
     ) {
       return rejected();
     }
   }
+
+  const issued = issuedScope(input, requestIds);
 
   return {
     caseId: input.caseId,
@@ -106,7 +120,35 @@ export function issueGrant(input: IssueInput): Grant {
     requestIds,
     ...(input.account !== undefined && { account: input.account }),
     ...(input.session !== undefined && { session: input.session }),
+    ...(issued !== undefined && { sessionScope: issued }),
   };
+}
+
+/**
+ * A window that already says what it was consented for is never moved to another case, site or
+ * request, and one that was turned off is not turned on again.
+ */
+function isForThisRequest(input: IssueInput, requestIds: string[]): boolean {
+  const { caseId, site, requestId, enabled } = input.sessionScope ?? {};
+  if (enabled !== undefined && enabled !== true) return false;
+  if (caseId !== undefined && caseId !== input.caseId) return false;
+  if (site !== undefined && site !== input.sites[0]) return false;
+  return requestId === undefined || requestId === requestIds[0];
+}
+
+/**
+ * The auto-check window of a STATUS grant, or nothing for any other grant. Call it only after
+ * the window passed `autoLookupAllowed`. Each field is copied by name, so nothing else the
+ * input's window carries is bound to the grant.
+ */
+function issuedScope(input: IssueInput, requestIds: string[]): IssuedScope | undefined {
+  const scope = input.sessionScope;
+  const [requestId] = requestIds;
+  if (scope == null || requestId === undefined) return undefined;
+  const { session, account, remaining, nextAt, expires, interval } = scope;
+  // `requestIdsFor` allows a request number with exactly one site.
+  const [site] = input.sites as [string];
+  return { caseId: input.caseId, session, account, site, requestId, remaining, nextAt, expires, enabled: true, interval };
 }
 
 /**

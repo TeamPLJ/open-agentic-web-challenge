@@ -61,6 +61,8 @@ function sameScope(a: SessionScope, b: SessionScope): boolean {
 function sessionAllowed(input: SessionInput, scope: SessionScope): boolean {
   if (scope.enabled !== true) return false;
   if (scope.caseId !== input.caseId || scope.site !== input.site) return false;
+  // A window is consented for one request and its count is not spent on another.
+  if (scope.requestId !== input.args.requestId) return false;
   if (scope.account !== input.account || scope.session !== input.session) return false;
   if (typeof input.now !== "number") return false;
   if (scope.remaining < 1) return false;
