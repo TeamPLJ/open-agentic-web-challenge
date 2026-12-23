@@ -51,7 +51,7 @@ export type ProtectBody = {
 
 export type WriteBody = ReportBody | HashBody | CancelBody | ProtectBody;
 
-/** The issued protection material the tab holds. `expiresAt` is an ISO time. */
+/** The issued fingerprint or protection material the tab holds. `expiresAt` is an ISO time. */
 export type Material = {
   ref: string;
   caseId: string;
@@ -91,7 +91,7 @@ export type WriteInput = {
   attempted: boolean;
   unresolved: unknown[];
   remaining: number;
-  /** The issued protection material, read for PROTECT only. */
+  /** The issued material record. HASH and PROTECT stop without it. */
   material?: Material | null;
   /** The ISO time the tab's original was read, used to check the material's expiry. */
   checkedAt?: string;
@@ -328,15 +328,13 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
     if (!HASH_SITES.includes(binding.site)) return false;
     if (body.ref.trim() === "" || binding.target !== body.ref) return false;
     // The issued fingerprint material must be the one the approval names: same number, version, case, account, site, purpose and reason, and not expired.
-    // A tab with no material record at all (undefined) is not checked here; an explicit null stops.
+    // Without the tab's original record there is nothing to compare the approval with, so it stops.
     const material = tab.material;
-    if (material === null) return false;
-    if (material !== undefined) {
-      if (material.ref !== body.ref || material.version !== binding.version) return false;
-      if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
-      if (material.site !== binding.site || material.purpose !== "HASH" || material.reason !== binding.reason) return false;
-      if (!materialValid(material, tab.checkedAt)) return false;
-    }
+    if (material === null || material === undefined) return false;
+    if (material.ref !== body.ref || material.version !== binding.version) return false;
+    if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
+    if (material.site !== binding.site || material.purpose !== "HASH" || material.reason !== binding.reason) return false;
+    if (!materialValid(material, tab.checkedAt)) return false;
   } else if (isCancel(body)) {
     // The registration must be the one the approved target names.
     if (body.ref.trim() === "" || binding.target !== `${binding.site}/${body.ref}`) return false;

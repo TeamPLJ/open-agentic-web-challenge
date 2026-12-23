@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sendWrite, type Material, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
 
-/** Spec example 20's input: a SOCIAL fingerprint submission for a hash (H1) issued at version 7. */
+/**
+ * Spec example 20's input: a SOCIAL fingerprint submission for a hash (H1) issued at version 7.
+ * The example states H1 in prose, so its issued record is added here as the tab's original.
+ */
 function hashInput(): WriteInput {
   const body = { kind: "HASH", ref: "H1", requestId: "QH1" };
   return {
@@ -53,6 +56,8 @@ function hashInput(): WriteInput {
     attempted: false,
     unresolved: [],
     remaining: 2,
+    material: hashMaterial(),
+    checkedAt: "2026-12-23T00:00:00Z",
   } as WriteInput;
 }
 
@@ -136,6 +141,7 @@ test("spec example 21: a fingerprint submission to the VIDEO site stops with no 
   const input = hashInput();
   input.approval = { ...input.approval, binding: { ...input.approval.binding, site: "VIDEO", origin: "video.example" } };
   input.current = { ...input.current, site: "VIDEO", origin: "video.example" };
+  input.material = { ...hashMaterial(), site: "VIDEO" };
   await assertStopsWithNoCall(input);
 });
 
@@ -230,5 +236,11 @@ test("a fingerprint whose issued material record is missing from the original st
   const input = hashInput();
   input.material = null;
   input.checkedAt = "2026-12-23T00:00:00Z";
+  await assertStopsWithNoCall(input);
+});
+
+test("a fingerprint with no issued material record at all stops with no call", async () => {
+  const input = hashInput();
+  delete input.material;
   await assertStopsWithNoCall(input);
 });
