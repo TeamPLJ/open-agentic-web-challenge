@@ -125,6 +125,60 @@ test("only the five receipt fields are copied to the output", () => {
   assert.deepStrictEqual(judgeWriteOutcome(baseInput({ response })), { response: receipt });
 });
 
+// Writes other than a report (HASH, PROTECT, CANCEL).
+
+/** The base input for another purpose, with a receipt carrying RESOLVED. */
+function writeInput(purpose: string, extra: Record<string, unknown> = {}, target = "VIDEO/51") {
+  return baseInput({ attempt: { ...record, purpose, target }, response: { ...receipt, code: "RESOLVED", ...extra } });
+}
+
+const resolved = { ...receipt, code: "RESOLVED" };
+
+test("a RESOLVED first receipt of a hash submission is confirmed", () => {
+  const input = writeInput("HASH", { registration: "Z1", enabled: true });
+  assert.deepStrictEqual(judgeWriteOutcome(input), { response: resolved });
+});
+
+test("a hash, protect or cancel receipt whose code is PENDING is invalid", () => {
+  for (const [purpose, enabled] of [["HASH", undefined], ["PROTECT", true], ["CANCEL", false]] as const) {
+    const input = writeInput(purpose, { code: "PENDING", registration: "Z1", enabled }, "Z1");
+    assert.deepStrictEqual(judgeWriteOutcome(input), invalid);
+  }
+});
+
+test("a protect receipt keeps registration and enabled true", () => {
+  const input = writeInput("PROTECT", { registration: "Z1", enabled: true, token: "secret" });
+  assert.deepStrictEqual(judgeWriteOutcome(input), { response: { ...resolved, registration: "Z1", enabled: true } });
+});
+
+test("a cancel receipt for the attempted registration keeps registration and enabled false", () => {
+  const input = writeInput("CANCEL", { registration: "Z1", enabled: false }, "Z1");
+  assert.deepStrictEqual(judgeWriteOutcome(input), { response: { ...resolved, registration: "Z1", enabled: false } });
+});
+
+test("a protect or cancel receipt without a usable registration or enabled is invalid", () => {
+  for (const [purpose, enabled] of [["PROTECT", true], ["CANCEL", false]] as const) {
+    for (const registration of [undefined, "", "  ", 1]) {
+      assert.deepStrictEqual(judgeWriteOutcome(writeInput(purpose, { registration, enabled }, "Z1")), invalid);
+    }
+    for (const wrong of [undefined, null, !enabled, String(enabled), Number(enabled)]) {
+      assert.deepStrictEqual(judgeWriteOutcome(writeInput(purpose, { registration: "Z1", enabled: wrong }, "Z1")), invalid);
+    }
+  }
+});
+
+test("a cancel receipt for another registration than the target is invalid", () => {
+  const input = writeInput("CANCEL", { registration: "Z2", enabled: false }, "Z1");
+  assert.deepStrictEqual(judgeWriteOutcome(input), invalid);
+});
+
+test("a hash, protect or cancel attempt without a response stays unknown with its request number", () => {
+  for (const purpose of ["HASH", "PROTECT", "CANCEL"]) {
+    const attempt = { ...record, purpose };
+    assert.deepStrictEqual(judgeWriteOutcome(baseInput({ attempt, response: null })), { ...unknown, attempt });
+  }
+});
+
 // Attempted flag.
 
 test("attempted that is not a boolean is invalid", () => {
