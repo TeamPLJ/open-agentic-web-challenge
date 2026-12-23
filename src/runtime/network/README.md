@@ -58,16 +58,15 @@ node --test "src/runtime/network/test/*.test.mjs"
 
 브라우저: 저장소 루트를 정적 서버로 띄우고 `src/runtime/network/test/browser.html`을 엽니다.
 
-`test/platform.test.mjs`는 저장소에 있는 실제 정의 `social.network.json`, `video.network.json`을 읽어 판정합니다. DESK 정의는 아직 없어 가상 정의로 시험합니다.
+`test/platform.test.mjs`는 저장소에 있는 실제 정의 `social.network.json`, `video.network.json`을 읽어 판정합니다. DESK는 가상 정의로 시험합니다. 실제 정의는 R01의 `src/runtime/public/site/desk/desk.network.json`이고, 협력 사이트를 `https://…/SOCIAL` 형식으로 적습니다. 이 정의를 읽는 자동 시험은 아직 없습니다.
 
 ## 정해야 할 것
 
 1. Neuro SAN은 `tools[0]`을 front man으로 봅니다. `front_man`과 첫 항목이 달라도 지금은 거절하지 않습니다.
 2. `llm_config.class`는 실행 코드로 세지 않고, `commondefs`가 남아 있어도 미전개로 보지 않습니다.
 3. `available`은 정의에 적힌 협력 사이트 전부입니다. 실제 지원 여부는 R03 연결 뒤 걸러야 합니다.
-4. 협력 사이트 참조 형식: `/SOCIAL`과 `https://…/SOCIAL`을 모두 받습니다. 실제 DESK 정의가 어느 쪽을 쓸지 정해야 합니다.
-5. `peers`에 같은 이름이 여러 번 오면 지금은 한 번씩만 내고 통과시킵니다. 거절할지 정해야 합니다.
-6. links.json 심볼(예: `transit`)은 지금 내부 참조로 보고 거절합니다. 검사기는 받으므로, 지원하려면 R01이 links.json을 함께 넘겨야 합니다.
-7. 사이트 동작: 검사기는 `website_<이름>`, `action:<이름>`, `site_action:<이름>`, `site_action_<이름>`과 매니페스트가 선언한 이름을 받습니다. R02는 지금 이를 선언되지 않은 참조로 보고 거절합니다.
-8. `lookup_profile` 같은 플랫폼 도구를 정의에 어떻게 적을지: 툴박스 도구(`toolbox`)로 적으면 `tools`에 들어가고, MCP 서술자로 적으면 `tools`·`references` 밖에서 처리됩니다. 시험은 두 모양 모두 통과합니다.
-9. 진입 에이전트에 지시문이 없으면 거절합니다. 검사기는 지시문 있는 에이전트가 하나라도 있으면 통과시키므로 이 항목만 검사기보다 엄격합니다.
+4. `peers`에 같은 이름이 여러 번 오면 지금은 한 번씩만 내고 통과시킵니다. 거절할지 정해야 합니다.
+5. links.json 심볼(예: `transit`)은 지금 내부 참조로 보고 거절합니다. 검사기는 받으므로, 지원하려면 R01이 links.json을 함께 넘겨야 합니다.
+6. 사이트 동작: 검사기는 `website_<이름>`, `action:<이름>`, `site_action:<이름>`, `site_action_<이름>`과 매니페스트가 선언한 이름을 받습니다. R02는 지금 이를 선언되지 않은 참조로 보고 거절합니다.
+7. `lookup_profile` 같은 플랫폼 도구를 정의에 어떻게 적을지: 툴박스 도구(`toolbox`)로 적으면 `tools`에 들어가고, MCP 서술자로 적으면 `tools`·`references` 밖에서 처리됩니다. 시험은 두 모양 모두 통과합니다.
+8. 진입 에이전트에 지시문이 없으면 거절합니다. 검사기는 지시문 있는 에이전트가 하나라도 있으면 통과시키므로 이 항목만 검사기보다 엄격합니다.
