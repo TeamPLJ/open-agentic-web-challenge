@@ -1,0 +1,84 @@
+export type ReadInput = {
+  restored: boolean;
+  action: string;
+  args: Record<string, unknown>;
+  remaining: number;
+  site: string;
+  caseId: string;
+  grantRecord: {
+    caseId: string;
+    sites: string[];
+    grant: string;
+    purposes: string[];
+    active: boolean;
+    requestIds: string[];
+  } | null;
+  manifest: boolean;
+  discovery: boolean;
+  execute: boolean;
+  bound: boolean;
+  active: boolean;
+  ready: boolean;
+};
+
+export type ReadDeps = {
+  callRemote: (action: string, args: Record<string, unknown>) => Promise<unknown>;
+  // Persistence hook. The success path must never call it.
+  save?: (value: unknown) => void;
+};
+
+export type ReadAllowed = { args: Record<string, unknown>; remaining: number; calls: 1 };
+export type ReadStopped = { state: "STOP"; calls: 0 };
+export type ReadResult = ReadAllowed | ReadStopped;
+
+// Public lookup actions and the purpose code each one needs (D05 consent item).
+const PUBLIC_ACTIONS: Record<string, { purpose: string; allowedArgs: string[] }> = {
+  lookup_profile: { purpose: "ACCOUNT", allowedArgs: ["alias"] },
+  get_post_public: { purpose: "PUBLIC", allowedArgs: ["service", "postId"] },
+};
+
+const KNOWN_SERVICES = ["SOCIAL", "VIDEO"];
+const ALIAS_PATTERN = /^[A-Za-z0-9._]{1,30}$/;
+const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
+
+function sameKeys(args: Record<string, unknown>, allowed: string[]): boolean {
+  const keys = Object.keys(args);
+  return keys.length === allowed.length && allowed.every((key) => keys.includes(key));
+}
+
+// Pre-send check: every condition must hold before one remote call may be made.
+// Anything not explicitly allowed here is refused (fail closed).
+export function checkBeforeSend(input: ReadInput): boolean {
+  const grant = input.grantRecord;
+  if (grant === null || !grant.active) return false;
+  if (input.active !== true || input.active !== grant.active) return false;
+  if (!input.discovery || !input.manifest || !input.execute || !input.bound || !input.ready) return false;
+  if (input.caseId !== grant.caseId) return false;
+  if (!grant.sites.includes(input.site)) return false;
+
+  const rule = PUBLIC_ACTIONS[input.action];
+  if (rule === undefined) return false;
+  if (!grant.purposes.includes(rule.purpose)) return false;
+  if (!sameKeys(input.args, rule.allowedArgs)) return false;
+
+  if (input.action === "lookup_profile") {
+    if (typeof input.args.alias !== "string" || !ALIAS_PATTERN.test(input.args.alias)) return false;
+  } else {
+    const service = input.args.service;
+    const postId = input.args.postId;
+    if (typeof service !== "string" || !grant.sites.includes(service) || !KNOWN_SERVICES.includes(service)) return false;
+    if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) return false;
+  }
+
+  return input.remaining >= 1;
+}
+
+// Runs one public lookup: check, spend one general remaining, then call the remote tool exactly once.
+export async function runRead(input: ReadInput, deps: ReadDeps): Promise<ReadResult> {
+  if (!checkBeforeSend(input)) return { state: "STOP", calls: 0 };
+
+  // Spend happens before the await, so no other request can interleave between check and debit.
+  const remaining = input.remaining - 1;
+  await deps.callRemote(input.action, input.args);
+  return { args: input.args, remaining, calls: 1 };
+}
