@@ -127,3 +127,33 @@ test("when parallel and seconds are exceeded, parallel is reported", () => {
   input.projected = { depth: 4, agent: 12, remote: 6, parallel: 3, seconds: 61 };
   assert.deepStrictEqual(checkBudget(input), { state: "OVER_BUDGET", limit: "parallel" });
 });
+
+// Cycle detection (R-4, R-5, R-11). The last chain entry is the new delegation; it is a cycle
+// only when that agent identifier is still in the active path before it.
+
+test("2: a delegation back to an agent still on the active path is a cycle", () => {
+  const input = baseInput();
+  input.chain = ["DESK", "SOCIAL", "DESK"];
+  assert.deepStrictEqual(checkBudget(input), { state: "CYCLE" });
+});
+
+test("an agent that already left the active path may be called again", () => {
+  const input = baseInput();
+  input.chain = ["DESK", "SOCIAL"];
+  input.projected.remote = 2;
+  assert.deepStrictEqual(checkBudget(input), { allowed: true, remaining: 5 });
+});
+
+test("a cycle together with a depth overrun reports CYCLE without a limit", () => {
+  const input = baseInput();
+  input.chain = ["DESK", "SOCIAL", "DESK"];
+  input.projected.depth = 5;
+  assert.deepStrictEqual(checkBudget(input), { state: "CYCLE" });
+});
+
+test("a cycle together with a remote overrun reports CYCLE without a limit", () => {
+  const input = baseInput();
+  input.chain = ["DESK", "SOCIAL", "DESK"];
+  input.projected.remote = 7;
+  assert.deepStrictEqual(checkBudget(input), { state: "CYCLE" });
+});
