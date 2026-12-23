@@ -8,6 +8,8 @@ import { callByokModel } from "./call-byok-model.ts";
 
 const BYOK = { mode: "BYOK", provider: "https://model.example/v1", model: "demo" } as const;
 const ROUTE = { route: "BYOK", provider: BYOK.provider, model: BYOK.model, ready: true } as const;
+/** The key tests are about an address the visitor typed. */
+const TYPED = { origin: "TYPED" } as const;
 
 /** Records every write to the places that outlive the tab's memory. */
 function fakeStores(context: TestContext) {
@@ -55,7 +57,7 @@ test("a key entered in the tab is sent to the provider and written to no store",
   await session.saveKey("sk-marker");
   await session.saveSettings({ ...BYOK });
   const { fetch, requests } = fakeFetch();
-  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch), { reply: "hi" });
+  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch, TYPED), { reply: "hi" });
   assert.deepStrictEqual(requests, ["https://model.example/v1/chat/completions"]);
   assert.ok(!JSON.stringify(session.view()).includes("sk-marker"));
   session.clear();
@@ -68,7 +70,7 @@ test("after the tab is cleared there is no key and no model call", async () => {
   await session.saveSettings({ ...BYOK });
   session.clear();
   const { fetch, requests } = fakeFetch();
-  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch), { state: "SETUP", calls: 0 });
+  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch, TYPED), { state: "SETUP", calls: 0 });
   assert.deepStrictEqual(requests, []);
 });
 
@@ -87,6 +89,6 @@ test("after R04 answers RESET there is no key and no model call", async () => {
   assert.equal(session.view().error?.display, "RESET");
   assert.strictEqual(await session.send("hello"), false);
   const { fetch, requests } = fakeFetch();
-  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch), { state: "SETUP", calls: 0 });
+  assert.deepStrictEqual(await callByokModel(ROUTE, [], readKey, fetch, TYPED), { state: "SETUP", calls: 0 });
   assert.deepStrictEqual(requests, []);
 });
