@@ -103,6 +103,12 @@ function readSent(value: unknown): Sent | undefined {
   return pair && isOneOf(PURPOSES, purpose) ? { ...pair, purpose } : undefined;
 }
 
+/** Which count an entry goes to. A sent pair with no entry has no result yet. */
+function countOf(entry: Entry | undefined): "confirmed" | "rejected" | "unknown" {
+  if (entry?.receiptId !== undefined) return "confirmed";
+  return entry?.code === "REJECTED" ? "rejected" : "unknown";
+}
+
 /**
  * Each sent pair once, by what its entry says now: a later lookup moves it, it
  * is not counted again. One with no entry is unknown. `undefined` if a pair has
@@ -121,7 +127,7 @@ function countSends(attempts: Sent[], entries: Entry[]): ReportOutput["report"][
     const counts = (sends[attempt.purpose] ??= { sent: 0, confirmed: 0, rejected: 0, unknown: 0 });
     const entry = entries.find((other) => samePair(other, attempt));
     counts.sent += 1;
-    counts[entry?.receiptId !== undefined ? "confirmed" : entry?.code === "REJECTED" ? "rejected" : "unknown"] += 1;
+    counts[countOf(entry)] += 1;
   }
   return sends;
 }

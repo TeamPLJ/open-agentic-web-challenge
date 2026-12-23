@@ -1,4 +1,4 @@
-import { OUTCOMES, PURPOSES } from "../../card/report.ts";
+import { OUTCOMES, PURPOSES, type SendCounts } from "../../card/report.ts";
 import { isOneOf } from "../../card/entry.ts";
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import { handleChat } from "../handle-chat.ts";
@@ -10,7 +10,7 @@ const hasStrings = (value: unknown, keys: string[]) =>
 
 const SEND_LABELS = { REPORT: "Reports", HASH: "Hash submissions", PROTECT: "Protection requests", CANCEL: "Cancellations" };
 
-const COUNT_KEYS = ["sent", "confirmed", "rejected", "unknown"] as const;
+const COUNT_KEYS = ["sent", "confirmed", "rejected", "unknown"] as const satisfies readonly (keyof SendCounts)[];
 
 const hasCounts = (value: unknown) => isPlainRecord(value) && COUNT_KEYS.every((key) => Number.isInteger(value[key]));
 

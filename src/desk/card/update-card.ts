@@ -118,8 +118,9 @@ function readAndApply(input: unknown): UpdateResult {
  *   `attempts`.
  * - Pass the `entries` of this case only: an entry has no `caseId`.
  * - To count what was sent, give a report `attempts` too: one record with its
- *   `purpose` for each write R09 made, never for a STOP. A number restored from
- *   the case file is a REPORT.
+ *   `purpose` for each write R09 made for this case and account, never for a STOP.
+ * - The case file keeps no purpose and no result. Save reports only, so a restored
+ *   number counts as a REPORT, and as unknown until a lookup gives its receipt.
  * - Build `waiting`, and take a target off once it is sent.
  * - A card restored with no `entries` keeps no number after a failed lookup: keep
  *   the number the case file already holds.
