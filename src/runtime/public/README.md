@@ -9,8 +9,8 @@
 | `judge.mjs` | 판정 함수 `checkPublicList(input)`. 네트워크·파일·로그에 접근하지 않는 순수 함수 |
 | `probe.mjs` | 검사 모듈 `probeSite(url, options)`. 공개 GET으로 `networks`, `https`, `cors`를 계산 |
 | `index.mjs` | `checkSitePublicList(url, options)`와 명령줄 진입점. `{ result, problems, definitions }`를 반환 |
-| `site/{desk,social,video}/agent-manifest.json` | 정적 호스팅에 올릴 매니페스트 초안 |
-| `site/_headers` | 정적 호스팅용 CORS 헤더 예시 |
+| `site/desk/agent-manifest.json`, `site/desk/desk.network.json` | 제출 사이트(DESK)가 정적 호스팅에 올릴 매니페스트와 네트워크 정의 |
+| `site/desk/_headers` | 정적 호스팅용 CORS 헤더 예시 |
 
 `result`가 명세의 출력입니다. `definitions`는 읽은 정의 JSON을 `hocon` 값별로 모은 내부 값이며, 원격 정의를 내려받지 않는 R02에 넘깁니다.
 
@@ -18,6 +18,10 @@
 node src/runtime/public/index.mjs https://<사이트> [--origin https://<데스크 출처>]
 node --test "src/runtime/public/test/*.test.mjs"
 ```
+
+## 협력 사이트의 공개 파일
+
+`SOCIAL`과 `VIDEO`의 매니페스트와 네트워크 정의는 여기 두지 않습니다. `src/platform/server/mcp.ts`가 각 사이트의 `agent-manifest.json`과 `social.network.json`·`video.network.json`을 CORS 헤더와 함께 내보냅니다. 그 매니페스트에는 `allowed_peers`·`peer_policy`가 없으며, 공식 검사에 문제가 없는지는 배포 후 확인합니다.
 
 ## 입력은 누가 검증하나
 
@@ -52,11 +56,11 @@ node --test "src/runtime/public/test/*.test.mjs"
 | 상대 정책 | `allowed_peers` 또는 `peer_policy` |
 | 모델 | 매니페스트 키가 없음. 네트워크 정의의 `model_name`에 둠 |
 
-`SOCIAL`·`SocialAgent`와 `VIDEO`·`VideoAgent`는 `src/platform`의 공개 정의와 같습니다. 아래 값은 아직 자리표시자입니다.
+`desk.network.json`의 진입점은 `Intake`이고 내부 에이전트는 `Planner`, `Drafter`, `Normalizer`입니다(R02 명세의 구성). `Planner`가 두 협력 네트워크를 부릅니다. 아래 값은 통합 단계에서 정합니다.
 
-- DESK의 `allowed_peers`: `https://social.example`, `https://video.example`
-- DESK의 `llm_router.base_url`: `/llm`
-- DESK의 `front_man`: `Intake`. `desk.network.json`이 아직 없어 실제 정의와 대조하지 못했습니다.
+- 협력 사이트 주소: `https://social.example`, `https://video.example` (매니페스트의 `allowed_peers`와 `desk.network.json`의 협력 네트워크 URL)
+- `llm_router.base_url`: `/llm`
+- `model_name`: 추론 제공자가 정해지지 않아 적지 않았습니다.
 
 ## 시험
 
