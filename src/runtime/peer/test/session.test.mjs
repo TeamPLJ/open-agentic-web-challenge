@@ -125,7 +125,24 @@ describe("조회 중의 변경", () => {
     }
   });
 
-  // 뒤 티켓처럼 요청을 보내는 진입점을 흉내 냅니다.
+  test("조회를 시작한 뒤에 받은 승인은 늦게 끝난 조회가 폐기하지 않는다", async () => {
+    const other = "https://other.example";
+    const stale = [
+      ["승인 없이 시작", () => createPeerSession(), {}],
+      ["승인 없이 시작, 동의 거절", () => createPeerSession(), { consent: false }],
+      ["승인 없이 시작, 쿠키 요청", () => createPeerSession(), { cookies: true }],
+      ["다른 출처의 승인이 있을 때 시작", () => approvedSession(), { origin: other, approved: other }],
+    ];
+    for (const [title, start, change] of stale) {
+      const session = start();
+      const pending = run(session, change);
+      session.approve(SITE);
+      assert.deepStrictEqual((await pending).result, STOP, title);
+      assert.deepStrictEqual(await run(session), { result: FOUND }, title);
+    }
+  });
+
+  // 요청을 보내는 진입점을 흉내 냅니다.
   const contacting = async (input, options) => {
     await null;
     await options.request(input.origin);

@@ -5,8 +5,9 @@
 
 | 파일 | 역할 |
 |---|---|
-| `index.mjs` | 진입점 `lookupPeerNetwork(input, options)` |
-| `address.mjs` | 정의 위치 검사 `checkDefinitionAddress(hocon, origin)` |
+| `index.mjs` | 진입점 `lookupPeerNetwork(input, options)`와 이유 코드를 함께 주는 `lookupPeerNetworkWithReason` |
+| `address.mjs` | 정의 위치 검사 `checkDefinitionAddress(hocon, origin)`. 통과하면 검사한 주소를 돌려줌 |
+| `outcome.mjs` | 멈춤·거부 결과를 만드는 `refusal`, `stop`, `invalid` |
 | `redirect.mjs` | 리디렉션을 따르지 않는 요청 `requestWithoutRedirect(url, request)`와 안내 문구 `REDIRECT_MESSAGE` |
 | `session.mjs` | `createPeerSession()`. 진입점을 감싸 승인 폐기·재동의를 맡고, 멈춘 이유의 영어 문구를 줌 |
 | `definition.mjs` | 받은 정의 파일 검사 `checkDefinition(response)` |
@@ -20,13 +21,14 @@
 ## 진입점
 
 ```js
-const { result, reason } = await lookupPeerNetwork(input, { request });
+const output = await lookupPeerNetwork(input, { request });
+const { result, reason } = await lookupPeerNetworkWithReason(input, { request }); // 이유 코드가 필요할 때
 ```
 
 - `input`: `{ networks: [{ name, front_man, hocon }], requested, consent, cookies, origin, approved, redirect }`
 - `options.request`: 접촉에 쓸 `fetch` 모양의 함수 `(url, init) => Promise<Response>`. 시험은 가짜 함수를 넣어 접촉 횟수를 셉니다. 기본은 `fetch`입니다. 접속 전 검사를 모두 통과했을 때만 한 번 부릅니다. 요청이 실패해도 예외를 던지지 않고 `STOP`을 돌려줍니다.
-- `result`: 이슈의 출력 그대로입니다. 성공 `{ network, definition }`, 멈춤 `{ state: "STOP", calls: 0 }`(`calls`는 새 출처 접촉 횟수라, 승인 출처에 요청한 뒤 멈춰도 0), 형식 오류 `{ state: "INVALID" }`. `definition`은 고른 항목의 `hocon` 값 그대로입니다.
-- `reason`: 멈추거나 실패한 이유 코드. 성공이면 없습니다. 화면 문구(영어)는 아래 `session.mjs`가 붙입니다.
+- `lookupPeerNetwork`의 반환값과 `lookupPeerNetworkWithReason`의 `result`: 이슈의 출력 그대로입니다. 성공 `{ network, definition }`, 멈춤 `{ state: "STOP", calls: 0 }`(`calls`는 새 출처 접촉 횟수라, 승인 출처에 요청한 뒤 멈춰도 0), 형식 오류 `{ state: "INVALID" }`. `definition`은 고른 항목의 `hocon` 값 그대로입니다.
+- `reason`: 멈추거나 실패한 이유 코드. `lookupPeerNetworkWithReason`만 주며 성공이면 없습니다. 화면 문구(영어)는 아래 `session.mjs`가 붙입니다.
 
 검사는 위에서부터 순서대로 하고, 처음 걸린 것에서 끝냅니다. `REDIRECT_RESPONSE`부터는 요청을 한 번 보낸 뒤의 검사입니다.
 
@@ -55,7 +57,7 @@ const { result, reason } = await lookupPeerNetwork(input, { request });
 
 ## 정의 파일 받기
 
-요청의 init은 `{ redirect: "manual", credentials: "omit" }`뿐입니다. 헤더를 더하지 않아 쿠키, HTTP 인증, 모델 제공자 키가 실리지 않고, 이 모듈은 키를 받지도 로그를 남기지도 않습니다.
+요청의 init은 `{ redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" }`뿐입니다. 헤더를 더하지 않아 쿠키, HTTP 인증, 모델 제공자 키가 실리지 않고, 요청한 페이지 주소(Referer)도 보내지 않으며, 이 모듈은 키를 받지도 로그를 남기지도 않습니다.
 
 본문은 `JSON.parse`로만 읽고 어떤 내용도 실행하지 않습니다. 출력은 이슈 형식 그대로라 `definition`은 `hocon` 값이고, **읽은 정의 내용은 돌려주지 않습니다.** 내용이 필요한 뒤 작업(R02)에 어떻게 넘길지는 정하지 않았습니다.
 
@@ -73,7 +75,7 @@ session.changeSettings(); // 설정을 바꿨을 때
 session.withdrawConsent(); // 동의를 거뒀을 때
 ```
 
-`input`과 `result`의 형식은 진입점과 같습니다. 입력의 `consent`·`approved`만으로는 통과하지 못하고, 세션에 살아 있는 승인이 `origin`과 같아야 합니다. 승인은 한 번에 한 출처입니다.
+`input`과 `result`의 형식은 `lookupPeerNetworkWithReason`과 같습니다. 입력의 `consent`·`approved`만으로는 통과하지 못하고, 세션에 살아 있는 승인이 `origin`과 같아야 합니다. 승인은 한 번에 한 출처입니다.
 
 승인은 다음 경우에 폐기하며, `approve`를 다시 부를 때까지 `STOP`입니다. 이전 출처로 돌아가도 되살아나지 않습니다.
 
@@ -86,6 +88,7 @@ session.withdrawConsent(); // 동의를 거뒀을 때
 - `consent: false`와 `cookies: true`인 그 호출의 `reason`은 진입점 그대로(`NO_CONSENT`, `COOKIES_REQUESTED`)이고, 위 코드는 그 뒤 호출에 붙습니다.
 - 형식 오류(`BAD_INPUT`, `DUPLICATE_NAME`)는 승인을 폐기하지 않습니다. 같은 출처를 다시 `approve`해도 변경이 아닙니다.
 - 조회 중에 승인이 폐기되면 요청(`options.request`, 생략하면 `fetch`)을 보내지 않고, 이미 받은 결과도 버리고 `STOP`을 돌려줍니다.
+- 늦게 끝난 조회의 결과(`ORIGIN_CHANGED`, `NO_CONSENT`, `COOKIES_REQUESTED`)는 그 조회를 시작한 뒤에 받은 승인을 폐기하지 않습니다.
 - `message`는 화면에 그대로 보일 영어 문구입니다. 성공이면 `reason`과 `message`가 없습니다. 뒤 티켓이 `reason`을 더하면 `MESSAGES`에도 문구를 더합니다.
 
 **아직 연결하지 않은 것**: R03 화면이 없어 `message`를 그리는 곳이 없고, 설정 화면과 동의 화면이 위 메서드를 부르지 않습니다.

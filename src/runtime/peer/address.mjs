@@ -3,7 +3,7 @@
 /**
  * @param {string} hocon 고른 항목의 정의 위치
  * @param {string} origin 승인까지 확인한 출처
- * @returns {{ state: "STOP" | "INVALID", reason: string } | undefined} 통과하면 undefined
+ * @returns {{ url: URL } | { state: "STOP" | "INVALID", reason: string }} 통과하면 검사한 주소 url. 요청에는 이 값을 씁니다.
  */
 export function checkDefinitionAddress(hocon, origin) {
   // URL 해석기가 읽는 모양으로 맞춘 뒤 접두사를 봅니다. 앞 공백·제어 문자와 탭·개행은 버리고 \는 /입니다.
@@ -17,4 +17,5 @@ export function checkDefinitionAddress(hocon, origin) {
   if (url.origin !== origin) return { state: "STOP", reason: "DEFINITION_CROSS_ORIGIN" };
   // 주소에 든 user:pw@는 인증 정보를 싣는 것이라 요청하지 않습니다.
   if (url.username || url.password) return { state: "STOP", reason: "DEFINITION_HAS_CREDENTIALS" };
+  return { url };
 }

@@ -12,7 +12,7 @@ const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
  * @returns {Promise<{ redirected: true } | { redirected: false, response: Response }>}
  */
 export async function requestWithoutRedirect(url, request) {
-  const response = await request(url, { redirect: "manual", credentials: "omit" });
+  const response = await request(url, { redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" });
   // 브라우저는 상태 0의 opaqueredirect를, Node는 3xx를 그대로 줍니다.
   const redirected =
     response.type === "opaqueredirect" || response.redirected || REDIRECT_STATUSES.includes(response.status);

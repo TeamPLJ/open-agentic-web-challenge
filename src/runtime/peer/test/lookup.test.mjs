@@ -1,6 +1,6 @@
 import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { lookupPeerNetwork } from "../index.mjs";
+import { lookupPeerNetwork, lookupPeerNetworkWithReason } from "../index.mjs";
 import { REDIRECT_MESSAGE } from "../redirect.mjs";
 
 // 이슈 #30 케이스 1의 전체 입력. 매번 새 가상 자료로 시작합니다.
@@ -43,7 +43,7 @@ afterEach(() => {
   assert.deepStrictEqual(contacted.filter((origin) => origin !== base().approved), []);
 });
 
-const run = (change = {}) => lookupPeerNetwork({ ...base(), ...change }, { request });
+const run = (change = {}) => lookupPeerNetworkWithReason({ ...base(), ...change }, { request });
 
 const INVALID = { state: "INVALID" };
 const STOP = { state: "STOP", calls: 0 };
@@ -64,8 +64,10 @@ describe("이슈 케이스", () => {
   ];
   for (const [title, change, result, reason, contacts] of cases) {
     test(title, async () => {
-      assert.deepStrictEqual(await run(change), reason ? { result, reason } : { result });
+      // 공개 함수는 이슈의 출력 객체만 돌려주고, 이유 코드는 따로 받습니다.
+      assert.deepStrictEqual(await lookupPeerNetwork({ ...base(), ...change }, { request }), result);
       assert.equal(calls, contacts);
+      assert.equal((await run(change)).reason, reason);
     });
   }
 });
@@ -150,7 +152,7 @@ describe("입력 형식", () => {
   ];
   for (const [title, input] of cases) {
     test(`${title}: INVALID, 접촉 0회`, async () => {
-      assert.deepStrictEqual(await lookupPeerNetwork(input, { request }), {
+      assert.deepStrictEqual(await lookupPeerNetworkWithReason(input, { request }), {
         result: INVALID,
         reason: "BAD_INPUT",
       });
@@ -279,8 +281,8 @@ describe("정의 파일 받기", () => {
     } finally {
       methods.forEach((method, i) => (console[method] = originals[i]));
     }
-    // 헤더를 하나도 더하지 않고, 브라우저의 쿠키·HTTP 인증·클라이언트 인증서를 뺍니다.
-    assert.deepStrictEqual(sent.init, { redirect: "manual", credentials: "omit" });
+    // 헤더를 하나도 더하지 않고, 브라우저의 쿠키·HTTP 인증·클라이언트 인증서와 Referer를 뺍니다.
+    assert.deepStrictEqual(sent.init, { redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" });
     assert.equal(sent.url, "https://social.example/social.network.json");
     assert.deepStrictEqual(printed, []);
   });
@@ -343,7 +345,7 @@ describe("받은 정의 파일 검사", () => {
       await request(url, init);
       throw new TypeError("Failed to fetch");
     };
-    assert.deepStrictEqual(await lookupPeerNetwork(base(), { request: offline }), failed);
+    assert.deepStrictEqual(await lookupPeerNetworkWithReason(base(), { request: offline }), failed);
     answer = {
       ok: true,
       status: 200,
