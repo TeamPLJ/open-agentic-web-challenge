@@ -221,3 +221,16 @@ test("W9: a failed send keeps the spend and stores nothing", async () => {
   assert.deepStrictEqual(result, { state: "FAILED", calls: 1, remaining: 4, spent: ["G1"] });
   assert.deepStrictEqual(tab.results.find(traceFor("G1")), []);
 });
+
+// A missing response (undefined or null) is a mismatch: discarded, spend kept, nothing stored, no throw.
+test("response undefined is discarded, not thrown", async () => {
+  for (const missing of [undefined, null]) {
+    const tab = createWithdrawTab(5);
+    const callRemote = async () => missing;
+
+    const result = await runWithdrawableRead(baseInput("G1"), tab, { callRemote }, traceFor("G1"));
+
+    assert.deepStrictEqual(result, { state: "DISCARDED", stored: false, calls: 1, remaining: 4, spent: ["G1"] });
+    assert.deepStrictEqual(tab.results.find(traceFor("G1")), []);
+  }
+});

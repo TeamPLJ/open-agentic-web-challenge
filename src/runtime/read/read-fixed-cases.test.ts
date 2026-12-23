@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createReadTab, runQuotedRead, runRead, type ReadDeps, type ReadInput } from "./read-check.ts";
 import { runRestoredTab } from "./read-restore.ts";
-import { runSessionCheckedStatusRead, type SessionInput } from "./read-session.ts";
+import { createSessionTab, runSessionCheckedStatusRead, type SessionInput, type SessionScope } from "./read-session.ts";
 import { createStatusTab, runStatusRead, type StatusAllowed, type StatusInput } from "./read-status.ts";
 
 // Verbatim copies of the fixed cases 1-13 from the R08 issue body (#51).
@@ -48,9 +48,11 @@ function remote() {
 // Routing mirrors the entry gates: restored tabs go to the status-only gate, report_status to the status path,
 // and everything else to the general public-lookup path.
 async function dispatch(fixture: Fixture, callRemote: ReadDeps["callRemote"]): Promise<unknown> {
-  if (fixture.restored === true) return runRestoredTab(fixture as unknown as StatusInput, { callRemote });
+  const statusTab = createStatusTab((fixture.statusReads as number) ?? 0, (fixture.spent as string[]) ?? []);
+  if (fixture.restored === true) return runRestoredTab(fixture as unknown as StatusInput, { callRemote }, statusTab);
   if (fixture.action === "report_status") {
-    return runSessionCheckedStatusRead(fixture as unknown as SessionInput, { callRemote });
+    const scope = (fixture.grantRecord as { sessionScope?: SessionScope } | null)?.sessionScope ?? ({} as SessionScope);
+    return runSessionCheckedStatusRead(fixture as unknown as SessionInput, { callRemote }, statusTab, createSessionTab(scope));
   }
   return runRead(fixture as unknown as ReadInput, { callRemote });
 }

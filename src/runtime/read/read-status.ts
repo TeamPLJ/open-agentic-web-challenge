@@ -113,9 +113,11 @@ export function checkStatusBeforeSend(input: StatusInput, spent: string[]): bool
 
 // Runs one status read: check, spend one statusReads and record the grant, then call the remote tool once.
 // The check and the spend happen synchronously before the await, so a second call on the same tab cannot interleave.
-export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab?: StatusTab): Promise<StatusResult> {
+// The tab is required: a per-call fallback would let concurrent calls each spend. Missing tab fails closed.
+export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab: StatusTab): Promise<StatusResult> {
   if (!hasStatusShape(input)) return { state: "STOP", calls: 0 };
-  const current = tab ?? createStatusTab(input.statusReads, input.spent);
+  if (tab === undefined) return { state: "STOP", calls: 0 };
+  const current = tab;
   if (!checkStatusBeforeSend(input, current.spent)) return { state: "STOP", calls: 0 };
 
   current.statusReads -= 1;

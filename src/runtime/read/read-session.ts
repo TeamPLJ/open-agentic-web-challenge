@@ -72,13 +72,15 @@ function sessionAllowed(input: SessionInput, scope: SessionScope): boolean {
 
 // Status read with session-scope check. Without a session scope on either side, it behaves as runStatusRead.
 // Input copy and tab copy must match; if they differ, STOP (conservative).
+// Both tabs are required: per-call fallbacks would let concurrent calls each spend. Missing tab fails closed.
 export async function runSessionCheckedStatusRead(
   input: SessionInput,
   deps: ReadDeps,
-  statusTab?: StatusTab,
-  sessionTab?: SessionTab,
+  statusTab: StatusTab,
+  sessionTab: SessionTab,
 ): Promise<SessionStatusResult> {
   if (!hasStatusShape(input as StatusInput)) return { state: "STOP", calls: 0 };
+  if (statusTab === undefined || sessionTab === undefined) return { state: "STOP", calls: 0 };
   const grantScope = input.grantRecord?.sessionScope;
   const inputScope = input.sessionScope;
 
@@ -89,10 +91,10 @@ export async function runSessionCheckedStatusRead(
   if (typeof inputScope !== "object" || typeof grantScope !== "object") return { state: "STOP", calls: 0 };
   if (!sameScope(inputScope, grantScope)) return { state: "STOP", calls: 0 };
 
-  const session = sessionTab ?? createSessionTab(grantScope);
+  const session = sessionTab;
   if (!sessionAllowed(input, session.sessionScope)) return { state: "STOP", calls: 0 };
 
-  const status = statusTab ?? createStatusTab(input.statusReads, input.spent);
+  const status = statusTab;
   if (!checkStatusBeforeSend(input as StatusInput, status.spent)) return { state: "STOP", calls: 0 };
 
   // Session spend happens synchronously, before the await, with the same check that runStatusRead repeats below.
