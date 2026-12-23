@@ -207,3 +207,114 @@ test("an unknown toolCode value is INVALID", () => {
   const result = nextAction(baseInput({ toolCode: "WHATEVER" }));
   assertFields(result, { state: "INVALID", calls: 0 });
 });
+
+// R05-03: cycle check and budget estimate (issue cases 8, 13; ticket checkboxes).
+
+test("8: a checkBudget request returns remoteStep, chain, and projected", () => {
+  const result = nextAction(
+    baseInput({
+      checkBudget: true,
+      remoteStep: true,
+      chain: ["DESK", "SOCIAL"],
+      projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
+    }),
+  );
+  assertFields(result, {
+    remoteStep: true,
+    chain: ["DESK", "SOCIAL"],
+    projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
+  });
+});
+
+test("13: an internal step reports remoteStep false with its projection", () => {
+  const result = nextAction(
+    baseInput({
+      checkBudget: true,
+      chain: ["DESK"],
+      projected: { depth: 4, agent: 12, remote: 0, parallel: 2, seconds: 60 },
+    }),
+  );
+  assertFields(result, {
+    remoteStep: false,
+    chain: ["DESK"],
+    projected: { depth: 4, agent: 12, remote: 0, parallel: 2, seconds: 60 },
+  });
+});
+
+test("without checkBudget, no estimate fields are output", () => {
+  const result = nextAction(baseInput({ chain: ["DESK", "SOCIAL"], remoteStep: true }));
+  assert.equal("remoteStep" in result, false);
+  assert.equal("chain" in result, false);
+  assert.equal("projected" in result, false);
+});
+
+test("remoteStep is derived true when chain has a non-DESK platform and no remoteStep is given", () => {
+  const result = nextAction(baseInput({ checkBudget: true, chain: ["DESK", "SOCIAL"] }));
+  assertFields(result, { remoteStep: true });
+});
+
+test("remoteStep is derived false when chain is only DESK and no remoteStep is given", () => {
+  const result = nextAction(baseInput({ checkBudget: true, chain: ["DESK"] }));
+  assertFields(result, { remoteStep: false });
+});
+
+test("an explicit remoteStep is used even when chain disagrees", () => {
+  const result = nextAction(
+    baseInput({ checkBudget: true, remoteStep: false, chain: ["DESK", "SOCIAL"] }),
+  );
+  assertFields(result, { remoteStep: false });
+});
+
+test("a repeated (agent, clue) pair in the chain is STOP with calls 0", () => {
+  const result = nextAction(
+    baseInput({
+      chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }],
+    }),
+  );
+  assertFields(result, { state: "STOP", calls: 0 });
+});
+
+test("the same agent with a different clue is allowed", () => {
+  assert.deepStrictEqual(
+    nextAction(
+      baseInput({
+        chain: [{ agent: "Planner", clue: "URL", platform: "DESK" }],
+      }),
+    ),
+    { delegate: "Planner", clue: "ACCOUNT" },
+  );
+});
+
+test("a same-clue pair for a different agent is allowed", () => {
+  assert.deepStrictEqual(
+    nextAction(
+      baseInput({
+        chain: [{ agent: "Intake", clue: "ACCOUNT", platform: "DESK" }],
+      }),
+    ),
+    { delegate: "Planner", clue: "ACCOUNT" },
+  );
+});
+
+test("a cycle is checked even when a checkBudget estimate is requested", () => {
+  const result = nextAction(
+    baseInput({
+      checkBudget: true,
+      chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "SOCIAL" }],
+    }),
+  );
+  assertFields(result, { state: "STOP", calls: 0 });
+});
+
+test("the result never contains a visitor key value", () => {
+  const SECRET = "sk-SECRET-VISITOR-KEY-123";
+  const result = nextAction(
+    baseInput({
+      checkBudget: true,
+      chain: ["DESK", "SOCIAL"],
+      visitorKey: SECRET,
+      apiKey: SECRET,
+    }),
+  );
+  assert.equal(JSON.stringify(result).includes(SECRET), false);
+});
