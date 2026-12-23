@@ -6,6 +6,7 @@
 // 임베딩은 메모리에서만 쓰고 끝나면 버림. 결과에는 점수와 이름표만 남음.
 import { dot } from "./face.js";
 import { hamming } from "./pdq.js";
+import { tilesSimilarity, SSCD_DIM } from "./sscd.js";
 
 const POSE = { Img_33: "정면", Img_23: "사선 −45°", Img_43: "사선 +45°", Img_13: "옆얼굴 −90°", Img_53: "옆얼굴 +90°" };
 const ENROLL = ["정면", "사선 −45°", "사선 +45°"], PROFILE = ["옆얼굴 −90°", "옆얼굴 +90°"];
@@ -155,21 +156,23 @@ function turnStudy(items, probes, rule) {
 }
 
 // ---- 실험 4: 사본 찾기 (PDQ vs SSCD)
-// 사진마다 사본 5가지를 만들어 원본과의 SSCD 유사도·PDQ 거리를 보고, 사본이 아닌 사진 쌍의 SSCD 유사도와 비교
+// 사진마다 사본 5가지를 만들어 원본의 조각 지문과의 SSCD 유사도·PDQ 거리를 보고, 사본이 아닌 사진 쌍의 SSCD 유사도와 비교.
+// 자르는 자리는 사진마다 다르게(정해진 난수) 골라, 등록해 둔 조각과 일부러 똑같이 자르지 않음
 export const COPY_VARIANTS = [
-  // 이름의 숫자는 남은 넓이. 실제 조건: 가로·세로를 각각 70% · 50% · 60% 만 남김 / 가로·세로 절반 + JPEG 품질 50 / 긴 변의 15% 만큼 흰 여백
-  ["crop70", "가장자리를 잘라 냄 (사진의 약 절반이 남음)"],
-  ["crop50", "가장자리를 많이 잘라 냄 (4분의 1만 남음)"],
-  ["corner60", "왼쪽 위만 남기고 잘라 냄 (약 3분의 1만 남음)"],
+  // 이름의 숫자는 남은 넓이. 실제 조건: 가로·세로를 각각 70% · 60% · 50% 만 남김(JPEG 품질 70) / 가로·세로 절반 + JPEG 품질 50 / 긴 변의 15% 만큼 흰 여백
+  ["crop70", "아무 데나 잘라 냄 (사진의 약 절반이 남음)"],
+  ["crop60", "아무 데나 잘라 냄 (약 3분의 1만 남음)"],
+  ["crop50", "아무 데나 많이 잘라 냄 (4분의 1만 남음)"],
   ["small_jpeg", "자르지 않고 작게 줄이고 화질을 낮춤 (내용은 전부 남음)"],
   ["border", "자르지 않고 둘레에 흰 테두리를 붙임 (내용은 전부 남음)"],
 ];
 
-/** rows: [{label, person, pose, sscd, pdq(hex), vars: {id: {sscd, pdq_distance}}}] */
+/** rows: [{label, person, pose, tiles, pdq(hex), vars: {id: {sscds: [지문, 테두리를 뗀 지문?], pdq_distance}}}] */
 export function evaluateCopies(rows, th, pdqSame = 30) {
   // 원본끼리 이미 같은 사진(PDQ 거리 ≤ 30)이거나 같은 사람의 얼굴 크롭이면 사본 관계를 알 수 없으므로 '사본 아님' 쌍에서 뺌
   const related = (i, j) => hamming(rows[i].pdq, rows[j].pdq) <= pdqSame ||
     (rows[i].person === rows[j].person && (rows[i].pose === "얼굴 크롭" || rows[j].pose === "얼굴 크롭"));
+  const sim = (v, r) => Math.max(...v.sscds.map(d => tilesSimilarity(r.tiles, d))), whole = r => r.tiles.subarray(0, SSCD_DIM);
   const other = [], same = [];
   let otherTop = null, sameTop = null;
   const push = (i, j, s, kind) => {
@@ -178,19 +181,20 @@ export function evaluateCopies(rows, th, pdqSame = 30) {
     const top = { score: r4(s), a: `${rows[i].label}${kind ? ` (${kind})` : ""}`, b: rows[j].label };
     if (sp) { if (!sameTop || s > sameTop.score) sameTop = top; } else if (!otherTop || s > otherTop.score) otherTop = top;
   };
-  for (let i = 0; i < rows.length; i++) for (let j = i + 1; j < rows.length; j++) if (!related(i, j)) push(i, j, dot(rows[i].sscd, rows[j].sscd), "");
+  for (let i = 0; i < rows.length; i++) for (let j = 0; j < rows.length; j++) if (i !== j && !related(i, j)) push(i, j, tilesSimilarity(rows[j].tiles, whole(rows[i])), "");
   const variants = [];
   let copyMin = Infinity;
   for (const [id, name] of COPY_VARIANTS) {
-    const scores = rows.map(r => dot(r.vars[id].sscd, r.sscd));
+    const scores = rows.map(r => sim(r.vars[id], r)), pdqHit = rows.map(r => r.vars[id].pdq_distance <= pdqSame);
     copyMin = Math.min(copyMin, ...scores);
-    variants.push({ id, name, n: rows.length, pdq_found: rows.filter(r => r.vars[id].pdq_distance <= pdqSame).length,
-                    sscd_found: scores.filter(s => s >= th).length, sscd_min: r4(Math.min(...scores)), sscd_median: r4(median(scores)) });
-    for (let i = 0; i < rows.length; i++) for (let j = 0; j < rows.length; j++) if (i !== j && !related(i, j)) push(i, j, dot(rows[i].vars[id].sscd, rows[j].sscd), name);
+    variants.push({ id, name, n: rows.length, pdq_found: pdqHit.filter(Boolean).length,
+                    whole_found: rows.filter(r => dot(r.vars[id].sscds[0], whole(r)) >= th).length, sscd_found: scores.filter(s => s >= th).length,
+                    found: scores.filter((s, k) => s >= th || pdqHit[k]).length, sscd_min: r4(Math.min(...scores)), sscd_median: r4(median(scores)) });
+    for (let i = 0; i < rows.length; i++) for (let j = 0; j < rows.length; j++) if (i !== j && !related(i, j)) push(i, j, sim(rows[i].vars[id], rows[j]), name);
   }
-  const mx = a => a.length ? r4(Math.max(...a)) : null;
+  const mx = a => a.length ? r4(a.reduce((x, y) => Math.max(x, y), -1)) : null;
   return {
-    threshold: th, n_images: rows.length, variants,
+    threshold: th, n_images: rows.length, n_tiles: rows[0].tiles.length / SSCD_DIM, variants,
     copy_min: r4(copyMin), other_n: other.length, other_max: mx(other), other_top: otherTop, other_over: other.filter(s => s >= th).length,
     same_n: same.length, same_max: mx(same), same_top: sameTop, same_over: same.filter(s => s >= th).length,
   };

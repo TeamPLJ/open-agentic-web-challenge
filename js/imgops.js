@@ -200,6 +200,29 @@ export async function reencodeJpeg(img, quality) {
   return decodeImage(await cv.convertToBlob({ type: "image/jpeg", quality }));
 }
 
+/** 둘레의 한 가지 색 테두리를 떼어 냄 (캡처·꾸미기로 붙은 테두리). 뗄 것이 없으면 null.
+ *  바깥 줄의 가운데 색과 거의 같은(±14) 칸이 98.5% 이상인 줄을 네 변에서 안쪽으로 떼어 냄.
+ *  배경이 한 가지 색인 사진은 배경까지 떼어질 수 있으므로, 떼지 않은 사진과 함께 비교해야 함 */
+export function trimBorder(img) {
+  const { w, h, data } = img, TOL = 14, FRAC = 0.985;
+  const run = (lines, len, at) => {   // at(줄 번호, 줄 안의 자리) → 화소 시작 위치
+    const ref = [0, 1, 2].map(k => { const v = new Uint8Array(len); for (let i = 0; i < len; i++) v[i] = data[at(0, i) + k]; v.sort(); return (v[(len - 1) >> 1] + v[len >> 1]) / 2; });
+    let n = 0;
+    for (; n < lines; n++) {
+      let same = 0;
+      for (let i = 0; i < len; i++) { const p = at(n, i); if (Math.abs(data[p] - ref[0]) <= TOL && Math.abs(data[p + 1] - ref[1]) <= TOL && Math.abs(data[p + 2] - ref[2]) <= TOL) same++; }
+      if (same / len < FRAC) break;
+    }
+    return n;
+  };
+  const top = run(Math.trunc(h * 0.45), w, (n, i) => (n * w + i) * 3), bottom = run(Math.trunc(h * 0.45), w, (n, i) => ((h - 1 - n) * w + i) * 3);
+  const mh = h - top - bottom;
+  const left = run(Math.trunc(w * 0.45), mh, (n, i) => ((top + i) * w + n) * 3), right = run(Math.trunc(w * 0.45), mh, (n, i) => ((top + i) * w + w - 1 - n) * 3);
+  const mw = w - left - right;
+  if (top + bottom + left + right === 0 || mw < 32 || mh < 32) return null;
+  return crop(img, left, top, mw, mh);
+}
+
 /** 둘레에 단색 여백 붙이기 (cv2.copyMakeBorder BORDER_CONSTANT) */
 export function padConstant(img, pad, color) {
   const { w, h, c, data } = img, nw = w + 2 * pad, nh = h + 2 * pad;

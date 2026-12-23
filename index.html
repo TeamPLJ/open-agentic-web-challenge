@@ -105,7 +105,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <!-- 02 -->
 <div class="box" id="s2" hidden><h2><span class="stage">02</span>특징값·지문 추출</h2>
 <div class="flow"><span>YuNet 얼굴 찾기 · 5점 랜드마크</span><i>→</i><span>112×112 정렬</span><i>→</i><span>AuraFace 512차원</span><span>SFace 128차원</span>
-<i>＋</i><span>PDQ 이미지 지문 256비트</span><span>SSCD 사본 지문 512차원 (선택)</span></div>
+<i>＋</i><span>PDQ 이미지 지문 256비트</span><span>SSCD 사본 지문 512차원 × 조각 15개 (선택)</span></div>
 <p class="muted" style="margin-top:8px">색 띠 한 칸이 숫자 하나 (AuraFace 512칸 · SFace 128칸 · SSCD 512칸). <span style="color:#b03a2e">빨강</span> 양수, <span style="color:#1f5f9e">파랑</span> 음수. SSCD 띠와 오른쪽 격자는 얼굴이 아니라 <b>사진 전체</b>의 지문입니다.</p>
 <div id="embList"></div>
 <div id="pairBox" hidden><h3>얼굴 임베딩과 이미지 지문은 무엇이 다른가</h3>
@@ -264,7 +264,7 @@ $("intakeBtn").onclick = async () => {
   const files = [...$("selfies").files]; if (!files.length) { $("intakeMsg").textContent = "사진을 골라 주세요"; return; }
   $("intakeBtn").disabled = true;
   for (const f of files) {
-    $("intakeMsg").textContent = `${f.name} 처리 중…`;
+    $("intakeMsg").textContent = `${f.name} 처리 중…${models.has("sscd") ? " (잘린 사본을 찾을 조각 지문 15개를 만드느라 한 장에 10~20초 걸립니다)" : ""}`;
     const card = document.createElement("div"); card.className = "card"; $("intakeList").appendChild(card);
     try {
       const fd = new FormData(); fd.append("file", f);
@@ -591,12 +591,12 @@ function renderCopies(C) {
   $("x4card").hidden = !C; if (!C) return;
   const pdq = C.variants.reduce((a, v) => a + v.pdq_found, 0), sscd = C.variants.reduce((a, v) => a + v.sscd_found, 0), tot = C.variants.reduce((a, v) => a + v.n, 0);
   $("x4th").textContent = `SSCD 임계값 ${C.threshold} · PDQ 거리 30 이하`;
-  $("x4title").textContent = `사본 ${tot}장 중 PDQ 는 ${pdq}장, SSCD 는 ${sscd}장을 같은 사진으로 찾았습니다`;
-  $("x4sub").textContent = `사진 ${C.n_images}장마다 사본 ${C.variants.length}가지를 만들어 원본과 비교했습니다. 사본이 아닌 쌍(다른 사람 ${C.other_n}쌍 · 같은 사람의 다른 사진 ${C.same_n}쌍)이 임계값을 넘으면 오탐입니다.`;
-  $("x4table").innerHTML = `<table class="xt"><tr><th>사본 종류</th><th>PDQ 가 찾음</th><th>SSCD 가 찾음</th><th>SSCD 최저</th><th>SSCD 중앙값</th></tr>${C.variants.map(v =>
-    `<tr><td>${esc(v.name)}</td><td>${v.pdq_found} / ${v.n}</td><td><b>${v.sscd_found} / ${v.n}</b></td><td>${v.sscd_min.toFixed(3)}</td><td>${v.sscd_median.toFixed(3)}</td></tr>`).join("")}
-    <tr><td>사본이 아닌 쌍 — 다른 사람</td><td colspan="2">임계값을 넘은 쌍 <b>${C.other_over}</b> / ${C.other_n}</td><td colspan="2">최고 ${C.other_max ?? "–"}</td></tr>
-    <tr><td>사본이 아닌 쌍 — 같은 사람의 다른 사진</td><td colspan="2">임계값을 넘은 쌍 <b>${C.same_over}</b> / ${C.same_n}</td><td colspan="2">최고 ${C.same_max ?? "–"}</td></tr></table>`;
+  $("x4title").textContent = `사본 ${tot}장 중 ${C.variants.reduce((a, v) => a + v.found, 0)}장을 찾았습니다 (PDQ ${pdq}장 · SSCD ${sscd}장)`;
+  $("x4sub").textContent = `사진 3장 중 1장씩 골라 ${C.n_images}장마다 사본 ${C.variants.length}가지를 만들고, 원본에서 만든 조각 지문 ${C.n_tiles}개와 비교했습니다. 자르는 자리는 사진마다 다르게 골랐습니다. 사본이 아닌 쌍(다른 사람 ${C.other_n}쌍 · 같은 사람의 다른 사진 ${C.same_n}쌍)이 임계값을 넘으면 오탐입니다.`;
+  $("x4table").innerHTML = `<table class="xt"><tr><th>사본 종류</th><th>PDQ 가 찾음</th><th>SSCD: 사진 전체만</th><th>SSCD: 조각까지</th><th>합쳐서 찾음</th><th>SSCD 최저</th><th>SSCD 중앙값</th></tr>${C.variants.map(v =>
+    `<tr><td>${esc(v.name)}</td><td>${v.pdq_found} / ${v.n}</td><td>${v.whole_found} / ${v.n}</td><td>${v.sscd_found} / ${v.n}</td><td><b>${v.found} / ${v.n}</b></td><td>${v.sscd_min.toFixed(3)}</td><td>${v.sscd_median.toFixed(3)}</td></tr>`).join("")}
+    <tr><td>사본이 아닌 쌍 — 다른 사람</td><td colspan="4">임계값을 넘은 쌍 <b>${C.other_over}</b> / ${C.other_n}</td><td colspan="2">최고 ${C.other_max ?? "–"}</td></tr>
+    <tr><td>사본이 아닌 쌍 — 같은 사람의 다른 사진</td><td colspan="4">임계값을 넘은 쌍 <b>${C.same_over}</b> / ${C.same_n}</td><td colspan="2">최고 ${C.same_max ?? "–"}</td></tr></table>`;
   const t = (x, k) => x ? `${k} 최고 ${x.score.toFixed(3)}: ${x.a} ↔ ${x.b}` : "";
   $("x4note").textContent = `사본 최저 ${C.copy_min.toFixed(3)}. ` + [t(C.other_top, "다른 사람"), t(C.same_top, "같은 사람")].filter(Boolean).join(" · ") +
     ". 원본끼리 이미 같은 사진이거나 같은 사람의 얼굴 크롭인 쌍은 사본 관계를 알 수 없어 뺐습니다.";

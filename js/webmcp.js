@@ -157,7 +157,7 @@ function makeImpl(hooks) {
                                         raised_by_remeasure: { genuine: R.exp5.genuine_raised.length, impostor: R.exp5.impostor_raised } } : null,
                copies: C ? { threshold: C.threshold, copy_min: C.copy_min, other_max: C.other_max, same_max: C.same_max,
                              false_copies: { other: `${C.other_over}/${C.other_n}`, same_person: `${C.same_over}/${C.same_n}` },
-                             found: Object.fromEntries(C.variants.map(v => [v.id, { pdq: `${v.pdq_found}/${v.n}`, sscd: `${v.sscd_found}/${v.n}` }])) } : null };
+                             found: Object.fromEntries(C.variants.map(v => [v.id, { pdq: `${v.pdq_found}/${v.n}`, sscd: `${v.sscd_found}/${v.n}`, either: `${v.found}/${v.n}` }])) } : null };
     },
   };
 }

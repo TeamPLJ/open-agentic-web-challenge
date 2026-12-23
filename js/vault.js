@@ -98,7 +98,7 @@ export class CaseVault {
     return new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv, additionalData: enc.encode(cid) }, c.key, ct));
   }
 
-  /** 임베딩 2종(차원이 서로 다름: AuraFace 512 · SFace 128) + SSCD 지문(512, 없으면 0) + PDQ 지문 → 사건 키로 암호화한 레코드
+  /** 임베딩 2종(차원이 서로 다름: AuraFace 512 · SFace 128) + SSCD 조각 지문(512 × 조각 수, 없으면 0) + PDQ 지문 → 사건 키로 암호화한 레코드
    *  평문 배치: [AuraFace | SFace | SSCD] float32 + PDQ 32바이트 */
   async addRecord(cid, a, b, pdqHex, sscd = null) {
     const c = this.get(cid);
@@ -138,7 +138,7 @@ export class CaseVault {
     const c = this.get(cid);
     if (!c.template) throw new Error("먼저 03에서 '식별 레코드 만들기'를 하세요 (템플릿이 없습니다)");
     const t = c.template, v = new Float32Array((await this._dec(c, cid, t.iv, t.ct)).buffer);
-    const pdqs = [], sscds = [];   // 사본 지문은 평균 내지 않고 사진마다 따로 씀
+    const pdqs = [], sscds = [];   // 사본 지문은 평균 내지 않고 사진마다 따로 씀 (sscds 는 사진마다 조각 지문을 이은 배열)
     for (const r of c.records) {
       const raw = await this._dec(c, cid, r.iv, r.ct);
       pdqs.push(hex(raw.subarray(raw.byteLength - 32)));

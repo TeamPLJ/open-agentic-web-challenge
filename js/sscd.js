@@ -3,7 +3,8 @@
 // 전처리는 공식 예시와 같음: 사진 전체를 Pillow BILINEAR 로 320×320 (비율 무시) → 0~1 → ImageNet 평균·표준편차.
 // Pillow 의 정수(고정소수점) 계산을 그대로 옮김. 박준 님 브라우저 구현(web/js/sscd.js)을 바탕으로 함.
 import * as models from "./models.js";
-import { l2norm } from "./face.js";
+import { l2norm, dot } from "./face.js";
+import { crop } from "./imgops.js";
 
 const SIZE = 320;
 const MEAN = [0.485, 0.456, 0.406], STD = [0.229, 0.224, 0.225];
@@ -62,6 +63,32 @@ export function sscdInput(img) {
   for (let i = 0; i < plane; i++) for (let c = 0; c < 3; c++) x[c * plane + i] = (small.data[i * 3 + c] / 255 - MEAN[c]) / STD[c];
   small.data.fill(0);
   return { data: x, dims: [1, 3, SIZE, SIZE] };
+}
+
+/** 접수한 사진에서 지문을 만들 조각 15개: [배율, 왼쪽, 위] (사진 크기를 1로 봄).
+ *  사진 전체 1 · 가로세로 70% 조각 5(네 모서리와 가운데) · 50% 조각 9(3×3). 잘린 사본은 전체보다 비슷한 조각과 훨씬 잘 맞음 */
+export const SSCD_DIM = 512;
+export const SSCD_TILES = [[1, 0, 0], [0.7, 0, 0], [0.7, 0.3, 0], [0.7, 0.15, 0.15], [0.7, 0, 0.3], [0.7, 0.3, 0.3],
+  ...[0, 0.25, 0.5].flatMap(y => [0, 0.25, 0.5].map(x => [0.5, x, y]))];
+
+/** 접수한 사진 → 조각 지문을 차례로 이은 배열 (맨 앞 512개가 사진 전체의 지문). 모델이 없으면 null */
+export async function sscdTiles(img) {
+  if (!models.has("sscd")) return null;
+  const out = new Float32Array(SSCD_TILES.length * SSCD_DIM);
+  for (const [k, [s, x, y]] of SSCD_TILES.entries()) {
+    const t = s === 1 ? img : crop(img, x * img.w, y * img.h, s * img.w, s * img.h);
+    const d = await sscdDescriptor(t);
+    out.set(d, k * SSCD_DIM); d.fill(0);
+    if (t !== img) t.data.fill(0);
+  }
+  return out;
+}
+
+/** 대조할 사진의 지문 하나 ↔ 조각 지문들 → 가장 높은 유사도 */
+export function tilesSimilarity(tiles, d) {
+  let best = -1;
+  for (let k = 0; k < tiles.length; k += SSCD_DIM) best = Math.max(best, dot(d, tiles.subarray(k, k + SSCD_DIM)));
+  return best;
 }
 
 /** 사진 전체 → 512차원 지문 (길이 1). SSCD 모델을 불러오지 않았으면 null */
