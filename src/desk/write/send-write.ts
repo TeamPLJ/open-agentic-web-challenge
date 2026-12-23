@@ -91,6 +91,7 @@ export type Reservation = {
 
 export type SendOutcome = {
   receiptId?: unknown;
+  rejectCode?: unknown;
 };
 
 export type WritePorts = {
@@ -103,6 +104,8 @@ export type WritePorts = {
   reserve(reservation: Reservation): { remaining: number } | null;
   /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
   send(args: WriteBody): Promise<SendOutcome>;
+  /** Rejection codes the target site documents as final. Any other code stays unresolved. */
+  documentedRejectCodes?: readonly string[];
 };
 
 export type WriteResult =
@@ -116,6 +119,8 @@ export type WriteResult =
       attempted: true;
       remaining: number;
       calls: 1;
+      /** Present only when the site answered with a documented rejection code and no receipt. */
+      rejectCode?: string;
     };
 
 const BINDING_KEYS = [
@@ -246,6 +251,12 @@ function isReceipted(outcome: SendOutcome | undefined): boolean {
   return typeof outcome?.receiptId === "string" && outcome.receiptId.trim() !== "";
 }
 
+/** A rejection code counts as final only when the site documents it. */
+function documentedRejection(outcome: SendOutcome | undefined, documented: readonly string[]): string | undefined {
+  const code = typeof outcome?.rejectCode === "string" ? outcome.rejectCode : undefined;
+  return code !== undefined && documented.includes(code) ? code : undefined;
+}
+
 /**
  * The R09 write seam for a single report. Reads the tab once, runs every check,
  * reserves quota, approval and the attempt together, and only then makes one call.
@@ -282,8 +293,10 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     outcome = undefined;
   }
 
+  const receipted = isReceipted(outcome);
+  const rejectCode = receipted ? undefined : documentedRejection(outcome, ports.documentedRejectCodes ?? []);
   return {
-    state: isReceipted(outcome) ? "SENT" : "UNRESOLVED",
+    state: receipted || rejectCode !== undefined ? "SENT" : "UNRESOLVED",
     args: body,
     site: binding.site,
     requestId: body.requestId,
@@ -291,5 +304,6 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     attempted: true,
     remaining: reserved.remaining,
     calls: 1,
+    ...(rejectCode !== undefined ? { rejectCode } : {}),
   };
 }
