@@ -129,3 +129,88 @@ describe("입력 형식", () => {
     });
   }
 });
+
+// 고른 항목의 hocon만 바꿔 돌립니다.
+const runAt = (hocon, change = {}) => run({ networks: [network({ hocon })], ...change });
+
+describe("정의 주소 검사", () => {
+  test("이슈 6: 다른 출처의 절대 주소는 STOP, 접촉 0회", async () => {
+    assert.deepStrictEqual(await runAt("https://other.example/x.json"), {
+      result: STOP,
+      reason: "DEFINITION_CROSS_ORIGIN",
+    });
+    assert.equal(calls, 0);
+  });
+
+  const stops = [
+    ["이슈 7: // 주소", "//other.example/a", "DEFINITION_PROTOCOL_RELATIVE"],
+    ["//는 승인 출처를 가리켜도", "//social.example/a", "DEFINITION_PROTOCOL_RELATIVE"],
+    ["이슈 8: http 주소", "http://social.example/q", "DEFINITION_NOT_HTTPS"],
+  ];
+  for (const [title, hocon, reason] of stops) {
+    test(`${title}: STOP, 접촉 0회`, async () => {
+      assert.deepStrictEqual(await runAt(hocon), { result: STOP, reason });
+      assert.equal(calls, 0);
+    });
+  }
+
+  test("/로 시작하는 주소는 애매해서 INVALID, 접촉 0회", async () => {
+    for (const hocon of ["/social.network.json", "/"]) {
+      assert.deepStrictEqual(
+        await runAt(hocon),
+        { result: INVALID, reason: "DEFINITION_ROOT_RELATIVE" },
+        hocon,
+      );
+    }
+    assert.equal(calls, 0);
+  });
+
+  // URL 해석기는 앞 공백과 탭·개행을 버리고 \를 /로 읽습니다. 그렇게 읽은 모양으로 판정합니다.
+  test("//와 /를 다르게 적어도 같은 판정", async () => {
+    for (const hocon of ["\\\\other.example/a", "/\\other.example/a", " //social.example/a", "/\t/social.example/a"]) {
+      assert.deepStrictEqual(
+        await runAt(hocon),
+        { result: STOP, reason: "DEFINITION_PROTOCOL_RELATIVE" },
+        JSON.stringify(hocon),
+      );
+    }
+    for (const hocon of ["\\social.network.json", " /social.network.json", "\n/a"]) {
+      assert.deepStrictEqual((await runAt(hocon)).result, INVALID, JSON.stringify(hocon));
+    }
+    assert.equal(calls, 0);
+  });
+
+  test("URL로 해석할 수 없는 값은 INVALID", async () => {
+    assert.deepStrictEqual(await runAt("https://[bad"), {
+      result: INVALID,
+      reason: "DEFINITION_BAD_URL",
+    });
+    assert.equal(calls, 0);
+  });
+
+  test("승인 출처 안의 주소는 통과하고 적힌 값 그대로 돌려준다", async () => {
+    for (const hocon of [
+      "./social.network.json",
+      "defs/social.network.json",
+      "../social.network.json",
+      "https://social.example/defs/social.network.json",
+      "https://social.example:443/social.network.json",
+    ]) {
+      assert.deepStrictEqual(
+        (await runAt(hocon)).result,
+        { network: "SOCIAL", definition: hocon },
+        hocon,
+      );
+    }
+    assert.equal(calls, 0);
+  });
+
+  test("승인한 출처 자체가 http면 상대 경로도 STOP", async () => {
+    const insecure = "http://social.example";
+    assert.deepStrictEqual(await run({ origin: insecure, approved: insecure }), {
+      result: STOP,
+      reason: "DEFINITION_NOT_HTTPS",
+    });
+    assert.equal(calls, 0);
+  });
+});

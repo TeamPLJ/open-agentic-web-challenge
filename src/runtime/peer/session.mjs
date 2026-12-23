@@ -15,6 +15,11 @@ const MESSAGES = {
   COOKIES_REQUESTED: "Stopped because cookies were requested. Public files are read without cookies.",
   ORIGIN_NOT_APPROVED: "This site has not been approved. Approve it to continue.",
   NAME_NOT_FOUND: "No partner network has exactly the requested name.",
+  DEFINITION_PROTOCOL_RELATIVE: "Stopped because the definition address starts with //.",
+  DEFINITION_ROOT_RELATIVE: "The definition address starts with /, so its location is ambiguous.",
+  DEFINITION_BAD_URL: "The definition address is not a valid URL.",
+  DEFINITION_NOT_HTTPS: "Stopped because the definition address does not use HTTPS.",
+  DEFINITION_CROSS_ORIGIN: "Stopped because the definition is on a different site from the one you approved.",
   SETTINGS_CHANGED:
     "Your settings changed, so the earlier approval was discarded. Approve this site again to continue.",
   CONSENT_WITHDRAWN:

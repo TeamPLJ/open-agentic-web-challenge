@@ -180,6 +180,16 @@ describe("화면에 보일 이유", () => {
     }
   });
 
+  test("정의 주소에서 멈춘 이유도 따로 알려 준다", async () => {
+    const generic = "Stopped before using the partner network.";
+    for (const hocon of ["//other.example/a", "/a.json", "https://[", "http://social.example/q", "https://other.example/x"]) {
+      const networks = [{ ...base().networks[0], hocon }];
+      const { reason, message } = await run(approvedSession(), { networks });
+      assert.match(reason, /^DEFINITION_/, hocon);
+      assert.notEqual(message, generic, hocon);
+    }
+  });
+
   test("성공에는 문구가 없다", async () => {
     assert.equal("message" in (await run(approvedSession())), false);
   });
