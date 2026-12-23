@@ -43,7 +43,7 @@ function received(url: string, body: unknown, status = 200) {
 // In tests only, route the two D04 fixture names to ephemeral loopback servers.
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
-  addresses?: string[]; aliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
+  addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
   markers?: string[];
 } = {}) {
   const calls: Call[] = [];
@@ -85,7 +85,10 @@ async function open(t: TestContext, options: {
   });
   const desk = startInvestigation({ ...owner, type: "NCII", types: ["NCII", "SYNTHETIC"], intimate: true,
     subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
-    captures: options.aliases?.map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })) },
+    captures: [
+      ...(options.aliases ?? []).map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })),
+      ...(options.socialAliases ?? []).map(edited => ({ site: "SOCIAL", ocr: "review", edited, confirmed: true })),
+    ] },
   site => contexts.get(site));
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
@@ -821,4 +824,112 @@ test("a discovered missing tool ends the clue even if discovery consumed the las
   assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "END_CLUE", code: "UNSUPPORTED" });
   assert.equal(reads.continuation(), undefined);
   assert.equal(reads.report().attempts.length, 0);
+});
+
+test("a hold blocks new sends, while another already transmitted, valid reply still reaches D08", async t => {
+  for (const mode of ["unknown", "rate", "shared"]) await t.test(mode, async t => {
+    const entered = deferred(), wait = deferred();
+    const { reads, clues, allow, perform, sent } = await open(t, { intercept: async (call, send) => {
+      const target = call.body?.params?.arguments?.postId;
+      if (target === "52") { entered.release(); await wait.ready; }
+      if (target === "51") return received(video + "/mcp", {}, mode === "rate" ? 429 : 503);
+      return send();
+    } });
+    allow("VIDEO");
+    const [a, b] = clues("VIDEO");
+    const other = perform(b);
+    await entered.ready;
+    if (mode === "shared") reads.stopWorkers();
+    else assert.equal((await perform(a)).state, mode === "rate" ? "RATE_LIMIT" : "HOLD");
+    wait.release();
+    assert.equal((await other).state, "MATCH");
+    assert.equal(reads.progress().investigated, 1);
+    assert.equal(reads.report().evidence, 1);
+    assert.equal(sent().length, mode === "shared" ? 1 : 2);
+    assert.equal(reads.continuation(), undefined);
+  });
+});
+
+test("an executor deadline before tools/call pauses the unfinished step instead of classifying an unknown tool error", async t => {
+  for (const phase of ["definition", "selection"]) await t.test(phase, async t => {
+    const config = localLimits();
+    config.limits.seconds = 1;
+    config.maximum.seconds = 31;
+    let slow = true;
+    const { reads, allow, calls, sent, perform, clues } = await open(t, { config, addresses: [urls[0]],
+      propose: async (request, signal) => {
+        if (slow && phase === "selection") return new Promise(() => {});
+        return exactTool(request, signal);
+      },
+      intercept: async (call, send) => {
+        if (slow && phase === call.phase) return new Promise<Response>(() => {});
+        return send();
+      } });
+    allow("VIDEO");
+    const reply = await perform(clues("VIDEO")[0]);
+    assert.equal(sent().length, 0);
+    assert.deepEqual(reply, { state: "OVER_BUDGET", limit: "seconds" });
+    const item = reads.continuation()!;
+    assert.equal(item.change.limit, "seconds");
+    assert.equal(item.change.amount, 30);
+    assert.equal(item.completed.length, phase === "selection" ? 5 : 1);
+    slow = false;
+    assert.equal((await reads.resume(item)).state, "MATCH");
+    assert.equal((await reads.resume(item)).state, "STOP");
+    assert.equal(sent().length, 1);
+    assert.equal(calls.filter(x => x.phase === "manifest").length, 1);
+    assert.equal(reads.report().used.remote, phase === "selection" ? 6 : 7);
+    assert.equal(reads.report().limits.seconds, 31);
+  });
+});
+
+test("D07 tried follows just the chosen alias across separately approved sites", async t => {
+  const { reads, allow, clues, perform, sent } = await open(t, { addresses: [], aliases: ["demo"],
+    socialAliases: ["demo", "orbit"], intercept: async (call, send) => {
+      if (call.site !== "VIDEO" || call.phase !== "tools/call") return send();
+      return received(video + "/mcp", { jsonrpc: "2.0", id: call.body!.id,
+        result: { isError: false, structuredContent: { code: "EMPTY" } } });
+    } });
+  allow("VIDEO");
+  allow("SOCIAL");
+  assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "REPLAN", code: "EMPTY" });
+  const alternatives = reads.view().clues;
+  assert.deepEqual(alternatives.map(item => item.tried), [["VIDEO"], []]);
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  assert.deepEqual(sent().map(call => call.site), ["VIDEO", "SOCIAL"]);
+});
+
+test("a timeout after sending the actual tool cannot trigger an automatic repeat", async t => {
+  const config = localLimits();
+  config.limits.seconds = 1;
+  const { reads, allow, sent, perform, clues } = await open(t, { config,
+    intercept: (call, send) => call.phase === "tools/call" ? new Promise<Response>(() => {}) : send() });
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  assert.equal((await perform(a)).state, "HOLD");
+  assert.equal(reads.continuation(), undefined);
+  assert.equal((await perform(a)).state, "STOP");
+  assert.equal((await perform(b)).state, "STOP");
+  assert.equal(sent().length, 1);
+  assert.equal(reads.report().used.remote, 6);
+});
+
+test("an unrelated site error never discards an already paid response from the other site", async t => {
+  const entered = deferred(), wait = deferred();
+  const { reads, allow, clues, perform } = await open(t, { intercept: async (call, send) => {
+    if (call.phase === "tools/call") {
+      if (call.site === "VIDEO") { entered.release(); await wait.ready; }
+      else return received(social + "/mcp", {}, 503);
+    }
+    return send();
+  } });
+  allow("VIDEO");
+  allow("SOCIAL");
+  const live = perform(clues("VIDEO")[0]);
+  await entered.ready;
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "HOLD");
+  wait.release();
+  assert.equal((await live).state, "MATCH");
+  assert.equal(reads.progress().investigated, 1);
+  assert.equal(reads.report().used.remote, 12);
 });

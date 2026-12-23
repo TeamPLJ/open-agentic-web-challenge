@@ -40,8 +40,7 @@ export async function select(input: Dispatch, propose: Propose, connection: Awai
       try {
         if (!ready()) throw new PeerError("WITHDRAWN");
         ledger.internal("selection", peer.delegate, site);
-        const timeout = AbortSignal.any([access.signal, AbortSignal.timeout(ledger.availableMs())]);
-        return await bounded(timeout, () => propose(request, timeout));
+        return await bounded(access.signal, ledger, signal => propose(request, signal));
       } catch (error) {
         blocked = error;
         throw error;

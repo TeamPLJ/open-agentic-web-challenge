@@ -35,6 +35,8 @@ try {
   page.setDefaultTimeout(7000);
   const sent = [], errors = [], extra = [];
   let setup = "ready";
+  let waitForFrame;
+  let frameSending;
   page.on("pageerror", error => errors.push(error.message));
   await page.route("**/*", async route => {
     const request = route.request();
@@ -46,8 +48,8 @@ try {
       const inject = `
         import { localLimits } from "/desk/executor/read-ledger.js";
         const config = localLimits();
-        config.limits.remote = 6;
-        config.maximum.remote = 8;
+        config.limits.remote = ${["both", "rate"].includes(setup) ? 16 : 6};
+        config.maximum.remote = ${["both", "rate"].includes(setup) ? 16 : 8};
         const fixture = new Map();
         for (const site of ["VIDEO", "SOCIAL"]) fixture.set(site, {
           site, tab: "T", account: "A", space: 1, session: "S", expires: Date.now() + 60000,
@@ -55,7 +57,7 @@ try {
         const investigation = investigationPanel(${setup === "blocked" ? "new Map()" : "fixture"}, {
           config,
           choose: async ({ clues, types }) => {
-            const { site, clue, clueRef } = clues[0];
+            const { site, clue, clueRef } = clues.find(item => item.site === "VIDEO") ?? clues[0];
             return { site, clue, clueRef, type: types[0] };
           },
           propose: async ({ target }) => ({ action: "get_post_public", args: target }),
@@ -71,6 +73,13 @@ try {
     }
     const body = request.postDataJSON();
     if (request.method() !== "OPTIONS") sent.push({ origin: url.origin, phase: body?.method ?? url.pathname });
+    if (setup === "rate" && url.origin === "https://video.example" && body?.method === "tools/call") {
+      return route.fulfill({ status: 429, headers: { "Access-Control-Allow-Origin": origin }, body: "" });
+    }
+    if (waitForFrame && body?.params?.arguments?.postId === "51") {
+      frameSending.resolve();
+      await waitForFrame.promise;
+    }
     const headers = { Origin: origin };
     if (body) headers["Content-Type"] = "application/json";
     const response = await fetch(peers.get(url.origin) + url.pathname, {
@@ -95,7 +104,11 @@ try {
     await form.locator("[name=region]").selectOption("US");
     await form.locator("[value=NCII]").check();
     await form.locator("[name=intimate]").selectOption("unknown");
-    await form.locator("[name=addresses]").fill(site === "VIDEO"
+    const both = setup === "both" || setup === "rate";
+    await form.locator("[name=addresses]").fill(both
+      ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://social.example/PHOTO/17"
+      : setup === "double" ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://video.example/VIDEO/40"
+      : site === "VIDEO"
       ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52"
       : "https://social.example/PROFILE/17\nhttps://social.example/PHOTO/17");
     const allowed = form.locator("[name=" + site + "]");
@@ -104,6 +117,7 @@ try {
     assert.ok(label.includes("https://" + site.toLowerCase() + ".example"));
     assert.equal(await allowed.isChecked(), false);
     await allowed.check();
+    if (both) await form.locator("[name=SOCIAL]").check();
     assert.equal(sent.length, before);
     await click("Review investigation");
   }
@@ -140,10 +154,47 @@ try {
   assert.match(await page.locator("#lookup-error").innerText(), /Window blocked/);
   await click("Open Frame window");
   assert.equal(sent.length, 13);
+  setup = "both";
+  for (const renew of [false, true]) {
+    frameSending = Promise.withResolvers();
+    waitForFrame = Promise.withResolvers();
+    const count = sent.length;
+    await begin();
+    await frameSending.promise;
+    await click("Withdraw Weave permission");
+    if (renew) await click("Approve Weave lookup");
+    waitForFrame.resolve();
+    await see("Public posts checked: " + (renew ? 3 : 2));
+    assert.equal(sent.length, count + (renew ? 13 : 7));
+    assert.equal(sent.slice(count).filter(s => s.phase === "tools/call").length, renew ? 3 : 2);
+  }
+  setup = "double";
+  const first = sent.length;
+  await begin();
+  await see("Used 6 of 6 remote calls");
+  const remaining = await page.evaluate(() => {
+    const button = document.querySelector("#checks button");
+    button.click();
+    const count = document.querySelectorAll("#checks button").length;
+    button.click();
+    document.querySelector("#checks button")?.click();
+    return count;
+  });
+  await see("Public posts checked: 3");
+  assert.equal(sent.length, first + 8);
+  assert.equal(remaining, 0);
+  const after = sent.length;
+  setup = "rate";
+  await begin();
+  await see("Public posts checked: 1");
+  assert.match(await page.locator("#lookup-error").innerText(), /Frame.*limited/);
+  assert.equal(sent.length, after + 12);
+  assert.deepEqual(sent.slice(after).filter(s => s.phase === "tools/call").map(s => s.origin),
+    ["https://video.example", "https://social.example"]);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);
-  console.log("PASS D17: exact origin, two real loopback peers, view, continue, withdrawal, settings, blocked window, mobile.");
+  console.log("PASS D17: origin, two loopback peers, view, double click, live withdrawal, 429, settings, window, mobile.");
 } finally {
   server.kill();
   for (const local of servers) { local.close(); local.closeAllConnections(); }

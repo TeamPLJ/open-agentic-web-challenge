@@ -2,7 +2,7 @@ import { exact, record, serviceAt, validAlias, validId, type Site, type Obj } fr
 import type { LookupFailure } from "../../runtime/engine/next-action.ts";
 import { checkPublicNetworks } from "../../runtime/network/index.mjs";
 import { createPeerSession } from "../../runtime/peer/session.mjs";
-import type { ReadLedger } from "./read-ledger.ts";
+import { Blocked, type ReadLedger } from "./read-ledger.ts";
 
 export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | LookupFailure;
 export class PeerError extends Error {
@@ -76,14 +76,24 @@ function availableTools(agent: Agent, site: Site, tools: unknown): Tool[] {
 }
 
 // Even an uncooperative model or transport cannot keep an execution slot after withdrawal.
-export async function bounded<T>(signal: AbortSignal, operation: () => Promise<T>): Promise<T> {
+export async function bounded<T>(lifetime: AbortSignal, ledger: ReadLedger,
+  operation: (signal: AbortSignal) => Promise<T>, resumable = true): Promise<T> {
+  const timer = AbortSignal.timeout(ledger.availableMs());
+  const signal = AbortSignal.any([lifetime, timer]);
   signal.throwIfAborted();
   let reject!: (reason: unknown) => void;
   const cancellation = new Promise<never>((_, fail) => { reject = fail; });
   const stop = () => reject(signal.reason);
   signal.addEventListener("abort", stop, { once: true });
   try {
-    return await Promise.race([operation(), cancellation]);
+    return await Promise.race([operation(signal), cancellation]);
+  } catch (error) {
+    // Only the executor's own time limit is extendable. A lost tools/call
+    // remains an unknown outcome, even when the cause was a timeout.
+    if (resumable && timer.aborted && signal.reason === timer.reason && !lifetime.aborted) {
+      throw new Blocked({ state: "OVER_BUDGET", limit: "seconds" });
+    }
+    throw error;
   } finally {
     signal.removeEventListener("abort", stop);
   }
@@ -92,7 +102,7 @@ export async function bounded<T>(signal: AbortSignal, operation: () => Promise<T
 /** One peer belongs to one live D05 authority. The approved origin is the only
  * source of addresses. Returned URLs and tool names never decide where to send. */
 export function createPublicPeer(site: Site, origin: string, signal: AbortSignal, ledger: ReadLedger,
-  current: () => boolean) {
+  authorized: () => boolean, canStart: () => boolean) {
   const peer = createPeerSession();
   peer.approve(origin);
   const delegate = origin + "/" + site;
@@ -106,19 +116,16 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   let preparing: Promise<void> | undefined;
 
   function check() {
-    if (!current() || signal.aborted) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
-  }
-  function deadline() {
-    return AbortSignal.any([signal, AbortSignal.timeout(ledger.availableMs())]);
+    if (signal.aborted || !authorized()) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
   }
 
   async function exchange(phase: Setup | "tools/call", url: string, body?: string) {
-    const timeout = deadline();
     const init: RequestInit = { credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer",
-      cache: "no-store", signal: timeout, method: body ? "POST" : "GET", body };
+      cache: "no-store", method: body ? "POST" : "GET", body };
     if (body) init.headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream",
       ...(phase === "initialize" ? {} : { "MCP-Protocol-Version": protocol }) };
-    return bounded(timeout, async () => {
+    return bounded(signal, ledger, async timeout => {
+      init.signal = timeout;
       let pending!: Promise<Response>;
       const send = () => {
         pending = fetch(url, init);
@@ -127,7 +134,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       if (phase === "tools/call") send(); // R08 just reserved this request.
       else {
         check();
-        ledger.remote(phase, site, delegate, send);
+        if (!canStart() || !ledger.remote(phase, site, delegate, send)) throw new PeerError("WITHDRAWN");
       }
       const response = await pending;
       if (response.redirected || response.type === "opaqueredirect" || response.url !== url) throw invalid();
@@ -143,7 +150,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       check();
       if (bytes.byteLength > 1_048_576 || (notification && bytes.byteLength !== 0)) throw invalid();
       return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-    });
+    }, phase !== "tools/call");
   }
 
   async function rpc(method: Method, params?: Obj): Promise<Obj> {

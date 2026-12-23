@@ -40,6 +40,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
   let ended = false;
   let message = "";
   let viewing = false;
+  let running = false;
+  let rerun = false;
   const waiting = new Set<Site>();
 
   function approve(site: Site, choice: Consent) {
@@ -64,9 +66,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
       line.textContent = source + " ";
       if (active) {
         line.append(button("Withdraw " + names[site] + " permission", () => {
-          revision++;
           reads.withdraw(site);
           message = "";
+          if (running) rerun = true;
           draw();
         }));
       } else {
@@ -113,31 +115,47 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
   }
 
   async function advance(item?: NonNullable<ReturnType<Reads["continuation"]>>) {
-    const active = ++revision;
-    draw();
+    if (running) {
+      rerun = true;
+      draw();
+      return;
+    }
+    const active = revision;
+    if (!item) draw();
     if (!runtime || ended || viewing) return;
+    running = true;
     const valid = () => active === revision && !ended && !viewing;
     try {
       if (item) {
-        const resumed = await reads.resume(item);
+        // Consume the tab's one-use decision before drawing. A second click
+        // must never replace the current loop or display a stale offer.
+        const resuming = reads.resume(item);
+        draw();
+        const resumed = await resuming;
         if (!valid() || resumed.state === "STOP") return;
       }
       while (valid() && reads.progress().state === "REPLAN") {
         const step = reads.step(runtime.choose);
         draw();
         const reply = await step;
-        if (!valid() || !["MATCH", "REPLAN", "CHECKED_LOCAL"].includes(reply.state)) break;
+        if (!valid() || !["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT"].includes(reply.state)) break;
       }
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
     } finally {
+      running = false;
       if (valid()) draw();
+      if (rerun && !ended && !viewing) {
+        rerun = false;
+        void advance();
+      }
     }
   }
 
   function changeSettings() {
     if (ended) return;
     revision++;
+    rerun = false;
     waiting.clear();
     reads.changeSettings();
     message = "Settings changed. Previous permissions have ended. Completed calls are still counted.";

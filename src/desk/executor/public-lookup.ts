@@ -88,7 +88,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     tabId = access.context.tab;
     const { signal } = access;
     const grant = access.grant.grant;
-    const peer = createPublicPeer(site, origin, signal, ledger, () => permitted(channel));
+    const peer = createPublicPeer(site, origin, signal, ledger, () => !!live(channel), () => permitted(channel));
     const channel: Channel = { site, grant, signal, peer, latest: new Map(), tried: new Set() };
     if (!ledger.allows(site)) {
       channel.blocked = "RATE_LIMIT";
@@ -470,8 +470,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       answer = await ledger.run(action.signal, async () => {
         const context = view();
         ledger.internal("planning");
-        const timeout = AbortSignal.any([action.signal, AbortSignal.timeout(ledger.availableMs())]);
-        return bounded(timeout, () => choose(context, timeout));
+        return bounded(action.signal, ledger, signal => choose(context, signal));
       });
     } catch (error) {
       return error instanceof Blocked ? error.reason : held;
