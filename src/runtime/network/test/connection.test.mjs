@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { checkSiteNetworks } from "../site.mjs";
 import { checkSitePublicList } from "../../public/index.mjs";
 import { virtualDeskDefinition } from "./cases.mjs";
+import { createFakeFetch } from "./fixtures/fake-fetch.mjs";
 
 const SITE_MJS = fileURLToPath(new URL("../site.mjs", import.meta.url));
 const FAKE_FETCH = new URL("./fixtures/fake-fetch.mjs", import.meta.url).href;
@@ -60,14 +61,7 @@ describe("명령줄은 거절 사유와 경고를 알린다", () => {
 
 // 원격 요청을 모두 기록합니다. 전역 fetch도 감시해 R01이 받은 fetchImpl 밖의 요청까지 잡습니다.
 async function withRecordedFetch(files, run) {
-  const calls = [];
-  const fetchImpl = async (url) => {
-    calls.push(String(url));
-    const { pathname } = new URL(url);
-    const headers = { "access-control-allow-origin": "*" };
-    if (!Object.hasOwn(files, pathname)) return new Response("not found", { status: 404, headers });
-    return new Response(JSON.stringify(files[pathname]), { status: 200, headers });
-  };
+  const { fetchImpl, calls } = createFakeFetch(files);
   const original = globalThis.fetch;
   globalThis.fetch = fetchImpl;
   try {
@@ -91,22 +85,18 @@ const deskFiles = (definition = virtualDeskDefinition()) => ({
 });
 
 describe("R01이 게시한 정의 → start와 available", () => {
-  for (const [site, folder, front] of [
-    ["social", "social-agent", "SocialAgent"],
-    ["video", "video-agent", "VideoAgent"],
-  ]) {
-    test(`게시용 ${site} 매니페스트와 저장소의 실제 정의`, async () => {
-      const read = (path) => JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
-      const files = {
-        "/agent-manifest.json": read(`../../public/site/${site}/agent-manifest.json`),
-        [`/${site}.network.json`]: read(`../../../platform/${folder}/${site}.network.json`),
-      };
-      const { value } = await withRecordedFetch(files, (fetchImpl) =>
-        checkSiteNetworks("https://site.example", { fetchImpl }),
-      );
-      assert.deepEqual(value.networks.map(({ output }) => output), [{ start: front, available: [] }]);
-    });
-  }
+  test("게시용 DESK 매니페스트(llm_router·allowed_peers 포함)와 desk.network.json", async () => {
+    const read = (name) => JSON.parse(readFileSync(new URL(`../../public/site/desk/${name}`, import.meta.url), "utf8"));
+    const manifest = read("agent-manifest.json");
+    const files = { "/agent-manifest.json": manifest, "/desk.network.json": read("desk.network.json") };
+    const { value } = await withRecordedFetch(files, (fetchImpl) =>
+      checkSiteNetworks("https://desk.example", { fetchImpl }),
+    );
+    assert.deepEqual(value.publicList, { networks: manifest.networks });
+    assert.deepEqual(value.networks.map(({ output, problems }) => ({ output, problems })), [
+      { output: { start: "Intake", available: ["SOCIAL", "VIDEO"] }, problems: [] },
+    ]);
+  });
 });
 
 describe("다음 단계는 start가 있을 때만 시작한다", () => {

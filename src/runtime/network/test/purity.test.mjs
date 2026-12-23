@@ -8,7 +8,7 @@ import { checkNetworkDefinition, checkPublicNetworks, toDefinitionInput, checkDe
 import { judgeCounterexamples, converterCases, schemaCases, schemaCaseDefinition, virtualDeskDefinition, DESK_ENTRY } from "./cases.mjs";
 
 const spec = JSON.parse(readFileSync(new URL("./fixtures/R02.json", import.meta.url), "utf8"));
-const PURE_FILES = ["judge.mjs", "from-public-list.mjs", "schema.mjs", "index.mjs"];
+const PURE_FILES = ["objects.mjs", "judge.mjs", "from-public-list.mjs", "schema.mjs", "index.mjs"];
 
 const FORBIDDEN = [
   /\bfetch\b/, /XMLHttpRequest/, /WebSocket/, /EventSource/, /sendBeacon/, /\bimport\s*\(/,

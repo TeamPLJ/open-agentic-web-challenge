@@ -7,9 +7,12 @@ import { checkNetworkDefinition, findRejection } from "./judge.mjs";
 import { fromPublicList } from "./from-public-list.mjs";
 import { checkDefinitionSchema } from "./schema.mjs";
 
-export { checkNetworkDefinition, INPUT_FIELDS, NAME_PATTERN, PEER_NAME_PATTERN } from "./judge.mjs";
-export { toDefinitionInput, fromPublicList, lookupDefinition, MALFORMED_PREFIX } from "./from-public-list.mjs";
-export { checkDefinitionSchema, isToolEntry } from "./schema.mjs";
+export { checkNetworkDefinition } from "./judge.mjs";
+export { toDefinitionInput } from "./from-public-list.mjs";
+export { checkDefinitionSchema } from "./schema.mjs";
+
+// 협력 참조가 가리키는 사이트입니다. "/이름"은 정의가 있는 사이트라 주소를 알 수 없어 빈 값으로 둡니다.
+const peerSite = (ref) => (ref.startsWith("/") ? "" : new URL(ref).host);
 
 // 통과는 시키되 알려야 하는 것들입니다. 판정 결과(output)는 바꾸지 않습니다.
 function findWarnings(definition, input, peerRefs) {
@@ -19,15 +22,23 @@ function findWarnings(definition, input, peerRefs) {
   if (input.agents.includes(input.front) && definition.tools[0]?.name !== input.front) {
     problems.push({ level: "WARN", rule: "front.not_first", path: "input.front" });
   }
-  // peerRefs와 input.peers는 같은 순서로 하나씩 쌓이므로 위치가 일치합니다.
-  const seen = new Set();
+  // input.peers는 peerRefs에서 이름만 뽑은 것이라 위치가 일치합니다.
+  const sitesByName = new Map();
   peerRefs.forEach(({ name, ref }, index) => {
     const path = `input.peers[${index}]`;
     // "/이름"은 Neuro SAN 전용 문법입니다. 공개 정의에는 전체 https 주소를 적습니다.
     if (ref.startsWith("/")) problems.push({ level: "WARN", rule: "peer.same_site", path });
+    // 규격은 http도 받지만 공개 정의에는 https 주소를 적기로 했고, 검사기도 WARN을 냅니다.
+    if (/^http:/i.test(ref)) problems.push({ level: "WARN", rule: "peer.not_https", path });
     // available은 이름을 한 번씩만 내므로, 지워지는 쪽을 경고로 남깁니다.
-    if (seen.has(name)) problems.push({ level: "WARN", rule: "peer.duplicate", path });
-    seen.add(name);
+    // 같은 사이트를 다시 적은 것과 이름만 같은 다른 사이트는 구분해 알립니다.
+    const site = peerSite(ref);
+    const sites = sitesByName.get(name) ?? new Set();
+    if (sites.size > 0) {
+      const rule = sites.has(site) ? "peer.duplicate" : "peer.name_shared";
+      problems.push({ level: "WARN", rule, path });
+    }
+    sitesByName.set(name, sites.add(site));
   });
   return problems;
 }

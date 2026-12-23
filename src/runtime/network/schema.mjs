@@ -8,20 +8,17 @@
 // 기준은 대회 검사 프로그램(conformance)의 network 검사입니다.
 //   FAIL  검사기가 FAIL로 보는 것, 또는 런타임이 실행할 수 없는 것 → 이 네트워크는 정의 거절
 //   WARN  검사기가 WARN으로만 보는 것 → 기록만 하고 거절하지 않음
-// 검사기를 통과하는 상대 정의(R03)를 R02가 더 엄격하게 거절하지 않도록 이 구분을 지킵니다.
+// 이보다 엄격하게 거절하는 곳은 README "검사기보다 엄격하게 거절하는 경우"에 모았습니다.
 //
 // 반환 { valid, problems: [{ level, rule, path }] }
 // problems에는 위치와 규칙만 남기고 정의 속 값은 남기지 않습니다 (키가 섞여 있어도 기록에 남지 않게).
-// import가 없고 네트워크 호출·저장·로그 출력이 없는 순수 함수입니다.
+// 같은 폴더의 objects.mjs만 가져오고 네트워크 호출·저장·로그 출력이 없는 순수 함수입니다.
 
-export const MAX_SCHEMA_DEPTH = 64;
+import { isPlainObject, hasOwn } from "./objects.mjs";
+
+const MAX_SCHEMA_DEPTH = 64;
 const JSON_TYPES = new Set(["object", "array", "string", "number", "integer", "boolean", "null"]);
 const SLY_DATA_DIRECTIONS = ["to_downstream", "to_upstream", "from_downstream"];
-
-const isPlainObject = (value) =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
 
 const isFilledString = (value) => typeof value === "string" && value.trim() !== "";
 

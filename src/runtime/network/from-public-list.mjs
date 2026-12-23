@@ -7,10 +7,11 @@
 // 이 파일은 판단하지 않습니다. 정의에 적힌 것을 칸에 맞게 옮기기만 하고,
 // 중복·미선언 참조·잘못된 이름도 지우거나 고치지 않고 그대로 옮겨 판정 함수가 거절하게 합니다.
 // 정의를 직접 내려받지 않습니다(명세 exclude). R01이 넘긴 definitions만 씁니다.
-// 같은 폴더의 schema.mjs와 judge.mjs만 가져오고 네트워크 호출·저장·로그 출력이 없어 브라우저에서도 그대로 돌아갑니다.
+// 같은 폴더 파일만 가져오고 네트워크 호출·저장·로그 출력이 없어 브라우저에서도 그대로 돌아갑니다.
 
 import { isToolEntry } from "./schema.mjs";
 import { NAME_PATTERN } from "./judge.mjs";
+import { isPlainObject, hasOwn } from "./objects.mjs";
 //
 // 자리만 남긴 값 (R03 incoming): R03은 network(단수)와 definition을 넘깁니다.
 // "상대 정의도 같은 검증을 통과한 뒤 조합"하므로, R03이 생기면 그 값을
@@ -19,18 +20,13 @@ import { NAME_PATTERN } from "./judge.mjs";
 
 // 정의에 문자열이 아닌 이름이나 알 수 없는 항목이 있을 때 넣는 표시입니다.
 // "#"은 이름 규칙에 맞지 않으므로 판정 함수가 반드시 거절합니다. 값을 지우지 않고 남기기 위한 장치입니다.
-export const MALFORMED_PREFIX = "#malformed:";
+const MALFORMED_PREFIX = "#malformed:";
 
 // 정의가 서버 전용 파일이나 설정을 가리키는 키입니다 (Neuro SAN 최상위 키). 남아 있으면 전개되지 않은 정의입니다.
 const PUBLISHER_FILE_KEYS = new Set(["llm_info_file", "toolbox_info_file"]);
 
 // 순환 객체 등으로 끝없이 내려가지 않도록 둔 깊이 한도입니다. 넘으면 전개를 확인하지 못한 것으로 봅니다.
-export const MAX_DEPTH = 64;
-
-const isPlainObject = (value) =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
-
-const hasOwn = (object, key) => Object.prototype.hasOwnProperty.call(object, key);
+const MAX_DEPTH = 64;
 
 function malformed(value) {
   let text;
@@ -78,8 +74,10 @@ function findsUnresolved(value, depth = 0, seen = new Set()) {
 // MCP 서버 주소 규칙
 //   Neuro SAN mcp_tools: 경로가 비었거나 경로 조각 중 "mcp"가 있음
 //   대회 검사기 N8: 주소에 "//mcp."나 ".mcp."가 있음 (https://mcp.example/search)
+const pathSegments = (url) => url.pathname.split("/").filter(Boolean);
+
 function isMcpUrl(url) {
-  const segments = url.pathname.split("/").filter(Boolean);
+  const segments = pathSegments(url);
   if (segments.length === 0 || segments.some((segment) => segment.toLowerCase() === "mcp")) return true;
   const address = `//${url.host}${url.pathname}`.toLowerCase();
   return address.includes("//mcp.") || address.includes(".mcp.");
@@ -120,10 +118,7 @@ function classifyReference(entry, out) {
       out.mcp.push({ url: entry, tools: undefined });
       return;
     }
-    const segments = url.pathname.split("/").filter(Boolean);
-    const name = segments[segments.length - 1];
-    out.peers.push(name);
-    out.peerRefs.push({ name, ref: entry });
+    out.peerRefs.push({ name: pathSegments(url).at(-1), ref: entry });
     return;
   }
 
@@ -134,7 +129,6 @@ function classifyReference(entry, out) {
       out.localRefs.push(entry);
       return;
     }
-    out.peers.push(path);
     out.peerRefs.push({ name: path, ref: entry });
     return;
   }
@@ -159,31 +153,28 @@ function linkSymbols(definition) {
 }
 
 // 공개 목록 항목의 hocon 값으로 R01 definitions에서 정의를 찾습니다. 없으면 undefined입니다.
-export function lookupDefinition(network, definitions) {
+function lookupDefinition(network, definitions) {
   const hocon = isPlainObject(network) ? network.hocon : undefined;
   if (typeof hocon !== "string" || !isPlainObject(definitions) || !hasOwn(definitions, hocon)) return undefined;
   return definitions[hocon];
 }
 
 // 공개 목록의 네트워크 항목 하나와 R01의 definitions로 판정 함수 입력을 만듭니다.
-// 반환 { input, peerRefs, mcp, localRefs }
+// 반환 { input, peerRefs, mcp }
 //   input      판정 함수에 그대로 넣을 명세 입력
 //   peerRefs   협력 네트워크 이름과 정의에 적힌 원래 참조 (R03 이름 조회용)
 //   mcp        MCP 서버 참조 (R02 입력 칸 밖, 뒤 작업용)
-//   localRefs  전개 안 된 로컬 참조 원문 (resolved = false의 근거)
 export function toDefinitionInput(network, definitions) {
-  const out = { references: [], peers: [], peerRefs: [], mcp: [], localRefs: [] };
+  const out = { references: [], peerRefs: [], mcp: [], localRefs: [] };
   const agents = [];
   const tools = [];
   let code = false;
 
   const front = isPlainObject(network) ? asName(network.front_man) : malformed(network);
-  const hocon = isPlainObject(network) ? network.hocon : undefined;
-  const found =
-    typeof hocon === "string" && isPlainObject(definitions) && hasOwn(definitions, hocon);
   const definition = lookupDefinition(network, definitions);
 
   // 정의를 받지 못했으면 전개 여부를 확인할 수 없으므로 resolved = false입니다.
+  const found = definition !== undefined;
   let resolved = found && !findsUnresolved(definition);
 
   const entries = isPlainObject(definition) && Array.isArray(definition.tools) ? definition.tools : [];
@@ -224,24 +215,22 @@ export function toDefinitionInput(network, definitions) {
       agents,
       tools,
       references,
-      peers: out.peers,
+      peers: out.peerRefs.map(({ name }) => name),
       resolved,
       code,
     },
     peerRefs: out.peerRefs,
     mcp: out.mcp,
-    localRefs: out.localRefs,
   };
 }
 
 // R01 결과 전체를 네트워크마다 변환합니다. R01이 배포 오류({ state: "INVALID" })면 빈 배열입니다.
-// 반환 [{ name, hocon, front_man, definition, input, peerRefs, mcp, localRefs }]
+// 반환 [{ name, front_man, definition, input, peerRefs, mcp }]
 //   definition은 R01이 넘긴 정의 그대로(복사하지 않음)이며 스키마 검증에 씁니다.
 export function fromPublicList(result, definitions) {
   if (!isPlainObject(result) || !Array.isArray(result.networks)) return [];
   return result.networks.map((network) => ({
     name: isPlainObject(network) ? network.name : undefined,
-    hocon: isPlainObject(network) ? network.hocon : undefined,
     front_man: isPlainObject(network) ? network.front_man : undefined,
     definition: lookupDefinition(network, definitions),
     ...toDefinitionInput(network, definitions),

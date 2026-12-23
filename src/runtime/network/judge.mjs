@@ -4,9 +4,11 @@
 // 출력  성공 → { start, available }                                    (진입점과 협력 사이트)
 //       실패 → { state: "INVALID" }                                     (정의 거절)
 //
-// 이 함수는 순수 함수입니다. import가 없고, 네트워크 호출·모델 호출·저장·로그 출력을 하지 않습니다.
+// 이 함수는 순수 함수입니다. 같은 폴더의 objects.mjs만 가져오고, 네트워크 호출·모델 호출·저장·로그 출력을 하지 않습니다.
 // 입력은 누가 만들었든(R01 변환 결과, R03, 시험 자료) 신뢰하지 않고 이 함수가 모두 검증합니다.
 // 명세에 함수 이름이 정해져 있지 않아 담당자가 checkNetworkDefinition으로 정했습니다.
+
+import { isPlainObject } from "./objects.mjs";
 
 export const INPUT_FIELDS = Object.freeze([
   "front",
@@ -23,10 +25,14 @@ export const NAME_PATTERN = /^[A-Za-z0-9]+(?:[-_]+[A-Za-z0-9]+)*$/;
 
 // 협력 사이트 이름은 주소에 쓰는 공개 네트워크 이름이라 대회 규칙대로 "."도 받습니다.
 // ".."처럼 점으로 시작하는 이름과 정의 파일 이름(.json, .hocon)은 네트워크 이름이 아니므로 거절합니다.
-export const PEER_NAME_PATTERN = /^(?!.*\.(?:json|hocon)$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/i;
+const PEER_NAME_PATTERN = /^(?!.*\.(?:json|hocon)$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/i;
 
-const isPlainObject = (value) =>
-  value !== null && typeof value === "object" && !Array.isArray(value);
+// 사이트 동작 이름 형식은 명세에 없어 허용하지 않습니다. 대회 검사기가 받는 접두사는 따로 사유를 냅니다.
+const SITE_ACTION_PATTERN = /^(?:website_|action:|site_action[:_])/;
+
+// 선언한 에이전트·도구가 아닌 참조에만 씁니다.
+const referenceRule = (name, otherwise) =>
+  typeof name === "string" && SITE_ACTION_PATTERN.test(name) ? "reference.site_action" : otherwise;
 
 const isName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
 
@@ -55,7 +61,10 @@ export function findRejection(input) {
   ]) {
     if (!Array.isArray(list)) return reject("input.shape", `input.${field}`);
     const index = list.findIndex((value) => !accepts(value));
-    if (index !== -1) return reject("name.format", `input.${field}[${index}]`);
+    if (index !== -1) {
+      const rule = field === "references" ? referenceRule(list[index], "name.format") : "name.format";
+      return reject(rule, `input.${field}[${index}]`);
+    }
   }
   if (agents.length === 0) return reject("agents.empty", "input.agents");
 
@@ -75,7 +84,9 @@ export function findRejection(input) {
   // 5. 선언된 위임만: 정의 안에서 부르는 이름은 모두 선언된 에이전트나 도구여야 합니다.
   //    같은 이름을 여러 에이전트가 부르는 것은 정상입니다.
   const unknown = references.findIndex((name) => !declared.has(name));
-  if (unknown !== -1) return reject("reference.undeclared", `input.references[${unknown}]`);
+  if (unknown !== -1) {
+    return reject(referenceRule(references[unknown], "reference.undeclared"), `input.references[${unknown}]`);
+  }
 
   return null;
 }
