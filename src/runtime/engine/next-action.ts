@@ -7,7 +7,7 @@
  * Ticket R05-03 covers the cycle check and the budget estimate output.
  */
 
-export type StopState = "STOP" | "INVALID" | "REPLAN" | "OVER_BUDGET";
+export type StopState = "STOP" | "INVALID" | "REPLAN" | "OVER_BUDGET" | "CYCLE";
 
 export type ToolCode = "MATCH" | "EMPTY" | "ERROR";
 
@@ -176,12 +176,14 @@ function judge(input: NextActionInput): NextActionOutcome {
   }
 
   // 5. Cycle. Only a delegate starts a new hop, so only a delegate is checked.
-  // Fail closed: a string chain entry names no agent or clue, so a hop cannot be verified
-  // against it. Such a hop is stopped rather than passed as new.
+  // A repeated (agent, clue) pair is CYCLE. Otherwise fail closed: a string chain entry names no
+  // agent or clue, so a hop that cannot be verified against it is stopped rather than passed as new.
   if (answer.reply === undefined && answer.delegate !== undefined) {
     const chain = input.chain ?? [];
-    const unverifiable = chain.some((entry) => typeof entry === "string");
-    if (unverifiable || hasCycle(chain, answer.delegate, answer.clue)) {
+    if (hasCycle(chain, answer.delegate, answer.clue)) {
+      return { state: "CYCLE", calls: 0 };
+    }
+    if (chain.some((entry) => typeof entry === "string")) {
       return { state: "STOP", calls: 0 };
     }
   }

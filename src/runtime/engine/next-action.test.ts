@@ -274,13 +274,13 @@ test("an explicit remoteStep is used even when chain disagrees", () => {
   assertFields(result, { remoteStep: false });
 });
 
-test("a repeated (agent, clue) pair in the chain is STOP with calls 0", () => {
+test("a repeated (agent, clue) pair in the chain is CYCLE with calls 0", () => {
   const result = nextAction(
     baseInput({
       chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("the same agent with a different clue is allowed", () => {
@@ -312,7 +312,7 @@ test("a cycle is checked even when a checkBudget estimate is requested", () => {
       chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "SOCIAL" }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("the result never contains a visitor key value", () => {
@@ -390,7 +390,7 @@ test("a delegate with no clue is checked against (agent, undefined) chain pairs"
       chain: [{ agent: "Planner", platform: "DESK" } as unknown as { agent: string; clue: string; platform: string }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("start must be a non-empty string, otherwise STOP with calls 0", () => {
@@ -421,4 +421,20 @@ test("chain entries and projected are copied by named field only, so extra keys 
     projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
   });
   assert.equal(JSON.stringify(result).includes(SECRET), false);
+});
+
+// R06 ticket 06 (R-1): a cycle is reported as CYCLE, not STOP.
+
+test("a CYCLE from the budget check is passed on unchanged", () => {
+  assert.deepStrictEqual(
+    nextAction(baseInput({ budgetAllowed: false, budgetState: "CYCLE" })),
+    { state: "CYCLE", calls: 0 },
+  );
+});
+
+test("a verified cycle is CYCLE even when the chain also has a string entry", () => {
+  const result = nextAction(
+    baseInput({ chain: ["DESK", { agent: "Planner", clue: "ACCOUNT", platform: "DESK" }] }),
+  );
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
