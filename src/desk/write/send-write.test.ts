@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { externalImports } from "../testing/io-guard.ts";
-import { sendWrite, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
+import { sendWrite, type GrantRecord, type TabOriginal, type WriteInput, type WritePorts } from "./send-write.ts";
 
 /** Spec example 1's full input. Each test starts from a fresh copy. */
 function example1(): WriteInput {
@@ -198,7 +198,7 @@ test("an approval that is not once-only stops", async () => {
 
 test("a grant record that is not active stops even when the top-level active is true", async () => {
   const input = example1();
-  input.grantRecord = { ...input.grantRecord, active: false };
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), active: false };
   const { ports } = fakePorts(input);
   assert.equal((await sendWrite(input, ports)).state, "STOP");
 });
@@ -244,4 +244,68 @@ test("a response with no receipt is unresolved, not SENT", async () => {
 
 test("the entry imports nothing outside the injected ports", () => {
   assert.deepStrictEqual(externalImports(new URL("./send-write.ts", import.meta.url)), []);
+});
+
+/** Spec examples 9–14 and 16 plus the top-level active mismatch. Each stops with no call. */
+async function assertStopsWithNoCall(input: WriteInput) {
+  const { ports, log } = fakePorts(input);
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.ok(!log.includes("reserve") && !log.includes("send"));
+}
+
+test("spec example 9: a grant that allows only STATUS (read) stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { caseId: "C6", sites: ["VIDEO"], grant: "G2", purposes: ["STATUS"], active: true, requestIds: ["QV1"] };
+  input.approval = { ...input.approval, binding: { ...input.approval.binding, grant: "G2" } };
+  input.current = { ...input.current, grant: "G2" };
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 10: a grant for another case stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), caseId: "C7" };
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 11: a grant for another site stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), sites: ["SOCIAL"] };
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 12: a grant that allows only PUBLIC (read purpose) stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), purposes: ["PUBLIC"] };
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 13: a withdrawn grant (grantRecord.active false) stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), active: false };
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 14: a missing grant record stops with no call", async () => {
+  const input = example1();
+  input.grantRecord = null as never;
+  await assertStopsWithNoCall(input);
+});
+
+test("spec example 16: a just-restored tab stops with no call", async () => {
+  const input = example1();
+  input.restored = true;
+  await assertStopsWithNoCall(input);
+});
+
+test("top-level active true with grantRecord.active false stops with no call", async () => {
+  const input = example1();
+  input.active = true;
+  input.grantRecord = { ...(input.grantRecord as GrantRecord), active: false };
+  await assertStopsWithNoCall(input);
+});
+
+test("top-level active false with grantRecord.active true stops with no call", async () => {
+  const input = example1();
+  input.active = false;
+  await assertStopsWithNoCall(input);
 });

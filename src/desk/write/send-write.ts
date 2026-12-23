@@ -45,7 +45,7 @@ export type GrantRecord = {
 
 export type WriteInput = {
   restored: boolean;
-  grantRecord: GrantRecord;
+  grantRecord: GrantRecord | null;
   postVersion: number;
   approval: Approval;
   body: ReportBody;
@@ -59,7 +59,7 @@ export type WriteInput = {
 /** What the tab's original says at the moment of sending. */
 export type TabOriginal = {
   restored: boolean;
-  grantRecord: GrantRecord;
+  grantRecord: GrantRecord | null;
   postVersion: number;
   current: Binding;
   unresolved: unknown[];
@@ -167,6 +167,7 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
   // The grant must be active in the tab's original and match the binding.
   const grant = tab.grantRecord;
+  if (grant === null || grant === undefined) return false;
   if (grant.active !== true || input.active !== grant.active) return false;
   if (grant.caseId !== binding.caseId || grant.grant !== binding.grant) return false;
   if (!grant.sites.includes(binding.site) || !grant.purposes.includes(binding.purpose)) return false;
