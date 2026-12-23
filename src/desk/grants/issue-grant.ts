@@ -1,3 +1,4 @@
+import type { SessionScope as IssuedScope } from "../../runtime/recover/types.ts";
 import { autoLookupAllowed, type SessionScope } from "./session-scope.ts";
 
 /** The seven consent items. "lookup" is one item that allows two purposes. */
@@ -43,6 +44,11 @@ export type Grant = {
   /** The account and session the grant was issued in. Reads are matched against them (R08). */
   account?: string;
   session?: string;
+  /**
+   * On an auto-check STATUS grant only: the window verified at this issuance, bound to its one
+   * site and request number. R08 and R11 compare it with the tab's copy before each lookup.
+   */
+  sessionScope?: IssuedScope;
 };
 
 const PURPOSES_BY_CONSENT: Record<keyof Consents, Purpose[]> = {
@@ -97,6 +103,8 @@ export function issueGrant(input: IssueInput): Grant {
     }
   }
 
+  const window = issuedScope(input, requestIds);
+
   return {
     caseId: input.caseId,
     sites: [...input.sites],
@@ -106,7 +114,23 @@ export function issueGrant(input: IssueInput): Grant {
     requestIds,
     ...(input.account !== undefined && { account: input.account }),
     ...(input.session !== undefined && { session: input.session }),
+    ...(window !== undefined && { sessionScope: window }),
   };
+}
+
+/**
+ * The auto-check window of a STATUS grant, or nothing for any other grant. Call it only after
+ * the window passed `autoLookupAllowed`. Each field is copied by name, so nothing else the
+ * input's window carries is bound to the grant.
+ */
+function issuedScope(input: IssueInput, requestIds: string[]): IssuedScope | undefined {
+  const scope = input.sessionScope;
+  const [requestId] = requestIds;
+  if (scope == null || requestId === undefined) return undefined;
+  const { session, account, remaining, nextAt, expires, interval } = scope;
+  // `requestIdsFor` allows a request number with exactly one site.
+  const [site] = input.sites as [string];
+  return { caseId: input.caseId, session, account, site, requestId, remaining, nextAt, expires, enabled: true, interval };
 }
 
 /**
