@@ -2,6 +2,8 @@
 // 브라우저에서 import할 수 있게 Node 전용 API를 쓰지 않습니다.
 // 입출력 형식과 reason 코드, 뒤 티켓이 검사를 붙일 자리는 README.md에 적었습니다.
 
+import { checkDefinitionAddress } from "./address.mjs";
+
 const invalid = (reason) => ({ result: { state: "INVALID" }, reason });
 const stop = (reason) => ({ result: { state: "STOP", calls: 0 }, reason });
 
@@ -42,5 +44,7 @@ export async function lookupPeerNetwork(input, options = {}) {
 
   const network = networks.find(({ name }) => name === requested);
   if (!network) return invalid("NAME_NOT_FOUND");
+  const rejected = checkDefinitionAddress(network.hocon, origin);
+  if (rejected) return (rejected.state === "STOP" ? stop : invalid)(rejected.reason);
   return { result: { network: network.name, definition: network.hocon } };
 }
