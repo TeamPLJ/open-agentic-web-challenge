@@ -4,7 +4,8 @@
  * provider, and a redirect is not followed. The result of a stop names no route
  * and no provider, so what comes after has nothing else to call.
  *
- * No key is sent yet; R04-03 adds the authorization header.
+ * The key is read at the call and put in the authorization header only. It is not
+ * kept, logged or carried in a result; the tab session holds it and drops it.
  */
 
 import type { RouterResult } from "./decide-model-route.ts";
@@ -28,13 +29,17 @@ function completionsUrl(provider: string): string {
 export async function callByokModel(
   route: ByokRoute,
   messages: readonly ModelMessage[],
+  /** The reader R04 was given (D17). It gives nothing once the key was dropped. */
+  readKey: () => string | undefined,
   fetch: typeof globalThis.fetch,
 ): Promise<ModelCallResult> {
+  const key = readKey();
+  if (!key) return halt("SETUP");
   let response: Response;
   try {
     response = await fetch(completionsUrl(route.provider), {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
       body: JSON.stringify({ model: route.model, messages }),
       credentials: "omit",
       redirect: "error",
