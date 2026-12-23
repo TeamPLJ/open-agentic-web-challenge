@@ -233,6 +233,7 @@ test("8: a checkBudget request returns remoteStep, chain, and projected", () => 
     chain: ["DESK", "SOCIAL"],
     projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
   });
+  assert.equal("state" in result, false);
 });
 
 test("13: an internal step reports remoteStep false with its projection", () => {
@@ -248,6 +249,7 @@ test("13: an internal step reports remoteStep false with its projection", () => 
     chain: ["DESK"],
     projected: { depth: 4, agent: 12, remote: 0, parallel: 2, seconds: 60 },
   });
+  assert.equal("state" in result, false);
 });
 
 test("without checkBudget, no estimate fields are output", () => {
@@ -377,10 +379,40 @@ test("the module imports nothing, so reaches no storage, network or console", ()
 
 // Review fixes (items 1-4).
 
-test("fail closed: a delegate hop with a string chain entry cannot be checked, so STOP", () => {
-  const result = nextAction(baseInput({ chain: ["DESK"] }));
-  assertFields(result, { state: "STOP", calls: 0 });
-  assert.equal("delegate" in result, false);
+test("R-4: a string chain entry is an agent id, so repeating it is CYCLE", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ chain: ["Intake", "Planner"] })), {
+    state: "CYCLE",
+    calls: 0,
+  });
+});
+
+test("R-4: a delegate that is not among the string chain entries passes", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ chain: ["DESK"] })), {
+    delegate: "Planner",
+    clue: "ACCOUNT",
+  });
+});
+
+test("R-12: a blocked result carries no estimate fields", () => {
+  const estimate = {
+    checkBudget: true,
+    remoteStep: true,
+    chain: ["Planner"],
+    projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
+  };
+  for (const [overrides, state] of [
+    [{}, "CYCLE"],
+    [{ ready: false }, "STOP"],
+    [{ budgetAllowed: false, budgetState: "OVER_BUDGET" }, "OVER_BUDGET"],
+    [{ toolCode: "ERROR" }, "INVALID"],
+  ] as const) {
+    assert.deepStrictEqual(nextAction(baseInput({ ...estimate, ...overrides })), { state, calls: 0 });
+  }
+  assert.deepStrictEqual(nextAction(baseInput({ ...estimate, toolCode: "EMPTY" })), {
+    state: "REPLAN",
+    calls: 0,
+    code: "EMPTY",
+  });
 });
 
 test("a delegate with no clue is checked against (agent, undefined) chain pairs", () => {

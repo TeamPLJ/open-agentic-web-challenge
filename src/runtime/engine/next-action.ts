@@ -14,7 +14,7 @@ export type ToolCode = "MATCH" | "EMPTY" | "ERROR";
 /** Clues this engine supports. The full list is still open (see the spec's open questions). */
 const SUPPORTED_CLUES: readonly string[] = ["ACCOUNT", "URL"];
 
-/** One completed hop in the call chain. A plain string is a platform name only (no agent/clue pair). */
+/** One completed hop in the call chain. A plain string is an agent id (R06 R-4). */
 export interface ChainHop {
   agent: string;
   clue: string;
@@ -31,7 +31,7 @@ export interface Projected {
   seconds: number;
 }
 
-/** Budget estimate fields. Output only when checkBudget is set. Defined once, reused by the input and the result. */
+/** Budget estimate fields. Output only when checkBudget is set and the step is not blocked. Defined once, reused by the input and the result. */
 export interface EstimateFields {
   remoteStep?: boolean;
   chain?: ChainEntry[];
@@ -89,10 +89,13 @@ function hasRemotePlatform(chain: ChainEntry[]): boolean {
   });
 }
 
-/** True when the chain already contains this (agent, clue) pair. A missing clue matches a missing clue. */
+/**
+ * True when the delegate is already on the chain. A string entry names only the agent (R06 R-4),
+ * so the clue is not compared. A hop object is compared as an (agent, clue) pair.
+ */
 function hasCycle(chain: ChainEntry[], agent: string, clue: string | undefined): boolean {
-  return chain.some(
-    (entry) => typeof entry !== "string" && entry.agent === agent && entry.clue === clue,
+  return chain.some((entry) =>
+    typeof entry === "string" ? entry === agent : entry.agent === agent && entry.clue === clue,
   );
 }
 
@@ -115,7 +118,8 @@ function copyProjected(projected: Projected): Projected {
 
 export function nextAction(input: NextActionInput): NextActionResult {
   const outcome = judge(input);
-  if (input.checkBudget !== true) {
+  // A blocked result carries no input back (R06 R-12).
+  if (input.checkBudget !== true || "state" in outcome) {
     return outcome;
   }
   const chain = input.chain ?? [];
@@ -176,15 +180,9 @@ function judge(input: NextActionInput): NextActionOutcome {
   }
 
   // 5. Cycle. Only a delegate starts a new hop, so only a delegate is checked.
-  // A repeated (agent, clue) pair is CYCLE. Otherwise fail closed: a string chain entry names no
-  // agent or clue, so a hop that cannot be verified against it is stopped rather than passed as new.
   if (answer.reply === undefined && answer.delegate !== undefined) {
-    const chain = input.chain ?? [];
-    if (hasCycle(chain, answer.delegate, answer.clue)) {
+    if (hasCycle(input.chain ?? [], answer.delegate, answer.clue)) {
       return { state: "CYCLE", calls: 0 };
-    }
-    if (chain.some((entry) => typeof entry === "string")) {
-      return { state: "STOP", calls: 0 };
     }
   }
 
