@@ -35,7 +35,26 @@ export type HashBody = {
   requestId: string;
 };
 
-export type WriteBody = ReportBody | HashBody;
+/** A future-protection request: only the protection material's reference and the request number are sent. */
+export type ProtectBody = {
+  kind: "PROTECT";
+  ref: string;
+  requestId: string;
+};
+
+export type WriteBody = ReportBody | HashBody | ProtectBody;
+
+/** The issued protection material the tab holds. `expiresAt` is an ISO time. */
+export type Material = {
+  ref: string;
+  caseId: string;
+  account: string;
+  site: string;
+  purpose: string;
+  version: number;
+  reason: string;
+  expiresAt: string;
+};
 
 export type Approval = {
   once: boolean;
@@ -63,6 +82,10 @@ export type WriteInput = {
   attempted: boolean;
   unresolved: unknown[];
   remaining: number;
+  /** The issued protection material, read for PROTECT only. */
+  material?: Material | null;
+  /** The ISO time the tab's original was read, used to check the material's expiry. */
+  checkedAt?: string;
 };
 
 /** What the tab's original says at the moment of sending. */
@@ -73,6 +96,8 @@ export type TabOriginal = {
   current: Binding;
   unresolved: unknown[];
   remaining: number;
+  material?: Material | null;
+  checkedAt?: string;
 };
 
 export type Attempt = {
@@ -136,6 +161,8 @@ const BINDING_KEYS = [
 const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
 const HASH_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof HashBody)[];
 
+type Purpose = "REPORT" | "HASH" | "PROTECT";
+
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
 const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
@@ -143,8 +170,22 @@ const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], 
 /** Fingerprint submissions go only to the social site. */
 const HASH_SITES = ["SOCIAL"];
 
-function isHash(body: WriteBody): body is HashBody {
-  return "kind" in body;
+/** The purpose a body belongs to, or null for a body of an unknown kind. */
+function purposeOf(body: WriteBody): Purpose | null {
+  if (!("kind" in body)) return "REPORT";
+  if (body.kind === "HASH") return "HASH";
+  if (body.kind === "PROTECT") return "PROTECT";
+  return null;
+}
+
+/** Which sites accept a protection for each reason: a synthetic one goes to both, an impersonation one to social only. */
+const PROTECT_SITES_BY_REASON: Record<string, string[]> = { SYNTHETIC: ["SOCIAL", "VIDEO"], IMPERSONATION: ["SOCIAL"] };
+
+/** True when the material has an expiry that is still after the time the tab was read. */
+function materialValid(material: Material, checkedAt: string | undefined): boolean {
+  const expires = Date.parse(material.expiresAt);
+  const now = Date.parse(checkedAt ?? "");
+  return Number.isFinite(expires) && Number.isFinite(now) && now < expires;
 }
 
 /**
@@ -162,8 +203,9 @@ function bindingMatches(approval: Approval, body: WriteBody, current: Binding): 
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
-  if (isHash(approval.body) !== isHash(body)) return false;
-  const keys: readonly string[] = isHash(body) ? HASH_BODY_KEYS : BODY_KEYS;
+  const purpose = purposeOf(body);
+  if (purpose === null || purposeOf(approval.body) !== purpose) return false;
+  const keys: readonly string[] = purpose === "REPORT" ? BODY_KEYS : HASH_BODY_KEYS;
   const approved = approval.body as Record<string, unknown>;
   const sent = body as Record<string, unknown>;
   for (const key of keys) {
@@ -194,13 +236,13 @@ function unresolvedBlocks(unresolved: unknown[], binding: Binding): boolean {
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
   const { binding } = approval;
-  const hash = isHash(body);
+  const purpose = purposeOf(body);
+  if (purpose === null) return false;
 
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-  const purpose = hash ? "HASH" : "REPORT";
-  const action = hash ? "submit_hash" : "report";
+  const action = purpose === "HASH" ? "submit_hash" : purpose === "PROTECT" ? "protect" : "report";
   if (binding.purpose !== purpose || binding.action !== action) return false;
   if (!bindingMatches(approval, body, tab.current)) return false;
 
@@ -212,10 +254,25 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   if (unresolvedBlocks(tab.unresolved, binding)) return false;
   if (body.requestId.trim() === "") return false;
 
-  if (isHash(body)) {
-    // The fingerprint's reference must be the one the approved target names, on a social site only.
-    if (!HASH_SITES.includes(binding.site)) return false;
+  if ("kind" in body) {
     if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+
+    if (purpose === "HASH") {
+      // The fingerprint's reference must be the one the approved target names, on a social site only.
+      if (!HASH_SITES.includes(binding.site)) return false;
+    } else {
+      // The protection must be issued for this material: same number, version, case, account, site, purpose and reason.
+      const material = tab.material;
+      if (material === null || material === undefined) return false;
+      if (material.ref !== body.ref || material.version !== binding.version) return false;
+      if (material.caseId !== binding.caseId || material.account !== binding.account) return false;
+      if (material.site !== binding.site || material.purpose !== "PROTECT" || material.reason !== binding.reason) return false;
+      // A synthetic protection goes to both sites; an impersonation protection goes to social only.
+      const sites = PROTECT_SITES_BY_REASON[binding.reason];
+      if (sites === undefined || !sites.includes(binding.site)) return false;
+      // An expired material, or one whose expiry cannot be read, is not sent.
+      if (!materialValid(material, tab.checkedAt)) return false;
+    }
   } else {
     // The post number must be the one the approved target names.
     if (binding.target !== `${binding.site}/${body.postId}`) return false;
@@ -258,9 +315,10 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
 
   // Only the allowed fields are copied, so nothing else from the input reaches the call.
   const source = input.body;
-  const body: WriteBody = isHash(source)
-    ? { kind: "HASH", ref: source.ref, requestId: source.requestId }
-    : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
+  const body: WriteBody =
+    "kind" in source
+      ? { kind: source.kind, ref: source.ref, requestId: source.requestId }
+      : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
   const { binding } = input.approval;
   const attempt: Attempt = {
     caseId: binding.caseId,
