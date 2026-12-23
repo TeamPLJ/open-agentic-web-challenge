@@ -1,4 +1,4 @@
-import { authorizesCancel, type CancelAuthority } from "../approval/approve-draft.ts";
+import { authorizesCancel, isApprovedReport, type CancelAuthority } from "../approval/approve-draft.ts";
 
 /**
  * The R09 write entry point. It sends at most one report, and only when the
@@ -196,10 +196,6 @@ const PROTECT_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readon
 /** Which sites accept a protection for each reason: a synthetic one goes to both, an impersonation one to social only. */
 const PROTECT_SITES_BY_REASON: Record<string, string[]> = { SYNTHETIC: ["SOCIAL", "VIDEO"], IMPERSONATION: ["SOCIAL"] };
 
-/** Which kind of post each form belongs to, and which sites accept each kind. */
-const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
-const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
-
 /** Fingerprint submissions go only to the social site. */
 const HASH_SITES = ["SOCIAL"];
 
@@ -354,13 +350,8 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
     // An expired material, or one whose expiry cannot be read, is not sent.
     if (!materialValid(material, tab.checkedAt)) return false;
   } else {
-    // The post number must be the one the approved target names.
-    if (binding.target !== `${binding.site}/${body.postId}`) return false;
-
-    // Form must belong to the target site, and the reason must match the issued category.
-    const formKind = FORM_KIND[body.formId];
-    if (formKind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(formKind) ?? false)) return false;
-    if (body.category !== binding.reason) return false;
+    // The post, the form, its site and its reason, by the same rule as the approval (D12, #39).
+    if (!isApprovedReport(body, binding)) return false;
   }
 
   if (isCancel(body)) {

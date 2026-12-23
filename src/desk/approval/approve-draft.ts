@@ -160,13 +160,19 @@ function isOriginOf(site: string, origin: string): boolean {
   return ALLOWED.some((entry) => entry.site === site && entry.host === origin);
 }
 
-/** Whether the report body names the post and the reason that were approved. */
-function isApprovedReport({ postId, formId, category }: ReportBody, binding: Binding): boolean {
+/**
+ * Whether the report body names the post and the reason that were approved, on a form that takes
+ * that reason and belongs to the site. The target is `service/postId`. R09 checks the same before sending.
+ */
+export function isApprovedReport(
+  { postId, formId, category }: ReportBody,
+  binding: Pick<Binding, "purpose" | "site" | "target"> & { reason: string },
+): boolean {
   if (binding.purpose !== "REPORT") return false;
   const form = FORMS.get(formId);
   if (!form || !isSiteService(binding.site, form.service)) return false;
   if (binding.target !== `${form.service}/${postId}`) return false;
-  return binding.reason === category && form.reasons.includes(binding.reason);
+  return binding.reason === category && (form.reasons as readonly string[]).includes(binding.reason);
 }
 
 /**
