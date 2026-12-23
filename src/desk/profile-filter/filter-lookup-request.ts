@@ -1,8 +1,8 @@
 /**
  * R07 outbound filter, ticket 01: input shape, checks for steps 2–6 of the
  * 검사 순서, result shape, injected send port, rule-name-only block log, and
- * the lookup_profile tool definition. Step 1 (freeText) and step 7
- * (privateMarkers) are not checked here; R07-03 adds them.
+ * the lookup_profile tool definition, plus step 1 (freeText) and step 7
+ * (privateMarkers).
  *
  * Spec: issue #50 R07, 구현 결정 and 검사 순서. The definition table below is the
  * only reference for allowed tool arguments.
@@ -60,6 +60,9 @@ export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterRes
   const shape = readShape(input);
   if (shape === undefined) return block("input-shape");
 
+  // Step 1: a free text flagged by the upstream check stops the whole request.
+  if (shape.freeText) return block("free-text");
+
   // Step 2: network and permitted must be the same name.
   if (shape.network !== shape.permitted) return block("network-mismatch");
 
@@ -100,6 +103,13 @@ export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterRes
     passed[name] = value;
   }
 
+  // Step 7: a private marker found as a case-sensitive substring of any arg value stops the request.
+  for (const marker of shape.privateMarkers) {
+    for (const value of Object.values(passed)) {
+      if (value.includes(marker)) return block("private-marker");
+    }
+  }
+
   return passed;
 }
 
@@ -109,6 +119,8 @@ type Shape = {
   action: string;
   args: Record<string, unknown>;
   fields: string[];
+  freeText: boolean;
+  privateMarkers: string[];
 };
 
 /** Reads the input as the spec's field table. Returns undefined when any type is wrong. */
@@ -134,5 +146,8 @@ function readShape(input: unknown): Shape | undefined {
     action,
     args: args as Record<string, unknown>,
     fields: fields as string[],
+    freeText,
+    // Omitted means no markers, the same as an empty array.
+    privateMarkers: (privateMarkers as string[] | undefined) ?? [],
   };
 }

@@ -183,3 +183,55 @@ test("a passing request writes nothing to the block log", () => {
   const { logged } = run(baseInput());
   assert.deepStrictEqual(logged, []);
 });
+
+// R07-03: step 1 (freeText) and step 7 (privateMarkers).
+
+test("freeText true stops a normal request with calls 0 and no port call", () => {
+  const { result, port, logged } = run(baseInput({ freeText: true }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+  assert.deepStrictEqual(logged, ["free-text"]);
+});
+
+test("freeText is checked before the later steps", () => {
+  // Network mismatch would fail step 2, but step 1 stops first.
+  const { result, logged } = run(
+    baseInput({ freeText: true, network: "OTHER", permitted: "SOCIAL" }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.deepStrictEqual(logged, ["free-text"]);
+});
+
+test("a privateMarker that is a substring of an alias stops the request", () => {
+  const { result, port } = run(
+    baseInput({ args: { alias: "demoTAG7" }, privateMarkers: ["TAG7"] }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+test("privateMarkers matching is case-sensitive: 'tag7' does not match 'TAG7'", () => {
+  const { result } = run(baseInput({ args: { alias: "demotag7" }, privateMarkers: ["TAG7"] }));
+  assert.deepStrictEqual(result, { alias: "demotag7" });
+});
+
+test("an empty privateMarkers array blocks nothing", () => {
+  const { result } = run(baseInput({ args: { alias: "demoTAG7" }, privateMarkers: [] }));
+  assert.deepStrictEqual(result, { alias: "demoTAG7" });
+});
+
+test("a privateMarker absent from every arg value passes", () => {
+  const { result } = run(baseInput({ privateMarkers: ["TAG7"] }));
+  assert.deepStrictEqual(result, { alias: "demo" });
+});
+
+test("a block on privateMarkers logs only the rule name, never the marker", () => {
+  const { result, logged } = run(
+    baseInput({ args: { alias: "demoTAG7" }, privateMarkers: ["TAG7"] }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.deepStrictEqual(logged, ["private-marker"]);
+  for (const entry of logged) {
+    assert.doesNotMatch(entry, /TAG7|demo/);
+  }
+});
