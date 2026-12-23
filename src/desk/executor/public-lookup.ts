@@ -496,7 +496,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   function pendingPhoto() {
     for (const check of desk.progress(ledger.budget()).skipped) {
-      if (check.reason !== "PENDING" || !check.next) continue;
+      if ((check.reason !== "PENDING" && check.reason !== "BUDGET") || !check.next) continue;
       const row = desk.candidate(check.candidateRef);
       const channel = row && channels.get(row.key[1] as Site);
       if (!channel || !photoAllowed(channel) || !channel.peer.supports("get_post_public")) continue;
@@ -571,7 +571,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (continuation()) return { ...report, state: "CONTINUE" };
     if (pendingPhoto() && !concluding) return { ...report, state: "REPLAN" };
     if (concluding) {
-      const missing = report.unchecked.length || report.skipped.length || !report.investigated;
+      const missing = report.unchecked.length || report.skipped.length || !report.investigated ||
+        report.performed.some(item => item.finding?.recheck);
       return { ...report, state: missing ? "HOLD" : "CHECKED" };
     }
     const page = pendingPage();

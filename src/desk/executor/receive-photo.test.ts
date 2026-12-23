@@ -52,7 +52,7 @@ async function launch(t: TestContext, site: Site) {
 }
 
 type Change = (path: string, response: Response) => Promise<Response>;
-type Settings = { site?: Site; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
+type Settings = { site?: Site; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
   inspect?: Change; same?: boolean; badScope?: boolean; noLocation?: boolean; unprepared?: boolean };
 
 async function scene(t: TestContext, options: Settings = {}) {
@@ -75,6 +75,7 @@ async function scene(t: TestContext, options: Settings = {}) {
   config.limits.remote = options.limit ?? 40;
   config.maximum.remote = options.max ?? 48;
   config.add.remote = 1;
+  if (options.seconds) config.limits.seconds = options.seconds;
   const q = createPublicLookup(desk, { config, propose: async ({ target }) => {
     counts.model++;
     return { action: "get_post_public", args: target };
@@ -331,6 +332,7 @@ test("only an explicit quality problem permits a second, separately ticketed fac
       assert.equal(result, "MATCH");
       assert.deepEqual(q.progress().performed[0].finding,
         { code: "MATCH", signal: "FACE_SIMILAR", basis: "face", recheck: mode === "side" });
+      if (mode === "side") assert.equal(q.progress().state, "HOLD");
     }
     assert.deepEqual(desk.evidence(ref), hold);
     assert.ok(desk.candidate(ref));
@@ -413,4 +415,32 @@ test("the actual derivative of the permitted original can support D09 after a pr
     desk.revoke("COPY");
     assert.deepEqual(desk.evidence(ref), hold);
   });
+});
+
+test("an unfinished face recheck keeps a negative result incomplete", async t => {
+  const { desk, q, one, match } = await scene(t, { match: async () =>
+    ({ verdict: "NO_MATCH", performed: ["face"], faces: [{ recheck: true }] }) });
+  desk.request("FACE_PAST", face);
+  await match(await one(), "FACE_PAST");
+  assert.equal(q.finish().state, "HOLD");
+});
+
+test("local comparison timeout resumes with a fresh ticket after clearing the old image", async t => {
+  let attempt = 0;
+  const { desk, q, one, match, buffers, pictures } = await scene(t, { seconds: 1, match: async () => {
+    if (++attempt === 1) return new Promise<ImageResult>(() => {});
+    return { verdict: "MATCH", performed: ["pdq"], basis: "pdq" };
+  } });
+  const ref = await one();
+  desk.request("COPY", copy);
+  await match(ref);
+  assert.equal(q.progress().state, "CONTINUE");
+  assert.ok(buffers[0].every(b => !b));
+  const offer = q.continuation()!;
+  assert.equal(offer.change.limit, "seconds");
+  await q.resume(offer);
+  assert.equal(await match(ref), "MATCH");
+  assert.equal(pictures().length, 4);
+  assert.equal(q.report().used.remote, 11);
+  assert.equal(q.progress().state, "CHECKED");
 });

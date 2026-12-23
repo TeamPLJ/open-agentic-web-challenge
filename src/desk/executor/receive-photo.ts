@@ -155,7 +155,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           timeout.throwIfAborted();
           const decision = finding(receipt, raw);
           return { decision, same, retry: raw.retry };
-        }, false);
+        }); // A local timeout can resume. The spent ticket and bytes cannot.
         if (!ready()) return failure("HOLD");
         if (!copy && quality === "SMALL" && (outcome.retry === "SMALL_FACE" || outcome.retry === "LOW_QUALITY") &&
             (outcome.decision.code === "NO_FACE" || outcome.decision.code === "HOLD" || outcome.decision.recheck)) {

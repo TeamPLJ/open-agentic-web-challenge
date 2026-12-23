@@ -263,7 +263,10 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       for (const kind of requested) {
         const id = { candidateRef: ref, version, kind };
         const state = stage(ref, kind, budget);
-        if (typeof state === "string") skipped.push({ ...id, reason: state });
+        if (typeof state === "string") {
+          const paused = state === "BUDGET" ? jobs.get(kind)?.get(ref) : undefined;
+          skipped.push({ ...id, reason: state, ...(paused?.paused && paused.work ? { next: nextPhoto(paused.work) } : {}) });
+        }
         else if ("row" in state) {
           const work = jobs.get(kind)?.get(ref)?.work;
           skipped.push({ ...id, reason: "PENDING", ...(state.module.photos ? {
@@ -279,7 +282,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     }
     const has = (reason: Reason) => skipped.some(item => item.reason === reason);
     const state = has("PENDING") ? "REPLAN" : has("RUNNING") ? "WAIT" : has("BUDGET") ? "CONTINUE" :
-      skipped.length ? "HOLD" : "CHECKED";
+      skipped.length || performed.some(item => item.finding?.recheck) ? "HOLD" : "CHECKED";
     return { state, performed, skipped };
   }
 
