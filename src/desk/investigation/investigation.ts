@@ -1,7 +1,7 @@
 import { checkBudget } from "../../runtime/engine/check-budget.ts";
 import { nextAction } from "../../runtime/engine/next-action.ts";
 import { ALLOWED } from "../address/check-address.ts";
-import { dedupCandidate, isVersion, sameKey, type Row } from "../candidates/dedup-candidate.ts";
+import { dedupCandidate, isPostId, isSiteService, isVersion, sameKey, type Row } from "../candidates/dedup-candidate.ts";
 import { isExactText, isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { checkEvidence } from "../evidence/check-evidence.ts";
 import { selectDraftTarget } from "../selection/select-draft-target.ts";
@@ -23,9 +23,10 @@ type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean }
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { location?: string; reason?: Outcome; order: number };
+type History = { version?: number; hidden?: boolean; failedAt?: number };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
-  hidden: Map<string, number>; failedAt: Map<string, number>; outcomes: Map<string, Lookup>;
+  history: Map<string, History>; outcomes: Map<string, Lookup>;
   timer: ReturnType<typeof setTimeout>;
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
@@ -87,8 +88,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!closed) gaps.set(site, reason);
     clearTimeout(authority.timer);
     authority.clues.clear();
-    authority.hidden.clear();
-    authority.failedAt.clear();
+    authority.history.clear();
     authority.outcomes.clear();
     retire(authority.grant);
     for (const [ref, candidate] of candidates) if (candidate.authority === authority) remove(ref);
@@ -143,7 +143,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const timer = setTimeout(() => withdraw(site, "SESSION_LOST"), Math.min(2_147_483_647, ctx.expires - Date.now()));
     (timer as unknown as { unref?: () => void }).unref?.();
     sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, timer,
-      hidden: new Map(), failedAt: new Map(), outcomes: new Map() });
+      history: new Map(), outcomes: new Map() });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
   }
 
@@ -193,13 +193,13 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   // A failed refresh cannot certify that a previous public result is still available.
   // EMPTY carries no version. Fence older replies by attempt order, including a different clue
   // for the same URL. This is not a new post version or proof of deletion.
-  function rejectClue(checked: Ticket & { authority: Authority }, reason: Outcome) {
+  function rejectClue(checked: Ticket & { authority: Authority }, reason: Outcome, reported?: string, hidden = false) {
     const { authority, clueRef, order } = checked;
     const prior = authority.outcomes.get(clueRef);
     if (prior && (prior.order >= order || reason === "CHANGED")) return;
     const target = authority.clues.get(clueRef);
     const location = target?.clue === "URL"
-      ? JSON.stringify([caseId, target.site, target.service, target.postId]) : prior?.location;
+      ? JSON.stringify([caseId, target.site, target.service, target.postId]) : reported ?? prior?.location;
     if (location && reason !== "CHANGED") {
       const found = [...candidates.values()].find(item =>
         item.authority === authority && JSON.stringify(item.row.key) === location);
@@ -207,7 +207,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         if (!prior) authority.outcomes.set(clueRef, { order, reason });
         return;
       }
-      authority.failedAt.set(location, Math.max(authority.failedAt.get(location) ?? 0, order));
+      const history = authority.history.get(location);
+      authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
+        hidden: history?.hidden || hidden || (reason === "EMPTY" && target?.clue === "URL") });
       for (const [ref, outcome] of authority.outcomes) {
         if (outcome.location === location) authority.outcomes.set(ref, { location, order, reason: "CHANGED" });
       }
@@ -227,7 +229,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function hide(authority: Authority, location: string, version: number) {
-    authority.hidden.set(location, Math.max(authority.hidden.get(location) ?? 0, version));
+    authority.history.set(location, { ...authority.history.get(location), version, hidden: true });
     for (const [ref, outcome] of authority.outcomes) {
       if (outcome.location === location) authority.outcomes.set(ref, { ...outcome, reason: "CHANGED" });
     }
@@ -239,34 +241,37 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     plans.delete(plan);
     if (!checked) return;
     // A consumed ticket needs an outcome even if the peer supplied no usable publication.
-    const reject = (reason: Outcome) => {
-      rejectClue(checked, reason);
+    const reject = (reason: Outcome, location?: string, hidden?: boolean) => {
+      rejectClue(checked, reason, location, hidden);
       return undefined;
     };
     const previous = checked.authority.outcomes.get(checked.clueRef);
     if (previous?.reason && previous.reason !== "CHANGED" && previous.order > checked.order) return;
-    if (post?.site !== plan.site ||
+    if (post?.site !== plan.site || !isSiteService(post.site, post.service) || !isPostId(post.postId) ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
           post.service !== plan.service || post.postId !== plan.postId)) return reject("UNKNOWN");
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
-    if ((checked.authority.failedAt.get(location) ?? 0) > checked.order) return reject("CHANGED");
+    const history = checked.authority.history.get(location);
+    if ((history?.failedAt ?? 0) > checked.order) return reject("CHANGED");
+    // A malformed version cannot order publications. Use the same attempt ordering as a
+    // failed lookup, including for private replies that omit a version.
+    if (!isVersion(post.version)) return reject("UNKNOWN", location, post.public === false);
+    if (history?.version !== undefined && (post.version < history.version ||
+        (history.hidden && post.version === history.version))) return reject("CHANGED");
     const last = Math.max(checked.order, previous?.order ?? 0);
-    const hidden = checked.authority.hidden.get(location);
-    if (!isVersion(post.version) && post.public === true) return reject("UNKNOWN");
-    if (hidden !== undefined && post.version <= hidden) return reject("CHANGED");
     const all = rows();
     if (sources.get(plan.site as Site) !== checked.authority) return;
     const existing = all.find(row => sameKey(row.key, [caseId, post.site, post.service, post.postId]));
     if (post.public !== true || post.code !== "MATCH") {
-      if (existing && isVersion(post.version) && post.version < existing.version) return reject("CHANGED");
       checked.authority.outcomes.set(checked.clueRef, { location, order: last, reason: "CHANGED" });
-      hide(checked.authority, location, isVersion(post.version) ? post.version : existing?.version ?? 0);
+      hide(checked.authority, location, post.version);
       if (existing) remove(existing.candidate);
       return;
     }
     const result = dedupCandidate({ caseId, active: true, post, rows: all, issued: crypto.randomUUID() });
     if ("state" in result) return reject(existing && post.version < existing.version ? "CHANGED" : "UNKNOWN");
     const { key, candidate, version } = result;
+    checked.authority.history.set(location, { ...history, version, hidden: false });
     checked.authority.outcomes.set(checked.clueRef, { location, order: last });
     const { site, service, postId, code, bio, relation, conflict } = post;
     const publication = { site, service, postId, version, code, public: true, bio, relation, conflict };

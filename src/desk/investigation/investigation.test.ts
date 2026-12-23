@@ -923,3 +923,57 @@ test("an expired reference gives every candidate a stable MATERIAL reason and is
   assert.deepEqual(destroyed, ["COPY"]);
   desk.close();
 });
+
+test("unversioned or malformed visibility never admits an older outstanding result, even from a second clue", () => {
+  for (const version of [0, -1, NaN, 1.5, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+    for (const prior of [true, false]) {
+      for (const sameClue of [true, false]) {
+        const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+        const [url, account] = desk.authorize("VIDEO", consent);
+        const request = (byAccount = false) => {
+          const plan = desk.plan({ ...byUrl, ...(byAccount ?
+            { clue: "ACCOUNT", clueRef: account.clueRef } : { clueRef: url.clueRef }) }, remote);
+          assert.ok("purpose" in plan);
+          return plan;
+        };
+        let discarded = 0;
+        const row = prior ? desk.receive(request(), post) : undefined;
+        if (row) desk.onDiscard(row.candidate, 1, () => discarded++);
+        const a = request(), b = request(!sameClue);
+        assert.equal(desk.receive(b, { ...post, version: version as number, public: false, alias: "ok" }), undefined);
+        assert.equal(desk.receive(a, { ...post, version: prior ? 2 : 1 }), undefined);
+        assert.equal(discarded, prior ? 1 : 0);
+        if (row) assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" });
+        assert.equal(desk.progress(policy).investigated, 0);
+        assert.equal(desk.finish(policy).state, "HOLD");
+      }
+    }
+  }
+});
+
+test("an invalid late private reply cannot erase a newer verified result", () => {
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const earlier = desk.plan(byUrl, remote);
+  assert.ok("purpose" in earlier);
+  const ref = candidate(desk, 2).candidate;
+  desk.receive(earlier, { ...post, version: 0, public: false });
+  assert.ok("qualified" in desk.evidence(ref));
+  assert.equal(desk.finish(remote).state, "CHECKED");
+});
+
+test("an empty refresh cannot lower the version floor for a later clue on the same post", () => {
+  for (const version of [2, 3, 4]) {
+    const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+    const [url, account] = desk.authorize("VIDEO", consent);
+    const pick = { ...byUrl, clueRef: url.clueRef };
+    const initial = desk.plan(pick, remote), refresh = desk.plan(pick, remote);
+    assert.ok("purpose" in initial && "purpose" in refresh);
+    assert.ok(desk.receive(initial, { ...post, version: 3 }));
+    desk.failed(refresh, "EMPTY");
+    const next = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: account.clueRef }, remote);
+    assert.ok("purpose" in next);
+    assert.equal(!!desk.receive(next, { ...post, version, alias: "ok" }), version > 3);
+    desk.close();
+  }
+});
