@@ -5,6 +5,9 @@ export type ReadInput = {
   remaining: number;
   site: string;
   caseId: string;
+  // Optional: the current login account and session. Checked against the grant when the grant carries them.
+  account?: string;
+  session?: string;
   grantRecord: {
     caseId: string;
     sites: string[];
@@ -12,6 +15,8 @@ export type ReadInput = {
     purposes: string[];
     active: boolean;
     requestIds: string[];
+    account?: string;
+    session?: string;
   } | null;
   manifest: boolean;
   discovery: boolean;
@@ -35,6 +40,7 @@ export type ReadResult = ReadAllowed | ReadStopped;
 const PUBLIC_ACTIONS: Record<string, { purpose: string; allowedArgs: string[] }> = {
   lookup_profile: { purpose: "ACCOUNT", allowedArgs: ["alias"] },
   get_post_public: { purpose: "PUBLIC", allowedArgs: ["service", "postId"] },
+  match_past: { purpose: "FACE_PAST", allowedArgs: ["ref"] },
 };
 
 const KNOWN_SERVICES = ["SOCIAL", "VIDEO"];
@@ -54,6 +60,8 @@ export function checkBeforeSend(input: ReadInput): boolean {
   if (input.active !== true || input.active !== grant.active) return false;
   if (!input.discovery || !input.manifest || !input.execute || !input.bound || !input.ready) return false;
   if (input.caseId !== grant.caseId) return false;
+  if (grant.account !== undefined && input.account !== grant.account) return false;
+  if (grant.session !== undefined && input.session !== grant.session) return false;
   if (!grant.sites.includes(input.site)) return false;
 
   const rule = PUBLIC_ACTIONS[input.action];
@@ -63,6 +71,8 @@ export function checkBeforeSend(input: ReadInput): boolean {
 
   if (input.action === "lookup_profile") {
     if (typeof input.args.alias !== "string" || !ALIAS_PATTERN.test(input.args.alias)) return false;
+  } else if (input.action === "match_past") {
+    if (typeof input.args.ref !== "string" || input.args.ref.length === 0) return false;
   } else {
     const service = input.args.service;
     const postId = input.args.postId;
