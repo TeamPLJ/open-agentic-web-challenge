@@ -39,10 +39,39 @@ test("only an issued auto-check STATUS grant carries a window", () => {
   assert.strictEqual("sessionScope" in issue({ now: 60 }), false);
 });
 
-test("values the input's window adds do not reach the grant", () => {
-  const sessionScope = { ...consented, caseId: "C9", site: "SOCIAL", requestId: "QF", enabled: false, extra: 1 };
+test("unknown values of the input's window do not reach the grant", () => {
+  const sessionScope = { ...consented, extra: 1 };
 
   assert.deepStrictEqual(issue({ sessionScope }).sessionScope, issued);
+});
+
+test("a window of another case, site or request, or one turned off, is not bound to a grant", () => {
+  for (const changed of [{ caseId: "C9" }, { site: "SOCIAL" }, { requestId: "QF" }, { enabled: false }, { interval: 0 }]) {
+    const grant = issue({ sessionScope: { ...issued, ...changed } });
+
+    assert.strictEqual(grant.active, false, JSON.stringify(changed));
+    assert.strictEqual("sessionScope" in grant, false);
+  }
+  assert.strictEqual(issue({ requestIds: ["QV2"], sessionScope: issued }).active, false);
+});
+
+test("R08 does not spend one request's window on another", async () => {
+  const grant = issue({ requestIds: ["QV2"] });
+  const sessionScope = grant.sessionScope!;
+  const sessionTab = createSessionTab(issued);
+  const result = await runSessionCheckedStatusRead(
+    {
+      site: "VIDEO", action: "report_status", args: { requestId: "QV2" }, statusReads: 1, restored: false,
+      remaining: 0, caseId: "C6", session: "S1", account: "U1", now: 20, sessionScope, grantRecord: grant, spent: [],
+      manifest: true, discovery: true, execute: true, bound: true, active: true, ready: true,
+    },
+    { callRemote: async () => assert.fail("must not be called") },
+    createStatusTab(1, []),
+    sessionTab,
+  );
+
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.deepStrictEqual(sessionTab.sessionScope, issued);
 });
 
 test("the grant passes R11 and R08, the next one starts from the spent window, and a third is refused", async () => {
@@ -74,7 +103,7 @@ test("the grant passes R11 and R08, the next one starts from the spent window, a
   assert.strictEqual(issue({ grant: "G3", now: 50, sessionScope: sessionTab.sessionScope }).active, false);
 });
 
-test("a window of another request does not pass with this grant", () => {
+test("R11 stops when the tab's window is of another request than the grant", () => {
   const grant = issue({ requestIds: ["QV2"] });
 
   assert.deepStrictEqual(plan(grant, issued, 20), { state: "STOP", calls: 0 });

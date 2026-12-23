@@ -21,8 +21,11 @@ export type IssueInput = {
   purposes: Purpose[];
   consents?: Partial<Consents>;
   requestIds?: unknown[];
-  /** Same-tab auto-check window. Absent or null means no auto-check was granted. */
-  sessionScope?: SessionScope | null;
+  /**
+   * Same-tab auto-check window. Absent or null means no auto-check was granted. A later issuance
+   * passes the tab's copy, which also names the request it was consented for and `enabled`.
+   */
+  sessionScope?: (SessionScope & Partial<Pick<IssuedScope, "caseId" | "site" | "requestId" | "enabled">>) | null;
   sameTab?: boolean;
   session?: string;
   /** The current account. An auto-check made for a different account is refused. */
@@ -97,13 +100,16 @@ export function issueGrant(input: IssueInput): Grant {
     const { sessionScope, now, sameTab, session, account } = input;
     if (
       now === undefined ||
-      !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "", account ?? "")
+      !autoLookupAllowed(sessionScope, now, sameTab === true, session ?? "", account ?? "") ||
+      // R11 and R08 refuse a window with no gap between lookups.
+      !(sessionScope.interval > 0) ||
+      !isForThisRequest(input, requestIds)
     ) {
       return rejected();
     }
   }
 
-  const window = issuedScope(input, requestIds);
+  const issued = issuedScope(input, requestIds);
 
   return {
     caseId: input.caseId,
@@ -114,8 +120,20 @@ export function issueGrant(input: IssueInput): Grant {
     requestIds,
     ...(input.account !== undefined && { account: input.account }),
     ...(input.session !== undefined && { session: input.session }),
-    ...(window !== undefined && { sessionScope: window }),
+    ...(issued !== undefined && { sessionScope: issued }),
   };
+}
+
+/**
+ * A window that already says what it was consented for is never moved to another case, site or
+ * request, and one that was turned off is not turned on again.
+ */
+function isForThisRequest(input: IssueInput, requestIds: string[]): boolean {
+  const { caseId, site, requestId, enabled } = input.sessionScope ?? {};
+  if (enabled !== undefined && enabled !== true) return false;
+  if (caseId !== undefined && caseId !== input.caseId) return false;
+  if (site !== undefined && site !== input.sites[0]) return false;
+  return requestId === undefined || requestId === requestIds[0];
 }
 
 /**
