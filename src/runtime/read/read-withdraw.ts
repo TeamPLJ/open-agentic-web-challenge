@@ -1,13 +1,13 @@
 // Consent withdrawal for public lookups (R08 ticket 08).
 // Tab memory only: no storage writes, no console output.
 import { checkBeforeSend, createReadTab, spendOne, type ReadInput, type ReadTab } from "./read-check.ts";
-import { reflectResponse, type ReadResponse, type ReadTrace, type StoredResult, type ReadMemory } from "./read-response.ts";
+import { reflectResponse, readKey, type ReadResponse, type ReadTrace, type StoredResult, type ReadMemory } from "./read-response.ts";
 
 export type WithdrawTab = {
   // Spend history. Kept on withdrawal: spend is never refunded.
   quota: ReadTab;
   // Accepted public results. Removed per grant on withdrawal.
-  results: ReadMemory & { removeGrant(grant: string): number };
+  results: ReadMemory & { removeGrant(grant: string): number; forget(trace: ReadTrace): void };
   // Evidence derived from accepted results. Removed per grant on withdrawal.
   evidence: Array<StoredResult & { derivedFrom: string }>;
   // Sends that went out and have not settled yet.
@@ -20,6 +20,8 @@ export type WithdrawTab = {
 };
 
 export type WithdrawDeps = {
+  /** Bound by the tab executor for a real MCP attempt. Rechecked before send and on return. */
+  current?: () => boolean;
   callRemote: (action: string, args: Record<string, unknown>) => Promise<unknown>;
   // Cancel attempt for an in-flight send. Optional; failures are recorded, not rethrown.
   cancelRemote?: (token: number) => Promise<unknown>;
@@ -39,29 +41,17 @@ export type WithdrawalResult = {
   removed: number;
 };
 
-const TRACE_FIELDS: Array<keyof ReadTrace> = [
-  "action",
-  "caseId",
-  "site",
-  "source",
-  "service",
-  "postId",
-  "version",
-  "grant",
-];
-
-function keyOf(trace: ReadTrace): string {
-  return JSON.stringify(TRACE_FIELDS.map((field) => trace[field] ?? null));
-}
-
 function createTabResults(): WithdrawTab["results"] {
   const entries = new Map<string, StoredResult>();
   return {
     add(entry) {
-      entries.set(keyOf(entry), { ...entry });
+      entries.set(readKey(entry), { ...entry });
+    },
+    forget(trace) {
+      entries.delete(readKey(trace));
     },
     find(query) {
-      const hit = entries.get(keyOf(query));
+      const hit = entries.get(readKey(query));
       return hit === undefined ? [] : [{ ...hit }];
     },
     removeGrant(grant) {
@@ -134,7 +124,14 @@ export async function runWithdrawableRead(
   if (grant === undefined || tab.withdrawn.has(grant)) return { state: "STOP", calls: 0 };
   if (!checkBeforeSend({ ...input, remaining: 1 })) return { state: "STOP", calls: 0 };
 
-  const outcome = spendOne(tab.quota, input);
+  const { requestId, attemptId } = trace;
+  const bound = requestId !== undefined || attemptId !== undefined || deps.current !== undefined;
+  if (bound && (!requestId || !attemptId || trace.grant !== grant || trace.caseId !== input.caseId ||
+      trace.action !== input.action || trace.site !== input.site || trace.service !== input.args.service ||
+      trace.postId !== input.args.postId || trace.alias !== input.args.alias || deps.current?.() !== true)) {
+    return { state: "STOP", calls: 0 };
+  }
+  const outcome = spendOne(tab.quota, input, requestId && attemptId ? { requestId, attemptId } : undefined);
   if (outcome === "held") return { state: "HOLD", calls: 0 };
   if (outcome === "duplicate") return { state: "STOP", calls: 0 };
 
@@ -155,7 +152,7 @@ export async function runWithdrawableRead(
   }
 
   // Re-check the grant at reflection time: withdrawal after send wins, even if the grant was re-consented.
-  const current = { grant, active: !tab.withdrawn.has(grant) };
+  const current = { grant, active: !tab.withdrawn.has(grant) && (!bound || deps.current?.() === true) };
   const verdict = reflectResponse(
     trace,
     response as ReadResponse,

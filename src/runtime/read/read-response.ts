@@ -7,6 +7,10 @@ export type ReadTrace = {
   caseId: string;
   site: string;
   source: string;
+  alias?: string;
+  requestId?: string;
+  attemptId?: string;
+  candidateRef?: string;
   service?: string;
   postId?: string;
   version: string;
@@ -38,11 +42,19 @@ const TRACE_FIELDS: Array<keyof ReadTrace> = [
   "caseId",
   "site",
   "source",
+  "alias",
+  "requestId",
+  "attemptId",
+  "candidateRef",
   "service",
   "postId",
   "version",
   "grant",
 ];
+
+export function readKey(trace: ReadTrace): string {
+  return JSON.stringify(TRACE_FIELDS.map(field => trace[field] ?? null));
+}
 
 function matchesTrace(request: ReadTrace, response: ReadTrace): boolean {
   return TRACE_FIELDS.every((field) => request[field] === response[field]);
@@ -66,13 +78,12 @@ export function reflectResponse(
 
 export function createReadMemory(): ReadMemory {
   const entries = new Map<string, StoredResult>();
-  const keyOf = (trace: ReadTrace) => JSON.stringify(TRACE_FIELDS.map((field) => trace[field] ?? null));
   return {
     add(entry) {
-      entries.set(keyOf(entry), { ...entry });
+      entries.set(readKey(entry), { ...entry });
     },
     find(query) {
-      const hit = entries.get(keyOf(query));
+      const hit = entries.get(readKey(query));
       return hit === undefined ? [] : [{ ...hit }];
     },
   };

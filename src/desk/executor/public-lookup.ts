@@ -1,0 +1,509 @@
+import { exact, validSite, type Service, type Site } from "../../platform/common.ts";
+import type { Selection } from "../../platform/public-tool.ts";
+import { nextAction, type LookupFailure } from "../../runtime/engine/next-action.ts";
+import type { BudgetBlocked } from "../../runtime/engine/check-budget.ts";
+import { withdrawGrant } from "../../runtime/read/read-withdraw.ts";
+import { ALLOWED } from "../address/check-address.ts";
+import { isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
+import type { Consent, PublicPlan } from "../investigation/investigation.ts";
+import { replanAfterFailure } from "../replan/replan-after-failure.ts";
+import type { Binding } from "./action-binding.ts";
+import { dispatch, select, type Attempt, type Desk, type Peer, type Propose } from "./bound-read.ts";
+import { bounded, createPublicPeer, PeerError } from "./public-peer.ts";
+import { Blocked, createReadLedger, localLimits, type Extension, type Limits, type ReadLedger } from "./read-ledger.ts";
+
+type Channel = {
+  site: Site; grant: string; signal: AbortSignal; peer: Peer;
+  latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT"; message?: string;
+};
+type Status = "NEW" | "ACTIVE" | "PAUSED" | "CLOSED" | "ERROR" | LookupFailure | "MATCH" | "CHANGED";
+type Job = {
+  channel: Channel; handle: Attempt; binding: Binding; answer: Record<string, unknown>; key: string;
+  reason: "FIRST" | "RECHECK" | "RETRY"; status: Status; sent: boolean; plan?: PublicPlan;
+  choice?: Selection<Service>; limit?: BudgetBlocked["limit"]; prior?: Job;
+};
+type Event = { site: Site; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
+type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
+type Options = { propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[] };
+const stop = { state: "STOP" } as const;
+const held = { state: "HOLD" } as const;
+const confirmed = (value: unknown): value is LookupFailure =>
+  value === "EMPTY" || value === "UNSUPPORTED" || value === "LOOKUP_FAILED" || value === "DENIED";
+
+export function siteOrigin(site: Site) {
+  const entry = ALLOWED.find(value => value.site === site);
+  return entry ? "https://" + entry.host : "";
+}
+
+function keyFor(clue: { alias?: string; service?: string; postId?: string }) {
+  return JSON.stringify(clue.alias === undefined ? ["PUBLIC", clue.service, clue.postId] : ["ACCOUNT", clue.alias]);
+}
+
+/** Only view() and a single model answer cross the planner boundary. Consent,
+ * trusted failure confirmation, settings and continuation belong to the tab. */
+export function createPublicLookup(desk: Desk, options: Options) {
+  const ledger = options.ledger ?? createReadLedger(options.config ?? localLimits());
+  const channels = new Map<Site, Channel>();
+  const jobs = new Map<Attempt, Job>();
+  const events: Event[] = [];
+  let planning: AbortController | undefined;
+  let tabId: string | undefined;
+  const markers = [...(options.privateMarkers ?? [])];
+  let offer: { item: Offer; channel: Channel; job?: Job } | undefined;
+  let changing = false;
+  let hardLimit = false;
+  let closed = false;
+
+  function live(channel: Channel) {
+    if (closed || channel.signal.aborted || channels.get(channel.site) !== channel) return;
+    const access = desk.access(channel.site);
+    if (access?.grant.active && access.grant.grant === channel.grant && access.signal === channel.signal) return access;
+  }
+  function unresolved() {
+    return [...jobs.values()].some(job => job.status === "ERROR" && current(job));
+  }
+  function permitted(channel: Channel) {
+    return !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
+  }
+
+  function withdraw(site: Site) {
+    desk.withdraw(site);
+  }
+
+  function approve(site: Site, origin: string, consent: Consent) {
+    if (closed || !validSite(site)) return false;
+    if (consent?.lookup !== true || origin !== siteOrigin(site) || (consent.scope === "LIST" && consent.explore !== true)) {
+      withdraw(site);
+      return false;
+    }
+    const existing = channels.get(site);
+    if (existing && live(existing)?.scope === consent.scope) return true;
+    desk.authorize(site, consent);
+    const access = desk.access(site);
+    if (!access || access.context.origin !== origin) return false;
+    if (tabId && access.context.tab !== tabId) {
+      withdraw(site);
+      return false;
+    }
+    tabId = access.context.tab;
+    const { signal } = access;
+    const grant = access.grant.grant;
+    const peer = createPublicPeer(site, origin, signal, ledger, () => permitted(channel));
+    const channel: Channel = { site, grant, signal, peer, latest: new Map(), tried: new Set() };
+    if (!ledger.allows(site)) {
+      channel.blocked = "RATE_LIMIT";
+      channel.message = "This site has limited requests. Try again later.";
+    }
+    channels.set(site, channel);
+    signal.addEventListener("abort", () => {
+      channels.delete(site);
+      planning?.abort();
+      peer.discard(changing);
+      void withdrawGrant(ledger.tab, grant, {});
+      for (const [attempt, job] of jobs) if (job.channel === channel) jobs.delete(attempt);
+      channel.latest.clear();
+      channel.tried.clear();
+      offer = undefined;
+    }, { once: true });
+    offer = undefined;
+    return true;
+  }
+
+  function changeSettings() {
+    changing = true;
+    try {
+      for (const site of channels.keys()) withdraw(site);
+    } finally { changing = false; }
+  }
+
+  function current(job: Job) {
+    const { channel, binding } = job;
+    const access = live(channel);
+    if (!access || jobs.get(job.handle) !== job || channel.latest.get(job.key) !== job) return false;
+    if (job.plan && !desk.valid(job.plan)) return false;
+    if (binding.kind === "CANDIDATE") {
+      const row = desk.candidate(binding.ref);
+      return row?.version === binding.version && row.key[1] === channel.site &&
+        keyFor({ service: row.key[2], postId: row.key[3] }) === job.key;
+    }
+    return access.clues.some(item => item.clueRef === binding.ref && keyFor(item) === job.key);
+  }
+
+  function routes() {
+    return desk.plannerView(ledger.budget()).clues.flatMap(item => {
+      const channel = channels.get(item.site);
+      if (!channel || !permitted(channel)) return [];
+      const clue = live(channel)?.clues.find(c => c.clueRef === item.clueRef);
+      if (!clue) return [];
+      const key = keyFor(clue);
+      if (channel.latest.has(key) || channel.tried.has(key)) return [];
+      const tried = [...channels.values()].filter(other => other.tried.has(key)).map(other => other.site);
+      return [{ item, channel, tried, key }];
+    });
+  }
+
+  function view() {
+    const base = desk.plannerView(ledger.budget());
+    const history = [...jobs.values()].filter(job => job.sent || confirmed(job.status))
+      .map(job => ({ site: job.channel.site, ref: job.binding.ref, status: job.status, sent: job.sent }));
+    const candidates = base.publicRefs.flatMap(candidateRef => {
+      const row = desk.candidate(candidateRef);
+      return row ? [{ candidateRef, site: row.key[1] }] : [];
+    });
+    return { ...base, candidates, clues: routes().map(({ item, tried }) => ({ ...item, tried })), history,
+      remaining: ledger.tab.quota.remaining };
+  }
+
+  function possible(answer: unknown) {
+    if (!isPlainRecord(answer) || !validSite(answer.site) || !isHarmType(answer.type)) return;
+    const { site, type } = answer;
+    const channel = channels.get(site);
+    if (!channel || !permitted(channel)) return;
+    const data = desk.plannerView(ledger.budget());
+    if (!data.types.includes(type)) return;
+    if (exact(answer, ["site", "type", "candidateRef"]) && typeof answer.candidateRef === "string") {
+      const ref = answer.candidateRef;
+      const row = desk.candidate(ref);
+      if (!row || row.key[1] !== site || !data.publicRefs.includes(ref)) return;
+      const key = keyFor({ service: row.key[2], postId: row.key[3] });
+      const prior = channel.latest.get(key);
+      if (prior) {
+        const superseded = prior.binding.kind === "CANDIDATE" && prior.binding.version < row.version;
+        if (prior.status === "ACTIVE" || ((prior.status === "NEW" || prior.status === "PAUSED") && current(prior)) ||
+            (!superseded && (prior.status !== "MATCH" || prior.binding.kind === "CANDIDATE"))) return;
+      }
+      const binding: Binding = { kind: "CANDIDATE", ref, version: row.version };
+      return { channel, key, binding, prior };
+    }
+    if (!exact(answer, ["site", "type", "clue", "clueRef"])) return;
+    const available = routes();
+    const route = available.find(({ item }) => item.site === site && item.clueRef === answer.clueRef &&
+      item.clue === answer.clue);
+    if (!route) return;
+    const last = [...jobs.values()].reverse().find(job => confirmed(job.status));
+    if (last && ledger.tab.quota.remaining > 0) {
+      const result = replanAfterFailure({ code: last.status, selected: site, tried: route.tried,
+        allowed: available.filter(item => item.key === route.key).map(item => item.channel.site),
+        remaining: ledger.tab.quota.remaining });
+      if (result.state !== "REPLAN" || result.site !== site) return;
+    }
+    const binding: Binding = { kind: "CLUE", ref: route.item.clueRef };
+    return { channel, key: route.key, binding };
+  }
+
+  function issue(answer: Record<string, unknown>, selected: { channel: Channel; key: string; binding: Binding; prior?: Job },
+    reason: Job["reason"]) {
+    const { channel, key, binding, prior } = selected;
+    const handle = Object.freeze({ requestId: prior?.handle.requestId ?? crypto.randomUUID(), attemptId: crypto.randomUUID() });
+    const job: Job = { channel, key, binding, handle, answer: { ...answer }, status: "NEW", reason, sent: false, prior };
+    channel.latest.set(key, job);
+    jobs.set(handle, job);
+    offer = undefined;
+    return handle;
+  }
+
+  function request(answer: unknown) {
+    const selection = possible(answer);
+    if (selection) return issue(answer as Record<string, unknown>, selection,
+      selection.binding.kind === "CANDIDATE" ? "RECHECK" : "FIRST");
+  }
+
+  /** Explicitly authorized retry of a confirmed failed lookup only. */
+  function retry(handle: Attempt) {
+    const prior = jobs.get(handle);
+    if (!prior || prior.status !== "LOOKUP_FAILED" || prior.reason === "RETRY" || !prior.sent ||
+        !current(prior) || !permitted(prior.channel)) return;
+    return issue(prior.answer, { ...prior, prior }, "RETRY");
+  }
+
+  // Unlike retry, this needs a verified change in the tab. A model cannot
+  // manufacture a refresh simply by resubmitting a successful clue.
+  function recheck(handle: Attempt) {
+    const prior = jobs.get(handle);
+    if (!prior || prior.binding.kind !== "CLUE" || prior.reason === "RECHECK" ||
+        !["MATCH", "CHANGED"].includes(prior.status) || !current(prior) || !permitted(prior.channel) ||
+        !desk.changedClue(prior.channel.site, prior.binding.ref)) return;
+    return issue(prior.answer, { ...prior, prior }, "RECHECK");
+  }
+
+  function status(job: Job, state: Status) {
+    job.status = state;
+    const event = events.find(item => item.attemptId === job.handle.attemptId);
+    if (event) event.outcome = state;
+  }
+
+  function failure(job: Job, code: LookupFailure) {
+    if (job.plan) desk.failed(job.plan, code);
+    job.plan = undefined;
+    status(job, code);
+    const result = nextAction({ start: "Intake", agent: "Planner", instructions: "Choose another confirmed clue",
+      browser: true, budgetAllowed: true, message: "", ready: true, toolCode: code, allowed: [] });
+    const alternatives = routes().filter(route => replanAfterFailure({ code, allowed: [route.item.site],
+      tried: route.tried, remaining: ledger.tab.quota.remaining, selected: route.item.site }).state === "REPLAN");
+    if ("state" in result && result.state === "REPLAN" && alternatives.length) return { state: "REPLAN", code } as const;
+    return { state: continuation() ? "CONTINUE" : "END_CLUE", code } as const;
+  }
+
+  /** The trusted transport owner must first establish that the ambiguous
+   * attempt was a failed read. The planner has no access to this operation. */
+  function confirmFailure(handle: Attempt, cause: "LOOKUP_FAILED") {
+    const job = jobs.get(handle);
+    if (cause !== "LOOKUP_FAILED" || !job || job.status !== "ERROR" || !job.sent || !current(job)) return stop;
+    job.channel.message = undefined;
+    return failure(job, cause);
+  }
+
+  function refuse(job: Job) {
+    status(job, "CLOSED");
+    if (!job.sent && job.channel.latest.get(job.key) === job) {
+      if (job.prior) job.channel.latest.set(job.key, job.prior);
+      else job.channel.latest.delete(job.key);
+    }
+    jobs.delete(job.handle);
+    return stop;
+  }
+
+  function pause(job: Job, reason: BudgetBlocked) {
+    const addition = ledger.extension(reason.limit);
+    if (reason.state === "OVER_BUDGET" && addition) {
+      status(job, "PAUSED");
+      job.limit = reason.limit;
+    } else {
+      status(job, "CLOSED");
+      job.channel.message = reason.state === "CYCLE" ? "This path returns to an active agent." :
+        reason.state === "INVALID" ? "The execution limits are invalid." : "No further allowance for this step.";
+    }
+    return reason;
+  }
+
+  function project(job: Job) {
+    const { peer, site } = job.channel;
+    return ledger.preview(peer.next(), site, peer.delegate);
+  }
+
+  async function execute(job: Job) {
+    const { channel, binding, handle } = job;
+    const { site, peer } = channel;
+    const access = live(channel);
+    if (!access || !current(job) || !permitted(channel)) return refuse(job);
+    const projection = project(job);
+    if (!job.plan) {
+      const plan = desk.plan(job.answer, projection, job.reason === "RETRY" ? "CONFIRMED_FAILURE" : undefined);
+      if (!("purpose" in plan)) return refuse(job);
+      job.plan = plan;
+    }
+    const bound = {
+      desk, ledger, site, peer, access, binding, attempt: handle, plan: job.plan, markers,
+      current: () => current(job) && job.status === "ACTIVE",
+      ready: () => current(job) && job.status === "ACTIVE" && permitted(channel),
+      sent() {
+        job.sent = true;
+        channel.tried.add(job.key);
+        events.push({ site, ...handle, reason: job.reason, outcome: "ACTIVE" });
+      },
+    };
+    if (!job.choice) {
+      const connection = await peer.connect();
+      if (!bound.ready()) return refuse(job);
+      const name = job.plan.purpose === "ACCOUNT" ? "lookup_profile" : "get_post_public";
+      if (!connection.available.includes(name)) return failure(job, "UNSUPPORTED");
+      project(job);
+      const chosen = await select(bound, options.propose, connection);
+      if (!bound.ready()) return refuse(job);
+      if ("code" in chosen) {
+        if (chosen.code === "OVER_BUDGET") return pause(job, { state: "OVER_BUDGET", limit: "remote" });
+        if (chosen.code === "UNSUPPORTED") return failure(job, chosen.code);
+        return refuse(job);
+      }
+      job.choice = chosen;
+    }
+    const result = await dispatch(bound, job.choice);
+    if (!job.sent) {
+      if (current(job) && permitted(channel)) project(job);
+      return refuse(job);
+    }
+    job.plan = undefined;
+    status(job, result.state === "MATCH" || result.state === "CHANGED" ? result.state : "CLOSED");
+    return result;
+  }
+
+  function failed(job: Job, error: unknown) {
+    const { channel } = job;
+    if (!current(job)) {
+      status(job, "CLOSED");
+      return job.sent ? { state: "DISCARDED" } as const : refuse(job);
+    }
+    if (error instanceof Blocked) return pause(job, error.reason);
+    if (error instanceof PeerError && confirmed(error.code)) return failure(job, error.code);
+    if (error instanceof PeerError && error.code === "WITHDRAWN") return refuse(job);
+    channel.message = error instanceof PeerError ? error.message : "Could not verify this lookup. Further calls are on hold.";
+    if (error instanceof PeerError && (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED")) {
+      channel.blocked = error.code === "SITE_DENIED" ? "DENIED" : "RATE_LIMIT";
+      if (error.code === "SITE_DENIED") return failure(job, "DENIED");
+      ledger.limit(channel.site);
+      status(job, "CLOSED");
+      return { state: "RATE_LIMIT" } as const;
+    }
+    status(job, "ERROR");
+    return held;
+  }
+
+  async function run(handle: Attempt | undefined) {
+    const job = handle && jobs.get(handle);
+    if (!job || job.status !== "NEW") return stop;
+    if (!current(job) || !permitted(job.channel)) return refuse(job);
+    status(job, "ACTIVE");
+    try {
+      // Classify the response before releasing the slot. In particular a
+      // queued setup must see a preceding 429 or unknown outcome.
+      const reply = await ledger.run(job.channel.signal, async () => {
+        try { return await execute(job); }
+        catch (error) { return failed(job, error); }
+      });
+      return reply.state === "END_CLUE" && continuation() ? { state: "CONTINUE", code: reply.code } as const : reply;
+    } catch (error) {
+      return failed(job, error);
+    }
+  }
+
+  function unfinished() {
+    const pending = [...jobs.values()].filter(job => (job.status === "PAUSED" || job.status === "NEW") &&
+      current(job) && permitted(job.channel));
+    return { pending, clues: routes() };
+  }
+
+  function continuation(): Offer | undefined {
+    if (closed || unresolved() || ledger.budget().projected.parallel > 0) return;
+    const { pending, clues } = unfinished();
+    const checks = desk.progress(ledger.budget()).skipped.filter(check =>
+      check.reason === "PENDING" || check.reason === "BUDGET");
+    const local = checks.length ? desk.candidate(checks[0].candidateRef) : undefined;
+    const localChoice = local && !pending.length && !clues.length;
+    const job = pending[0];
+    const channel = job?.channel ?? clues[0]?.channel ?? (local && channels.get(local.key[1] as Site));
+    if (!channel) return;
+    const next = localChoice ? "on-device check" : channel.peer.next();
+    const projection = localChoice ? ledger.project(undefined, false, true) : ledger.project(channel.peer.delegate, true);
+    const decision = ledger.judge(projection);
+    const limit = "allowed" in decision ? job?.limit ?? (job?.choice ? undefined : "agent") : decision.limit;
+    if (local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
+        "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
+    const change = ledger.extension(limit);
+    if (!change || !(localChoice ? live(channel) : permitted(channel))) return;
+    const remainingWork = localChoice ? checks.length : pending.length + clues.length;
+    if (offer?.channel === channel && offer.job === job && offer.item.next === next &&
+        offer.item.change.cap === change.cap && offer.item.change.limit === change.limit &&
+        offer.item.change.used === change.used && offer.item.remainingWork === remainingWork) return offer.item;
+    const item = Object.freeze({ change: Object.freeze(change), site: channel.site, next,
+      completed: channel.peer.completed(), remainingWork });
+    offer = { item, channel, job };
+    return item;
+  }
+
+  async function resume(item: Offer) {
+    if (!item || item !== continuation() || !offer) return stop;
+    const { job, channel } = offer;
+    offer = undefined;
+    if (!(item.next === "on-device check" ? live(channel) : permitted(channel)) ||
+        (job && !current(job)) || !ledger.extend(item.change)) return stop;
+    for (const queued of jobs.values()) {
+      if (queued.status !== "PAUSED" || queued.limit !== item.change.limit) continue;
+      queued.limit = undefined;
+      queued.status = "NEW";
+    }
+    if (!job || job.status !== "NEW") return { state: "REPLAN" } as const;
+    return run(job.handle);
+  }
+
+  function progress() {
+    const report = desk.progress(ledger.budget());
+    if (ledger.budget().projected.parallel > 0) return { ...report, state: "WAIT" };
+    if (continuation()) return { ...report, state: "CONTINUE" };
+    const { pending, clues } = unfinished();
+    if (pending.length || clues.length) {
+      const source = pending[0]?.channel ?? clues[0].channel;
+      const next = ledger.judge(ledger.project(source.peer.delegate, true));
+      if ("allowed" in next && (pending[0]?.choice || "allowed" in ledger.judge(ledger.project(undefined, false, true)))) {
+        return { ...report, state: "REPLAN" };
+      }
+    }
+    const local = report.skipped.some(check => check.reason === "PENDING" || check.reason === "RUNNING");
+    const unavailable = [...channels.values()].some(channel => channel.blocked);
+    if (!local && (hardLimit || unresolved() || unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
+      return { ...report, state: "HOLD" };
+    }
+    return report;
+  }
+
+  function finish(choice?: "STOP" | "VIEW") {
+    const report = progress();
+    if (choice === "VIEW") return { ...report, state: "HOLD" };
+    if (choice === "STOP" || report.state === "CHECKED" || report.state === "HOLD") {
+      closed = true;
+      planning?.abort();
+      desk.close();
+      return { ...report, state: choice === "STOP" ? "STOPPED" : report.state };
+    }
+    return report;
+  }
+
+  function report() {
+    const warnings = [...channels.values()].flatMap(channel => live(channel) && channel.message
+      ? [{ site: channel.site, message: channel.message }] : []);
+    return { ...ledger.report(), warnings, hardLimit, attempts: structuredClone(events),
+      evidence: ledger.tab.evidence.length };
+  }
+
+  // One R05 proposal at a time. A resumed job already has a choice and never pays
+  // for a second planner call. Only this redacted view is passed to the planner.
+  async function step(choose: (context: ReturnType<typeof view>, signal: AbortSignal) => Promise<unknown>) {
+    if (closed || planning || unresolved()) return held;
+    if (continuation()) return { state: "CONTINUE" } as const;
+    const queued = unfinished().pending.find(job => job.status === "NEW");
+    if (queued) return run(queued.handle);
+    const report = progress();
+    if (report.state !== "REPLAN") return report;
+    const action = new AbortController();
+    planning = action;
+    let answer: unknown;
+    try {
+      answer = await ledger.run(action.signal, async () => {
+        const context = view();
+        ledger.internal("planning");
+        const timeout = AbortSignal.any([action.signal, AbortSignal.timeout(ledger.availableMs())]);
+        return bounded(timeout, () => choose(context, timeout));
+      });
+    } catch (error) {
+      return error instanceof Blocked ? error.reason : held;
+    } finally {
+      planning = undefined;
+    }
+    if (action.signal.aborted || closed) return stop;
+    if (exact(answer, ["finish"]) && answer.finish === true) return finish();
+    if (exact(answer, ["kind", "candidateRef"])) {
+      const done = await match(answer);
+      return done ? { state: "CHECKED_LOCAL" } as const : held;
+    }
+    return run(request(answer));
+  }
+
+  async function match(proposal: unknown) {
+    if (closed) return;
+    try {
+      return await ledger.run(new AbortController().signal, async () => {
+        ledger.internal("local");
+        return desk.match(proposal, ledger.budget());
+      });
+    } catch { return; }
+  }
+
+  return { approve, withdraw, changeSettings, view, request, run, retry, recheck, confirmFailure, report, step,
+    continuation, resume, progress, finish,
+    stopWorkers: () => {
+      hardLimit = true;
+      ledger.limit("SOCIAL");
+      ledger.limit("VIDEO");
+      offer = undefined;
+      planning?.abort();
+    }, match };
+}

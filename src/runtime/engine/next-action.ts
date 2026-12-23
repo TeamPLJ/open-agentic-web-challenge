@@ -9,7 +9,8 @@
 
 export type StopState = "STOP" | "INVALID" | "REPLAN" | "OVER_BUDGET" | "CYCLE";
 
-export type ToolCode = "MATCH" | "EMPTY" | "ERROR";
+export type LookupFailure = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED";
+export type ToolCode = "MATCH" | LookupFailure | "ERROR";
 
 /** Clues this engine supports. The full list is still open (see the spec's open questions). */
 const SUPPORTED_CLUES: readonly string[] = ["ACCOUNT", "URL"];
@@ -70,7 +71,7 @@ export interface NextActionInput extends EstimateFields {
 }
 
 export type NextActionOutcome =
-  | { state: StopState; calls: 0; code?: "EMPTY" }
+  | { state: StopState; calls: 0; code?: LookupFailure }
   | { reply: string }
   | { delegate: string; clue?: string; candidateRef?: string };
 
@@ -153,8 +154,9 @@ function judge(input: NextActionInput): NextActionOutcome {
   if (input.toolCode === "ERROR") {
     return invalid();
   }
-  if (input.toolCode === "EMPTY") {
-    return { state: "REPLAN", calls: 0, code: "EMPTY" };
+  if (input.toolCode === "EMPTY" || input.toolCode === "DENIED" ||
+      input.toolCode === "UNSUPPORTED" || input.toolCode === "LOOKUP_FAILED") {
+    return { state: "REPLAN", calls: 0, code: input.toolCode };
   }
   if (input.toolCode !== undefined && input.toolCode !== "MATCH") {
     return invalid();

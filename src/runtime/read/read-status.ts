@@ -130,7 +130,9 @@ export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boole
   if (tab.spent.includes(grant.grant)) return false;
   // One extra read per request and tab, whatever new grant the second one carries.
   if (input.retry === true && statusRetries(tab, input.site, requestId) >= 1) return false;
-  return input.statusReads >= 1;
+  // The displayed count may already have been spent by a different grant.
+  return Number.isSafeInteger(input.statusReads) && input.statusReads >= 1 &&
+    Number.isSafeInteger(tab.statusReads) && tab.statusReads >= 1;
 }
 
 // Runs one status read: check, spend one statusReads and record the grant, then call the remote tool once.

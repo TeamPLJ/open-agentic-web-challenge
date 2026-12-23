@@ -12,3 +12,6 @@ input, select { box-sizing: border-box; display: block; width: 100%; font: inher
 #investigation label { margin: .65rem 0; }
 #investigation input[type="checkbox"] { display: inline; width: auto; }
 #investigation-status { white-space: pre-line; overflow-wrap: anywhere; }
+#site-access, #lookup-error, #checks { overflow-wrap: anywhere; }
+#lookup-error { white-space: pre-line; }
+#investigation button { margin-right: .5rem; }

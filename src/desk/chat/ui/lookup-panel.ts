@@ -1,0 +1,157 @@
+import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
+import type { Desk, Propose } from "../../executor/bound-read.ts";
+import type { Limits } from "../../executor/read-ledger.ts";
+import type { Consent } from "../../investigation/investigation.ts";
+import type { Site } from "../../investigation/intake.ts";
+import { element } from "./panel.ts";
+import { showChecks } from "./checks-panel.ts";
+
+type Reads = ReturnType<typeof createPublicLookup>;
+export type Runtime = {
+  choose: Parameters<Reads["step"]>[0];
+  propose: Propose;
+  config?: Limits;
+  openPeer?: (site: Site, origin: string) => boolean;
+};
+
+const names = { SOCIAL: "Weave", VIDEO: "Frame" };
+
+export function purpose(site: Site, scope: Consent["scope"]) {
+  return (scope === "TARGETS" ? "Look up my confirmed names or posts on " :
+    "Allow additional exploration of public posts beyond my supplied locations on ") +
+    names[site] + " (" + siteOrigin(site) + ")";
+}
+
+function button(label: string, act: () => void) {
+  const control = document.createElement("button");
+  control.textContent = label;
+  control.type = "button";
+  control.addEventListener("click", act, { once: true });
+  return control;
+}
+
+/** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
+export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime?: Runtime) {
+  const area = element("#site-access");
+  const warning = element("#lookup-error");
+  const reads = createPublicLookup(desk, { config: runtime?.config,
+    propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
+  let revision = 0;
+  let ended = false;
+  let message = "";
+  let viewing = false;
+  const waiting = new Set<Site>();
+
+  function approve(site: Site, choice: Consent) {
+    const accepted = reads.approve(site, siteOrigin(site), choice);
+    if (accepted) waiting.delete(site);
+    else waiting.add(site);
+    return accepted;
+  }
+  for (const [site, choice] of permissions) approve(site, choice);
+
+  function draw() {
+    if (ended) return;
+    const stats = reads.report();
+    area.replaceChildren();
+    const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
+    if (stats.hardLimit) notes.push("The shared service limit has been reached.");
+    if (message) notes.push(message);
+    for (const [site, choice] of permissions) {
+      const active = desk.publicScope(site);
+      const source = purpose(site, choice.scope);
+      const line = document.createElement("p");
+      line.textContent = source + " ";
+      if (active) {
+        line.append(button("Withdraw " + names[site] + " permission", () => {
+          revision++;
+          reads.withdraw(site);
+          message = "";
+          draw();
+        }));
+      } else {
+        line.append(button("Approve " + names[site] + " lookup", () => {
+          if (approve(site, choice)) {
+            message = "";
+            viewing = false;
+            void advance();
+          } else draw();
+        }));
+        if (waiting.has(site)) {
+          notes.push(names[site] + " is waiting for a verified site session.");
+          if (runtime?.openPeer) line.append(button("Open " + names[site] + " window", () => {
+            let opened = false;
+            try { opened = runtime.openPeer!(site, siteOrigin(site)); } catch { /* blocked by browser */ }
+            message = opened ? "Confirm the site session before approving lookup." :
+              "Window blocked. You can open it again. No lookup started.";
+            draw();
+          }));
+        }
+      }
+      area.append(line);
+    }
+    if (permissions.size && !runtime && !waiting.size) notes.push("Waiting for a verified model connection.");
+    warning.textContent = notes.join("\n");
+    const report = reads.progress();
+    const item = reads.continuation();
+    showChecks(report, choice => {
+      if (ended) return;
+      if (choice === "STOP") {
+        const final = reads.finish("STOP");
+        end();
+        showChecks(final, () => {});
+      } else if (choice === "VIEW") {
+        viewing = true;
+        message = "Showing current results. Further calls are paused.";
+        draw();
+      } else if (item && runtime) {
+        viewing = false;
+        message = "";
+        void advance(item);
+      }
+    }, runtime && item ? { ...item, stats, viewing } : undefined);
+  }
+
+  async function advance(item?: NonNullable<ReturnType<Reads["continuation"]>>) {
+    const active = ++revision;
+    draw();
+    if (!runtime || ended || viewing) return;
+    const valid = () => active === revision && !ended && !viewing;
+    try {
+      if (item) {
+        const resumed = await reads.resume(item);
+        if (!valid() || resumed.state === "STOP") return;
+      }
+      while (valid() && reads.progress().state === "REPLAN") {
+        const step = reads.step(runtime.choose);
+        draw();
+        const reply = await step;
+        if (!valid() || !["MATCH", "REPLAN", "CHECKED_LOCAL"].includes(reply.state)) break;
+      }
+    } catch {
+      if (valid()) message = "Investigation paused because the next step could not be verified.";
+    } finally {
+      if (valid()) draw();
+    }
+  }
+
+  function changeSettings() {
+    if (ended) return;
+    revision++;
+    waiting.clear();
+    reads.changeSettings();
+    message = "Settings changed. Previous permissions have ended. Completed calls are still counted.";
+    draw();
+  }
+
+  function end() {
+    if (ended) return;
+    revision++;
+    ended = true;
+    desk.close();
+    warning.textContent = "";
+    area.replaceChildren();
+  }
+
+  return { advance, changeSettings, end };
+}

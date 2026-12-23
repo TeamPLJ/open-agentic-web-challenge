@@ -3,15 +3,9 @@
  * passes the R07 result to R08 with that name, and blocks when the proposed
  * tool, args or candidate do not match what the request was created with.
  *
- * Seams (see the report for what is real and what is a stub):
- * - `SendPort` and `filterLookupRequest` come from R07 (merged).
- * - `recheckAndSend` is a STUB of R08: the real R08 is not on this branch.
- * - `current` supplies the R08 state for the recheck (R08 owns it in production).
- * - `publicRefs` is a membership list passed in by the caller (R05 seam).
- * - `permitted` is the consent the caller holds, passed through to R07 unchanged.
- *   It is never derived from the handle's own source.
- * - Candidate case/source matching is done here only as a comparison; the
- *   real check belongs to D06 and the tab check, which are not on this branch.
+ * The desk binds the original D03/D04 clue or D08 row at issuance, before a
+ * platform can propose arguments. Bound requests go only to the R08 reader.
+ * The standalone port remains for the original candidate-only contract.
  *
  * Rules: a block (STOP) always makes zero port calls. A blocked or already
  * sent request is never sent again from the same handle; a retry is a new request.
@@ -28,7 +22,8 @@ import {
   type SendPort,
 } from "../profile-filter/filter-lookup-request.ts";
 
-export type Target = { caseId: string; source: string; ref: string };
+export type Target = { caseId: string; source: string; ref: string; version?: number };
+export type Binding = { kind: "CLUE"; ref: string } | { kind: "CANDIDATE"; ref: string; version: number };
 
 export type Handle = Readonly<{
   id: number;
@@ -36,12 +31,15 @@ export type Handle = Readonly<{
   caseId: string;
   source: string;
   args: Readonly<Record<string, string>>;
+  binding?: Readonly<Binding>;
 }>;
 
 export type Proposal = {
   tool: string;
   args: Record<string, string>;
   candidate: Target | undefined;
+  clue?: Target;
+  clueRefs?: readonly string[];
   publicRefs: readonly string[];
   freeText: boolean;
   privateMarkers: readonly string[];
@@ -74,6 +72,8 @@ export type ExecutorDeps = {
   /** The consent the caller holds. Passed to R07 as `permitted`, unchanged. */
   permitted: string;
   current: (handoff: Handoff) => Current | Promise<Current>;
+  /** Starts the only network send, returning false if R08 refused to reserve it. */
+  read?: (handoff: Handoff) => boolean;
   /** Receives rule names only. */
   log?: (rule: FilterRule | ExecutorRule) => void;
 };
@@ -85,21 +85,21 @@ type Record_ = {
   status: Status;
 };
 
-/**
- * STUB of R08's recheck and call. Compares the handoff with the current R08
- * state and calls the port only when all four checks agree.
- */
+/** Compare the current tab state before handing off to exactly one reader. */
 export function recheckAndSend(
   handoff: Handoff,
   current: Current,
   port: SendPort,
+  read?: ExecutorDeps["read"],
 ): "SENT" | "REFUSED" {
   if (current.tool !== handoff.tool) return "REFUSED";
   if (!sameTarget(current.target, handoff.target) || current.target.ref !== handoff.target.ref) {
     return "REFUSED";
   }
   if (current.delegation !== "active") return "REFUSED";
-  if (current.budget < 1) return "REFUSED";
+  if (current.target.version !== handoff.target.version) return "REFUSED";
+  if (!Number.isSafeInteger(current.budget) || current.budget < 1) return "REFUSED";
+  if (read) return read(handoff) ? "SENT" : "REFUSED";
   port.send(handoff.tool, handoff.args);
   return "SENT";
 }
@@ -126,6 +126,7 @@ export function createExecutor(deps: ExecutorDeps) {
     caseId: string;
     source: string;
     args: Record<string, string>;
+    binding?: Binding;
   }): Handle {
     const handle: Handle = Object.freeze({
       id: nextId++,
@@ -133,6 +134,7 @@ export function createExecutor(deps: ExecutorDeps) {
       caseId: spec.caseId,
       source: spec.source,
       args: Object.freeze({ ...spec.args }),
+      ...(spec.binding && { binding: Object.freeze({ ...spec.binding }) }),
     });
     records.set(handle.id, { handle, status: "open" });
     return handle;
@@ -168,7 +170,7 @@ export function createExecutor(deps: ExecutorDeps) {
 
   async function dispatch(handle: Handle, proposal: Proposal): Promise<Outcome> {
     const record = records.get(handle.id);
-    if (record === undefined) return stopResult();
+    if (record === undefined || record.handle !== handle) return stopResult();
     // Blocked, sent and in-flight requests are never sent again from this handle.
     // The in-flight mark is set before any await, so a concurrent dispatch stops here.
     if (record.status !== "open") return stopResult();
@@ -185,12 +187,18 @@ export function createExecutor(deps: ExecutorDeps) {
       return block(record, proposal.tool !== handle.tool ? "tool-mismatch" : "args-mismatch");
     }
 
-    // Candidate: a case or source mismatch is not sent. publicRefs is a membership check only.
-    if (proposal.candidate === undefined) return block(record, "candidate-missing");
-    if (!sameTarget(proposal.candidate, handle)) {
+    const { binding } = handle;
+    const initial = binding?.kind === "CLUE";
+    if (binding && (!binding.ref?.trim() || (!initial && (binding.kind !== "CANDIDATE" ||
+        !Number.isSafeInteger(binding.version) || binding.version < 1)))) return block(record, "candidate-mismatch");
+    const target = initial ? proposal.clue : proposal.candidate;
+    const refs = initial ? proposal.clueRefs : proposal.publicRefs;
+    if (!target || (initial ? proposal.candidate : proposal.clue)) return block(record, "candidate-missing");
+    if (!sameTarget(target, handle) || (binding && (binding.ref !== target.ref || !deps.read ||
+        (initial ? target.version !== undefined : target.version !== binding.version)))) {
       return block(record, "candidate-mismatch");
     }
-    if (!proposal.publicRefs.includes(proposal.candidate.ref)) {
+    if (!refs?.includes(target.ref)) {
       return block(record, "public-ref-missing");
     }
 
@@ -217,15 +225,16 @@ export function createExecutor(deps: ExecutorDeps) {
 
     // Handoff to R08, which rechecks just before the call. A swap detected
     // while awaiting also blocks this request.
-    const handoff: Handoff = {
+    const handoff: Handoff = Object.freeze({
       tool: handle.tool,
-      target: { caseId: handle.caseId, source: handle.source, ref: proposal.candidate.ref },
-      args: filtered,
-    };
+      target: Object.freeze({ caseId: handle.caseId, source: handle.source, ref: target.ref,
+        ...(target.version !== undefined && { version: target.version }) }),
+      args: Object.freeze(filtered),
+    });
     const current = await deps.current(handoff);
     if (isBlocked(record)) return stopResult();
 
-    if (recheckAndSend(handoff, current, deps.port) === "REFUSED") {
+    if (recheckAndSend(handoff, current, deps.port, deps.read) === "REFUSED") {
       return block(record, "r08-refused");
     }
     record.status = "sent";

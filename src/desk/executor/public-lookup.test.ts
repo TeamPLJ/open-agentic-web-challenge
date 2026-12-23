@@ -1,0 +1,824 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
+import { test, type TestContext } from "node:test";
+import { Library } from "../../platform/fixtures/catalog.ts";
+import type { Site } from "../../platform/common.ts";
+import { socialMcp } from "../../platform/social-mcp/server.ts";
+import { videoMcp } from "../../platform/video-mcp/server.ts";
+import { startInvestigation, type Context } from "../investigation/investigation.ts";
+import { createPublicLookup, siteOrigin } from "./public-lookup.ts";
+import { localLimits, type Limits } from "./read-ledger.ts";
+import type { Propose } from "./bound-read.ts";
+
+const video = siteOrigin("VIDEO");
+const social = siteOrigin("SOCIAL");
+const urls = [video + "/VIDEO/51", video + "/VIDEO/52", social + "/PROFILE/17", social + "/PHOTO/17"];
+const consent = { lookup: true, scope: "TARGETS" } as const;
+const exactTool: Propose = async ({ target }) =>
+  ({ action: "alias" in target ? "lookup_profile" : "get_post_public", args: target });
+const settings = (remote: number, maximum = remote) => {
+  const config = localLimits();
+  config.limits.remote = remote;
+  config.maximum.remote = maximum;
+  return config;
+};
+
+type Call = { site: Site; phase: string; body: Record<string, any> | undefined; init: RequestInit };
+type Intercept = (call: Call, send: () => Promise<Response>) => Promise<Response>;
+
+function deferred() {
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  return { ready, release };
+}
+
+function received(url: string, body: unknown, status = 200) {
+  const response = new Response(body === undefined ? undefined : JSON.stringify(body),
+    { status, headers: { "content-type": "application/json" } });
+  Object.defineProperty(response, "url", { value: url });
+  return response;
+}
+
+// In tests only, route the two D04 fixture names to ephemeral loopback servers.
+// Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
+async function open(t: TestContext, options: {
+  addresses?: string[]; aliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
+  markers?: string[];
+} = {}) {
+  const calls: Call[] = [];
+  const contexts = new Map<Site, Context>();
+  const peers = new Map<string, { site: Site; address: string }>();
+  const native = globalThis.fetch;
+  const owner = { caseId: "case-A", person: "person-A" };
+  for (const site of ["SOCIAL", "VIDEO"] as const) {
+    const origin = siteOrigin(site);
+    const ctx = { origin, site, db: new Library(site), desk: "https://desk.example" };
+    const mcp = site === "SOCIAL" ? socialMcp : videoMcp;
+    const server = createServer(async (req, res) => {
+      if (!await mcp(req, res, req.url!, ctx)) res.writeHead(404).end();
+    });
+    server.listen(0, "127.0.0.1");
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    await once(server, "listening");
+    const address = server.address();
+    assert.ok(address && typeof address !== "string");
+    peers.set(origin, { site, address: "http://127.0.0.1:" + address.port });
+    contexts.set(site, { ...owner, site, origin, space: 1, tab: "tab-A", session: "session-" + site,
+      account: "account-A", expires: Date.now() + 60_000 });
+  }
+  t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    const { origin, pathname } = new URL(url);
+    const peer = peers.get(origin);
+    assert.ok(peer, "only the two test peers are reachable");
+    const body = init.body && JSON.parse(String(init.body));
+    const call = { site: peer.site, init, body, phase: body?.method ??
+      (pathname === "/agent-manifest.json" ? "manifest" : "definition") };
+    calls.push(call);
+    const send = async () => {
+      const response = await native(peer.address + pathname, { ...init, headers: { ...init.headers, Origin: "https://desk.example" } });
+      assert.equal(response.url, peer.address + pathname);
+      Object.defineProperty(response, "url", { value: url });
+      return response;
+    };
+    return options.intercept ? options.intercept(call, send) : send();
+  });
+  const desk = startInvestigation({ ...owner, type: "NCII", types: ["NCII", "SYNTHETIC"], intimate: true,
+    subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
+    captures: options.aliases?.map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })) },
+  site => contexts.get(site));
+  assert.ok("authorize" in desk);
+  t.after(() => desk.close());
+  const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool,
+    config: options.config, privateMarkers: options.markers });
+  const { request, run } = deskReads;
+  const allow = (site: Site) => deskReads.approve(site, siteOrigin(site), consent);
+  const clues = (site: Site) => deskReads.view().clues.filter(c => c.site === site)
+    .map(({ tried, ...fields }) => ({ ...fields, type: "NCII" }));
+  const candidate = (ref: string, site: Site = "VIDEO") => ({ site, type: "NCII", candidateRef: ref });
+  const perform = (answer: unknown) => run(request(answer));
+  const sent = () => calls.filter(call => call.phase === "tools/call");
+  return { desk, reads: deskReads, calls, contexts, allow, clues, candidate, perform, sent };
+}
+
+test("R03 → R08 → D08 reads both real peers with two independent approvals, five setup calls each", async t => {
+  const { reads, desk, allow, calls, clues, perform, sent } = await open(t);
+  assert.equal(reads.approve("SOCIAL", video, consent), false);
+  assert.ok(allow("SOCIAL"));
+  const [profile, photo] = clues("SOCIAL");
+  assert.equal((await perform({ ...photo, site: "VIDEO" })).state, "STOP");
+  assert.equal(calls.length, 0);
+  assert.equal(reads.report().used.remote, 0);
+  const first = desk.access("SOCIAL")!.grant.grant;
+  assert.ok(allow("VIDEO"));
+  assert.ok(allow("SOCIAL"));
+  assert.equal(desk.access("SOCIAL")!.grant.grant, first);
+  const [a, b] = clues("VIDEO");
+  for (const item of [profile, a, photo, b]) assert.equal((await perform(item)).state, "MATCH");
+  const report = reads.report();
+  assert.equal(report.used.remote, 14);
+  assert.equal(report.decisions.filter(item => item.sent).length, 14);
+  assert.equal(report.evidence, 4);
+  assert.equal(report.attempts.length, 4);
+  assert.equal(new Set(report.attempts.map(item => item.requestId)).size, 4);
+  assert.equal(reads.progress().investigated, 4);
+  for (const site of ["SOCIAL", "VIDEO"]) {
+    const steps = calls.filter(call => call.site === site);
+    assert.deepEqual(steps.map(s => s.phase), ["manifest", "definition", "initialize", "notifications/initialized",
+      "tools/list", "tools/call", "tools/call"]);
+    assert.equal("id" in steps[3].body!, false);
+  }
+  assert.deepEqual(sent().map(s => s.body!.params.arguments), [
+    { service: "PROFILE", postId: "17" }, { service: "VIDEO", postId: "51" },
+    { service: "PHOTO", postId: "17" }, { service: "VIDEO", postId: "52" },
+  ]);
+  for (const { body, init } of calls) {
+    assert.equal(init.credentials, "omit");
+    assert.equal(init.redirect, "manual");
+    assert.equal(init.referrerPolicy, "no-referrer");
+    if (body) assert.doesNotMatch(JSON.stringify(body), /case-A|account-A|session-|grant|clueRef|candidateRef|requestId|attemptId/);
+  }
+  assert.equal(reads.finish("VIEW").investigated, 4);
+  reads.withdraw("SOCIAL");
+  assert.equal(reads.report().evidence, 2);
+  assert.equal(reads.progress().investigated, 2);
+  assert.ok(desk.access("VIDEO"));
+  assert.ok(allow("SOCIAL"));
+  assert.notEqual(desk.access("SOCIAL")!.grant.grant, first);
+  assert.equal((await perform(photo)).state, "STOP");
+  assert.equal(calls.length, 14);
+  reads.finish("STOP");
+  assert.equal(reads.report().evidence, 0);
+  assert.ok(!desk.access("SOCIAL") && !desk.access("VIDEO"));
+});
+
+test("51 → 52 → one follow-up on 51 links the new attempt and refuses forged and duplicate handles", async t => {
+  const { reads, allow, sent, clues, candidate, perform } = await open(t);
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  const handle = reads.request(a)!;
+  const started = reads.run(handle);
+  assert.equal(reads.request({ ...a, type: "SYNTHETIC" }), undefined);
+  assert.equal((await reads.run(handle)).state, "STOP");
+  assert.equal((await reads.run({ ...handle })).state, "STOP");
+  const reply = await started;
+  assert.ok("rows" in reply && reply.rows);
+  const ref = reply.rows[0].candidate;
+  assert.equal((await perform(b)).state, "MATCH");
+  for (const fake of [{ ...a, candidateRef: ref }, candidate(ref, "SOCIAL"), candidate("unknown"),
+    { ...candidate(ref), version: 1 }, { ...candidate(ref), postId: "52" }, { ...a, requestId: "x" }, a]) {
+    assert.equal(reads.request(fake), undefined);
+  }
+  const follow = reads.request(candidate(ref))!;
+  assert.ok(follow);
+  assert.equal(follow.requestId, handle.requestId);
+  assert.notEqual(follow.attemptId, handle.attemptId);
+  assert.equal((await reads.run(follow)).state, "MATCH");
+  assert.equal(reads.request(candidate(ref)), undefined);
+  assert.deepEqual(sent().map(x => x.body!.params.arguments.postId), ["51", "52", "51"]);
+  assert.deepEqual(reads.report().attempts.map(x => x.reason), ["FIRST", "FIRST", "RECHECK"]);
+  assert.equal(reads.report().used.remote, 8);
+  assert.equal(reads.progress().investigated, 2);
+});
+
+test("P03 sees only the public projection. Swaps, invented references and private markers spend no tool attempt", async t => {
+  let change = 0;
+  const requests: unknown[] = [];
+  const { reads, allow, sent, clues, perform } = await open(t, { markers: ["52"], propose: async (request, signal) => {
+    requests.push(structuredClone(request));
+    const good = await exactTool(request, signal) as { action: string; args: object };
+    switch (change++) {
+      case 0: return { ...good, args: { ...good.args, postId: "52" } };
+      case 1: return { ...good, args: { ...good.args, service: "SOCIAL" } };
+      case 2: return { ...good, candidateRef: "other" };
+      case 3: return { ...good, action: "report_status" };
+      default: return good;
+    }
+  } });
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  for (const item of [a, a, a, a, b]) {
+    assert.equal((await perform(item)).state, "STOP");
+    assert.equal(reads.report().used.remote, 5);
+    assert.deepEqual(reads.report().attempts, []);
+    assert.deepEqual(reads.view().clues.map(c => c.tried), [[], []]);
+  }
+  assert.equal(sent().length, 0);
+  assert.doesNotMatch(JSON.stringify(requests), /case-A|session-|account-A|clueRef|candidateRef|requestId|NCII/);
+  assert.equal((await perform(a)).state, "MATCH");
+  assert.equal(sent().length, 1);
+});
+
+test("one remaining, two requests: a single setup, one call, no double charge at continuation", async t => {
+  const { reads, allow, calls, clues, sent, perform } = await open(t, { config: settings(6, 8) });
+  allow("VIDEO");
+  const results = await Promise.all(clues("VIDEO").map(perform));
+  assert.deepEqual(results.map(r => r.state).sort(), ["MATCH", "OVER_BUDGET"]);
+  assert.equal(calls.length, 6);
+  assert.equal(sent().length, 1);
+  assert.equal(reads.report().used.remote, 6);
+  const item = reads.continuation()!;
+  assert.equal(item.completed.length, 5);
+  assert.equal(item.next, "tools/call");
+  assert.equal(item.remainingWork, 1);
+  assert.deepEqual(item.change, { used: 6, amount: 2, cap: 6, limit: "remote" });
+  assert.equal(reads.finish("VIEW").state, "HOLD");
+  assert.equal(reads.report().remaining, 0);
+  assert.equal(calls.length, 6);
+  const first = reads.resume(item);
+  const second = reads.resume(item);
+  assert.equal(reads.report().used.remote, 6);
+  assert.equal(reads.report().remaining, 2);
+  assert.equal((await second).state, "STOP");
+  assert.equal((await first).state, "MATCH");
+  assert.equal(calls.length, 7);
+  assert.equal(reads.report().remaining, 1);
+  assert.equal(reads.report().limits.remote, 8);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.finish().state, "CHECKED");
+});
+
+test("pause before each of the six sends and resume from the exact pending stage", async t => {
+  for (let count = 0; count < 6; count++) await t.test(String(count), async t => {
+    const { reads, allow, calls, perform, clues } = await open(t, { config: settings(count, 8), addresses: [urls[0]] });
+    allow("VIDEO");
+    const result = await perform(clues("VIDEO")[0]);
+    assert.deepEqual(result, { state: "OVER_BUDGET", limit: "remote" });
+    assert.equal(calls.length, count);
+    for (let i = count; i < 6; i += 2) {
+      const offer = reads.continuation()!;
+      assert.equal(offer.completed.length, i);
+      assert.equal(offer.change.used, i);
+      const next = await reads.resume(offer);
+      assert.equal(next.state, i + 2 < 6 ? "OVER_BUDGET" : "MATCH");
+      assert.equal((await reads.resume(offer)).state, "STOP");
+    }
+    assert.equal(calls.length, 6);
+    assert.equal(reads.report().attempts.length, 1);
+    assert.equal(reads.continuation(), undefined);
+    assert.equal(reads.finish().state, "CHECKED");
+  });
+});
+
+test("a continuation is a tab object, never permission to revive a withdrawn or expired grant", async t => {
+  for (const change of ["withdraw", "session", "settings", "stop", "expire", "shared limit"]) await t.test(change, async t => {
+    const { reads, contexts, allow, perform, clues, calls } = await open(t, { config: settings(5, 8) });
+    allow("VIDEO");
+    assert.equal((await perform(clues("VIDEO")[0])).state, "OVER_BUDGET");
+    const offer = reads.continuation()!;
+    assert.equal((await reads.resume(structuredClone(offer))).state, "STOP");
+    if (change === "settings") reads.changeSettings();
+    if (change === "stop") reads.finish("STOP");
+    if (change === "session") contexts.get("VIDEO")!.session = "changed";
+    if (change === "expire") contexts.get("VIDEO")!.expires = Date.now() - 1;
+    if (change === "shared limit") reads.stopWorkers();
+    if (change === "withdraw") {
+      reads.withdraw("VIDEO");
+      allow("VIDEO");
+    }
+    assert.equal((await reads.resume(offer)).state, "STOP");
+    assert.equal(reads.report().used.remote, 5);
+    assert.equal(reads.report().limits.remote, 5);
+    assert.equal(calls.length, 5);
+  });
+});
+
+test("two aliases finish out of order, keep separate results, and leave no clue or evidence after withdrawal", async t => {
+  const wait = deferred(), entered = deferred();
+  const { reads, clues, allow, perform, sent } = await open(t, { addresses: [], aliases: ["demo", "orbit"],
+    intercept: async (call, send) => {
+      if (call.body?.params?.arguments?.alias === "demo") {
+        entered.release();
+        await wait.ready;
+      }
+      return send();
+    } });
+  allow("VIDEO");
+  const [demo, orbit] = clues("VIDEO");
+  const first = perform(demo);
+  await entered.ready;
+  const second = await perform(orbit);
+  assert.ok("rows" in second && second.rows);
+  assert.deepEqual(second.rows.map(row => row.key[3]), ["49"]);
+  wait.release();
+  const together = await first;
+  assert.ok("rows" in together && together.rows);
+  assert.deepEqual(together.rows.map(row => row.key[3]), ["51", "52"]);
+  assert.equal(reads.progress().investigated, 3);
+  assert.equal(reads.report().evidence, 3);
+  assert.deepEqual(sent().map(s => s.body!.params.arguments), [{ alias: "demo" }, { alias: "orbit" }]);
+  assert.doesNotMatch(JSON.stringify([reads.view(), reads.report()]), /demo|orbit|account-A|session-|case-A/);
+  reads.withdraw("VIDEO");
+  assert.equal(reads.report().used.remote, 7);
+  assert.equal(reads.report().evidence, 0);
+  assert.deepEqual(reads.view().publicRefs, []);
+  assert.deepEqual(reads.view().history, []);
+});
+
+test("withdraw and re-approve while a request is on the wire, even if cancellation is ignored", async t => {
+  const wait = deferred(), entered = deferred();
+  let first = true;
+  const { reads, allow, clues, perform, sent, desk } = await open(t, {
+    intercept: async (call, send) => {
+      const response = await send();
+      if (first && call.phase === "tools/call") {
+        first = false;
+        entered.release();
+        await wait.ready;
+      }
+      return response;
+    } });
+  allow("VIDEO");
+  const previous = desk.access("VIDEO")!.grant.grant;
+  const old = perform(clues("VIDEO")[0]);
+  await entered.ready;
+  reads.withdraw("VIDEO");
+  assert.equal(sent()[0].init.signal?.aborted, true);
+  allow("VIDEO");
+  assert.notEqual(desk.access("VIDEO")!.grant.grant, previous);
+  assert.equal((await perform(clues("VIDEO")[1])).state, "MATCH");
+  wait.release();
+  assert.equal((await old).state, "DISCARDED");
+  assert.equal(reads.progress().investigated, 1);
+  assert.equal(reads.report().evidence, 1);
+  assert.equal(reads.report().used.remote, 12);
+});
+
+test("R05/D07 replan only confirmed failures, preserve tried and let the next answer choose a different clue", async t => {
+  for (const code of ["EMPTY", "DENIED", "LOOKUP_FAILED", "UNSUPPORTED"]) await t.test(code, async t => {
+    const { reads, allow, clues, perform, sent } = await open(t, { intercept: async (call, send) => {
+      if (call.body?.params?.arguments?.postId !== "51") return send();
+      return received(video + "/mcp", { jsonrpc: "2.0", id: call.body!.id,
+        result: { structuredContent: { code }, isError: code === "LOOKUP_FAILED" } });
+    } });
+    allow("SOCIAL");
+    allow("VIDEO");
+    const [a, b] = clues("VIDEO");
+    const first = reads.request(a)!;
+    assert.deepEqual(await reads.run(first), { state: "REPLAN", code });
+    assert.equal(reads.view().history[0].status, code);
+    assert.equal(reads.request(a), undefined);
+    if (code !== "LOOKUP_FAILED") assert.equal(reads.retry(first), undefined);
+    assert.equal((await perform(b)).state, "MATCH");
+    assert.deepEqual(sent().map(s => s.body!.params.arguments.postId), ["51", "52"]);
+    assert.equal(reads.progress().unchecked.some(item => item.reason === code), true);
+  });
+});
+
+test("EMPTY for the final clue ends that clue with no invented follow-up or allowance question", async t => {
+  const { reads, allow, clues, perform } = await open(t, { addresses: [video + "/VIDEO/404"], config: settings(6, 8) });
+  allow("VIDEO");
+  assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "END_CLUE", code: "EMPTY" });
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+});
+
+test("lost response stays spent and stops other calls until a trusted failure classification, one explicit retry", async t => {
+  let lost = true;
+  const { reads, allow, sent, clues, perform } = await open(t, { intercept: async (call, send) => {
+    const result = await send();
+    if (lost && call.phase === "tools/call") {
+      lost = false;
+      throw new TypeError("lost response");
+    }
+    return result;
+  } });
+  allow("VIDEO");
+  allow("SOCIAL");
+  const [a, b] = clues("VIDEO");
+  const handle = reads.request(a)!;
+  assert.equal((await reads.run(handle)).state, "HOLD");
+  assert.equal(reads.report().used.remote, 6);
+  assert.equal(reads.view().clues.length, 0);
+  assert.equal((await perform(b)).state, "STOP");
+  assert.equal(reads.retry(handle), undefined);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.confirmFailure(handle, "LOOKUP_FAILED").state, "REPLAN");
+  const retry = reads.retry(handle)!;
+  assert.ok(retry);
+  assert.equal(retry.requestId, handle.requestId);
+  assert.notEqual(retry.attemptId, handle.attemptId);
+  assert.equal(reads.retry(handle), undefined);
+  assert.equal((await reads.run(retry)).state, "MATCH");
+  assert.equal((await reads.run(retry)).state, "STOP");
+  assert.equal(reads.retry(retry), undefined);
+  assert.equal(sent().length, 2);
+  assert.equal(reads.report().used.remote, 7);
+  assert.deepEqual(reads.report().attempts.map(x => x.outcome), ["LOOKUP_FAILED", "MATCH"]);
+});
+
+test("wrong peer, invalid initialization, redirect, notification body, changed definition or discovery never reach a tool", async t => {
+  for (const change of ["manifest", "cross-origin", "definition", "redirect", "init-id", "init-version", "init-tools",
+    "notify-body", "notify-status", "tools-schema", "duplicate", "missing", "denied", "server", "cors"]) {
+    await t.test(change, async t => {
+      const { reads, allow, clues, sent, perform, calls } = await open(t, { intercept: async (call, send) => {
+        const reply = await send();
+        const url = reply.url;
+        if (call.phase === "manifest" && change === "manifest") return received(url, { networks: [] });
+        if (call.phase === "definition") {
+          if (change === "cors") throw new TypeError("CORS");
+          if (change === "server") return received(url, {}, 503);
+          if (change === "denied") return received(url, {}, 403);
+          if (change === "redirect") return received(url, {}, 302);
+          if (change === "cross-origin") return received(social + "/video.network.json", await reply.json());
+          if (change === "definition") {
+            const data = await reply.json();
+            data.tools[0].tools[0].url = social + "/mcp";
+            return received(url, data);
+          }
+        }
+        if (call.phase === "initialize" && change.startsWith("init-")) {
+          const data = await reply.json();
+          if (change === "init-version") data.result.protocolVersion = "invalid";
+          if (change === "init-id") data.id = "different";
+          if (change === "init-tools") data.result.capabilities = {};
+          return received(url, data);
+        }
+        if (call.phase === "notifications/initialized") {
+          if (change === "notify-body") return received(url, {}, 202);
+          if (change === "notify-status") return received(url, undefined, 200);
+        }
+        if (call.phase === "tools/list") {
+          const data = await reply.json();
+          const list = data.result.tools;
+          if (change === "tools-schema") list[1].inputSchema.required = ["private"];
+          if (change === "duplicate") list.push(list[1]);
+          if (change === "missing") list.pop();
+          return received(url, data);
+        }
+        return reply;
+      } });
+      allow("VIDEO");
+      const result = await perform(clues("VIDEO")[0]);
+      assert.notEqual(result.state, "MATCH");
+      assert.equal(sent().length, 0);
+      assert.equal(reads.report().attempts.length, 0);
+      assert.equal(reads.report().used.remote, calls.length);
+      assert.equal(reads.progress().investigated, 0);
+      assert.equal(reads.continuation(), undefined);
+      if (change === "cors") assert.match(reads.report().warnings[0].message, /definition/);
+    });
+  }
+});
+
+test("malformed or unrelated MCP tool responses never enter R08 evidence or D08", async t => {
+  for (const change of ["origin", "wrong-id", "rpc", "error", "content-only", "site", "service", "id",
+    "version", "count", "unknown", "alias"]) await t.test(change, async t => {
+    const { reads, allow, clues, perform, calls } = await open(t, { aliases: ["demo"], intercept: async (call, send) => {
+      const reply = await send();
+      if (call.phase !== "tools/call") return reply;
+      const data = await reply.json();
+      const value = data.result.structuredContent;
+      const post = value.posts[0];
+      if (change === "wrong-id") data.id = "old";
+      if (change === "rpc") data.jsonrpc = "1.0";
+      if (change === "error") data.error = { code: -1 };
+      if (change === "content-only") delete data.result.structuredContent;
+      if (change === "site") value.site = "SOCIAL";
+      if (change === "service") post.service = "SOCIAL";
+      if (change === "id") post.postId = "52";
+      if (change === "version") post.version = 0;
+      if (change === "count") value.posts.push({ ...post, postId: "52" });
+      if (change === "unknown") data.result.structuredContent = { code: "ERROR" };
+      if (change === "alias") post.alias = "orbit";
+      return received(change === "origin" ? social + "/mcp" : reply.url, data);
+    } });
+    allow("VIDEO");
+    const before = clues("VIDEO");
+    assert.equal((await perform(before[change === "alias" ? 2 : 0])).state, "HOLD");
+    assert.equal((await perform(before[1])).state, "STOP");
+    assert.equal(calls.length, 6);
+    assert.equal(reads.report().evidence, 0);
+    assert.equal(reads.progress().investigated, 0);
+    assert.equal(reads.report().used.remote, 6);
+  });
+});
+
+test("429 holds just the affected site, confirmed account exhaustion blocks both without extending", async t => {
+  const { reads, allow, clues, perform, calls } = await open(t, { config: settings(9, 12),
+    intercept: (call, send) => call.phase === "tools/call" && call.site === "VIDEO"
+      ? Promise.resolve(received(video + "/mcp", {}, 429)) : send() });
+  allow("VIDEO");
+  allow("SOCIAL");
+  const [a, b] = clues("VIDEO");
+  const [other] = clues("SOCIAL");
+  assert.deepEqual(await perform(a), { state: "RATE_LIMIT" });
+  assert.equal(reads.report().remaining, 3);
+  assert.match(reads.report().warnings[0].message, /limited/);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal((await perform(b)).state, "STOP");
+  assert.equal(calls.length, 6);
+  assert.ok(clues("SOCIAL").length);
+  reads.stopWorkers();
+  assert.equal((await perform(other)).state, "STOP");
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(calls.length, 6);
+});
+
+test("R05 sees redacted alternatives, D07 respects the second choice, finish still checks B01 gaps", async t => {
+  const { reads, calls, allow, sent, desk } = await open(t);
+  allow("SOCIAL");
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "source" });
+  assert.equal((await reads.step(async () => ({ finish: true }))).state, "REPLAN");
+  assert.equal(calls.length, 0);
+  const result = await reads.step(async data => {
+    assert.doesNotMatch(JSON.stringify(data), /case-A|VIDEO\/51|session-|account-A|https:|alias|postId/);
+    const { site, clue, clueRef } = data.clues.filter(c => c.site === "VIDEO")[1];
+    return { site, clue, clueRef, type: data.types[1] };
+  });
+  assert.equal(result.state, "MATCH");
+  assert.equal(sent()[0].body!.params.arguments.postId, "52");
+  assert.equal(reads.progress().skipped[0].reason, "NOT_READY");
+  assert.equal(reads.report().used.agent, 3);
+  const decisions = reads.report().decisions;
+  assert.deepEqual(decisions[0].input.chain, ["Planner"]);
+  assert.equal(decisions[0].input.remoteStep, false);
+  assert.deepEqual(decisions.at(-1)!.input.chain, ["Planner", video + "/VIDEO"]);
+  assert.equal(decisions.at(-1)!.input.projected.remote, 6);
+  assert.equal(decisions.at(-1)!.input.remoteStep, true);
+  assert.ok(reads.report().requestBytes > 0 && reads.report().responseBytes > 0);
+});
+
+test("R06 limits block before contact without echoing estimates or asking for non-extendable changes", async t => {
+  for (const key of ["cycle", "depth", "invalid", "restored"]) await t.test(key, async t => {
+    const config = settings(8);
+    if (key === "cycle") config.chain = ["Planner", video + "/VIDEO", "Other"];
+    if (key === "depth") config.limits.depth = 1;
+    if (key === "invalid") config.limits.parallel = 0;
+    if (key === "restored") config.restored = true;
+    const { reads, calls, perform, allow, clues } = await open(t, { config });
+    allow("VIDEO");
+    const result = await perform(clues("VIDEO")[0]);
+    assert.deepEqual(result, key === "cycle" ? { state: "CYCLE" } : key === "invalid" ? { state: "INVALID" } :
+      { state: "OVER_BUDGET", limit: key === "depth" ? "depth" : "remote" });
+    assert.equal(calls.length, 0);
+    assert.equal(reads.continuation(), undefined);
+    assert.equal(reads.report().attempts.length, 0);
+    assert.equal(reads.report().decisions.at(-1)!.sent, false);
+  });
+});
+
+test("parallel overflow waits for completion, then rechecks the queued session and active path", async t => {
+  const wait = deferred(), entered = deferred();
+  const config = localLimits();
+  config.limits.parallel = 1;
+  const { reads, contexts, perform, clues, allow, calls } = await open(t, { config,
+    intercept: async (call, send) => {
+      if (call.phase === "tools/call") {
+        entered.release();
+        await wait.ready;
+      }
+      return send();
+    } });
+  allow("SOCIAL");
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  const first = perform(a);
+  await entered.ready;
+  const queued = perform(clues("SOCIAL")[0]);
+  const next = perform(b);
+  assert.equal(calls.length, 6);
+  assert.equal(reads.continuation(), undefined);
+  contexts.get("SOCIAL")!.account = "different";
+  wait.release();
+  assert.equal((await first).state, "MATCH");
+  assert.equal((await queued).state, "STOP");
+  assert.equal((await next).state, "MATCH");
+  assert.equal(calls.length, 7);
+  assert.ok(calls.every(c => c.site === "VIDEO"));
+  assert.ok(reads.report().decisions.every(d => d.input.projected.parallel === 1));
+});
+
+test("peer proposal in flight during settings change cannot send or reuse the old approval", async t => {
+  const entered = deferred(), wait = deferred();
+  const { reads, allow, clues, perform, calls } = await open(t, { propose: async (request, signal) => {
+    entered.release();
+    await wait.ready;
+    return exactTool(request, signal);
+  } });
+  allow("VIDEO");
+  const [a] = clues("VIDEO");
+  const active = perform(a);
+  await entered.ready;
+  reads.changeSettings();
+  wait.release();
+  assert.equal((await active).state, "STOP");
+  assert.equal(calls.length, 5);
+  assert.equal(reads.report().attempts.length, 0);
+  assert.equal(reads.report().used.remote, 5);
+  assert.equal(reads.continuation(), undefined);
+  allow("VIDEO");
+  assert.equal((await perform(a)).state, "STOP");
+  assert.equal(calls.length, 5);
+});
+
+test("a newer account result invalidates a pending candidate send and supersedes old evidence", async t => {
+  const entered = deferred(), wait = deferred();
+  let hold = false;
+  const { reads, allow, clues, candidate, perform, sent, desk } = await open(t, { aliases: ["demo"],
+    propose: async (request, signal) => {
+      if (hold && "postId" in request.target) {
+        entered.release();
+        await wait.ready;
+      }
+      return exactTool(request, signal);
+    },
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.body?.params?.arguments?.alias !== "demo") return response;
+      const data = await response.json();
+      data.result.structuredContent.posts[0].version = 2;
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  const [a, , alias] = clues("VIDEO");
+  const first = await perform(a);
+  assert.ok("rows" in first && first.rows);
+  const ref = first.rows[0].candidate;
+  hold = true;
+  const renewing = perform(candidate(ref));
+  await entered.ready;
+  assert.equal((await perform(alias)).state, "MATCH");
+  wait.release();
+  assert.equal((await renewing).state, "STOP");
+  assert.equal(sent().length, 2);
+  assert.equal(desk.candidate(ref)?.version, 2);
+  assert.equal(reads.report().evidence, 2);
+});
+
+test("agent continuation preserves the already completed setup, calls the model once and resumes exactly once", async t => {
+  const config = localLimits();
+  config.limits.agent = 1;
+  config.maximum.agent = 3;
+  const { reads, allow, calls } = await open(t, { config, addresses: [urls[0]] });
+  allow("VIDEO");
+  const result = await reads.step(async ({ clues }) => {
+    const { site, clue, clueRef } = clues[0];
+    return { site, clue, clueRef, type: "NCII" };
+  });
+  assert.equal(result.state, "OVER_BUDGET");
+  assert.equal(calls.length, 5);
+  const offer = reads.continuation()!;
+  assert.equal(offer.change.limit, "agent");
+  assert.equal((await reads.resume(offer)).state, "MATCH");
+  assert.equal((await reads.resume(offer)).state, "STOP");
+  assert.equal(calls.length, 6);
+  assert.equal(reads.report().used.agent, 2);
+});
+
+test("a late old version cannot replace a newer alias result or block a recheck of the new version", async t => {
+  const wait = deferred(), entered = deferred();
+  let number = 0;
+  const { reads, allow, desk, clues, candidate, perform, sent } = await open(t, { aliases: ["demo"],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.phase !== "tools/call") return response;
+      const data = await response.json();
+      if (++number === 2) { entered.release(); await wait.ready; }
+      else if (number > 2) data.result.structuredContent.posts[0].version = 2;
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  const [a, , alias] = clues("VIDEO");
+  const first = await perform(a);
+  assert.ok("rows" in first && first.rows);
+  const ref = first.rows[0].candidate;
+  const stale = perform(candidate(ref));
+  await entered.ready;
+  assert.equal((await perform(alias)).state, "MATCH");
+  wait.release();
+  assert.equal((await stale).state, "DISCARDED");
+  assert.equal(desk.candidate(ref)?.version, 2);
+  assert.equal((await perform(candidate(ref))).state, "MATCH");
+  assert.equal(sent().length, 4);
+});
+
+test("multiple suspended requests resume from their actual stages, no orphaned paid choice", async t => {
+  const { reads, allow, clues, perform, calls } = await open(t, { config: settings(4, 8) });
+  allow("VIDEO");
+  const before = await Promise.all(clues("VIDEO").map(perform));
+  assert.ok(before.every(r => r.state === "OVER_BUDGET"));
+  assert.equal(calls.length, 4);
+  const offer = reads.continuation()!;
+  assert.equal(offer.remainingWork, 2);
+  assert.equal((await reads.resume(offer)).state, "MATCH");
+  const second = reads.continuation()!;
+  assert.equal(second.remainingWork, 1);
+  assert.equal((await reads.resume(second)).state, "MATCH");
+  assert.equal(calls.length, 7);
+  assert.equal(reads.continuation(), undefined);
+});
+
+test("a 429 stays effective through withdrawal, model replacement and renewed site consent", async t => {
+  const { reads, allow, clues, perform, calls } = await open(t, { config: settings(6, 8),
+    intercept: (call, send) => call.phase === "tools/call" ? Promise.resolve(received(video + "/mcp", {}, 429)) : send() });
+  allow("VIDEO");
+  assert.equal((await perform(clues("VIDEO")[0])).state, "RATE_LIMIT");
+  reads.changeSettings();
+  allow("VIDEO");
+  assert.equal(clues("VIDEO").length, 0);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(calls.length, 6);
+});
+
+test("a candidate follow-up can settle the same pending URL but never a different URL", async t => {
+  const { reads, allow, clues, perform, candidate } = await open(t, { aliases: ["demo"] });
+  allow("VIDEO");
+  const [a, b, alias] = clues("VIDEO");
+  const fromAccount = await perform(alias);
+  assert.ok("rows" in fromAccount && fromAccount.rows);
+  const target = fromAccount.rows.find(row => row.key[3] === "51")!;
+  assert.equal((await perform(candidate(target.candidate))).state, "MATCH");
+  assert.equal((await perform(a)).state, "STOP");
+  assert.deepEqual(clues("VIDEO"), [b]);
+  assert.deepEqual(reads.progress().unchecked, [{ site: "VIDEO", reason: "PENDING" }]);
+  assert.equal((await perform(b)).state, "MATCH");
+  assert.equal(reads.progress().state, "CHECKED");
+});
+
+test("tab-confirmed version change permits one linked recheck even after the old D08 row was removed", async t => {
+  let newer = false;
+  const { reads, desk, allow, clues } = await open(t, {
+    intercept: async (call, send) => {
+      const response = await send();
+      if (!newer || call.phase !== "tools/call") return response;
+      const data = await response.json();
+      data.result.structuredContent.posts[0].version = 3;
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  const handle = reads.request(clues("VIDEO")[0])!;
+  const first = await reads.run(handle);
+  assert.ok("rows" in first && first.rows);
+  assert.equal(reads.recheck(handle), undefined);
+  desk.unavailable(first.rows[0].candidate, 2);
+  assert.equal(reads.report().evidence, 0);
+  newer = true;
+  const follow = reads.recheck(handle)!;
+  assert.equal(follow.requestId, handle.requestId);
+  assert.equal(reads.recheck(handle), undefined);
+  const reply = await reads.run(follow);
+  assert.ok("rows" in reply && reply.rows);
+  assert.equal(reply.rows[0].version, 3);
+  assert.equal(reads.report().used.remote, 7);
+  assert.equal(reads.recheck(follow), undefined);
+});
+
+test("no grant or send for a different tab, changed origin, missing session or mixed approval", async t => {
+  const { reads, contexts, allow, calls, clues, perform, desk } = await open(t);
+  allow("VIDEO");
+  const [a] = clues("VIDEO");
+  const context = contexts.get("SOCIAL")!;
+  context.tab = "other";
+  assert.equal(allow("SOCIAL"), false);
+  context.tab = "tab-A";
+  assert.equal(reads.approve("SOCIAL", social, { lookup: true, scope: "LIST", explore: false }), false);
+  assert.equal(allow("SOCIAL"), true);
+  const original = desk.access("SOCIAL")!.grant.grant;
+  assert.equal(reads.approve("SOCIAL", social + ":443", consent), false);
+  assert.equal(desk.access("SOCIAL"), undefined);
+  assert.ok(allow("SOCIAL"));
+  assert.notEqual(desk.access("SOCIAL")!.grant.grant, original);
+  contexts.delete("VIDEO");
+  assert.equal((await perform(a)).state, "STOP");
+  assert.equal(allow("VIDEO"), false);
+  assert.equal(calls.length, 0);
+  assert.equal(reads.report().used.remote, 0);
+});
+
+test("queued connections cannot race a setup failure or turn a thrown string into a trusted failure", async t => {
+  for (const mode of ["rate", "lost", "unavailable"]) await t.test(mode, async t => {
+    const config = localLimits();
+    config.limits.parallel = 1;
+    const { reads, clues, allow, calls, perform } = await open(t, { config,
+      intercept: async (call, send) => {
+        if (call.phase === "manifest") {
+          if (mode === "lost") throw "LOOKUP_FAILED";
+          return received(video + "/agent-manifest.json", {}, mode === "rate" ? 429 : 503);
+        }
+        return send();
+      } });
+    allow("VIDEO");
+    const results = await Promise.all(clues("VIDEO").map(perform));
+    assert.equal(results[0].state, mode === "rate" ? "RATE_LIMIT" : "HOLD");
+    assert.equal(calls.length, 1);
+    assert.equal(reads.report().used.remote, 1);
+    assert.equal(reads.continuation(), undefined);
+  });
+});
+
+test("a discovered missing tool ends the clue even if discovery consumed the last allowance", async t => {
+  const { reads, allow, perform, clues } = await open(t, { config: settings(5, 8), addresses: [urls[0]],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.phase !== "tools/list") return response;
+      const data = await response.json();
+      data.result.tools.pop();
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "END_CLUE", code: "UNSUPPORTED" });
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.report().attempts.length, 0);
+});
