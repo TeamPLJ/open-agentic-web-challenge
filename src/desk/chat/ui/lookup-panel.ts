@@ -175,7 +175,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
           message = "Investigation paused. The proposed step could not be verified against the allowed targets and tools.";
           break;
         }
-        if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT"].includes(reply.state)) break;
+        if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT", "END_CLUE", "CHANGED"].includes(reply.state)) break;
       }
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";

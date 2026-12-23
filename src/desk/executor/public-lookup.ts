@@ -73,7 +73,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (access?.grant.active && access.grant.grant === channel.grant && access.signal === channel.signal) return access;
   }
   function unresolved() {
-    return [...jobs.values()].some(job => job.status === "ERROR" && current(job));
+    return [...jobs.values()].some(job => job.status === "ERROR" && live(job.channel));
   }
   function permitted(channel: Channel) {
     return !concluding && !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
@@ -264,8 +264,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
    * attempt was a failed read. The planner has no access to this operation. */
   function confirmFailure(handle: Attempt, cause: "LOOKUP_FAILED") {
     const job = jobs.get(handle);
-    if (cause !== "LOOKUP_FAILED" || !job || job.status !== "ERROR" || !job.sent || !current(job)) return stop;
-    job.channel.message = undefined;
+    if (cause !== "LOOKUP_FAILED" || !job || job.status !== "ERROR" || !job.sent || !live(job.channel)) return stop;
+    if (!job.channel.blocked && ![...jobs.values()].some(other => other !== job &&
+        other.channel === job.channel && other.status === "ERROR")) job.channel.message = undefined;
     return failure(job, cause);
   }
 
@@ -344,17 +345,26 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   function failed(job: Job, error: unknown) {
     const { channel } = job;
-    if (!current(job)) {
+    // 429, a site refusal and an unknown transport outcome belong to a
+    // live channel, even if the post version changed in another response.
+    const transport = job.sent && !(error instanceof Blocked) &&
+      !(error instanceof PeerError && (confirmed(error.code) || error.code === "WITHDRAWN"));
+    if (!current(job) && (!transport || !live(channel))) {
       status(job, "CLOSED");
       return job.sent ? { state: "DISCARDED" } as const : refuse(job);
     }
     if (error instanceof Blocked) return pause(job, error.reason);
     if (error instanceof PeerError && confirmed(error.code)) return failure(job, error.code);
     if (error instanceof PeerError && error.code === "WITHDRAWN") return refuse(job);
-    channel.message = error instanceof PeerError ? error.message : "Could not verify this lookup. Further calls are on hold.";
+    if (!channel.blocked || (error instanceof PeerError && error.code === "RATE_LIMIT")) {
+      channel.message = error instanceof PeerError ? error.message : "Could not verify this lookup. Further calls are on hold.";
+    }
     if (error instanceof PeerError && (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED")) {
-      channel.blocked = error.code === "SITE_DENIED" ? "DENIED" : "RATE_LIMIT";
-      if (error.code === "SITE_DENIED") return failure(job, "DENIED");
+      if (error.code === "SITE_DENIED") {
+        channel.blocked ??= "DENIED";
+        return failure(job, "DENIED");
+      }
+      channel.blocked = "RATE_LIMIT";
       ledger.limit(channel.site);
       status(job, "CLOSED");
       return { state: "RATE_LIMIT" } as const;
@@ -538,10 +548,15 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const offeredClues = new Set<string>();
     const pendingChecks = new Set<string>();
     const versions = new Map<string, number>();
+    let remoteAvailable = false;
     let answer: unknown;
     try {
       answer = await ledger.run(action.signal, async () => {
-        const context = view(unfinished().clues);
+        // With no remote call left, only an internal check or a proposed
+        // finish is selectable. Keep D08 references for the local checks.
+        remoteAvailable = ledger.tab.quota.remaining > 0;
+        const context = view(remoteAvailable ? unfinished().clues : []);
+        if (!remoteAvailable) context.candidates = [];
         for (const clue of context.clues) offeredClues.add(clue.clueRef);
         for (const check of context.checks) {
           if (check.status === "PENDING") pendingChecks.add(JSON.stringify([check.kind, check.candidateRef]));
@@ -584,7 +599,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       const done = await match(answer);
       return done ? { state: "CHECKED_LOCAL" } as const : held;
     }
-    return plannedRun(request(answer));
+    return remoteAvailable ? plannedRun(request(answer)) : stop;
   }
 
   async function match(proposal: unknown) {

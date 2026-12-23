@@ -98,6 +98,12 @@ try {
       method: request.method(), headers, body: request.postData() ?? undefined, redirect: "manual",
     });
     const data = Buffer.from(await response.arrayBuffer());
+    if (setup === "changed" && body?.params?.arguments?.alias === "demo") {
+      const result = JSON.parse(data.toString());
+      result.result.structuredContent.posts[0].version = 2;
+      return route.fulfill({ status: 200, headers: { "Access-Control-Allow-Origin": origin,
+        "Content-Type": "application/json" }, body: JSON.stringify(result) });
+    }
     const returned = { "Access-Control-Allow-Origin": response.headers.get("access-control-allow-origin") ?? "" };
     for (const key of ["access-control-allow-methods", "access-control-allow-headers", "content-type"]) {
       if (response.headers.has(key)) returned[key] = response.headers.get(key);
@@ -266,6 +272,60 @@ try {
       assert.equal(await page.locator("#site-access button").count(), 0);
     }
   }
+  // Install a test-only K01 status port. The actual compiled D17 panel
+  // and executor still plan, check, send, compare and render the results.
+  const mixed = [];
+  for (setup of ["empty", "changed", "limited"]) {
+    await page.goto(origin);
+    const count = sent.length;
+    const result = await page.evaluate(async scenario => {
+      const { lookupPanel } = await import("/desk/chat/ui/lookup-panel.js");
+      const { Device } = await import("/desk/investigation/device.js");
+      const { startInvestigation } = await import("/desk/investigation/investigation.js");
+      const { localLimits } = await import("/desk/executor/read-ledger.js");
+      const origin = "https://video.example";
+      const owner = { caseId: "C", person: "P" };
+      const expires = Date.now() + 60000;
+      let checked = 0;
+      const core = {
+        current: scope => ({ scope, revision: 1, expiresAt: expires,
+          evaluation: { ready: true, modelVersion: "m1", module: "HASH" },
+          reference: { allowed: true, consented: true, released: true, module: "HASH", ready: true, modelVersion: "m1",
+            installed: "m1", source: "COPY", ref: "H1", purpose: "HASH" } }),
+        async compare() { checked++; return { verdict: "NO_MATCH", performed: ["pdq", "sscd"] }; },
+        destroy() {},
+      };
+      Device.prototype.installed = kind => kind === "COPY" ? core : undefined;
+      const addresses = [origin + "/VIDEO/51"];
+      if (scenario !== "changed") addresses.push(origin + "/VIDEO/" + (scenario === "empty" ? "404" : "52"));
+      const desk = startInvestigation({ ...owner, type: "NCII", types: ["NCII"], intimate: true, subject: "SELF_ADULT",
+        region: "US", addresses, captures: scenario === "changed" ?
+          [{ site: "VIDEO", ocr: "demo", edited: "demo", confirmed: true }] : [] },
+      site => ({ ...owner, site, tab: "T", account: "A", space: 1, session: "S", expires, origin }));
+      const config = localLimits();
+      if (scenario === "limited") config.limits.remote = 6;
+      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), {
+        config,
+        async choose({ clues, checks }) {
+          const first = clues.find(c => c.clue === "ACCOUNT") ?? clues[0];
+          if (first) {
+            const { site, clue, clueRef } = first;
+            return { site, clue, clueRef, type: "NCII" };
+          }
+          const check = checks.find(c => c.status === "PENDING");
+          return check ? { kind: check.kind, candidateRef: check.candidateRef } : { finish: true };
+        },
+        propose: async ({ target }) => ({ args: target, action: "alias" in target ? "lookup_profile" : "get_post_public" }),
+      });
+      desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+      await panel.advance();
+      const summary = document.querySelector("#checks").textContent;
+      panel.end();
+      return { checked, summary };
+    }, setup);
+    mixed.push([setup, result.checked, sent.length - count, result.summary.includes("Used 6 of 6 remote calls")]);
+  }
+  assert.deepEqual(mixed, [["empty", 1, 7, false], ["changed", 2, 7, false], ["limited", 1, 6, true]]);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);

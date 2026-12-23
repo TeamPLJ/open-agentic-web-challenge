@@ -138,7 +138,9 @@ export async function dispatch(input: Dispatch, choice: Selection<Service>) {
     freeText: false, privateMarkers: input.markers });
   if (result.state !== "SENT" || !pending) return { state: "STOP" } as const;
   const outcome = await pending;
-  if (outcome.state === "FAILED" && current()) throw failure ?? new PeerError("ERROR");
+  // A superseded candidate cannot accept content, but the executor must
+  // still classify transport errors under the original live permission.
+  if (outcome.state === "FAILED") throw failure ?? new PeerError("ERROR");
   if (outcome.state !== "ACCEPTED" || !current()) {
     tab.results.forget(trace);
     return { state: "DISCARDED" } as const;

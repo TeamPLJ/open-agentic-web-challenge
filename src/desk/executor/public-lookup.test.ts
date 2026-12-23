@@ -1197,7 +1197,8 @@ test("a pending local check cannot hide the offer for an already selected remote
   const [a, b] = clues("VIDEO");
   assert.equal((await reads.step(async () => a)).state, "MATCH");
   assert.equal(reads.progress().skipped[0].reason, "PENDING");
-  assert.equal((await reads.step(async () => b)).state, "OVER_BUDGET");
+  // The executor already has an authorized answer when the final call is spent.
+  assert.equal((await reads.run(reads.request(b))).state, "OVER_BUDGET");
   assert.equal(calls.length, 6);
   assert.equal(reads.progress().state, "CONTINUE");
   const offer = reads.continuation()!;
@@ -1221,4 +1222,80 @@ test("an already completed check cannot drive another automatic planning loop", 
   assert.equal((await reads.step(check)).state, "STOP");
   assert.equal(compared.size, 1);
   assert.equal(reads.report().used.remote, 6);
+});
+
+test("at zero remote balance R05 can only select the pending local check or propose finishing", async t => {
+  const { reads, desk, allow, clues, calls } = await open(t, { config: settings(6, 8) });
+  const compared = copyFixture(t);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  const [first, other] = clues("VIDEO");
+  assert.equal((await reads.step(async () => first)).state, "MATCH");
+  assert.equal((await reads.step(async () => other)).state, "STOP");
+  const local = await reads.step(async context => {
+    assert.equal(context.remaining, 0);
+    assert.deepEqual(context.clues, []);
+    assert.deepEqual(context.candidates, []);
+    const { kind, candidateRef } = context.checks[0];
+    return { kind, candidateRef };
+  });
+  assert.equal(local.state, "CHECKED_LOCAL");
+  assert.equal(compared.size, 1);
+  assert.equal(calls.length, 6);
+  assert.equal(reads.continuation()!.change.limit, "remote");
+});
+
+test("replacing a candidate cannot erase a live 429 or an unconfirmed transport failure", async t => {
+  for (const code of [429, 503]) for (const early of [true, false]) await t.test(code + "/" + early, async t => {
+    const entered = deferred(), wait = deferred();
+    const aliasSent = deferred(), releaseAlias = deferred();
+    const { reads, desk, clues, allow, perform, candidate, sent } = await open(t, { aliases: ["demo"],
+      intercept: async (call, send) => {
+        const response = await send();
+        const args = call.body?.params?.arguments;
+        if (args?.alias === "demo") {
+          aliasSent.release();
+          if (early) await releaseAlias.ready;
+          const body = await response.json();
+          body.result.structuredContent.posts[0].version = 2;
+          return received(response.url, body);
+        }
+        if (args?.postId === "51" && sent().length === 2) {
+          entered.release();
+          await wait.ready;
+          return received(response.url, {}, code);
+        }
+        return response;
+      } });
+    allow("VIDEO");
+    const [a, b, alias] = clues("VIDEO");
+    const first = await perform(a);
+    assert.ok("rows" in first && first.rows);
+    const ref = first.rows[0].candidate;
+    const handle = reads.request(candidate(ref))!;
+    const checking = reads.run(handle);
+    await entered.ready;
+    const replacing = perform(alias);
+    await aliasSent.ready;
+    if (!early) assert.equal((await replacing).state, "MATCH");
+    wait.release();
+    const checked = await checking;
+    releaseAlias.release();
+    assert.equal(checked.state, code === 429 ? "RATE_LIMIT" : "HOLD");
+    assert.equal((await replacing).state, "MATCH");
+    assert.equal(desk.candidate(ref)?.version, 2);
+    assert.equal((await perform(b)).state, "STOP");
+    assert.equal((await perform(candidate(ref))).state, "STOP");
+    assert.equal(sent().length, 3);
+    assert.equal(reads.report().used.remote, 8);
+    assert.equal(reads.continuation(), undefined);
+    if (code === 429) {
+      assert.match(reads.report().warnings[0].message, /limited/);
+      assert.equal(reads.confirmFailure(handle, "LOOKUP_FAILED").state, "STOP");
+    } else {
+      assert.equal(reads.confirmFailure(handle, "LOOKUP_FAILED").state, "REPLAN");
+      assert.equal(reads.retry(handle), undefined);
+      assert.equal((await perform(b)).state, "MATCH");
+    }
+  });
 });
