@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
 import { createSessionTab, runSessionCheckedStatusRead } from "./read-session.ts";
+import { createStatusTab } from "./read-status.ts";
 
 // Fresh fixture on every call so no test can leak state into another.
 // Mirrors the R08 issue body's test 12 input (the spec case for session scope).
@@ -79,7 +80,7 @@ function saveSpy() {
 
 test("12: a status read after one session check returns remaining 5, statusReads 0, spent GS1, calls 1, nextAt 35", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runSessionCheckedStatusRead(sessionInput(), { callRemote });
+  const result = await runSessionCheckedStatusRead(sessionInput(), { callRemote }, createStatusTab(1, []), createSessionTab(sessionInput().grantRecord.sessionScope));
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
@@ -108,7 +109,7 @@ test("12: a status read after one session check returns remaining 5, statusReads
 test("13: enabled differs between the input copy and the tab copy gives STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
   const input = sessionInput({ sessionScope: withScope({ enabled: false }) });
-  const result = await runSessionCheckedStatusRead(input, { callRemote });
+  const result = await runSessionCheckedStatusRead(input, { callRemote }, createStatusTab(input.statusReads, input.spent), createSessionTab(input.grantRecord.sessionScope));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -121,7 +122,7 @@ test("now earlier than nextAt gives STOP with calls 0", async () => {
   const input = sessionInput({ now: 14 });
   input.sessionScope = withScope({});
   input.grantRecord.sessionScope = withScope({});
-  const result = await runSessionCheckedStatusRead(input, { callRemote });
+  const result = await runSessionCheckedStatusRead(input, { callRemote }, createStatusTab(input.statusReads, input.spent), createSessionTab(input.grantRecord.sessionScope));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -130,7 +131,7 @@ test("now earlier than nextAt gives STOP with calls 0", async () => {
 test("now after expires gives STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
   const input = sessionInput({ now: 61 });
-  const result = await runSessionCheckedStatusRead(input, { callRemote });
+  const result = await runSessionCheckedStatusRead(input, { callRemote }, createStatusTab(input.statusReads, input.spent), createSessionTab(input.grantRecord.sessionScope));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -142,7 +143,7 @@ test("a disabled session scope in both copies gives STOP with calls 0", async ()
   const { callRemote, calls } = remoteStub();
   const off = withScope({ enabled: false });
   const input = sessionInput({ sessionScope: { ...off }, grantRecord: { ...sessionInput().grantRecord, sessionScope: { ...off } } });
-  const result = await runSessionCheckedStatusRead(input, { callRemote });
+  const result = await runSessionCheckedStatusRead(input, { callRemote }, createStatusTab(input.statusReads, input.spent), createSessionTab(input.grantRecord.sessionScope));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -153,8 +154,8 @@ test("a disabled session scope in both copies gives STOP with calls 0", async ()
 test("two concurrent status reads on the same tab: one call, one session spend", async () => {
   const { callRemote, calls } = remoteStub();
   const tab = createSessionTab(sessionInput().grantRecord.sessionScope);
-  const first = runSessionCheckedStatusRead(sessionInput(), { callRemote }, undefined, tab);
-  const second = runSessionCheckedStatusRead(sessionInput(), { callRemote }, undefined, tab);
+  const first = runSessionCheckedStatusRead(sessionInput(), { callRemote }, createStatusTab(1, []), tab);
+  const second = runSessionCheckedStatusRead(sessionInput(), { callRemote }, createStatusTab(1, []), tab);
   const [a, b] = await Promise.all([first, second]);
 
   assert.equal(a.calls, 1);
@@ -175,10 +176,20 @@ test("harness: no save and no console output on the success path", async () => {
     mock.method(console, "warn", () => {}),
     mock.method(console, "error", () => {}),
   ];
-  await runSessionCheckedStatusRead(sessionInput(), { callRemote, save });
+  await runSessionCheckedStatusRead(sessionInput(), { callRemote, save }, createStatusTab(1, []), createSessionTab(sessionInput().grantRecord.sessionScope));
   for (const log of logs) {
     assert.equal(log.mock.callCount(), 0);
     log.mock.restore();
   }
   assert.equal(saves.length, 0);
+});
+
+// Shared state: a call without its status and session tabs must not fall back to fresh per-call tabs.
+test("session status read without tabs gives STOP with calls 0", async () => {
+  const { callRemote, calls } = remoteStub();
+  // @ts-expect-error status and session tabs are required
+  const result = await runSessionCheckedStatusRead(sessionInput(), { callRemote });
+
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
 });

@@ -150,6 +150,11 @@ export async function runWithdrawableRead(
   }
   tab.inflight.delete(token);
 
+  // A missing or non-object response cannot match the request: discard it, keep the spend, store nothing.
+  if (typeof response !== "object" || response === null) {
+    return { state: "DISCARDED", stored: false, calls: 1, remaining: tab.quota.remaining, spent: [...tab.quota.attempts] };
+  }
+
   // Re-check the grant at reflection time: withdrawal after send wins, even if the grant was re-consented.
   const current = { grant, active: !tab.withdrawn.has(grant) };
   const verdict = reflectResponse(

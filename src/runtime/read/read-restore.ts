@@ -8,7 +8,7 @@ import { runStatusRead, type StatusInput, type StatusResult, type StatusTab } fr
 export async function runRestoredTab(
   input: StatusInput,
   deps: ReadDeps,
-  tab?: StatusTab,
+  tab: StatusTab,
 ): Promise<StatusResult> {
   if (input.action !== "report_status") return { state: "STOP", calls: 0 };
   return runStatusRead(input, deps, tab);

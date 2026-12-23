@@ -45,7 +45,7 @@ function remoteStub() {
 // Fixed spec test (R08 issue body, case 3): a status read spends statusReads, records the grant, keeps remaining.
 test("3: a status read for a listed request returns args, calls 1, remaining 0, statusReads 0, spent [G2]", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput(), { callRemote });
+  const result = await runStatusRead(statusInput(), { callRemote }, createStatusTab(1, []));
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
@@ -61,7 +61,7 @@ test("3: a status read for a listed request returns args, calls 1, remaining 0, 
 // A request id outside the grant's requestIds is refused before any call (spec test 4).
 test("4: a request id not in requestIds returns STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput({ args: { requestId: "QV2" } }), { callRemote });
+  const result = await runStatusRead(statusInput({ args: { requestId: "QV2" } }), { callRemote }, createStatusTab(1, []));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -72,7 +72,7 @@ test("5: a grant without the STATUS purpose returns STOP with calls 0", async ()
   const { callRemote, calls } = remoteStub();
   const input = statusInput();
   input.grantRecord!.purposes = ["ACCOUNT", "PUBLIC"];
-  const result = await runStatusRead(input, { callRemote });
+  const result = await runStatusRead(input, { callRemote }, createStatusTab(1, []));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -81,7 +81,7 @@ test("5: a grant without the STATUS purpose returns STOP with calls 0", async ()
 // A grant already in spent is never sent again (spec test 7).
 test("7: a grant already listed in spent returns STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput({ spent: ["G2"], statusReads: 1 }), { callRemote });
+  const result = await runStatusRead(statusInput({ spent: ["G2"], statusReads: 1 }), { callRemote }, createStatusTab(1, ["G2"]));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -90,7 +90,7 @@ test("7: a grant already listed in spent returns STOP with calls 0", async () =>
 // Status reads need a statusReads allowance; general remaining alone does not allow one.
 test("status: statusReads 0 returns STOP with calls 0 even when remaining is 5", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput({ statusReads: 0, remaining: 5 }), { callRemote });
+  const result = await runStatusRead(statusInput({ statusReads: 0, remaining: 5 }), { callRemote }, createStatusTab(0, []));
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
@@ -99,7 +99,7 @@ test("status: statusReads 0 returns STOP with calls 0 even when remaining is 5",
 // General remaining is never touched by a status read (spec step 10, ticket: status reads do not touch remaining).
 test("status: a status read with remaining 3 keeps remaining at 3 and spends statusReads", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput({ remaining: 3, statusReads: 2 }), { callRemote });
+  const result = await runStatusRead(statusInput({ remaining: 3, statusReads: 2 }), { callRemote }, createStatusTab(2, []));
 
   assert.deepStrictEqual(result, {
     args: { requestId: "QV1" },
@@ -152,7 +152,17 @@ test("9: match_past with a STATUS-only grant is refused by the general check wit
 // Non-status actions are refused by the status path, so a status grant cannot reach a public lookup.
 test("status: a public lookup action is refused by the status path with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
-  const result = await runStatusRead(statusInput({ action: "lookup_profile", args: { alias: "demo" } }), { callRemote });
+  const result = await runStatusRead(statusInput({ action: "lookup_profile", args: { alias: "demo" } }), { callRemote }, createStatusTab(1, []));
+
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+});
+
+// The status tab is shared state: a call without one must not fall back to a fresh per-call tab.
+test("status read without a tab gives STOP with calls 0", async () => {
+  const { callRemote, calls } = remoteStub();
+  // @ts-expect-error tab is required
+  const result = await runStatusRead(statusInput(), { callRemote });
 
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(calls.length, 0);
