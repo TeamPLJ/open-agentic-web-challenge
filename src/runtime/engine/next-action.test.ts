@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
+import ts from "typescript";
 import { nextAction } from "./next-action.ts";
 
 /** The issue's base input (R05 issue "1 · 정상"). */
@@ -28,6 +30,13 @@ test("1: the base input passes and returns the delegate and clue", () => {
 
 test("2: empty instructions stop before any model call", () => {
   assert.deepStrictEqual(nextAction(baseInput({ instructions: "" })), stopped);
+});
+
+test("4: a different model answer changes the next action", () => {
+  assert.deepStrictEqual(
+    nextAction(baseInput({ modelAnswer: { delegate: "Planner", clue: "URL" } })),
+    { delegate: "Planner", clue: "URL" },
+  );
 });
 
 test("5: budgetAllowed false without budgetState stops with calls 0", () => {
@@ -317,4 +326,63 @@ test("the result never contains a visitor key value", () => {
     }),
   );
   assert.equal(JSON.stringify(result).includes(SECRET), false);
+});
+
+// R05-04: counterexamples (ticket checkboxes), determinism, and the no-side-effect source check.
+
+test("counterexample: a cycle re-entry of the same (agent, clue) is STOP with calls 0", () => {
+  const result = nextAction(
+    baseInput({ chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }] }),
+  );
+  assertFields(result, { state: "STOP", calls: 0 });
+});
+
+test("counterexample: the same agent with a different clue passes", () => {
+  assert.deepStrictEqual(
+    nextAction(baseInput({ chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }], modelAnswer: { delegate: "Planner", clue: "URL" } })),
+    { delegate: "Planner", clue: "URL" },
+  );
+});
+
+test("counterexample: budgetAllowed false with no budgetState is STOP with calls 0", () => {
+  const result = nextAction(baseInput({ budgetAllowed: false, checkBudget: true }));
+  assertFields(result, { state: "STOP", calls: 0 });
+});
+
+test("counterexample: remoteStep unset and chain [DESK, SOCIAL] derives remoteStep true", () => {
+  const result = nextAction(baseInput({ checkBudget: true, chain: ["DESK", "SOCIAL"] }));
+  assertFields(result, { remoteStep: true });
+});
+
+test("counterexample: an authorizedAgent that differs from agent is INVALID", () => {
+  const result = nextAction(baseInput({ authorizedAgent: "Planner" }));
+  assertFields(result, { state: "INVALID", calls: 0 });
+});
+
+test("the same input gives the same output on every run", () => {
+  const inputs = [
+    baseInput(),
+    baseInput({ budgetAllowed: false, budgetState: "OVER_BUDGET", checkBudget: true, chain: ["DESK", "SOCIAL"] }),
+    baseInput({ modelAnswer: { delegate: "Planner", clue: "URL" }, toolCode: "MATCH", publicRefs: ["A51"] }),
+  ];
+  for (const input of inputs) {
+    const first = JSON.stringify(nextAction(input));
+    for (let i = 0; i < 5; i++) {
+      assert.equal(JSON.stringify(nextAction(input)), first);
+    }
+  }
+});
+
+test("the input object is not mutated", () => {
+  const input = baseInput({ checkBudget: true, chain: ["DESK", "SOCIAL"] });
+  const before = JSON.stringify(input);
+  nextAction(input);
+  assert.equal(JSON.stringify(input), before);
+});
+
+test("the module imports nothing, so reaches no storage, network or console", () => {
+  const code = readFileSync(new URL("./next-action.ts", import.meta.url), "utf8");
+
+  assert.deepStrictEqual(ts.preProcessFile(code, true, true).importedFiles, []);
+  assert.doesNotMatch(code, /\b(import|require)\s*\(|\b(localStorage|sessionStorage|indexedDB|fetch)\b|\bconsole\./);
 });
