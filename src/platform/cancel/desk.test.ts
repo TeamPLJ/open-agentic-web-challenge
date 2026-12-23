@@ -41,7 +41,7 @@ test('P14 with a verified P10 status still needs a dedicated authority and expli
   assert.equal(calls, 1)
 })
 
-test('P14 has no D05 substitute for CANCEL; D12 success uses only a test grant', () => {
+test('P14 has no D05 substitute for CANCEL; D12 takes the cancel authority', () => {
   const grantRecord = issueGrant({ caseId: 'C6', grant: 'G1', sites: ['VIDEO'], purposes: ['PROTECT', 'NOTICE'],
     consents: { protect: true, notice: true } })
   const body = cancellationFromDesk(scope, active, authority, true, false, () => 'QC1')
@@ -50,9 +50,8 @@ test('P14 has no D05 substitute for CANCEL; D12 success uses only a test grant',
   const x = { binding, body, approved: true, postVersion: 1, restored: false, active: true, sent: false }
   const denied = { state: 'STOP', calls: 0 }
   assert.deepEqual(approveDraft({ ...x, grantRecord }), denied)
-  const fixture = { caseId: 'C6', grant: 'G1', sites: ['VIDEO'], active: true, requestIds: [], purposes: ['CANCEL'] }
-  assert.deepEqual(approveDraft({ ...x, grantRecord: fixture, approved: false }), denied)
-  assert.deepEqual(approveDraft({ ...x, grantRecord: fixture }), { once: true, binding, body })
+  assert.deepEqual(approveDraft({ ...x, cancelAuthority: authority, approved: false }), denied)
+  assert.deepEqual(approveDraft({ ...x, cancelAuthority: authority }), { once: true, binding, body })
 })
 
 test('P14 response loss: hold P13, do not issue a new ID, use the prior attempt for P10', () => {
