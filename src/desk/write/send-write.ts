@@ -28,10 +28,19 @@ export type ReportBody = {
   requestId: string;
 };
 
+/** A fingerprint submission: only the fingerprint value's reference and the request number are sent. */
+export type HashBody = {
+  kind: "HASH";
+  ref: string;
+  requestId: string;
+};
+
+export type WriteBody = ReportBody | HashBody;
+
 export type Approval = {
   once: boolean;
   binding: Binding;
-  body: ReportBody;
+  body: WriteBody;
 };
 
 export type GrantRecord = {
@@ -48,7 +57,7 @@ export type WriteInput = {
   grantRecord: GrantRecord | null;
   postVersion: number;
   approval: Approval;
-  body: ReportBody;
+  body: WriteBody;
   active: boolean;
   current: Binding;
   attempted: boolean;
@@ -93,14 +102,14 @@ export type WritePorts = {
    */
   reserve(reservation: Reservation): { remaining: number } | null;
   /** Makes the one tool call. A throw or a missing receipt leaves the result unresolved. */
-  send(args: ReportBody): Promise<SendOutcome>;
+  send(args: WriteBody): Promise<SendOutcome>;
 };
 
 export type WriteResult =
   | { state: "STOP"; attempted: boolean; calls: 0 }
   | {
       state: "SENT" | "UNRESOLVED";
-      args: ReportBody;
+      args: WriteBody;
       site: string;
       requestId: string;
       attempt: Attempt;
@@ -125,10 +134,18 @@ const BINDING_KEYS = [
 ] as const satisfies readonly (keyof Binding)[];
 
 const BODY_KEYS = ["postId", "formId", "category", "requestId"] as const satisfies readonly (keyof ReportBody)[];
+const HASH_BODY_KEYS = ["kind", "ref", "requestId"] as const satisfies readonly (keyof HashBody)[];
 
 /** Which kind of post each form belongs to, and which sites accept each kind. */
 const FORM_KIND: Record<string, string> = { F1: "PROFILE", F2: "PROFILE", I1: "PHOTO", I2: "PHOTO", Y1: "VIDEO" };
 const KINDS_BY_SITE: Record<string, string[]> = { SOCIAL: ["PROFILE", "PHOTO"], VIDEO: ["VIDEO"] };
+
+/** Fingerprint submissions go only to the social site. */
+const HASH_SITES = ["SOCIAL"];
+
+function isHash(body: WriteBody): body is HashBody {
+  return "kind" in body;
+}
 
 /**
  * The origin each site serves from. The examples use virtual hosts; at deploy time the
@@ -141,12 +158,16 @@ function stop(input: WriteInput): WriteResult {
 }
 
 /** True when every binding key matches the tab's current state and the body matches the approved body. */
-function bindingMatches(approval: Approval, body: ReportBody, current: Binding): boolean {
+function bindingMatches(approval: Approval, body: WriteBody, current: Binding): boolean {
   for (const key of BINDING_KEYS) {
     if (approval.binding[key] !== current[key]) return false;
   }
-  for (const key of BODY_KEYS) {
-    if (approval.body[key] !== body[key]) return false;
+  if (isHash(approval.body) !== isHash(body)) return false;
+  const keys: readonly string[] = isHash(body) ? HASH_BODY_KEYS : BODY_KEYS;
+  const approved = approval.body as Record<string, unknown>;
+  const sent = body as Record<string, unknown>;
+  for (const key of keys) {
+    if (approved[key] !== sent[key]) return false;
   }
   return true;
 }
@@ -155,25 +176,34 @@ function bindingMatches(approval: Approval, body: ReportBody, current: Binding):
 function mayReport(input: WriteInput, tab: TabOriginal): boolean {
   const { approval, body } = input;
   const { binding } = approval;
+  const hash = isHash(body);
 
   if (tab.restored !== false) return false;
   if (input.attempted !== false) return false;
   if (approval.once !== true) return false;
-  if (binding.purpose !== "REPORT" || binding.action !== "report") return false;
+  const purpose = hash ? "HASH" : "REPORT";
+  const action = hash ? "submit_hash" : "report";
+  if (binding.purpose !== purpose || binding.action !== action) return false;
   if (!bindingMatches(approval, body, tab.current)) return false;
 
   // The approval must name a session and the origin of the target site.
   if (binding.session.trim() === "") return false;
   if (ORIGIN_BY_SITE[binding.site] !== binding.origin) return false;
-
-  // The post number must be the one the approved target names.
-  if (binding.target !== `${binding.site}/${body.postId}`) return false;
   if (body.requestId.trim() === "") return false;
 
-  // Form must belong to the target site, and the reason must match the issued category.
-  const kind = FORM_KIND[body.formId];
-  if (kind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(kind) ?? false)) return false;
-  if (body.category !== binding.reason) return false;
+  if (isHash(body)) {
+    // The fingerprint's reference must be the one the approved target names, on a social site only.
+    if (!HASH_SITES.includes(binding.site)) return false;
+    if (body.ref.trim() === "" || binding.target !== body.ref) return false;
+  } else {
+    // The post number must be the one the approved target names.
+    if (binding.target !== `${binding.site}/${body.postId}`) return false;
+
+    // Form must belong to the target site, and the reason must match the issued category.
+    const formKind = FORM_KIND[body.formId];
+    if (formKind === undefined || !(KINDS_BY_SITE[binding.site]?.includes(formKind) ?? false)) return false;
+    if (body.category !== binding.reason) return false;
+  }
 
   // The grant must be active in the tab's original and match the binding.
   const grant = tab.grantRecord;
@@ -205,12 +235,11 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const tab = ports.readTab();
   if (!mayReport(input, tab)) return stop(input);
 
-  const body: ReportBody = {
-    postId: input.body.postId,
-    formId: input.body.formId,
-    category: input.body.category,
-    requestId: input.body.requestId,
-  };
+  // Only the allowed fields are copied, so nothing else from the input reaches the call.
+  const source = input.body;
+  const body: WriteBody = isHash(source)
+    ? { kind: "HASH", ref: source.ref, requestId: source.requestId }
+    : { postId: source.postId, formId: source.formId, category: source.category, requestId: source.requestId };
   const { binding } = input.approval;
   const attempt: Attempt = {
     caseId: binding.caseId,
