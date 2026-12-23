@@ -1523,3 +1523,60 @@ test("a suspended tab rechecks the original deadline even before a delayed timer
   desk.close();
   assert.deepEqual(destroyed, ["COPY", "COPY"]);
 });
+
+test("a late COMPROMISED or OTHER must never release D09/D10 holds after a failed refresh", () => {
+  const grant = issueGrant({ caseId: "C6", grant: "Report-1", account: context.account, session: context.session,
+    purposes: ["REPORT"], sites: ["VIDEO"], consents: { report: true } });
+  for (const direct of ["COMPROMISED", "OTHER"]) for (const block of ["AUTHORIZED", "UNKNOWN"]) {
+    for (const order of ["account first", "account last", "block last", "late both"]) {
+      const { desk, plan } = accountDesk("VIDEO", true);
+      const account = () => desk.receiveLookup(plan(), videoLookup(profileTool, framePosts))[0];
+      let row = order === "account first" ? account() : undefined;
+      const restricted = plan("URL"), positive = plan("URL"), failed = plan("URL");
+      if (order === "block last") desk.receive(positive, { ...post, relation: direct });
+      if (order === "account first" || order === "account last") desk.receive(restricted, { ...post, relation: block });
+      desk.failed(failed, "LOOKUP_FAILED");
+      if (order !== "block last") desk.receive(positive, { ...post, relation: direct });
+      if (order === "block last" || order === "late both") desk.receive(restricted, { ...post, relation: block });
+      row ??= account();
+      const detail = [direct, block, order].join(" ");
+      assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" }, detail);
+      for (const type of ["NCII", "SYNTHETIC"]) {
+        assert.deepEqual(desk.prepare(row.candidate, type, "/preview/VIDEO/51/1", () => grant), { state: "HOLD" }, detail);
+      }
+      desk.close();
+    }
+  }
+});
+
+test("a compromised account can narrow impersonation without releasing other restrictions", () => {
+  for (const stale of [true, false]) {
+    const desk = open({
+      types: ["NCII", "SYNTHETIC", "IMPERSONATION"],
+      statement: { ...input.statement, identity: "Cat", unauthorized: true },
+      captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }],
+    });
+    const [url, account] = desk.authorize("VIDEO", consent);
+    const lookup = (byAccount = false) => {
+      const p = desk.plan({ ...byUrl, ...(byAccount ? { clue: "ACCOUNT", clueRef: account.clueRef }
+        : { clueRef: url.clueRef }) }, remote);
+      assert.ok("purpose" in p);
+      return p;
+    };
+    const { candidate: ref } = desk.receiveLookup(lookup(true), videoLookup(profileTool, framePosts))[0];
+    const bio = "I am Cat";
+    desk.receive(lookup(), { ...post, bio, relation: "OTHER" });
+    const before = desk.evidence(ref);
+    assert.ok("qualified" in before && before.reasons.includes("IMPERSONATION"));
+    const late = lookup();
+    if (stale) desk.failed(lookup(), "LOOKUP_FAILED");
+    let discarded = 0;
+    desk.onDiscard(ref, 1, () => discarded++);
+    desk.receive(late, { ...post, bio, relation: "COMPROMISED" });
+    const after = desk.evidence(ref);
+    assert.ok("qualified" in after);
+    assert.deepEqual(after.reasons, ["NCII", "SYNTHETIC"]);
+    assert.equal(discarded, 1);
+    desk.close();
+  }
+});

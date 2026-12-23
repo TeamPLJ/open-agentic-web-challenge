@@ -54,17 +54,27 @@ function sameContext(a: Context, b: Context) {
     a.origin === b.origin && a.expires === b.expires;
 }
 
+// D09 permits NCII and SYNTHETIC for both of these explicit relations.
+function openRelation(value: unknown) {
+  return value === "OTHER" || value === "COMPROMISED";
+}
+
 /** The account/public tools cannot resolve the desk's relation and conflict checks.
  * Each explicit check supersedes only its own field for that particular post version. */
-function mergeFacts(history: History | undefined, post: PublicPost, order: number): Facts {
+function mergeFacts(history: History | undefined, post: PublicPost, order: number, stale = false): Facts {
   const facts: Facts = history?.version === post.version ? { ...history.facts } : {};
-  if (post.conflict !== undefined && order > (facts.conflict?.order ?? 0)) {
+  if (post.conflict !== undefined && (!stale || post.conflict !== false) && order > (facts.conflict?.order ?? 0)) {
     facts.conflict = { order, value: post.conflict !== false };
   }
   if (post.relation !== undefined && order > (facts.relation?.order ?? 0)) {
     const relation = post.relation;
-    facts.relation = { order, value: relation === "OTHER" || relation === "COMPROMISED" || relation === "AUTHORIZED"
-      ? relation : "UNKNOWN" };
+    if (!stale || !openRelation(relation)) {
+      facts.relation = { order, value: openRelation(relation) || relation === "AUTHORIZED" ? relation : "UNKNOWN" };
+    } else if (relation === "COMPROMISED" && facts.relation?.value === "OTHER") {
+      // A stale reply may withdraw support for impersonation, but it must
+      // never authorize other reasons or override a same-version hold.
+      delete facts.relation;
+    }
   }
   return facts;
 }
@@ -234,7 +244,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const facts = { ...history?.facts };
     if (!found || found.order <= order) {
       if (facts.conflict?.value === false) delete facts.conflict;
-      if (facts.relation?.value === "OTHER") delete facts.relation;
+      if (openRelation(facts.relation?.value)) delete facts.relation;
     }
     authority.history.set(location, { ...history, facts,
       missingAt: missing ? Math.max(history?.missingAt ?? 0, order) : history?.missingAt,
@@ -381,8 +391,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (stale) {
       const hidden = post.public !== true || post.code !== "MATCH" ||
         ((history?.missingAt ?? 0) > checked.order && (!existing || existing.version < post.version));
-      const facts = mergeFacts(history, { ...post, conflict: post.conflict === false ? undefined : post.conflict,
-        relation: post.relation === "OTHER" ? undefined : post.relation }, checked.order);
+      const facts = mergeFacts(history, post, checked.order, true);
       if (hidden || !existing || existing.version < post.version) {
         recordChange(checked.authority, location, post.version, hidden, hidden ? undefined : facts);
         if (existing) remove(existing.candidate);
