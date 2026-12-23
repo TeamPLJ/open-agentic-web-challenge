@@ -1,7 +1,7 @@
 // Pre-lookup judgment: may the status of this original request be checked once, right now?
 // Pure: it sends nothing, stores nothing and spends nothing. R08 spends the grant and statusReads just before sending.
 
-import type { PlanInput, PlanResult } from "./types.ts";
+import type { PlanInput, PlanResult, SessionScope } from "./types.ts";
 
 function stop(): PlanResult {
   return { state: "STOP", calls: 0 };
@@ -45,6 +45,41 @@ function meetsCommonConditions(input: PlanInput): boolean {
   return !input.spent.includes(newGrant.grant);
 }
 
+// Every field of a window: the tab's copy and the grant's copy must agree on each.
+const SCOPE_FIELDS = [
+  "caseId",
+  "session",
+  "account",
+  "site",
+  "requestId",
+  "remaining",
+  "nextAt",
+  "expires",
+  "enabled",
+  "interval",
+] as const satisfies ReadonlyArray<keyof SessionScope>;
+
+function isWellFormedScope(scope: unknown): scope is SessionScope {
+  if (!isRecord(scope)) return false;
+  if (![scope.caseId, scope.session, scope.account, scope.site, scope.requestId].every(isText)) return false;
+  if (![scope.remaining, scope.nextAt, scope.expires, scope.interval].every(Number.isInteger)) return false;
+  return typeof scope.enabled === "boolean";
+}
+
+// Conditions a lookup under auto-check must also meet. It applies as soon as either side carries a window.
+// `remaining` is only checked: R08 spends it, together with the grant, just before sending.
+function meetsAutoCheckConditions(input: PlanInput): boolean {
+  const scope = input.sessionScope;
+  const granted = input.newGrant.sessionScope;
+  if (!isWellFormedScope(scope) || !isWellFormedScope(granted)) return false;
+  if (SCOPE_FIELDS.some((field) => scope[field] !== granted[field])) return false;
+  if (scope.caseId !== input.caseId || scope.site !== input.site || scope.requestId !== input.requestId) return false;
+  if (scope.session !== input.session || scope.account !== input.account) return false;
+  if (input.sameTab !== true || !scope.enabled || scope.remaining < 1 || scope.interval <= 0) return false;
+  const { now } = input;
+  return typeof now === "number" && Number.isInteger(now) && scope.nextAt <= now && now < scope.expires;
+}
+
 // The extra-read count after this lookup, or nothing when the history does not allow one.
 // Only a temporary failure is retried, once per request and tab: a new grant does not reset the count.
 function retriesAfter(input: PlanInput): number | undefined {
@@ -61,8 +96,8 @@ function retriesAfter(input: PlanInput): number | undefined {
 
 export function planStatusCheck(input: PlanInput): PlanResult {
   if (!isWellFormed(input) || !meetsCommonConditions(input)) return stop();
-  // Auto-check is not open yet: a window on either side refuses the lookup.
-  if (input.sessionScope !== undefined || input.newGrant.sessionScope !== undefined) return stop();
+  const autoCheck = input.sessionScope !== undefined || input.newGrant.sessionScope !== undefined;
+  if (autoCheck && !meetsAutoCheckConditions(input)) return stop();
   const retries = retriesAfter(input);
   if (retries === undefined) return stop();
   return {
