@@ -22,7 +22,7 @@ R04의 판정은 `connect-router.ts`로 연결했어요. R05는 아직이라 `ui
 - `state: "RESET"`이면 키, 대화, 보고서를 버리고 진행 중인 호출을 취소해요. 새 설정을 저장하거나 키를 다시 넣기 전까지 메시지를 보내지 않아요. 위임과 승인은 이 화면이 갖고 있지 않아요.
 - `runAgent(input, { signal })`의 `signal`은 설정·키 변경과 자료 지우기 때 바로 abort돼요. R05·R09는 이 `signal`을 모델 호출과 쓰기 전송에 넘겨야 해요.
 - 하위 에이전트는 `runtime/router/inherit-model-route.ts`로 호출자의 라우터 결과를 그대로 받아요.
-- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요.
+- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요. 다섯 번째 인자 `address`의 `origin: "TYPED"`는 방문자가 설정 폼에 직접 입력한 주소에만 써요(지금 이 화면의 주소는 모두 폼에서 와요). 아직 `signal`을 받지 않아서, 연결할 때 취소를 함께 붙여야 해요.
 
 ## 자료 지우기
 
