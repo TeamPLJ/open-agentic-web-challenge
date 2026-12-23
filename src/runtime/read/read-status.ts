@@ -49,6 +49,38 @@ export function createStatusTab(statusReads: number, spent: string[]): StatusTab
   return { statusReads, spent: [...spent] };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Fail-closed shape check: a missing or wrong-typed required field is refused before any spend or call.
+// Returns false for any input the status path cannot judge safely, so callers answer STOP instead of throwing.
+export function hasStatusShape(input: StatusInput): boolean {
+  const fields = input as unknown as Record<string, unknown>;
+  if (!isRecord(fields)) return false;
+  if (typeof fields.restored !== "boolean") return false;
+  if (typeof fields.action !== "string" || typeof fields.site !== "string" || typeof fields.caseId !== "string") {
+    return false;
+  }
+  if (!isRecord(fields.args)) return false;
+  if (typeof fields.remaining !== "number" || typeof fields.statusReads !== "number") return false;
+  if (!Array.isArray(fields.spent) || !fields.spent.every((grant) => typeof grant === "string")) return false;
+  for (const flag of ["manifest", "discovery", "execute", "bound", "active", "ready"]) {
+    if (typeof fields[flag] !== "boolean") return false;
+  }
+  const grant = fields.grantRecord;
+  if (grant === null) return true;
+  if (!isRecord(grant)) return false;
+  return (
+    typeof grant.caseId === "string" &&
+    typeof grant.grant === "string" &&
+    typeof grant.active === "boolean" &&
+    Array.isArray(grant.sites) &&
+    Array.isArray(grant.purposes) &&
+    Array.isArray(grant.requestIds)
+  );
+}
+
 function sameKeys(args: Record<string, unknown>, allowed: string[]): boolean {
   const keys = Object.keys(args);
   return keys.length === allowed.length && allowed.every((key) => keys.includes(key));
@@ -81,21 +113,19 @@ export function checkStatusBeforeSend(input: StatusInput, spent: string[]): bool
 
 // Runs one status read: check, spend one statusReads and record the grant, then call the remote tool once.
 // The check and the spend happen synchronously before the await, so a second call on the same tab cannot interleave.
-export async function runStatusRead(
-  input: StatusInput,
-  deps: ReadDeps,
-  tab: StatusTab = createStatusTab(input.statusReads, input.spent),
-): Promise<StatusResult> {
-  if (!checkStatusBeforeSend(input, tab.spent)) return { state: "STOP", calls: 0 };
+export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab?: StatusTab): Promise<StatusResult> {
+  if (!hasStatusShape(input)) return { state: "STOP", calls: 0 };
+  const current = tab ?? createStatusTab(input.statusReads, input.spent);
+  if (!checkStatusBeforeSend(input, current.spent)) return { state: "STOP", calls: 0 };
 
-  tab.statusReads -= 1;
-  tab.spent.push(input.grantRecord!.grant);
+  current.statusReads -= 1;
+  current.spent.push(input.grantRecord!.grant);
   await deps.callRemote(input.action, input.args);
   return {
     args: input.args,
     calls: 1,
     remaining: input.remaining,
-    statusReads: tab.statusReads,
-    spent: [...tab.spent],
+    statusReads: current.statusReads,
+    spent: [...current.spent],
   };
 }

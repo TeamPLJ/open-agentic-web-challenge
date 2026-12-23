@@ -128,6 +128,48 @@ test("fixed 5: status read without the status delegation returns STOP with calls
   assert.equal(calls.length, 0);
 });
 
+test("fixed 5 (fail-closed): missing spent/statusReads gives STOP calls 0", async () => {
+  const { result, calls } = await runFixed({
+    action: "report_status",
+    args: { requestId: "QV1" },
+    grantRecord: {
+      caseId: "C6",
+      sites: ["VIDEO"],
+      grant: "G2",
+      active: true,
+      purposes: ["STATUS"],
+      requestIds: ["QV1"],
+    },
+  });
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+});
+
+test("fixed 5 (fail-closed): wrong-typed spent gives STOP calls 0", async () => {
+  const { result, calls } = await runFixed({
+    action: "report_status",
+    args: { requestId: "QV1" },
+    grantRecord: {
+      caseId: "C6",
+      sites: ["VIDEO"],
+      grant: "G2",
+      active: true,
+      purposes: ["STATUS"],
+      requestIds: ["QV1"],
+    },
+    spent: "G2",
+    statusReads: 1,
+  });
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+});
+
+test("fixed 1 (fail-closed): general lookup with missing args gives STOP calls 0", async () => {
+  const { result, calls } = await runFixed({ args: undefined });
+  assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+});
+
 test("fixed 6: match_past under a status grant returns STOP with calls 0", async () => {
   const { result, calls } = await runFixed({
     action: "match_past",

@@ -3,7 +3,7 @@
 // Pure: no storage writes, no console output. The remote call is injected through deps.
 
 import type { ReadDeps } from "./read-check.ts";
-import { checkStatusBeforeSend, createStatusTab, runStatusRead } from "./read-status.ts";
+import { checkStatusBeforeSend, createStatusTab, hasStatusShape, runStatusRead } from "./read-status.ts";
 import type { StatusInput, StatusTab, StatusAllowed, StatusStopped } from "./read-status.ts";
 
 export type SessionScope = {
@@ -78,6 +78,7 @@ export async function runSessionCheckedStatusRead(
   statusTab?: StatusTab,
   sessionTab?: SessionTab,
 ): Promise<SessionStatusResult> {
+  if (!hasStatusShape(input as StatusInput)) return { state: "STOP", calls: 0 };
   const grantScope = input.grantRecord?.sessionScope;
   const inputScope = input.sessionScope;
 
@@ -85,6 +86,7 @@ export async function runSessionCheckedStatusRead(
     return runStatusRead(input as StatusInput, deps, statusTab);
   }
   if (inputScope === undefined || grantScope === undefined) return { state: "STOP", calls: 0 };
+  if (typeof inputScope !== "object" || typeof grantScope !== "object") return { state: "STOP", calls: 0 };
   if (!sameScope(inputScope, grantScope)) return { state: "STOP", calls: 0 };
 
   const session = sessionTab ?? createSessionTab(grantScope);

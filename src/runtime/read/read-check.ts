@@ -52,9 +52,39 @@ function sameKeys(args: Record<string, unknown>, allowed: string[]): boolean {
   return keys.length === allowed.length && allowed.every((key) => keys.includes(key));
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+// Fail-closed shape check for the public lookup path: a missing or wrong-typed field is refused, never thrown on.
+function hasReadShape(input: ReadInput): boolean {
+  const fields = input as unknown as Record<string, unknown>;
+  if (!isRecord(fields)) return false;
+  if (typeof fields.restored !== "boolean") return false;
+  if (typeof fields.action !== "string" || typeof fields.site !== "string" || typeof fields.caseId !== "string") {
+    return false;
+  }
+  if (!isRecord(fields.args) || typeof fields.remaining !== "number") return false;
+  for (const flag of ["manifest", "discovery", "execute", "bound", "active", "ready"]) {
+    if (typeof fields[flag] !== "boolean") return false;
+  }
+  const grant = fields.grantRecord;
+  if (grant === null) return true;
+  if (!isRecord(grant)) return false;
+  return (
+    typeof grant.caseId === "string" &&
+    typeof grant.grant === "string" &&
+    typeof grant.active === "boolean" &&
+    Array.isArray(grant.sites) &&
+    Array.isArray(grant.purposes) &&
+    Array.isArray(grant.requestIds)
+  );
+}
+
 // Pre-send check: every condition must hold before one remote call may be made.
 // Anything not explicitly allowed here is refused (fail closed).
 export function checkBeforeSend(input: ReadInput): boolean {
+  if (!hasReadShape(input)) return false;
   const grant = input.grantRecord;
   if (grant === null || !grant.active) return false;
   if (input.active !== true || input.active !== grant.active) return false;
