@@ -245,3 +245,53 @@ test("a response with no receipt is unresolved, not SENT", async () => {
 test("the entry imports nothing outside the injected ports", () => {
   assert.deepStrictEqual(externalImports(new URL("./send-write.ts", import.meta.url)), []);
 });
+
+/** The unresolved record for example 8: same case, account, site, purpose and target as the approval. */
+const UNRESOLVED_SAME_TARGET = {
+  caseId: "C6",
+  site: "VIDEO",
+  account: "U1",
+  purpose: "REPORT",
+  target: "VIDEO/51",
+  requestId: "QV1",
+};
+
+test("spec example 8: a new request number is still blocked while the same target has an unresolved attempt", async () => {
+  const input = example1();
+  input.approval = {
+    ...input.approval,
+    body: { ...input.approval.body, requestId: "QV1b" },
+  };
+  input.body = { ...input.body, requestId: "QV1b" };
+  input.unresolved = [UNRESOLVED_SAME_TARGET];
+  const { ports, log } = fakePorts(input);
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.ok(!log.includes("reserve") && !log.includes("send"));
+});
+
+test("spec example 22: an unresolved record without its full scope stops with no call", async () => {
+  const input = example1();
+  input.unresolved = [{ site: "VIDEO", requestId: "QV1" }];
+  const { ports, log } = fakePorts(input);
+  assert.deepStrictEqual(await sendWrite(input, ports), { state: "STOP", attempted: false, calls: 0 });
+  assert.ok(!log.includes("reserve") && !log.includes("send"));
+});
+
+test("spec example 23: an unresolved attempt on a different target does not block the send", async () => {
+  const input = example1();
+  input.unresolved = [
+    {
+      caseId: "C6",
+      site: "VIDEO",
+      account: "U1",
+      purpose: "REPORT",
+      target: "VIDEO/52",
+      requestId: "QV2",
+    },
+  ];
+  const { ports, log } = fakePorts(input);
+  const result = await sendWrite(input, ports);
+  assert.equal(result.state, "SENT");
+  assert.equal(result.calls, 1);
+  assert.deepStrictEqual(log, ["readTab", "reserve", "send"]);
+});
