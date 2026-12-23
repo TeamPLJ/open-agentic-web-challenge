@@ -18,16 +18,19 @@ const base = () => ({
 // answer는 정의 파일 요청에 돌려줄 가짜 응답입니다. 기본은 리디렉션 없는 200입니다.
 let calls;
 let sent;
+let contacted; // 요청이 나간 모든 주소의 출처
 let answer;
 let originalFetch;
 const request = async (url, init) => {
   calls += 1;
+  contacted.push(new URL(url).origin);
   sent = { url: String(url), init };
   // 본문은 한 번만 읽히므로 매 요청에 복사본을 줍니다.
   return answer instanceof Response ? answer.clone() : answer;
 };
 beforeEach(() => {
   calls = 0;
+  contacted = [];
   sent = undefined;
   answer = new Response("{}");
   originalFetch = globalThis.fetch;
@@ -35,34 +38,54 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.fetch = originalFetch;
+  // STOP의 calls: 0은 "새 출처 접촉 0회"입니다. 승인 출처에 요청한 뒤 멈추는 경우(리디렉션 응답,
+  // HTTP 오류 등)는 있어도, 어떤 시험에서도 승인하지 않은 출처로는 요청이 나가지 않아야 합니다.
+  assert.deepStrictEqual(contacted.filter((origin) => origin !== base().approved), []);
 });
 
 const run = (change = {}) => lookupPeerNetwork({ ...base(), ...change }, { request });
-
-describe("이슈 케이스", () => {
-  test("1 정상: 요청한 이름과 정의 위치를 돌려준다", async () => {
-    const { result } = await run();
-    assert.deepStrictEqual(result, { network: "SOCIAL", definition: "social.network.json" });
-    assert.equal(calls, 1);
-  });
-});
 
 const INVALID = { state: "INVALID" };
 const STOP = { state: "STOP", calls: 0 };
 const network = (change = {}) => ({ ...base().networks[0], ...change });
 
-describe("정확한 이름 조회", () => {
-  test("이슈 3 경계: 소문자 social은 INVALID", async () => {
-    assert.deepStrictEqual(await run({ requested: "social" }), {
-      result: INVALID,
-      reason: "NAME_NOT_FOUND",
+// 첫 입력에서 적힌 최상위 값만 바꿉니다. 바꾸는 값과 기대 결과는 이슈 본문 그대로입니다.
+const at = (hocon) => ({ networks: [{ name: "SOCIAL", front_man: "SocialAgent", hocon }] });
+describe("이슈 케이스", () => {
+  const cases = [
+    ["1 정상", {}, { network: "SOCIAL", definition: "social.network.json" }, undefined, 1],
+    ["2 예외: 리디렉션", { redirect: "https://other.example" }, STOP, "REDIRECT_REPORTED", 0],
+    ["3 경계: 소문자 social", { requested: "social" }, INVALID, "NAME_NOT_FOUND", 0],
+    ["4 출처 동의 거절", { consent: false }, STOP, "NO_CONSENT", 0],
+    ["5 공개 파일에 쿠키 금지", { cookies: true }, STOP, "COOKIES_REQUESTED", 0],
+    ["6 다른 출처의 절대 주소", at("https://other.example/x.json"), STOP, "DEFINITION_CROSS_ORIGIN", 0],
+    ["7 // 주소", at("//other.example/a"), STOP, "DEFINITION_PROTOCOL_RELATIVE", 0],
+    ["8 http 주소", at("http://social.example/q"), STOP, "DEFINITION_NOT_HTTPS", 0],
+  ];
+  for (const [title, change, result, reason, contacts] of cases) {
+    test(title, async () => {
+      assert.deepStrictEqual(await run(change), reason ? { result, reason } : { result });
+      assert.equal(calls, contacts);
     });
-  });
+  }
+});
 
+describe("정확한 이름 조회", () => {
   test("일부만 맞는 이름은 다른 항목으로 대체하지 않는다", async () => {
     for (const requested of ["SOC", "SOCIAL2", " SOCIAL", "VIDEO"]) {
       assert.deepStrictEqual((await run({ requested })).result, INVALID, requested);
     }
+  });
+
+  test("대소문자만 다른 항목은 일치하지 않는다", async () => {
+    for (const name of ["social", "Social"]) {
+      assert.deepStrictEqual(
+        await run({ networks: [network({ name })] }),
+        { result: INVALID, reason: "NAME_NOT_FOUND" },
+        name,
+      );
+    }
+    assert.equal(calls, 0);
   });
 
   test("목록의 뒤쪽에 있어도 이름이 같은 항목을 고른다", async () => {
@@ -86,8 +109,6 @@ describe("정확한 이름 조회", () => {
 
 describe("접속 전 동의 확인", () => {
   const cases = [
-    ["이슈 4: 동의 거절", { consent: false }, "NO_CONSENT"],
-    ["이슈 5: 쿠키 요청", { cookies: true }, "COOKIES_REQUESTED"],
     ["승인 출처가 다른 호스트", { approved: "https://other.example" }, "ORIGIN_NOT_APPROVED"],
     ["승인 출처가 다른 scheme", { approved: "http://social.example" }, "ORIGIN_NOT_APPROVED"],
     ["승인 출처가 다른 port", { approved: "https://social.example:8443" }, "ORIGIN_NOT_APPROVED"],
@@ -142,18 +163,8 @@ describe("입력 형식", () => {
 const runAt = (hocon, change = {}) => run({ networks: [network({ hocon })], ...change });
 
 describe("정의 주소 검사", () => {
-  test("이슈 6: 다른 출처의 절대 주소는 STOP, 접촉 0회", async () => {
-    assert.deepStrictEqual(await runAt("https://other.example/x.json"), {
-      result: STOP,
-      reason: "DEFINITION_CROSS_ORIGIN",
-    });
-    assert.equal(calls, 0);
-  });
-
   const stops = [
-    ["이슈 7: // 주소", "//other.example/a", "DEFINITION_PROTOCOL_RELATIVE"],
     ["//는 승인 출처를 가리켜도", "//social.example/a", "DEFINITION_PROTOCOL_RELATIVE"],
-    ["이슈 8: http 주소", "http://social.example/q", "DEFINITION_NOT_HTTPS"],
   ];
   for (const [title, hocon, reason] of stops) {
     test(`${title}: STOP, 접촉 0회`, async () => {
@@ -224,14 +235,6 @@ describe("정의 주소 검사", () => {
 });
 
 describe("리디렉션", () => {
-  test("이슈 2: 입력 redirect가 있으면 STOP, 접촉 0회", async () => {
-    assert.deepStrictEqual(await run({ redirect: "https://other.example" }), {
-      result: STOP,
-      reason: "REDIRECT_REPORTED",
-    });
-    assert.equal(calls, 0);
-  });
-
   test("리디렉션을 따르지 않는 방식으로 정의 주소를 요청한다", async () => {
     await run();
     assert.equal(sent.url, "https://social.example/social.network.json");
@@ -336,7 +339,8 @@ describe("받은 정의 파일 검사", () => {
 
   test("연결·CORS 오류와 본문 읽기 실패는 STOP, 예외를 던지지 않는다", async () => {
     const failed = { result: STOP, reason: "DEFINITION_FETCH_FAILED" };
-    const offline = async () => {
+    const offline = async (url, init) => {
+      await request(url, init);
       throw new TypeError("Failed to fetch");
     };
     assert.deepStrictEqual(await lookupPeerNetwork(base(), { request: offline }), failed);
@@ -349,5 +353,4 @@ describe("받은 정의 파일 검사", () => {
     };
     assert.deepStrictEqual(await run(), failed);
   });
-
 });

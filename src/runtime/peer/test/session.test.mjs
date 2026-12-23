@@ -1,4 +1,4 @@
-import { test, describe, beforeEach } from "node:test";
+import { test, describe, beforeEach, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { createPeerSession } from "../session.mjs";
 import { REDIRECT_MESSAGE } from "../redirect.mjs";
@@ -17,12 +17,21 @@ const base = () => ({
 });
 
 let calls;
-const request = async () => {
+let contacted; // 요청이 나간 모든 주소의 출처
+let approved; // 그 시험에서 사용자가 승인한 출처
+const request = async (url) => {
   calls += 1;
+  contacted.push(new URL(url).origin);
   return new Response("{}");
 };
 beforeEach(() => {
   calls = 0;
+  contacted = [];
+  approved = [SITE];
+});
+// 멈추더라도 승인하지 않은 출처로는 요청이 나가지 않아야 합니다.
+afterEach(() => {
+  assert.deepStrictEqual(contacted.filter((origin) => !approved.includes(origin)), []);
 });
 
 const approvedSession = (options) => {
@@ -86,6 +95,7 @@ describe("접속 출처 변경", () => {
     // 이전 출처로 돌아가도 이전 승인은 되살아나지 않는다.
     assert.deepStrictEqual((await run(session)).result, STOP);
     session.approve(other);
+    approved.push(other);
     assert.deepStrictEqual((await run(session, { origin: other, approved: other })).result, FOUND);
     assert.equal(calls, 1);
   });
