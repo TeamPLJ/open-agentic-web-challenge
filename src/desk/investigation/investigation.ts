@@ -93,13 +93,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     for (const [ref, candidate] of candidates) if (candidate.authority === authority) remove(ref);
   }
 
+  function stillCurrent(site: Site, expected: Context) {
+    let ctx: Context | undefined;
+    try { ctx = read(site); } catch { /* authority lost */ }
+    return !closed && validContext(ctx, site, record) && sameContext(ctx, expected);
+  }
+
   function live(site: Site) {
     const authority = sources.get(site);
     if (!authority || closed) return;
-    let ctx: Context | undefined;
-    try { ctx = read(site); } catch { /* authority lost */ }
-    if (validContext(ctx, site, record) && sameContext(ctx, authority.context)) return authority;
+    if (stillCurrent(site, authority.context)) return authority;
     withdraw(site, "SESSION_LOST");
+    checks.refreshFace();
   }
 
   // An authorized LIST without a location has no clue refs, but still has a scope.
@@ -117,16 +122,19 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function authorize(site: Site, choice: Consent) {
+    checks.refreshFace();
     withdraw(site);
     if (closed || choice?.lookup !== true || (choice.scope !== "TARGETS" && choice.scope !== "LIST") ||
         (choice.scope === "LIST" && choice.explore !== true)) return [];
-    gaps.set(site, "NO_SESSION");
-    let ctx: Context | undefined;
-    try { ctx = read(site); } catch { return []; }
-    if (!validContext(ctx, site, record)) return [];
     const clues = new Map<string, Clue>();
     for (const clue of record.clues) if (clue.site === site) clues.set(crypto.randomUUID(), clue);
     if (!clues.size && choice.scope !== "LIST") return [];
+    let ctx: Context | undefined;
+    try { ctx = read(site); } catch { /* no verified session */ }
+    if (!validContext(ctx, site, record)) {
+      gaps.set(site, "NO_SESSION");
+      return [];
+    }
     const grant = issueGrant({ caseId, sites: [site], grant: crypto.randomUUID(), consents: { lookup: true },
       purposes: ["PUBLIC", "ACCOUNT"], account: ctx.account, session: ctx.session });
     if (!grant.active) return [];
@@ -159,7 +167,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const delegate = context.origin + "/" + site;
     const decision = nextAction({ start: "Intake", agent: "Planner", instructions: "Choose one confirmed clue",
       message: "", ready: true, browser: true, allowed: [delegate], budgetAllowed: allowance.allowed,
-      modelAnswer: { delegate, clue }, chain: budget.chain });
+      // R06 includes the proposed last hop. R05 compares it with the already active path.
+      modelAnswer: { delegate, clue }, chain: budget.chain.at(-1) === delegate ? budget.chain.slice(0, -1) : budget.chain });
     if (!("delegate" in decision) || decision.delegate !== delegate || decision.clue !== clue) return invalid;
     const result = planNextAction({ ...target, caseId, sites: grant.sites, available: [site], active: grant.active,
       purposes: grant.purposes, remaining: allowance.remaining });
@@ -293,7 +302,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function request(kind: Kind, choice: Choice) {
-    if (!closed) checks.request(kind, choice, [...sources.keys()].filter(site => live(site)));
+    if (closed) return;
+    const bindings = [...sources.keys()].flatMap(site => {
+      const context = live(site)?.context;
+      if (!context) return [];
+      const { account, session, expires } = context;
+      return [{ site, account, session, expires, valid: () => stillCurrent(site, context) }];
+    });
+    checks.request(kind, choice, bindings);
   }
 
   function match(proposal: unknown, budget: Budget) {
@@ -312,6 +328,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   /** For progress, plannerView and finish pass the internal step projection (remote already used).
    * plan() instead takes the executor's projection including its one proposed remote attempt. */
   function progress(budget: Budget) {
+    checks.refreshFace();
     const list = rows();
     const result = checks.progress(list, budget);
     const unchecked: { site: Site; reason: Outcome | Gap | "PENDING" | "BUDGET" | "LIMIT" }[] = [];

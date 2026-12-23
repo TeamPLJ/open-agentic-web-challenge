@@ -766,3 +766,91 @@ test("local checks survive site reauthorization without reviving candidates or w
   desk.close();
   assert.deepEqual(destroyed, ["COPY", "FACE_PAST"]);
 });
+
+test("an account or session change destroys the face scope even across a lookup withdrawal", async t => {
+  const { calls, destroyed } = fake(t, ["FACE_PAST", "COPY"]);
+  for (const property of ["account", "session", "tab", "space"] as const) {
+    for (const event of ["refresh", "withdraw then reauthorize", "replace"]) {
+      const current = { ...context };
+      const desk = open({}, () => current);
+      desk.authorize("VIDEO", consent);
+      desk.request("COPY", copy);
+      desk.request("FACE_PAST", face);
+      const count = destroyed.length;
+      if (event === "withdraw then reauthorize") desk.withdraw("VIDEO");
+      if (property === "space") current.space++;
+      else current[property] = "different";
+      if (event === "refresh") {
+        desk.progress(policy);
+        assert.deepEqual(destroyed.slice(count), ["FACE_PAST"]);
+      }
+      desk.authorize("VIDEO", consent);
+      assert.deepEqual(destroyed.slice(count), ["FACE_PAST"]);
+      const candidateRef = candidate(desk).candidate;
+      const before = calls.length;
+      assert.equal(await desk.match({ candidateRef, kind: "FACE_PAST" }, policy), undefined);
+      assert.equal(calls.length, before);
+      assert.equal(desk.progress(policy).skipped.find(x => x.kind === "FACE_PAST")?.reason, "NO_CONSENT");
+      desk.request("FACE_PAST", face);
+      assert.equal(await desk.match({ candidateRef, kind: "FACE_PAST" }, policy), "NO_FACE");
+      desk.close();
+    }
+  }
+});
+
+test("R05 sees the prior path and R06 still detects a repeated last delegation", () => {
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const delegate = context.origin + "/VIDEO";
+  assert.ok("purpose" in desk.plan(byUrl, { ...remote, chain: ["Planner", delegate] }));
+  assert.deepEqual(desk.plan(byUrl, { ...remote, chain: [delegate, "Planner", delegate] }),
+    { state: "CYCLE", calls: 0 });
+  desk.close();
+});
+
+test("losing one face session drops only that site's jobs and the last expiry releases the core", async t => {
+  const { destroyed } = fake(t, ["FACE_PAST"]);
+  const video = { ...context };
+  const social = { ...context, site: "SOCIAL", origin: "https://social.example", account: "B", session: "S2" };
+  const desk = startInvestigation({ ...input, addresses: ["https://social.example/PHOTO/17"] },
+    site => site === "SOCIAL" ? social : video);
+  assert.ok("plan" in desk);
+  desk.authorize("VIDEO", consent);
+  desk.authorize("SOCIAL", consent);
+  desk.request("FACE_PAST", face);
+  const first = candidate(desk);
+  const plan = desk.plan({ ...byUrl, site: "SOCIAL" }, remote);
+  assert.ok("purpose" in plan);
+  const other = desk.receive(plan, { ...post, site: "SOCIAL", service: "PHOTO", postId: "17" });
+  assert.ok(other);
+  for (const row of [first, other]) await desk.match({ candidateRef: row.candidate, kind: "FACE_PAST" }, policy);
+  assert.equal(desk.progress(policy).performed.length, 2);
+  video.account = "changed";
+  assert.deepEqual(desk.progress(policy).performed.map(value => value.candidateRef), [other.candidate]);
+  assert.deepEqual(destroyed, []);
+  desk.authorize("VIDEO", consent);
+  assert.equal(await desk.match({ candidateRef: candidate(desk).candidate, kind: "FACE_PAST" }, policy), undefined);
+  social.expires = 0;
+  assert.equal(desk.progress(policy).performed.length, 0);
+  assert.deepEqual(destroyed, ["FACE_PAST"]);
+  desk.close();
+  assert.deepEqual(destroyed, ["FACE_PAST"]);
+});
+
+test("TARGETS without a confirmed clue does not invent a missing session or hold a finished site", () => {
+  for (const url of [input.clue, undefined]) {
+    const desk = startInvestigation({ ...input, clue: url }, site =>
+      site === "SOCIAL" ? { ...context, site, origin: "https://social.example" } : context);
+    assert.ok("authorize" in desk);
+    desk.authorize("VIDEO", consent);
+    assert.deepEqual(desk.authorize("SOCIAL", consent), []);
+    assert.equal(desk.publicScope("SOCIAL"), undefined);
+    if (url) candidate(desk);
+    const report = desk.finish(remote);
+    assert.deepEqual(report.unchecked, []);
+    assert.equal(report.state, url ? "CHECKED" : "HOLD");
+  }
+  const missing = open({}, () => { throw Error(); });
+  missing.authorize("VIDEO", consent);
+  assert.deepEqual(missing.finish(remote).unchecked, [{ site: "VIDEO", reason: "NO_SESSION" }]);
+});

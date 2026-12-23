@@ -10,11 +10,13 @@ import {
 } from "./device.ts";
 
 export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usage)[] };
-type Permission = { scope: LocalScope; face?: Grant; owner?: DeviceModule };
+type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
+type FaceAccess = { grant: Grant; valid: () => boolean; timer: ReturnType<typeof setTimeout> };
+type Permission = { scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule };
 type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
 type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING";
 type Job = {
-  stamp: string; controller: AbortController; finished: Promise<Done | undefined>;
+  site: string; stamp: string; controller: AbortController; finished: Promise<Done | undefined>;
   result?: Done; failed?: boolean;
 };
 type Identity = { candidateRef: string; version: number; kind: Kind };
@@ -23,6 +25,8 @@ type Ready = { receipt: Receipt; module: DeviceModule; stamp: string; permission
 export function retire(grant: Grant) {
   if ("active" in withdrawGrant({ withdraw: true, grant: grant.grant, current: grant.grant })) {
     const cleared = discardGrant({ issued: grant, derived: [], answers: [], approvals: [], revoked: [] });
+    delete grant.session;
+    delete grant.account;
     Object.assign(grant, cleared.issued);
   }
 }
@@ -54,12 +58,31 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     expiry.delete(kind);
     for (const ref of jobs.get(kind)!.keys()) drop(ref, kind);
     if (!old) return;
-    if (old.face) retire(old.face);
+    for (const access of old.face?.values() ?? []) {
+      clearTimeout(access.timer);
+      retire(access.grant);
+    }
+    old.face?.clear();
     // Deny any further use before asking the core to stop outstanding work.
     try { (old.owner ?? device.installed(kind))?.destroy({ ...old.scope }); } catch { /* remain revoked */ }
   }
 
-  function request(kind: Kind, choice: Choice, sites: string[]) {
+  // A lookup may be withdrawn independently. The original account and session must still be
+  // current for each face grant, even between withdrawal and a later public authorization.
+  function refreshFace() {
+    const access = permissions.get("FACE_PAST")?.face;
+    if (!access) return;
+    for (const [site, entry] of access) {
+      if (entry.valid()) continue;
+      access.delete(site);
+      clearTimeout(entry.timer);
+      retire(entry.grant);
+      for (const [ref, job] of jobs.get("FACE_PAST")!) if (job.site === site) drop(ref, "FACE_PAST");
+    }
+    if (!access.size) withdraw("FACE_PAST");
+  }
+
+  function request(kind: Kind, choice: Choice, sources: Source[]) {
     if (kind !== "COPY" && kind !== "FACE_PAST") return;
     withdraw(kind);
     requested.add(kind);
@@ -76,17 +99,26 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       // pass current() for its own site. Losing a source cancels its jobs, not this consent.
       permissions.set(kind, { scope });
     } else {
-      const face = issueGrant({ caseId, sites, grant: scope.grant, purposes: ["FACE_PAST"], consents: { pastFace: true } });
-      if (face.active) permissions.set(kind, { scope, face });
+      const face = new Map<string, FaceAccess>();
+      for (const { site, account, session, valid, expires } of sources) {
+        if (!valid()) continue;
+        const grant = issueGrant({ caseId, sites: [site], account, session, grant: crypto.randomUUID(),
+          purposes: ["FACE_PAST"], consents: { pastFace: true } });
+        if (!grant.active) continue;
+        const timer = setTimeout(refreshFace, Math.min(2_147_483_647, expires - Date.now()));
+        (timer as unknown as { unref?: () => void }).unref?.();
+        face.set(site, { grant, valid, timer });
+      }
+      if (face.size) permissions.set(kind, { scope, face });
     }
   }
 
   function inspect(kind: Kind, row: Row): Ready | Reason {
+    if (kind === "FACE_PAST") refreshFace();
     const missing = waiting.get(kind);
     if (missing) return missing;
     const permission = permissions.get(kind);
-    if (!permission || (kind === "FACE_PAST" &&
-        (!permission.face?.active || !permission.face.sites.includes(row.key[1])))) return "NO_CONSENT";
+    if (!permission || (kind === "FACE_PAST" && !permission.face?.get(row.key[1])?.grant.active)) return "NO_CONSENT";
     const { scope } = permission;
     try {
       const module = device.installed(kind);
@@ -132,7 +164,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         ? "BUDGET" : "LIMIT";
     }
     if (kind === "FACE_PAST") {
-      const face = ready.permission.face!;
+      const face = ready.permission.face!.get(row.key[1])!.grant;
       const plan = planNextAction({ caseId, site: row.key[1], available: [row.key[1]], sites: face.sites,
         active: face.active, purposes: face.purposes, clue: "PAST", ready: true, candidateRef: ref,
         candidates: [row], remaining: allowance.remaining, localBudget: budget });
@@ -151,7 +183,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const { signal } = controller;
     let resolve!: (result: Done | undefined) => void;
     const promise = new Promise<Done | undefined>(done => { resolve = done; });
-    const job: Job = { controller, stamp, finished: promise };
+    const job: Job = { site: row.key[1], controller, stamp, finished: promise };
     group.set(ref, job);
     signal.addEventListener("abort", () => resolve(undefined), { once: true });
     // Reserve before starting the job. Late completion may never replace a newer job.
@@ -200,5 +232,5 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.clear();
   }
 
-  return { request, forget, run, progress, withdraw, close };
+  return { request, refreshFace, forget, run, progress, withdraw, close };
 }
