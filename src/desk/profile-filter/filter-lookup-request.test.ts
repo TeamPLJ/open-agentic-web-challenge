@@ -183,3 +183,151 @@ test("a passing request writes nothing to the block log", () => {
   const { logged } = run(baseInput());
   assert.deepStrictEqual(logged, []);
 });
+
+// ---- get_post_public (R07-02) ----
+
+function postInput(overrides: Record<string, unknown> = {}) {
+  return {
+    network: "SOCIAL",
+    permitted: "SOCIAL",
+    action: "get_post_public",
+    args: { service: "PROFILE", postId: "17" },
+    fields: ["service", "postId"],
+    freeText: false,
+    ...overrides,
+  };
+}
+
+// Independent test 8: VIDEO network with service PROFILE is stopped.
+test("8: VIDEO network and permitted with service PROFILE stops the request", () => {
+  const { result, port } = run(
+    postInput({
+      network: "VIDEO",
+      permitted: "VIDEO",
+      args: { service: "PROFILE", postId: "17" },
+    }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Independent test 9: service VIDEO with postId "1a" is stopped.
+test("9: service VIDEO with postId '1a' stops the request", () => {
+  const { result, port } = run(
+    postInput({
+      network: "VIDEO",
+      permitted: "VIDEO",
+      args: { service: "VIDEO", postId: "1a" },
+    }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+// Service by network.
+
+test("SOCIAL network with service PROFILE passes", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "17" } }));
+  assert.deepStrictEqual(result, { service: "PROFILE", postId: "17" });
+});
+
+test("SOCIAL network with service PHOTO passes", () => {
+  const { result } = run(postInput({ args: { service: "PHOTO", postId: "17" } }));
+  assert.deepStrictEqual(result, { service: "PHOTO", postId: "17" });
+});
+
+test("SOCIAL network with service VIDEO is stopped", () => {
+  const { result, port } = run(postInput({ args: { service: "VIDEO", postId: "17" } }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+test("VIDEO network with service VIDEO passes", () => {
+  const { result } = run(
+    postInput({ network: "VIDEO", permitted: "VIDEO", args: { service: "VIDEO", postId: "17" } }),
+  );
+  assert.deepStrictEqual(result, { service: "VIDEO", postId: "17" });
+});
+
+test("VIDEO network with service PHOTO is stopped", () => {
+  const { result } = run(
+    postInput({ network: "VIDEO", permitted: "VIDEO", args: { service: "PHOTO", postId: "17" } }),
+  );
+  assert.deepStrictEqual(result, STOP);
+});
+
+// Cross-check: video post 51 returns exactly the two allowed args.
+
+test("cross-check: VIDEO network, service VIDEO, postId '51' returns exactly the args", () => {
+  const { result, port } = run(
+    postInput({ network: "VIDEO", permitted: "VIDEO", args: { service: "VIDEO", postId: "51" } }),
+  );
+  assert.deepStrictEqual(result, { service: "VIDEO", postId: "51" });
+  assert.equal(port.count, 0);
+});
+
+// postId as a string: boundaries and forms.
+
+test("postId '0' passes unchanged", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "0" } }));
+  assert.deepStrictEqual(result, { service: "PROFILE", postId: "0" });
+});
+
+test("postId '17' passes unchanged", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "17" } }));
+  assert.deepStrictEqual(result, { service: "PROFILE", postId: "17" });
+});
+
+test("postId '017' is stopped and is not rewritten to '17'", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "017" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("postId '00' is stopped", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "00" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("postId '1a' is stopped", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "1a" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("postId of 18 digits passes and is returned as the same string", () => {
+  const postId = "123456789012345678";
+  const { result } = run(postInput({ args: { service: "PROFILE", postId } }));
+  assert.deepStrictEqual(result, { service: "PROFILE", postId });
+});
+
+test("postId of 19 digits is stopped", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: "1234567890123456789" } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("postId as a number (17) is stopped, not converted", () => {
+  const { result } = run(postInput({ args: { service: "PROFILE", postId: 17 } }));
+  assert.deepStrictEqual(result, STOP);
+});
+
+test("postId with surrounding whitespace or a sign is stopped", () => {
+  for (const postId of [" 17", "17 ", "+17", "-1", "17\n"]) {
+    const { result } = run(postInput({ args: { service: "PROFILE", postId } }));
+    assert.deepStrictEqual(result, STOP, `postId ${JSON.stringify(postId)} should stop`);
+  }
+});
+
+// Required arguments and block-path port calls.
+
+test("get_post_public without postId is stopped", () => {
+  const { result, port } = run(
+    postInput({ fields: ["service"], args: { service: "PROFILE" } }),
+  );
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});
+
+test("get_post_public without service is stopped", () => {
+  const { result, port } = run(postInput({ fields: ["postId"], args: { postId: "17" } }));
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.count, 0);
+});

@@ -1,15 +1,22 @@
 /**
- * R07 outbound filter, ticket 01: input shape, checks for steps 2–6 of the
- * 검사 순서, result shape, injected send port, rule-name-only block log, and
- * the lookup_profile tool definition. Step 1 (freeText) and step 7
- * (privateMarkers) are not checked here; R07-03 adds them.
+ * R07 outbound filter, tickets 01 and 02: input shape, checks for steps 2–6 of
+ * the 검사 순서, result shape, injected send port, rule-name-only block log, and
+ * the lookup_profile and get_post_public tool definitions. Step 1 (freeText)
+ * and step 7 (privateMarkers) are not checked here; R07-03 adds them.
  *
  * Spec: issue #50 R07, 구현 결정 and 검사 순서. The definition table below is the
  * only reference for allowed tool arguments.
  */
 
-/** A per-field rule. Every rule applies to the whole string (anchored). */
-type FieldRule = { pattern: RegExp };
+/**
+ * A per-field rule. Every pattern applies to the whole string (anchored).
+ * `byNetwork`, when present, replaces `pattern` for that network (for example,
+ * `service` allows PROFILE/PHOTO on SOCIAL but only VIDEO on VIDEO).
+ */
+type FieldRule = {
+  pattern: RegExp;
+  byNetwork?: Readonly<Record<string, RegExp>>;
+};
 
 type ToolDefinition = {
   /** Networks this tool applies to. */
@@ -19,14 +26,28 @@ type ToolDefinition = {
 };
 
 /**
- * Allowed tool definitions. R07-02 adds `get_post_public` here. Until then, a
- * request for it is stopped with the `action-unknown` rule.
+ * Allowed tool definitions. This table is the only reference for allowed tool
+ * arguments. Tools not listed here are stopped with the `action-unknown` rule.
  */
 export const TOOL_DEFINITIONS: Readonly<Record<string, ToolDefinition>> = {
   lookup_profile: {
     networks: ["SOCIAL", "VIDEO"],
     fields: {
       alias: { pattern: /^[A-Za-z0-9._]{1,30}$/ },
+    },
+  },
+  get_post_public: {
+    networks: ["SOCIAL", "VIDEO"],
+    fields: {
+      service: {
+        pattern: /^(PROFILE|PHOTO|VIDEO)$/,
+        byNetwork: {
+          SOCIAL: /^(PROFILE|PHOTO)$/,
+          VIDEO: /^VIDEO$/,
+        },
+      },
+      // String only. Never converted to a number: 18 digits can exceed Number precision.
+      postId: { pattern: /^(0|[1-9][0-9]{0,17})$/ },
     },
   },
 };
@@ -94,7 +115,8 @@ export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterRes
   for (const name of fieldSet) {
     const value = shape.args[name];
     const rule = definition.fields[name];
-    if (typeof value !== "string" || rule === undefined || !rule.pattern.test(value)) {
+    const pattern = rule?.byNetwork?.[shape.network] ?? rule?.pattern;
+    if (typeof value !== "string" || pattern === undefined || !pattern.test(value)) {
       return block("value-rule");
     }
     passed[name] = value;
