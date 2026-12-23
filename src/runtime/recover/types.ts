@@ -97,6 +97,7 @@ export type SettleInput = {
   held?: HeldNotice[];
   consented?: boolean; // consent to receive this registration's notices
   account?: string; // the account that read `current`
+  protectionRequestId?: string; // number of the enrolment request, as the tab kept it
   current?: Lookup; // P10 lookup of the enrolment request
   existingPosts?: NoticePosition[]; // confirmed to still exist, within the allowed lookup
 };

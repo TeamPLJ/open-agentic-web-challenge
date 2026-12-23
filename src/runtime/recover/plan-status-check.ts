@@ -1,18 +1,11 @@
 // Pre-lookup judgment: may the status of this original request be checked once, right now?
 // Pure: it sends nothing, stores nothing and spends nothing. R08 spends the grant and statusReads just before sending.
 
+import { isRecord, isText } from "./guards.ts";
 import type { PlanInput, PlanResult, SessionScope } from "./types.ts";
 
 function stop(): PlanResult {
   return { state: "STOP", calls: 0 };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isText(value: unknown): value is string {
-  return typeof value === "string" && value.trim() !== "";
 }
 
 function isTextList(value: unknown): value is string[] {
@@ -47,18 +40,19 @@ function meetsCommonConditions(input: PlanInput): boolean {
 }
 
 // Every field of a window: the tab's copy and the grant's copy must agree on each.
-const SCOPE_FIELDS = [
-  "caseId",
-  "session",
-  "account",
-  "site",
-  "requestId",
-  "remaining",
-  "nextAt",
-  "expires",
-  "enabled",
-  "interval",
-] as const satisfies ReadonlyArray<keyof SessionScope>;
+// The record type refuses a list with a field of SessionScope missing or added.
+const SCOPE_FIELDS = Object.keys({
+  caseId: true,
+  session: true,
+  account: true,
+  site: true,
+  requestId: true,
+  remaining: true,
+  nextAt: true,
+  expires: true,
+  enabled: true,
+  interval: true,
+} satisfies Record<keyof SessionScope, true>) as Array<keyof SessionScope>;
 
 function isWellFormedScope(scope: unknown): scope is SessionScope {
   if (!isRecord(scope)) return false;

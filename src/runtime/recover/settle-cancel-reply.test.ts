@@ -13,6 +13,7 @@ function cancelInput(overrides: Record<string, unknown> = {}): any {
     held: [held("51"), held("52"), held("53")],
     consented: true,
     account: "U1",
+    protectionRequestId: "QP1",
     current: current(),
     existingPosts: [post("51"), post("53")],
     ...overrides,
@@ -158,6 +159,9 @@ const unverified: Array<[string, Record<string, unknown>]> = [
   ["another site's registration", { current: current({ site: "SOCIAL" }) }],
   ["another account", { account: "U2" }],
   ["no account", { account: undefined }],
+  ["a lookup of the cancel number", { current: current({ requestId: "QC1" }) }],
+  ["a lookup of another protection request", { current: current({ requestId: "QP2" }) }],
+  ["no protection request number", { protectionRequestId: undefined }],
   ["no existence check", { existingPosts: undefined }],
   ["no consent value", { consented: undefined }],
 ];
@@ -167,6 +171,8 @@ for (const [name, overrides] of unverified) {
     const output = settleStatusReply(declined(overrides));
     assert.deepStrictEqual(output.held, allHeld);
     assert.deepStrictEqual(output.deliver, []);
+    // Only these two lack something needed for delivery, not for knowing the registration is still active.
+    assert.equal(output.holdCancel, !["no existence check", "no consent value"].includes(name));
   });
 }
 
@@ -196,7 +202,6 @@ for (const [name, overrides] of outcomes) {
 const malformed: Array<[string, Record<string, unknown>]> = [
   ["a blank registration", { registration: " " }],
   ["a non-text registration", { registration: 1 }],
-  ["held that is not a list", { held: "51" }],
   ["a null held entry", { held: [null] }],
   ["a null existing post", { existingPosts: [null] }],
   ["no attempt", { attempt: undefined }],
@@ -205,6 +210,68 @@ const malformed: Array<[string, Record<string, unknown>]> = [
 for (const [name, overrides] of malformed) {
   test(`a decline with ${name} delivers nothing and does not throw`, () => {
     assert.deepStrictEqual(settleStatusReply(declined(overrides)).deliver, []);
+  });
+}
+
+// A registration that cannot be read settles nothing, even where the reply names none.
+for (const registration of [null, "", " ", 1]) {
+  test(`a decline with the registration ${JSON.stringify(registration)} settles nothing`, () => {
+    assert.deepStrictEqual(settleStatusReply(declined({ history: "PENDING", registration })), {
+      history: "PENDING", autoCheck: false, holdSubmit: true, holdCancel: true, held: allHeld, deliver: [],
+    });
+  });
+
+  test(`withdrawn consent with the registration ${JSON.stringify(registration)} discards nothing`, () => {
+    const notices = [{ noticeFor: registration, notice: post("51") }];
+    const output = settleStatusReply(cancelInput({ registration, held: notices, consented: false }));
+    assert.deepStrictEqual(output.held, notices);
+  });
+}
+
+// An emptied list would make a caller that stores the result drop notices it still keeps.
+const unreadableLists: Array<[string, Record<string, unknown>, boolean]> = [
+  ["a pending cancel", {}, true],
+  ["a confirmed cancel", { reply: success() }, false],
+  ["withdrawn consent", { consented: false }, true],
+  ["a final decline", { reply: reply("DECLINED") }, false],
+  ["a blank registration", { registration: " " }, true],
+];
+
+for (const held of [undefined, null, "51", { 0: "51" }]) {
+  for (const [name, overrides, holdCancel] of unreadableLists) {
+    test(`${name} with held ${JSON.stringify(held)} returns no held list`, () => {
+      const output = settleStatusReply(cancelInput({ held, ...overrides }));
+      assert.equal("held" in output, false);
+      assert.deepStrictEqual(output.deliver, []);
+      assert.equal(output.holdCancel, holdCancel);
+    });
+  }
+}
+
+const socialZ1 = { noticeFor: "Z1", notice: { site: "SOCIAL", service: "PROFILE", postId: "17" } };
+const mixed = [held("51"), held("61", "Z2"), socialZ1];
+
+// Withdrawn consent needs no verified attempt: the registration, and the site when readable, tell the notices apart.
+const brokenAttempts: Array<[string, unknown, unknown[]]> = [
+  ["no attempt", undefined, [held("61", "Z2")]],
+  ["a null attempt", null, [held("61", "Z2")]],
+  [
+    "an attempt with an unknown site",
+    { caseId: "C6", account: "U1", site: "AUDIO", requestId: "QC1" },
+    [held("61", "Z2")],
+  ],
+  ["an attempt with a site but no account", { site: "VIDEO" }, [held("61", "Z2"), socialZ1]],
+];
+
+for (const [name, attempt, kept] of brokenAttempts) {
+  test(`withdrawn consent with ${name} discards this registration's notices`, () => {
+    const output = settleStatusReply(cancelInput({ attempt, consented: false, held: mixed }));
+    assert.deepStrictEqual(output.held, kept);
+    assert.equal(output.holdCancel, true);
+  });
+
+  test(`${name} keeps the notices while consent stands`, () => {
+    assert.deepStrictEqual(settleStatusReply(declined({ attempt, held: mixed })).held, mixed);
   });
 }
 
