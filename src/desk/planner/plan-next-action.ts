@@ -1,3 +1,6 @@
+import { checkBudget, type BudgetInput } from "../../runtime/engine/check-budget.ts";
+import { isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
+
 /** What D06 receives. Optional fields are passed on only when they are present. */
 export interface PlanInput {
   site: string;
@@ -15,6 +18,8 @@ export interface PlanInput {
   caseId?: string;
   candidateRef?: string;
   candidates?: Candidate[];
+  /** Desk only. Never supplied by a model or carried in a platform plan. */
+  localBudget?: Omit<BudgetInput, "remoteStep">;
 }
 
 /** An already looked-up target. `key` is [caseId, site, service, postId]. */
@@ -67,11 +72,19 @@ function isWellFormed(input: Readonly<PlanInput>): boolean {
 function findTarget(input: Readonly<PlanInput>): { service: string; postId: string } | undefined {
   const candidates: unknown = input.candidates;
   if (!Array.isArray(candidates)) return undefined;
-  const found = candidates.find((item) => item?.candidate === input.candidateRef);
+  const matches = candidates.filter((item) => item?.candidate === input.candidateRef);
+  if (matches.length !== 1 || !input.candidateRef?.trim()) return undefined;
+  const [found] = matches;
   const key: unknown = found?.key;
   if (!isStringList(key) || (key as string[]).length !== 4) return undefined;
   const [caseId, site, service, postId] = key as string[];
-  if (caseId !== input.caseId || site !== input.site) return undefined;
+  if (!caseId || caseId !== input.caseId || site !== input.site || !isSiteService(site, service) ||
+    !isPostId(postId)) return undefined;
+  // A public lookup can obtain the version. A local match has to know it already.
+  if ((input.clue === "PAST" || found.version !== undefined) && !isVersion(found.version)) return undefined;
+  if (candidates.some((other) => other !== found && Array.isArray(other?.key) && sameKey(key as string[], other.key))) {
+    return undefined;
+  }
   return { service, postId };
 }
 
@@ -82,7 +95,13 @@ function findTarget(input: Readonly<PlanInput>): { service: string; postId: stri
 export function planNextAction(input: Readonly<PlanInput>): Plan | Stop {
   if (!isWellFormed(input)) return { state: "REPLAN" };
   const { site, remaining } = input;
-  if (remaining <= 0) return { state: "OVER_BUDGET" };
+  if (input.localBudget !== undefined) {
+    if (input.clue !== "PAST" || remaining !== 0 || !input.candidateRef || input.localBudget?.restored !== false) {
+      return { state: "REPLAN" };
+    }
+    const budget = checkBudget({ ...input.localBudget, remoteStep: false });
+    if (!("allowed" in budget)) return { state: budget.state === "OVER_BUDGET" ? "OVER_BUDGET" : "REPLAN" };
+  } else if (remaining <= 0) return { state: "OVER_BUDGET" };
   if (input.active !== true) return { state: "REPLAN" };
   if (!input.sites.includes(site) || !input.available.includes(site)) return { state: "REPLAN" };
   let { service, postId } = input;

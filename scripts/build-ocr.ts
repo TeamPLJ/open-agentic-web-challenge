@@ -13,6 +13,8 @@ const packageFolder = (name: string) => dirname(require.resolve(`${name}/package
 const cores = ["", "-simd", "-relaxedsimd"].map((simd) => `tesseract-core${simd}-lstm.wasm.js`);
 
 const files = [
+  join(packageFolder("tesseract.js"), "dist/tesseract.esm.min.js"),
+  join(packageFolder("tesseract.js"), "dist/tesseract.min.js.LICENSE.txt"),
   join(packageFolder("tesseract.js"), "dist/worker.min.js"),
   ...cores.map((name) => join(packageFolder("tesseract.js-core"), name)),
   join(packageFolder("@tesseract.js-data/eng"), "4.0.0_best_int/eng.traineddata.gz"),

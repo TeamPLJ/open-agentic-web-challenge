@@ -1,0 +1,465 @@
+import { bindIntake } from "./intake.ts";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { checkEligibility } from "../eligibility/check-eligibility.ts";
+import { checkBudget } from "../../runtime/engine/check-budget.ts";
+import { planNextAction } from "../planner/plan-next-action.ts";
+import { nextAction } from "../../runtime/engine/next-action.ts";
+import type { TestContext } from "node:test";
+import { startInvestigation } from "./investigation.ts";
+import { Device, type DeviceModule, type Kind, type Receipt, type LocalScope, type Comparison } from "./device.ts";
+import { recordGlobalIo } from "../testing/io-guard.ts";
+
+const input = {
+  caseId: "C6", person: "P1", type: "NCII", types: ["NCII", "SYNTHETIC"],
+  intimate: true, subject: "SELF_ADULT", region: "US", clue: "https://video.example/VIDEO/51",
+  statement: { id: "S", revision: 1, targets: ["VIDEO/51"], denied: true, private: true,
+    change: "altered background", types: ["IMPERSONATION"] },
+};
+const zero = { depth: 0, agent: 0, remote: 0, parallel: 0, seconds: 0 };
+const policy = { restored: false, chain: [], projected: zero, limits: zero };
+
+test("D02 → investigation retains all declared reasons and the location alongside the unchanged statement", async () => {
+  const statement = checkEligibility(input);
+  assert.deepEqual(statement, { caseId: "C6", person: "P1", claim: input.statement });
+  const intake = bindIntake(input);
+  assert.ok("eligible" in intake);
+  assert.deepEqual(intake.eligible.types, input.types);
+  assert.equal(intake.eligible.clue, input.clue);
+  assert.deepEqual(intake.statement, statement);
+});
+
+test("R06 permits an internal PAST step even with zero remote calls left", () => {
+  const budget = checkBudget({ ...policy, remoteStep: false });
+  assert.ok("allowed" in budget);
+  assert.deepEqual(planNextAction({
+    site: "VIDEO", sites: ["VIDEO"], available: ["VIDEO"], active: true, purposes: ["FACE_PAST"],
+    clue: "PAST", ready: true, remaining: budget.remaining, localBudget: policy,
+    caseId: "C6", candidateRef: "A", candidates: [{ candidate: "A", key: ["C6","VIDEO","VIDEO","51"], version: 1 }],
+  }), { site: "VIDEO", action: "match_past", remaining: 0 });
+});
+
+test("#110 R05 accepts ACCOUNT and URL delegation only", () => {
+  for (const clue of ["ACCOUNT", "URL", "PAST", "PHONE"]) {
+    const modelAnswer = { delegate: "Frame", clue };
+    const result = nextAction({ agent: "Planner", start: "Intake", ready: true, instructions: "investigate",
+      message: "", browser: true, budgetAllowed: true, allowed: ["Frame"], modelAnswer });
+    assert.deepEqual(result, ["ACCOUNT", "URL"].includes(clue) ? modelAnswer : { state: "INVALID", calls: 0 });
+  }
+});
+
+test("an absent core defers only local matches, not the selected address", async () => {
+  const desk = startInvestigation(input, () => context);
+  assert.ok("authorize" in desk);
+  const refs = desk.authorize("VIDEO", { lookup: true, scope: "TARGETS" });
+  assert.equal(refs.length, 1);
+  desk.request("COPY", { consented: true, source: "COPY", material: "source" });
+  const plan = desk.plan({ type: "NCII", site: "VIDEO", clue: "URL" }, remote);
+  assert.ok("purpose" in plan && plan.purpose === "PUBLIC");
+  assert.equal(plan.postId, "51");
+  assert.equal(desk.receive(plan, post)?.version, 1);
+  assert.equal(desk.progress(policy).skipped[0]?.reason, "NOT_READY");
+});
+
+const context = { caseId: "C6", person: "P1", tab: "tab", space: 1, account: "A", session: "S",
+  site: "VIDEO", origin: "https://video.example", expires: Date.now() + 60_000 };
+const remote = { ...policy, projected: { ...zero, remote: 1 }, limits: { ...zero, remote: 6 } };
+const post = { site: "VIDEO", service: "VIDEO", postId: "51", version: 1, code: "MATCH", public: true };
+
+
+const byUrl = { type: "NCII", site: "VIDEO", clue: "URL" };
+const consent = { lookup: true, scope: "TARGETS" } as const;
+const copy = { consented: true, source: "COPY", material: "original" } as const;
+const face = { consented: true, source: "SELF", material: "selfies", direct: true } as const;
+const invalid = { state: "INVALID", calls: 0 };
+
+function open(overrides = {}, read = () => context) {
+  const desk = startInvestigation({ ...input, ...overrides }, read);
+  assert.ok("plan" in desk);
+  return desk;
+}
+
+function candidate(desk: ReturnType<typeof open>, version = 1) {
+  const plan = desk.plan(byUrl, remote);
+  assert.ok("purpose" in plan);
+  const row = desk.receive(plan, { ...post, version });
+  assert.ok(row);
+  return row;
+}
+
+function receipt(scope: LocalScope): Receipt {
+  const isCopy = scope.kind === "COPY";
+  const module = isCopy ? "HASH" as const : "FACE" as const;
+  return {
+    scope, revision: 1, expiresAt: context.expires, evaluation: { ready: true, modelVersion: "m1", module },
+    reference: { allowed: true, consented: true, released: true, module, ready: true, modelVersion: "m1", installed: "m1",
+      ...(isCopy ? { source: "COPY", ref: "H1", purpose: "HASH" } :
+        { source: "SELF", ref: "T1", purpose: "FACE_PAST", faces: 1, case_id: "0123456789abcdef",
+          from_records: 2, expires_in: 60 }) },
+  };
+}
+
+function fake(t: TestContext, kinds: Kind[], compare?: DeviceModule["compare"]) {
+  const calls: Kind[] = [], destroyed: Kind[] = [];
+  const module: DeviceModule = {
+    current: receipt,
+    compare: async (row, active, signal) => {
+      calls.push(active.scope.kind);
+      if (compare) return compare(row, active, signal);
+      return active.scope.kind === "COPY" ? { verdict: "MATCH", basis: "sscd", performed: ["pdq", "sscd"] }
+        : { verdict: "NO_FACE", performed: ["face"] };
+    },
+    destroy: scope => { destroyed.push(scope.kind); },
+  };
+  t.mock.method(Device.prototype, "installed", (kind: Kind) => kinds.includes(kind) ? module : undefined);
+  return { calls, destroyed, module };
+}
+
+test("bad D02 shape, ineligible case and photos alone never make up a lookup", () => {
+  const none = () => { throw Error("no session read expected"); };
+  assert.deepEqual(recordGlobalIo(() => {
+    assert.deepEqual(startInvestigation({ ...input, types: "NCII" }, none), invalid);
+    assert.deepEqual(startInvestigation({ ...input, statement: {} }, none), invalid);
+    assert.deepEqual(startInvestigation({ ...input, region: "OTHER" }, none), { state: "GUIDANCE", calls: 0 });
+  }), []);
+  const desk = open({ clue: undefined });
+  assert.deepEqual(desk.authorize("VIDEO", consent), []);
+  assert.deepEqual(desk.plan(byUrl, remote), invalid);
+  assert.deepEqual(desk.authorize("VIDEO", { lookup: true, scope: "LIST" }), []);
+  assert.deepEqual(desk.plan(byUrl, remote), invalid);
+});
+
+test("D03 releases only a confirmed, valid account; D04 preserves the exact post string", () => {
+  for (const [ocr, edited, confirmed] of [["demo", "@ok", false], ["", "ok", true], ["demo", "x".repeat(31), true],
+    ["demo", "@@foo", true], ["demo", "@_" + "a".repeat(29), true]] as const) {
+    const desk = open({ captures: [{ ocr, edited, confirmed, site: "VIDEO" }] });
+    const refs = desk.authorize("VIDEO", consent);
+    const plan = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: refs.find(c => c.clue === "ACCOUNT")?.clueRef }, remote);
+    assert.deepEqual(plan, edited.startsWith("@_") ? { site: "VIDEO", purpose: "ACCOUNT", remaining: 6,
+      alias: edited.slice(1) } : invalid);
+  }
+  for (const id of ["017", "1".repeat(19), "0", "9".repeat(18)]) {
+    const desk = open({ clue: "https://video.example/VIDEO/" + id + "?private#secret" });
+    desk.authorize("VIDEO", consent);
+    const plan = desk.plan(byUrl, remote);
+    assert.deepEqual(plan, id === "0" || id.length === 18
+      ? { site: "VIDEO", purpose: "PUBLIC", remaining: 6, postId: id, service: "VIDEO" } : invalid);
+  }
+});
+
+test("D06/R05 honor one of two addresses, the full original reasons and the current consent generation", () => {
+  const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+  assert.deepEqual(desk.plan(byUrl, remote), invalid);
+  const refs = desk.authorize("VIDEO", consent);
+  assert.equal(refs.length, 2);
+  const pick = { ...byUrl, type: "SYNTHETIC", clueRef: refs[1].clueRef };
+  for (const bad of [byUrl, { ...pick, type: "IMPERSONATION" }, { ...pick, clueRef: "unknown" },
+    { ...pick, clue: "ACCOUNT" }, { ...pick, postId: "51" }, { ...pick, clue: "PAST" }]) {
+    assert.deepEqual(desk.plan(bad, remote), invalid);
+  }
+  const plan = desk.plan(pick, remote);
+  assert.ok("purpose" in plan);
+  assert.deepEqual(plan, { site: "VIDEO", purpose: "PUBLIC", remaining: 6, postId: "52", service: "VIDEO" });
+  assert.deepEqual(desk.plannerView(policy).types, input.types);
+  assert.deepEqual(desk.plannerView(policy).publicRefs, []);
+  assert.equal(desk.receive({ ...plan }, post), undefined);
+  assert.ok(desk.receive(plan, { ...post, postId: "52" }));
+  assert.equal(desk.receive(plan, { ...post, postId: "52" }), undefined);
+  const elsewhere = open({ addresses: ["https://video.example/VIDEO/52"] });
+  elsewhere.authorize("VIDEO", consent);
+  assert.deepEqual(elsewhere.plan(pick, remote), invalid);
+  desk.authorize("VIDEO", { ...consent, scope: "LIST", explore: true });
+  assert.deepEqual(desk.plan(pick, remote), invalid);
+  assert.deepEqual(desk.plannerView(policy).publicRefs, []);
+});
+
+test("D09 reads top-level original types, exact targets and exceptions; missing statement or source holds", () => {
+  for (const statement of [input.statement, undefined, { ...input.statement, targets: ["PHOTO/51"] },
+    { ...input.statement, exceptions: ["VIDEO/51"] }]) {
+    const session = { ...context };
+    const types = ["NCII"];
+    const desk = open({ types, statement }, () => session);
+    types.push("SYNTHETIC");
+    desk.authorize("VIDEO", consent);
+    const { candidate: ref } = candidate(desk);
+    const decision = desk.evidence(ref);
+    if (statement === input.statement) {
+      assert.ok("qualified" in decision);
+      assert.deepEqual(decision.reasons, ["NCII"]);
+    } else assert.deepEqual(decision, { state: "HOLD" });
+    session.person = "different";
+    assert.deepEqual(desk.evidence(ref), { state: "HOLD" });
+    assert.deepEqual(desk.plan(byUrl, remote), invalid);
+  }
+});
+
+test("D08 separates the two Weave services; no unissued, foreign or ambiguous candidates", async t => {
+  const { calls } = fake(t, ["COPY"]);
+  const desk = open({ addresses: ["https://social.example/PROFILE/17", "https://social.example/PHOTO/17"] },
+    () => ({ ...context, site: "SOCIAL", origin: "https://social.example" }));
+  const refs = desk.authorize("SOCIAL", consent);
+  const found = ["PROFILE", "PHOTO"].map((service, i) => {
+    const plan = desk.plan({ ...byUrl, site: "SOCIAL", clueRef: refs[i].clueRef }, remote);
+    assert.ok("purpose" in plan);
+    const row = desk.receive(plan, { ...post, site: "SOCIAL", service, postId: "17" });
+    assert.ok(row);
+    return row;
+  });
+  assert.notEqual(found[0].candidate, found[1].candidate);
+  desk.request("COPY", copy);
+  for (const request of [{ candidateRef: "absent" }, { candidateRef: found[0].candidate, ref: "private" }]) {
+    await desk.match({ ...request, kind: "COPY" }, policy);
+  }
+  assert.equal(calls.length, 0);
+  const other = open();
+  other.authorize("VIDEO", consent);
+  other.request("COPY", copy);
+  await other.match({ candidateRef: found[1].candidate, kind: "COPY" }, policy);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(planNextAction({ site: "SOCIAL", active: true, sites: ["SOCIAL"], available: ["SOCIAL"],
+    clue: "PAST", purposes: ["FACE_PAST"], ready: true, remaining: 0, localBudget: policy, caseId: "C6",
+    candidates: [found[0], { ...found[1], candidate: found[0].candidate }], candidateRef: found[0].candidate }),
+  { state: "REPLAN" });
+});
+
+for (const available of [[], ["COPY"], ["FACE_PAST"], ["COPY", "FACE_PAST"]] as Kind[][]) {
+  test("independent installed modules: " + available.join(", "), async t => {
+    const { calls } = fake(t, available);
+    const desk = open();
+    desk.authorize("VIDEO", consent);
+    const { candidate: candidateRef } = candidate(desk);
+    desk.request("COPY", copy);
+    desk.request("FACE_PAST", face);
+    for (const kind of ["COPY", "FACE_PAST"]) {
+      await Promise.all([desk.match({ kind, candidateRef }, policy), desk.match({ kind, candidateRef }, remote)]);
+      await desk.match({ kind, candidateRef }, policy);
+    }
+    assert.deepEqual(calls, available);
+    const report = desk.progress(policy);
+    assert.equal(report.performed.length, available.length);
+    assert.equal(report.skipped.length, 2 - available.length);
+    assert.doesNotMatch(JSON.stringify(desk.plannerView(policy)), /H1|T1|m1|original|selfies|session|MATCH|NO_FACE|person|claim/);
+    assert.equal(remote.projected.remote, 1);
+    desk.close();
+  });
+}
+
+test("no implicit consent, SELF as a COPY, or protection permission for FACE_PAST", async t => {
+  const { calls } = fake(t, ["COPY", "FACE_PAST"]);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  desk.request("COPY", { ...copy, source: "SELF" });
+  desk.request("FACE_PAST", { ...face, direct: false });
+  for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ kind, candidateRef }, policy);
+  assert.deepEqual(calls, []);
+  desk.request("COPY", copy);
+  await desk.match({ kind: "COPY", candidateRef }, policy);
+  assert.deepEqual(calls, ["COPY"]);
+  assert.equal(desk.progress(policy).skipped[0]?.reason, "NO_CONSENT");
+  desk.close();
+});
+
+test("K01 six public examples at the desk boundary, plus release, material and module readiness", async t => {
+  const { calls, module } = fake(t, ["COPY"]);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  for (const [index, patch] of [{}, { source: "SELF" }, { consented: false }, { modelVersion: "other" },
+    { modelVersion: null }, { module: "FACE" }, { released: false }, { allowed: false }, { ready: false },
+    { installed: "wrong" }].entries()) {
+    module.current = scope => {
+      const active = receipt(scope);
+      Object.assign(active.reference, patch);
+      return active;
+    };
+    desk.request("COPY", copy);
+    assert.equal(await desk.match({ kind: "COPY", candidateRef }, policy), index === 0 ? "MATCH" : undefined);
+  }
+  assert.deepEqual(calls, ["COPY"]);
+  desk.close();
+});
+
+test("K02 14 public examples at the desk boundary, distinct records and K05 mismatch", async t => {
+  const { calls, module } = fake(t, ["FACE_PAST"]);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  const good = { accepted: true, record_id: "a", original_destroyed: true };
+  const complete = { models: { ready: true }, created: { case_id: "0123456789abcdef", ttl_sec: 3600 },
+    intake: [good, { ...good, record_id: "b" }], template: { from_records: 2 }, status: { expires_in: 1500 } };
+  const examples = [{}, { faces: 2 }, { source: "COPY" }, { modelVersion: "other" }, { modelVersion: null },
+    { faces: true }, { from_records: 1 }, { expires_in: 0 }, { case_id: "C6" },
+    ...[{}, { intake: [good] }, { template: { from_records: 3 } }, { status: { expires_in: 0 } },
+      { intake: [good, { ...good, record_id: "b", original_destroyed: false }] }, { intake: [good, good] }].map(patch => ({
+      from_records: undefined, expires_in: undefined, case_id: undefined, toolResults: { ...complete, ...patch },
+    }))];
+  for (const [i, patch] of examples.entries()) {
+    module.current = scope => {
+      const active = receipt(scope);
+      Object.assign(active.reference, patch);
+      return active;
+    };
+    desk.request("FACE_PAST", face);
+    assert.equal(await desk.match({ kind: "FACE_PAST", candidateRef }, policy),
+      [0, 9].includes(i) ? "NO_FACE" : undefined, String(i + 1));
+  }
+  for (const mismatch of [{ module: "HASH" }, { ready: false }, { modelVersion: "other" }]) {
+    module.current = scope => {
+      const active = receipt(scope);
+      Object.assign(active.evaluation, mismatch);
+      return active;
+    };
+    desk.request("FACE_PAST", face);
+    assert.equal(await desk.match({ kind: "FACE_PAST", candidateRef }, policy), undefined);
+  }
+  assert.deepEqual(calls, ["FACE_PAST", "FACE_PAST"]);
+  desk.close();
+});
+
+for (const change of ["version", "private", "withdraw", "replace", "session", "model", "expired", "end"]) {
+  test("in-flight copy result is discarded on " + change, async t => {
+    let settle!: (result: Comparison) => void;
+    let disposed = 0;
+    const { calls, module } = fake(t, ["COPY"], () => new Promise(resolve => { settle = resolve; }));
+    const live = { ...context };
+    const desk = open({}, () => live);
+    desk.authorize("VIDEO", consent);
+    const { candidate: ref } = candidate(desk);
+    desk.request("COPY", copy);
+    desk.onDiscard(ref, 1, () => disposed++);
+    const running = desk.match({ kind: "COPY", candidateRef: ref }, policy);
+    assert.equal(desk.progress(policy).state, "WAIT");
+    switch (change) {
+      case "version": candidate(desk, 2); break;
+      case "private": desk.unavailable(ref, 1); break;
+      case "withdraw": desk.revoke("COPY"); break;
+      case "replace": desk.request("COPY", { ...copy, material: "replacement" }); break;
+      case "session": live.session = "new"; break;
+      case "model": module.current = scope => {
+        const active = receipt(scope);
+        active.reference.installed = active.reference.modelVersion = active.evaluation.modelVersion = "new";
+        return active;
+      }; break;
+      case "expired": live.expires = Date.now(); break;
+      case "end": desk.close(); break;
+    }
+    settle({ verdict: "MATCH", basis: "pdq", performed: ["pdq"] });
+    assert.equal(await running, undefined);
+    assert.equal(desk.progress(policy).performed.length, 0);
+    assert.equal(disposed, 1);
+    assert.deepEqual(calls, ["COPY"]);
+    desk.close();
+  });
+}
+
+test("partial copy comparison stays held without repeating, even if a face was not detected", async t => {
+  const { calls } = fake(t, ["COPY"], async () => ({ verdict: "NO_MATCH", performed: ["pdq"] }));
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  desk.request("COPY", copy);
+  await desk.match({ kind: "COPY", candidateRef }, policy);
+  await desk.match({ kind: "COPY", candidateRef }, policy);
+  assert.equal(desk.progress(policy).state, "HOLD");
+  assert.deepEqual(calls, ["COPY"]);
+  desk.close();
+});
+
+test("20/100 checks and three matches never conceal 80 pending checks, even across a budget pause", async t => {
+  let matches = 0;
+  const { calls } = fake(t, ["COPY"], async () => ++matches <= 3 ?
+    { verdict: "MATCH", performed: ["pdq"], basis: "pdq" } : { verdict: "NO_MATCH", performed: ["pdq","sscd"] });
+  const addresses = Array.from({ length: 100 }, (_, i) => "https://video.example/VIDEO/" + i);
+  const desk = open({ addresses, clue: undefined });
+  const refs = desk.authorize("VIDEO", consent);
+  desk.request("COPY", copy);
+  for (const [i, { clueRef }] of refs.entries()) {
+    const plan = desk.plan({ ...byUrl, clueRef }, remote);
+    assert.ok("purpose" in plan);
+    const row = desk.receive(plan, { ...post, postId: String(i) });
+    assert.ok(row);
+    if (i < 20) await desk.match({ kind: "COPY", candidateRef: row.candidate }, policy);
+  }
+  const report = desk.progress(policy);
+  assert.equal(report.state, "REPLAN");
+  assert.equal(report.performed.length, 20);
+  assert.equal(report.performed.filter(item => item.result === "MATCH").length, 3);
+  assert.equal(report.skipped.length, 80);
+  const spent = { ...policy, projected: { ...zero, seconds: 2 }, extendable: ["seconds" as const] };
+  assert.equal(desk.progress(spent).state, "CONTINUE");
+  const next = report.skipped[0];
+  const proposed = { kind: next.kind, candidateRef: next.candidateRef };
+  await desk.match(proposed, spent);
+  assert.equal(calls.length, 20);
+  assert.equal(desk.progress({ ...spent, extendable: [] }).state, "HOLD");
+  await desk.match(proposed, { ...spent, limits: { ...zero, seconds: 3 } });
+  assert.equal(desk.progress(policy).skipped.length, 79);
+  assert.equal(calls.length, 21);
+  desk.revoke("COPY");
+  await desk.match(proposed, policy);
+  assert.equal(calls.length, 21);
+  assert.equal(desk.progress(policy).state, "HOLD");
+  desk.close();
+});
+
+test("a proposed finish returns to planning; view and no response never resume; stop destroys references", async t => {
+  const { calls, destroyed } = fake(t, ["COPY"]);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: ref } = candidate(desk);
+  desk.request("COPY", copy);
+  const capped = { ...policy, projected: { ...zero, agent: 2 }, extendable: ["agent" as const] };
+  assert.equal(desk.finish(policy).state, "REPLAN");
+  assert.equal(desk.finish(capped).state, "CONTINUE");
+  assert.equal(desk.finish(capped, "VIEW").state, "HOLD");
+  assert.equal(desk.finish(capped, "CONTINUE").state, "CONTINUE");
+  assert.equal(desk.finish({ ...capped, limits: { ...zero, agent: 2 } }, "CONTINUE").state, "REPLAN");
+  const report = desk.finish(capped, "STOP");
+  assert.equal(report.skipped.length, 1);
+  assert.equal(report.state, "STOPPED");
+  assert.equal(await desk.match({ candidateRef: ref, kind: "COPY" }, policy), undefined);
+  assert.equal(calls.length, 0);
+  assert.deepEqual(destroyed, ["COPY"]);
+  assert.deepEqual(desk.plannerView(policy), { types: [], clues: [], publicRefs: [], checks: [] });
+});
+
+test("an older response cannot resurrect a removed public post or a revoked generation", () => {
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const stale = desk.plan(byUrl, remote);
+  assert.ok("purpose" in stale);
+  const { candidate: ref } = candidate(desk);
+  desk.unavailable(ref, 1);
+  assert.equal(desk.receive(stale, post), undefined);
+  const next = desk.plan(byUrl, remote);
+  assert.ok("purpose" in next);
+  desk.withdraw("VIDEO");
+  desk.authorize("VIDEO", consent);
+  assert.equal(desk.receive(next, post), undefined);
+  assert.equal(desk.progress(policy).investigated, 0);
+});
+
+test("withdrawing during a face check aborts just that work and keeps an independent copy result", async t => {
+  let signal!: AbortSignal;
+  let settle!: (value: Comparison) => void;
+  const { destroyed } = fake(t, ["COPY", "FACE_PAST"], async (_, active, abort) => {
+    if (active.scope.kind === "COPY") return { verdict: "MATCH", basis: "pdq", performed: ["pdq"] };
+    signal = abort;
+    return new Promise(done => { settle = done; });
+  });
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  desk.request("COPY", copy);
+  desk.request("FACE_PAST", face);
+  await desk.match({ candidateRef, kind: "COPY" }, policy);
+  const running = desk.match({ candidateRef, kind: "FACE_PAST" }, policy);
+  desk.revoke("FACE_PAST");
+  assert.equal(signal.aborted, true);
+  settle({ verdict: "MATCH", basis: "face", performed: ["face"] });
+  assert.equal(await running, undefined);
+  assert.deepEqual(destroyed, ["FACE_PAST"]);
+  assert.deepEqual(desk.progress(policy).performed.map(item => item.kind), ["COPY"]);
+  desk.close();
+});

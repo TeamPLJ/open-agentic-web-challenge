@@ -5,7 +5,7 @@
     "target": "es2023",
     "module": "es2022",
     "moduleResolution": "bundler",
-    "types": [],
+    "types": ["node"],
     "rootDir": "src",
     "outDir": "dist/desk",
     "rewriteRelativeImportExtensions": true
