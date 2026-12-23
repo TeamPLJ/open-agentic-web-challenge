@@ -171,4 +171,46 @@ export async function extract(img) {
   return out;
 }
 
+// ---------------------------------------------------------------- 옆얼굴 다시 재기
+const JITTER = [[0, 0, 1], [3, 0, 1], [-3, 0, 1], [0, 3, 1], [0, -3, 1], [0, 0, 0.94], [0, 0, 1.06]];   // [옆으로, 아래로, 배율] — 112×112 틀 안에서
+const center = kps => [kps.reduce((s, p) => s + p[0], 0) / kps.length, kps.reduce((s, p) => s + p[1], 0) / kps.length];
+
+/** 옆얼굴은 5점이 조금만 흔들려도 점수가 크게 달라짐 → 여러 번 재어 평균 냄.
+ *  1) 5점: 원본 · 좌우로 뒤집은 사진 · 둘레에 여백을 붙인 사진 2가지에서 다시 찍어 평균
+ *  2) 임베딩: 그 점으로 정렬한 얼굴을 조금씩 옮기고 키워 7번 뽑아 평균
+ *  얼굴 하나에 임베딩을 7번 뽑아 느리므로, 꼭 필요한 얼굴에만 씀 (service.js) */
+export async function remeasure(img, face) {
+  const [x1, y1, x2, y2] = face.bbox, size = Math.max(x2 - x1, y2 - y1), c0 = center(face.kps);
+  const sets = [uncrossKps(face.kps)];
+  const add = (dets, back) => {   // 여러 얼굴 중 같은 얼굴(점들의 가운데가 가장 가까운 얼굴)만 씀
+    let best = null;
+    for (const d of dets) { const k = back(d.kps), c = center(k), dist = Math.hypot(c[0] - c0[0], c[1] - c0[1]); if (!best || dist < best.dist) best = { k, dist }; }
+    if (best && best.dist < size * 0.25) sets.push(uncrossKps(best.k));
+  };
+  const flipped = { ...img, data: new Uint8Array(img.data.length) };
+  for (let y = 0; y < img.h; y++) for (let x = 0; x < img.w; x++) {
+    const s = (y * img.w + img.w - 1 - x) * 3, d = (y * img.w + x) * 3;
+    flipped.data[d] = img.data[s]; flipped.data[d + 1] = img.data[s + 1]; flipped.data[d + 2] = img.data[s + 2];
+  }
+  add(await detectRaw(flipped), k => [k[1], k[0], k[2], k[4], k[3]].map(([x, y]) => [img.w - 1 - x, y]));
+  flipped.data.fill(0);
+  for (const r of [0.35, 0.8]) {
+    const pad = Math.trunc(Math.max(img.w, img.h) * r), padded = padConstant(img, pad, [0, 0, 0]);
+    add(await detectRaw(padded), k => k.map(([x, y]) => [x - pad, y - pad]));
+    padded.data.fill(0);
+  }
+  const kps = sets[0].map((_, i) => [0, 1].map(d => sets.reduce((s, k) => s + k[i][d], 0) / sets.length));
+  const M = similarityTransform(kps, ARCFACE_DST), sum = { auraface: null, sface: null };
+  for (const [dx, dy, s] of JITTER) {
+    const al = warpAffine(img, [M[0] * s, M[1] * s, (M[2] - 56) * s + 56 + dx, M[3] * s, M[4] * s, (M[5] - 56) * s + 56 + dy], 112, 112);
+    for (const [name, v] of [["auraface", await embedAuraFace(al)], ["sface", await embedSFace(al)]]) {
+      sum[name] ??= new Float64Array(v.length);
+      for (let i = 0; i < v.length; i++) sum[name][i] += v[i];
+      v.fill(0);
+    }
+    al.data.fill(0);
+  }
+  return { auraface: l2norm(sum.auraface), sface: l2norm(sum.sface) };
+}
+
 export const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };

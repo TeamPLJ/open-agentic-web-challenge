@@ -578,12 +578,14 @@ function renderExp() {
 function renderTurned(T) {
   $("x5card").hidden = !T; if (!T) return;
   $("x5th").textContent = `눈·입 벌어진 정도 ${T.rule.gap} 이하 · SFace ${T.rule.floor_sface} 이상`;
-  $("x5title").textContent = `놓친 본인 사진 ${T.genuine_no_match}장 중 ${T.genuine_recheck}장에 '다시 보기' 표시가 붙었습니다`;
-  $("x5sub").textContent = `얼굴이 옆으로 돌아갔고 SFace 점수가 ${T.rule.floor_sface} 이상인 불일치에만 표시합니다. 판정은 바꾸지 않고 "옆얼굴이라 놓쳤을 수 있음"을 알려 줍니다. ` +
+  $("x5title").textContent = (T.genuine_raised.length ? `다시 재어 놓칠 뻔한 본인 사진 ${T.genuine_raised.length}장을 찾았습니다 · ` : "") +
+    (T.genuine_no_match ? `아직 놓친 ${T.genuine_no_match}장 중 ${T.genuine_recheck}장에 '다시 보기' 표시` : "놓친 본인 사진 없음");
+  $("x5sub").textContent = `얼굴이 옆으로 돌아갔고 SFace 점수가 ${T.rule.floor_sface} 이상인 불일치만 여러 번 다시 잽니다. 임계값을 넘으면 "사람 확인"으로 올리고(다른 사람 ${T.impostor_raised}건), 못 넘으면 "다시 보기"로 표시합니다. ` +
     `다른 사람 불일치 ${T.impostor_no_match}건 중에는 ${T.impostor_recheck}건에 붙습니다 (사람이 다시 볼 양).`;
   $("x5table").innerHTML = `<table class="xt"><tr><th>사진 종류</th><th>옆으로 돌린 얼굴</th><th>눈·입 벌어진 정도 (최저 / 중앙 / 최고)</th><th>좌우 점을 바로잡음</th></tr>${T.pose_stats.map(p =>
     `<tr><td>${esc(p.pose)}</td><td><b>${p.turned} / ${p.n}</b></td><td>${p.gap ? p.gap.map(v => v.toFixed(2)).join(" / ") : "–"}</td><td>${p.crossed ? p.crossed + "장" : "–"}</td></tr>`).join("")}</table>`;
   $("x5note").textContent = T.missed.length ? "놓친 본인 사진: " + T.missed.map(m => `${m.person} ${m.pose} (AuraFace ${m.auraface.toFixed(3)} · SFace ${m.sface.toFixed(3)}${m.recheck ? " · 다시 보기 표시" : ""})`).join(", ") : "놓친 본인 사진이 없습니다.";
+  if (T.genuine_raised.length) $("x5note").textContent += " 다시 재어 찾은 사진: " + T.genuine_raised.map(m => `${m.person} ${m.pose} (AuraFace ${m.auraface.toFixed(3)} · SFace ${m.sface.toFixed(3)})`).join(", ");
 }
 function renderCopies(C) {
   $("x4card").hidden = !C; if (!C) return;

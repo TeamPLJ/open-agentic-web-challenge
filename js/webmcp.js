@@ -122,7 +122,7 @@ function makeImpl(hooks) {
         .slice(0, input.max_results)
         .map(it => ({ url: it.url, label: it.label, verdict: it.verdict, basis: it.basis || "none", reason: it.reason || "", pdq_distance: it.pdq_distance ?? null, sscd_similarity: it.sscd_similarity ?? null,
                       auraface: it.faces && it.faces[0] ? it.faces[0].auraface : null, sface: it.faces && it.faces[0] ? it.faces[0].sface : null,
-                      turned: !!(it.faces && it.faces.some(f => f.turned)), recheck: it.verdict === "no_match" && !!(it.faces && it.faces.some(f => f.recheck)),
+                      turned: !!(it.faces && it.faces.some(f => f.turned)), recheck: it.verdict === "no_match" && !!(it.faces && it.faces.some(f => f.recheck)), remeasured: !!(it.faces && it.faces[0] && it.faces[0].remeasured),
                       face_count: it.face_count || 0 }));
       return { status: st.status, total: st.total, counts: st.counts, items, ...(st.error ? { error_detail: st.error } : {}) };
     },
@@ -153,7 +153,8 @@ function makeImpl(hooks) {
                verdicts: R.verdicts, thresholds: R.thresholds,
                turned_faces: R.exp5 ? { rule: R.exp5.rule, by_pose: Object.fromEntries(R.exp5.pose_stats.map(p => [p.pose, `${p.turned}/${p.n}`])),
                                         missed_marked: `${R.exp5.genuine_recheck}/${R.exp5.genuine_no_match}`,
-                                        impostor_no_match_marked: `${R.exp5.impostor_recheck}/${R.exp5.impostor_no_match}` } : null,
+                                        impostor_no_match_marked: `${R.exp5.impostor_recheck}/${R.exp5.impostor_no_match}`,
+                                        raised_by_remeasure: { genuine: R.exp5.genuine_raised.length, impostor: R.exp5.impostor_raised } } : null,
                copies: C ? { threshold: C.threshold, copy_min: C.copy_min, other_max: C.other_max, same_max: C.same_max,
                              false_copies: { other: `${C.other_over}/${C.other_n}`, same_person: `${C.same_over}/${C.same_n}` },
                              found: Object.fromEntries(C.variants.map(v => [v.id, { pdq: `${v.pdq_found}/${v.n}`, sscd: `${v.sscd_found}/${v.n}` }])) } : null };

@@ -49,7 +49,7 @@ export const isTurned = (fp, rule) => !!fp && !!rule && fp.gap <= rule.gap;
 /** 옆얼굴이라 놓쳤을 수 있어 사람이 다시 볼 불일치인가: 옆으로 돌린 얼굴이고 SFace 점수가 바닥값 이상 (확실히 다른 사람은 뺌) */
 export const needsRecheck = (verdict, fp, sface, rule) => verdict === "no_match" && isTurned(fp, rule) && sface >= rule.floor_sface;
 
-/** items: [{url, label, person, pose, auraface, sface, facePose}] (얼굴이 하나 잡힌 이미지만)
+/** items: [{url, label, person, pose, auraface, sface, facePose, again?}] (얼굴이 하나 잡힌 이미지만). again = 옆얼굴을 여러 번 다시 잰 {auraface, sface}
  *  turnRule: {gap, floor_sface} — 옆으로 돌린 얼굴 판별 기준 */
 export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
   const byPerson = new Map();
@@ -97,10 +97,15 @@ export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
       const same = x.person === p, sc = {};
       for (const [m] of MODELS) { sc[m] = match(m, tpl, x); (same ? genuine : impostor)[m].push(sc[m]); }
       const a = sc.auraface >= thA, b = sc.sface >= thB;
-      const v = a && b ? "candidate" : (a || b ? "human_review" : "no_match");
+      let v = a && b ? "candidate" : (a || b ? "human_review" : "no_match"), up = false;
+      const pr = { same, person: p, pose: x.pose, fp: x.facePose, a: sc.auraface, b: sc.sface };
+      if (x.again && needsRecheck(v, x.facePose, sc.sface, turnRule)) {   // service.js compareBytes 와 같은 규칙
+        const ra = match("auraface", tpl, x.again), rb = match("sface", tpl, x.again);
+        if (ra >= thA || rb >= thB) { v = "human_review"; up = true; Object.assign(pr, { a: ra, b: rb }); }
+      }
       verdicts[same ? "genuine" : "impostor"][v]++;
-      probes.push({ same, person: p, pose: x.pose, fp: x.facePose, a: sc.auraface, b: sc.sface, verdict: v });
-      if (same) genDetail.push({ person: p, pose: x.pose, auraface: r4(sc.auraface), sface: r4(sc.sface), verdict: v });
+      probes.push({ ...pr, verdict: v, up });
+      if (same) genDetail.push({ person: p, pose: x.pose, auraface: r4(pr.a), sface: r4(pr.b), verdict: v });
     }
   }
   function stats(g, im, th) {
@@ -144,6 +149,8 @@ function turnStudy(items, probes, rule) {
   return { rule, pose_stats,
            genuine_no_match: gen.length, genuine_recheck: gen.filter(again).length,
            impostor_no_match: imp.length, impostor_recheck: imp.filter(again).length,
+           genuine_raised: probes.filter(pr => pr.same && pr.up).map(pr => ({ person: pr.person, pose: pr.pose, auraface: r4(pr.a), sface: r4(pr.b) })),
+           impostor_raised: probes.filter(pr => !pr.same && pr.up).length,
            missed: gen.map(pr => ({ person: pr.person, pose: pr.pose, auraface: r4(pr.a), sface: r4(pr.b), recheck: again(pr) })) };
 }
 
