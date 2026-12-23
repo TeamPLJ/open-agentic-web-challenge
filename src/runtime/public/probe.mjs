@@ -48,10 +48,12 @@ function isLoopbackHost(hostname) {
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-// 기록용 주소: 쿼리와 해시를 지웁니다.
+// 기록용 주소: 계정 정보, 쿼리, 해시를 지웁니다.
+// "user:password@host"처럼 스킴 없이 적은 값은 출처가 "null"이고 경로에 비밀번호가 남아 통째로 버립니다.
 export function redactUrl(url) {
   try {
     const parsed = new URL(url);
+    if (parsed.origin === "null") return "(잘못된 주소)";
     return `${parsed.origin}${parsed.pathname}`;
   } catch {
     return "(잘못된 주소)";
@@ -92,10 +94,12 @@ async function readPublicJson(url, { origin, fetchImpl, maxRedirects, allowLoopb
         headers: { Origin: origin, Accept: "application/json" },
       });
     } catch (error) {
+      // 오류 문장에는 계정 정보가 든 주소가 실릴 수 있어 오류 코드나 이름만 남깁니다.
+      const detail = String(error?.cause?.code ?? error?.name);
       return {
         ok: false,
         https: true,
-        problem: { kind: "network-error", url: where, hop, detail: String(error?.message ?? error) },
+        problem: { kind: "network-error", url: where, hop, detail },
       };
     }
 
