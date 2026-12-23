@@ -58,7 +58,7 @@ node --test "src/runtime/public/test/*.test.mjs"
 
 `desk.network.json`의 진입점은 `Intake`이고 내부 에이전트는 `Planner`, `Drafter`, `Normalizer`입니다(R02 명세의 구성). `Planner`가 두 협력 네트워크를 부릅니다. 아래 값은 통합 단계에서 정합니다.
 
-- 협력 사이트 주소: `https://social.example`, `https://video.example` (매니페스트의 `allowed_peers`와 `desk.network.json`의 협력 네트워크 URL)
+- 협력 사이트 주소: `https://social.example`, `https://video.example` (매니페스트의 `allowed_peers`와 `desk.network.json`의 협력 네트워크 URL). 배포할 때는 이 두 파일과 `src/desk/address/check-address.ts`의 `ALLOWED`를 함께 바꿉니다. 데스크의 주소 확인(D04), 승인(D12), 전송(R09)이 이 표를 씁니다. 셋이 다르면 `npm test`가 실패합니다
 - `llm_router.base_url`: `/llm`
 - `model_name`: 추론 제공자가 정해지지 않아 적지 않았습니다.
 

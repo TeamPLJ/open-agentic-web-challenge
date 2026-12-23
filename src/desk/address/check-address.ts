@@ -1,7 +1,8 @@
 /**
  * Allowed post addresses. A host and a service are only valid together, so a
  * video path on the social host is not in this table. The hosts are virtual
- * (spec: 가상 호스트).
+ * (spec: 가상 호스트) until the sites are deployed. They must match the published
+ * network definition (site-hosts.test.ts). D04, D12 and R09 all compare against this table.
  */
 export const ALLOWED = [
   { host: "social.example", site: "SOCIAL", services: ["PROFILE", "PHOTO"] },
