@@ -4,6 +4,7 @@ import { ALLOWED } from "../address/check-address.ts";
 import { dedupCandidate, isVersion, sameKey, type Row } from "../candidates/dedup-candidate.ts";
 import { isExactText, isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { checkEvidence } from "../evidence/check-evidence.ts";
+import { selectDraftTarget } from "../selection/select-draft-target.ts";
 import { issueGrant, type Grant } from "../grants/issue-grant.ts";
 import { planNextAction, type Plan } from "../planner/plan-next-action.ts";
 import { localChecks, retire, type Budget } from "./checks.ts";
@@ -20,6 +21,7 @@ export type PublicPost = {
 };
 type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
+type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { location?: string; reason?: Outcome };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
@@ -27,7 +29,7 @@ type Authority = {
   timer: ReturnType<typeof setTimeout>;
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
-type Ticket = { authority: Authority; clueRef: string; order: number };
+type Ticket = { generation: string; clueRef: string; order: number };
 type Candidate = { row: Row; post: PublicPost; authority: Authority; order: number; disposals: Set<() => void> };
 
 const hold = { state: "HOLD" } as const;
@@ -55,6 +57,8 @@ export function startInvestigation(input: unknown, read: (site: Site) => Context
 function investigation(record: Intake, read: (site: Site) => Context | undefined) {
   const caseId = record.eligible.caseId;
   const sources = new Map<Site, Authority>();
+  // Only the site and reason survive loss of access, never the target, reference or account.
+  const gaps = new Map<Site, Gap>();
   const candidates = new Map<string, Candidate>();
   const plans = new WeakMap<PublicPlan, Ticket>();
   const checks = localChecks(caseId, current, invalidate);
@@ -76,17 +80,17 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     candidates.delete(ref);
   }
 
-  function withdraw(site: Site) {
+  function withdraw(site: Site, reason: Gap = "WITHDRAWN") {
     const authority = sources.get(site);
     if (!authority) return;
     sources.delete(site);
+    if (!closed) gaps.set(site, reason);
     clearTimeout(authority.timer);
     authority.clues.clear();
     authority.hidden.clear();
     authority.outcomes.clear();
     retire(authority.grant);
     for (const [ref, candidate] of candidates) if (candidate.authority === authority) remove(ref);
-    checks.removeSite(site);
   }
 
   function live(site: Site) {
@@ -95,7 +99,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     let ctx: Context | undefined;
     try { ctx = read(site); } catch { /* authority lost */ }
     if (validContext(ctx, site, record) && sameContext(ctx, authority.context)) return authority;
-    withdraw(site);
+    withdraw(site, "SESSION_LOST");
   }
 
   // An authorized LIST without a location has no clue refs, but still has a scope.
@@ -116,6 +120,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     withdraw(site);
     if (closed || choice?.lookup !== true || (choice.scope !== "TARGETS" && choice.scope !== "LIST") ||
         (choice.scope === "LIST" && choice.explore !== true)) return [];
+    gaps.set(site, "NO_SESSION");
     let ctx: Context | undefined;
     try { ctx = read(site); } catch { return []; }
     if (!validContext(ctx, site, record)) return [];
@@ -125,7 +130,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const grant = issueGrant({ caseId, sites: [site], grant: crypto.randomUUID(), consents: { lookup: true },
       purposes: ["PUBLIC", "ACCOUNT"], account: ctx.account, session: ctx.session });
     if (!grant.active) return [];
-    const timer = setTimeout(() => withdraw(site), Math.min(2_147_483_647, ctx.expires - Date.now()));
+    gaps.delete(site);
+    const timer = setTimeout(() => withdraw(site, "SESSION_LOST"), Math.min(2_147_483_647, ctx.expires - Date.now()));
     (timer as unknown as { unref?: () => void }).unref?.();
     sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, timer,
       hidden: new Map(), outcomes: new Map() });
@@ -161,24 +167,33 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       return invalid;
     }
     Object.freeze(result);
-    plans.set(result, { authority, clueRef: id, order: ++order });
+    plans.set(result, { generation: authority.grant.grant, clueRef: id, order: ++order });
     return result;
   }
 
   function ticket(plan: PublicPlan) {
     const ticket = plans.get(plan);
-    if (ticket && live(plan.site as Site) === ticket.authority &&
-        ticket.authority.clues.has(ticket.clueRef)) return ticket;
+    if (!ticket) return;
+    const authority = live(plan.site as Site);
+    if (authority?.grant.grant === ticket.generation && authority.clues.has(ticket.clueRef)) {
+      return { ...ticket, authority };
+    }
+  }
+
+  // A final failed refresh supersedes CHANGED. An older failure never erases a usable result.
+  function rejectClue(authority: Authority, ref: string, reason: Outcome) {
+    const prior = authority.outcomes.get(ref);
+    if (!prior || prior.reason === "CHANGED") authority.outcomes.set(ref, { reason });
   }
 
   /** The executor calls this only on a final failure for this clue. No automatic retry. */
   function failed(plan: PublicPlan, code: string) {
     const checked = ticket(plan);
     plans.delete(plan);
-    if (!checked || checked.authority.outcomes.has(checked.clueRef)) return;
+    if (!checked) return;
     const reason = code === "EMPTY" || code === "DENIED" || code === "UNSUPPORTED" || code === "LOOKUP_FAILED"
       ? code : "UNKNOWN";
-    checked.authority.outcomes.set(checked.clueRef, { reason });
+    rejectClue(checked.authority, checked.clueRef, reason);
   }
 
   function hide(authority: Authority, location: string, version: number) {
@@ -192,24 +207,31 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   function receive(plan: PublicPlan, post: PublicPost): Row | undefined {
     const checked = ticket(plan);
     plans.delete(plan);
-    if (!checked || post?.site !== plan.site ||
+    if (!checked) return;
+    // A consumed ticket needs an outcome even if the peer supplied no usable publication.
+    const reject = (reason: Outcome) => {
+      rejectClue(checked.authority, checked.clueRef, reason);
+      return undefined;
+    };
+    if (post?.site !== plan.site ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
-          post.service !== plan.service || post.postId !== plan.postId)) return;
+          post.service !== plan.service || post.postId !== plan.postId)) return reject("UNKNOWN");
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
     const hidden = checked.authority.hidden.get(location);
-    if (hidden !== undefined && post.version <= hidden) return;
+    if (!isVersion(post.version) && post.public === true) return reject("UNKNOWN");
+    if (hidden !== undefined && post.version <= hidden) return reject("CHANGED");
     const all = rows();
     if (sources.get(plan.site as Site) !== checked.authority) return;
     const existing = all.find(row => sameKey(row.key, [caseId, post.site, post.service, post.postId]));
     if (post.public !== true || post.code !== "MATCH") {
-      if (existing && isVersion(post.version) && post.version < existing.version) return;
+      if (existing && isVersion(post.version) && post.version < existing.version) return reject("CHANGED");
       checked.authority.outcomes.set(checked.clueRef, { location, reason: "CHANGED" });
       hide(checked.authority, location, isVersion(post.version) ? post.version : existing?.version ?? 0);
       if (existing) remove(existing.candidate);
       return;
     }
     const result = dedupCandidate({ caseId, active: true, post, rows: all, issued: crypto.randomUUID() });
-    if ("state" in result) return;
+    if ("state" in result) return reject(existing && post.version < existing.version ? "CHANGED" : "UNKNOWN");
     const { key, candidate, version } = result;
     checked.authority.outcomes.set(checked.clueRef, { location });
     const { site, service, postId, code, bio, relation, conflict } = post;
@@ -249,6 +271,22 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       publication: post, relation: post.relation, conflict: post.conflict });
   }
 
+  /** Desk-only handoff before finishing the search. A separately authorized preparation owns
+   * the minimal D10 result and its lifetime. It receives no search material or right to send. */
+  function prepare(ref: string, type: string, previewRef: string, readReportGrant: () => Grant | undefined) {
+    let grant: Grant | undefined;
+    try { grant = readReportGrant(); } catch { return hold; }
+    const basis = evidence(ref);
+    const row = current(ref);
+    if (!row || !("qualified" in basis) || !grant || grant.active !== true || grant.caseId !== caseId ||
+        !isExactText(grant.grant) || !Array.isArray(grant.sites) || grant.sites.length !== 1 ||
+        grant.sites[0] !== row.key[1] || !Array.isArray(grant.purposes) ||
+        grant.purposes.length !== 1 || grant.purposes[0] !== "REPORT") return hold;
+    const { context } = candidates.get(ref)!.authority;
+    if (grant.account !== context.account || grant.session !== context.session) return hold;
+    return selectDraftTarget({ ...row, ...basis, type, previewRef });
+  }
+
   function onDiscard(ref: string, version: number, dispose: () => void) {
     if (current(ref)?.version !== version) return dispose();
     candidates.get(ref)!.disposals.add(dispose);
@@ -271,23 +309,28 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return checks.run(candidateRef, kind, budget);
   }
 
+  /** For progress, plannerView and finish pass the internal step projection (remote already used).
+   * plan() instead takes the executor's projection including its one proposed remote attempt. */
   function progress(budget: Budget) {
     const list = rows();
     const result = checks.progress(list, budget);
-    const unchecked: { site: Site; reason: Outcome | "PENDING" | "BUDGET" | "LIMIT" }[] = [];
-    const next = checkBudget({ ...budget, remoteStep: true });
+    const unchecked: { site: Site; reason: Outcome | Gap | "PENDING" | "BUDGET" | "LIMIT" }[] = [];
+    const projected = { ...budget.projected, remote: budget.projected?.remote + 1 };
+    const next = checkBudget({ ...budget, projected, remoteStep: true });
     const pending = "allowed" in next ? "PENDING" :
       !budget.restored && next.state === "OVER_BUDGET" && next.limit && budget.extendable?.includes(next.limit)
         ? "BUDGET" : "LIMIT";
     for (const site of sources.keys()) {
       const authority = live(site);
       if (!authority) continue;
+      if (authority.scope === "LIST") unchecked.push({ site, reason: "LIST_PENDING" });
       for (const ref of authority.clues.keys()) {
         const outcome = authority.outcomes.get(ref);
         if (!outcome) unchecked.push({ site, reason: pending });
         else if (outcome.reason) unchecked.push({ site, reason: outcome.reason });
       }
     }
+    for (const [site, reason] of gaps) unchecked.push({ site, reason });
     const state = result.state === "REPLAN" || unchecked.some(item => item.reason === "PENDING") ? "REPLAN" :
       result.state === "WAIT" ? "WAIT" : result.state === "CONTINUE" || unchecked.some(item => item.reason === "BUDGET")
         ? "CONTINUE" : !list.length || unchecked.length ? "HOLD" : result.state;
@@ -323,12 +366,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     closed = true;
     for (const site of sources.keys()) withdraw(site);
     checks.close();
+    gaps.clear();
     record.statement = undefined;
     record.eligible.clue = undefined;
     record.eligible.types = [];
     record.clues = [];
   }
 
-  return { authorize, publicScope, plan, receive, failed, unavailable, evidence, onDiscard, request, match, progress, finish, plannerView, withdraw,
+  return { authorize, publicScope, plan, receive, failed, unavailable, evidence, prepare, onDiscard, request, match,
+    progress, finish, plannerView, withdraw,
     revoke: checks.withdraw, close };
 }

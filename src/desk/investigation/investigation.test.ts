@@ -1,4 +1,5 @@
 import { bindIntake } from "./intake.ts";
+import { issueGrant } from "../grants/issue-grant.ts";
 import { readFileSync } from "node:fs";
 import { selectVideoTool } from "../../platform/video-agent/index.ts";
 import assert from "node:assert/strict";
@@ -632,4 +633,136 @@ test("late face module readiness cannot revive a withdrawn choice", async t => {
   assert.deepEqual(calls, []);
   assert.equal(desk.progress(policy).skipped[0]?.reason, "NO_CONSENT");
   desk.close();
+});
+
+test("a lost session, a withdrawn site or an unexplored list is a gap even when the other site has a result", () => {
+  for (const event of ["expires", "account", "withdraw", "list"]) {
+    const social = { ...context, site: "SOCIAL", origin: "https://social.example" };
+    const desk = startInvestigation({ ...input, addresses: event === "list" ? [] : ["https://social.example/PHOTO/17"] },
+      site => site === "SOCIAL" ? social : context);
+    assert.ok("authorize" in desk);
+    desk.authorize("VIDEO", consent);
+    desk.authorize("SOCIAL", event === "list" ? { lookup: true, scope: "LIST", explore: true } : consent);
+    candidate(desk);
+    if (event === "expires") social.expires = 0;
+    if (event === "account") social.account = "another";
+    if (event === "withdraw") desk.withdraw("SOCIAL");
+    const end = desk.finish(remote);
+    assert.equal(end.state, "HOLD", event);
+    assert.equal(end.investigated, 1);
+    assert.equal(end.unchecked[0]?.site, "SOCIAL");
+    assert.equal(end.unchecked[0]?.reason, event === "list" ? "LIST_PENDING" :
+      event === "withdraw" ? "WITHDRAWN" : "SESSION_LOST");
+    assert.doesNotMatch(JSON.stringify(end.unchecked), /17|PHOTO|account|session|grant/);
+  }
+});
+
+test("invalid and stale results on a second clue remain unverified without a retry loop", () => {
+  for (const version of [3, 0]) {
+    const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+    const [url, account] = desk.authorize("VIDEO", consent);
+    const first = desk.plan({ ...byUrl, clueRef: url.clueRef }, remote);
+    assert.ok("purpose" in first);
+    const row = desk.receive(first, { ...post, version: 3 });
+    assert.ok(row);
+    desk.unavailable(row.candidate, 4);
+    const second = desk.plan({ ...byUrl, clue: "ACCOUNT", clueRef: account.clueRef }, remote);
+    assert.ok("purpose" in second);
+    assert.equal(desk.receive(second, { ...post, version, alias: "ok" }), undefined);
+    const end = desk.finish(remote);
+    assert.equal(end.state, "HOLD");
+    assert.deepEqual(end.unchecked.map(item => item.reason), ["CHANGED", version === 3 ? "CHANGED" : "UNKNOWN"]);
+  }
+});
+
+test("a separate, current REPORT grant can receive a minimal D10 target before search disposal", () => {
+  const desk = open({ types: ["NCII"] });
+  desk.authorize("VIDEO", consent);
+  const { candidate: ref } = candidate(desk);
+  const grant = issueGrant({ caseId: "C6", grant: "Report-1", account: context.account, session: context.session,
+    purposes: ["REPORT"], sites: ["VIDEO"], consents: { report: true } });
+  const preview = "/preview/VIDEO/51/1";
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => undefined), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => { throw Error(); }), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => ({ ...grant, account: "new" })), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "SYNTHETIC", preview, () => grant), { state: "HOLD" });
+  const target = desk.prepare(ref, "NCII", preview, () => grant);
+  assert.equal(desk.finish(remote).state, "CHECKED");
+  assert.deepEqual(target, { purpose: "REPORT", caseId: "C6", site: "VIDEO", service: "VIDEO", postId: "51",
+    version: 1, type: "NCII", qualified: true, person: "P1", facts: "S", evidenceVersion: 1 });
+  assert.deepEqual(desk.evidence(ref), { state: "HOLD" });
+  assert.deepEqual(startInvestigation({ ...input, resume: true }, () => context), invalid);
+});
+
+test("R06 projects the next remote call separately while the last local check is runnable", async t => {
+  const { calls } = fake(t, ["COPY", "FACE_PAST"]);
+  for (const extendable of [true, false]) {
+    const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+    const [first, second] = desk.authorize("VIDEO", consent);
+    desk.request("COPY", copy);
+    desk.request("FACE_PAST", face);
+    const limits = { ...zero, remote: 1 };
+    const used = { ...policy, projected: limits, limits, extendable: extendable ? ["remote" as const] : [] };
+    const plan = desk.plan({ ...byUrl, clueRef: first.clueRef }, { ...remote, limits });
+    assert.ok("purpose" in plan);
+    const row = desk.receive(plan, post);
+    assert.ok(row);
+    const next = { ...used, projected: { ...zero, remote: 2 } };
+    assert.deepEqual(desk.plan({ ...byUrl, clueRef: second.clueRef }, next),
+      { state: "OVER_BUDGET", limit: "remote", calls: 0 });
+    assert.equal(desk.finish(used).state, "REPLAN");
+    for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: row.candidate, kind }, used);
+    const report = desk.finish(used);
+    assert.equal(report.state, extendable ? "CONTINUE" : "HOLD");
+    assert.equal(report.performed.length, 2);
+    assert.equal(report.unchecked[0].reason, extendable ? "BUDGET" : "LIMIT");
+    assert.equal(used.projected.remote, 1);
+    desk.close();
+  }
+  assert.deepEqual(calls, ["COPY", "FACE_PAST", "COPY", "FACE_PAST"]);
+});
+
+test("a terminal failure after a change replaces the old gap and prevents another retry", () => {
+  for (const code of ["LOOKUP_FAILED", "UNKNOWN"]) {
+    const desk = open();
+    desk.authorize("VIDEO", consent);
+    desk.unavailable(candidate(desk).candidate, 1);
+    const next = desk.plan(byUrl, remote);
+    assert.ok("purpose" in next);
+    if (code === "UNKNOWN") desk.receive(next, { ...post, version: 0 });
+    else desk.failed(next, code);
+    assert.deepEqual(desk.plan(byUrl, remote), invalid);
+    assert.deepEqual(desk.finish(remote).unchecked, [{ site: "VIDEO", reason: code }]);
+  }
+});
+
+test("local checks survive site reauthorization without reviving candidates or widening D05 face scope", async t => {
+  const { calls, destroyed } = fake(t, ["COPY", "FACE_PAST"]);
+  const desk = startInvestigation({ ...input, addresses: ["https://social.example/PHOTO/17"] },
+    site => site === "SOCIAL" ? { ...context, site, origin: "https://social.example" } : context);
+  assert.ok("plan" in desk);
+  desk.authorize("VIDEO", consent);
+  desk.request("COPY", copy);
+  desk.request("FACE_PAST", face);
+  const old = candidate(desk).candidate;
+  await desk.match({ candidateRef: old, kind: "COPY" }, policy);
+  desk.authorize("VIDEO", { lookup: true, scope: "LIST", explore: true });
+  assert.deepEqual(destroyed, []);
+  assert.deepEqual(desk.progress(policy).performed, []);
+  assert.equal(await desk.match({ candidateRef: old, kind: "COPY" }, policy), undefined);
+  const fresh = candidate(desk).candidate;
+  assert.notEqual(old, fresh);
+  for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: fresh, kind }, policy);
+  desk.authorize("SOCIAL", consent);
+  const plan = desk.plan({ ...byUrl, site: "SOCIAL" }, remote);
+  assert.ok("purpose" in plan);
+  const row = desk.receive(plan, { ...post, site: "SOCIAL", service: "PHOTO", postId: "17" });
+  assert.ok(row);
+  for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: row.candidate, kind }, policy);
+  assert.deepEqual(calls, ["COPY", "COPY", "FACE_PAST", "COPY"]);
+  desk.withdraw("VIDEO");
+  assert.deepEqual(destroyed, []);
+  assert.equal(desk.progress(policy).performed.length, 1);
+  desk.close();
+  assert.deepEqual(destroyed, ["COPY", "FACE_PAST"]);
 });

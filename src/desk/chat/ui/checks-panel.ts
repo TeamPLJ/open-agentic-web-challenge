@@ -11,6 +11,8 @@ const reasons = {
   LIMIT: "limit reached", PENDING: "not yet checked", RUNNING: "not finished",
   EMPTY: "no public result", DENIED: "lookup denied", UNSUPPORTED: "unsupported lookup",
   LOOKUP_FAILED: "lookup failed",
+  WITHDRAWN: "site permission withdrawn", SESSION_LOST: "site session ended or changed",
+  LIST_PENDING: "public list not checked", NO_SESSION: "no verified site session",
 };
 
 /** D17 displays only the confirmed scope and outstanding work. Never render model text as a result. */

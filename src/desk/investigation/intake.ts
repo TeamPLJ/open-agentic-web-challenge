@@ -11,7 +11,7 @@ export const invalid = { state: "INVALID", calls: 0 } as const;
 
 /** D02 has two different return contracts. Retain the first one even when a statement is present. */
 export function bindIntake(input: unknown): Intake | Guidance | typeof invalid {
-  if (!isPlainRecord(input)) return invalid;
+  if (!isPlainRecord(input) || input.resume === true || input.restored === true || input.route === "RESTORE") return invalid;
   try {
     const { statement, addresses = [], captures = [], ...facts } = input;
     const eligible = checkEligibility(facts);

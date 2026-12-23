@@ -10,7 +10,7 @@ import {
 } from "./device.ts";
 
 export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usage)[] };
-type Permission = { scope: LocalScope; sites: string[]; face?: Grant; owner?: DeviceModule };
+type Permission = { scope: LocalScope; face?: Grant; owner?: DeviceModule };
 type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
 type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING";
 type Job = {
@@ -70,21 +70,14 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       waiting.set(kind, device.installed(kind) ? "MATERIAL" : "NOT_READY");
       return;
     }
-    if (!sites.length) return;
     const scope = { caseId, grant: crypto.randomUUID(), material: choice.material, kind };
     if (kind === "COPY") {
-      // A tab-only copyScope. No fingerprint submission or face grant is issued here.
-      permissions.set(kind, { scope, sites });
+      // A tab-only copyScope belongs to the case and material. Each candidate must independently
+      // pass current() for its own site. Losing a source cancels its jobs, not this consent.
+      permissions.set(kind, { scope });
     } else {
       const face = issueGrant({ caseId, sites, grant: scope.grant, purposes: ["FACE_PAST"], consents: { pastFace: true } });
-      if (face.active) permissions.set(kind, { scope, sites, face });
-    }
-  }
-
-  function removeSite(site: string) {
-    for (const [kind, permission] of permissions) {
-      permission.sites = permission.sites.filter(value => value !== site);
-      if (!permission.sites.length) withdraw(kind);
+      if (face.active) permissions.set(kind, { scope, face });
     }
   }
 
@@ -92,7 +85,8 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const missing = waiting.get(kind);
     if (missing) return missing;
     const permission = permissions.get(kind);
-    if (!permission?.sites.includes(row.key[1]) || (kind === "FACE_PAST" && !permission.face?.active)) return "NO_CONSENT";
+    if (!permission || (kind === "FACE_PAST" &&
+        (!permission.face?.active || !permission.face.sites.includes(row.key[1])))) return "NO_CONSENT";
     const { scope } = permission;
     try {
       const module = device.installed(kind);
@@ -206,5 +200,5 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.clear();
   }
 
-  return { request, removeSite, forget, run, progress, withdraw, close };
+  return { request, forget, run, progress, withdraw, close };
 }
