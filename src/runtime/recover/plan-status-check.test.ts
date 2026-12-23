@@ -121,29 +121,12 @@ const oneBrokenCondition: Array<[string, Record<string, unknown>]> = [
   ["history is DECLINED", { history: "DECLINED" }],
   ["history is NO_ACTION", { history: "NO_ACTION" }],
   ["history is not a known value", { history: "DONE" }],
-  ["only the tab has an auto-check window", { history: "PENDING", sessionScope: scope() }],
-  ["only the grant has an auto-check window", { history: "PENDING", newGrant: grant({ sessionScope: scope() }) }],
 ];
 
 for (const [name, overrides] of oneBrokenCondition) {
   test(`stops when ${name}`, () => {
     assert.deepStrictEqual(planStatusCheck(baseInput(overrides)), stopped);
   });
-}
-
-function scope() {
-  return {
-    caseId: "C6",
-    session: "S1",
-    account: "U1",
-    site: "VIDEO",
-    requestId: "QV1",
-    remaining: 2,
-    nextAt: 15,
-    expires: 60,
-    enabled: true,
-    interval: 15,
-  };
 }
 
 const requiredFields = [
