@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { mock, test } from "node:test";
-import { runRead } from "./read-check.ts";
+import { runRead, type ReadAllowed, type ReadInput, type ReadResult } from "./read-check.ts";
 
 // Fresh fixture on every call so no test can leak state into another.
-function baseInput() {
+// Typed as ReadInput with a non-null grantRecord so tests can edit grant fields directly.
+function baseInput(): ReadInput & { grantRecord: NonNullable<ReadInput["grantRecord"]> } {
   return {
     restored: false,
     action: "lookup_profile",
@@ -26,6 +27,12 @@ function baseInput() {
     active: true,
     ready: true,
   };
+}
+
+// Narrows an allowed result; fails the test if the read was stopped or held.
+function allowedResult(result: ReadResult): ReadAllowed {
+  assert.ok(!("state" in result), "expected an allowed read, got a stop");
+  return result;
 }
 
 // Remote-call stub that counts its calls and returns a fixed reply.
@@ -99,12 +106,12 @@ test("harness: each fixture starts from fresh virtual data", async () => {
   assert.deepStrictEqual(second.grantRecord.requestIds, []);
   assert.equal(second.remaining, 5);
   const result = await runRead(second, { callRemote });
-  assert.equal(result.remaining, 4);
+  assert.equal(allowedResult(result).remaining, 4);
 });
 
 // Ticket 02: pre-send rejection rules (spec steps 2-5, 8, 9). Every STOP must make zero remote calls.
 
-async function assertStopsWithoutCall(input: ReturnType<typeof baseInput>) {
+async function assertStopsWithoutCall(input: ReadInput) {
   const { callRemote, calls } = remoteStub();
   const result = await runRead(input, { callRemote });
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
