@@ -48,8 +48,8 @@ try {
       const inject = `
         import { localLimits } from "/desk/executor/read-ledger.js";
         const config = localLimits();
-        config.limits.remote = ${["both", "rate", "lost", "finish"].includes(setup) ? 16 : 6};
-        config.maximum.remote = ${["both", "rate", "lost", "finish"].includes(setup) ? 16 : 8};
+        config.limits.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 6};
+        config.maximum.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 8};
         ${setup === "fixed" ? "config.maximum.agent = config.limits.agent = 2;" : ""}
         const fixture = new Map();
         globalThis.expireFrame = () => fixture.delete("VIDEO");
@@ -65,9 +65,11 @@ try {
             ${setup === "early" ? "return { finish: true };" : ""}
             ${setup === "failure" ? 'throw new Error("private detail");' : ""}
             const { site, clue, clueRef } = clues.find(item => item.site === "VIDEO") ?? clues[0];
+            ${setup === "invalid" ? 'if (globalThis.planCalls === 1) return { site, clue, clueRef:"invented", type:types[0] };' : ""}
             return { site, clue, clueRef, type: types[0] };
           },
-          propose: async ({ target }) => ({ action: "get_post_public", args: target }),
+          propose: async ({ target }) => ({ action: "get_post_public",
+            args: ${setup === "swap" ? '{ ...target, postId: "52" }' : "target"} }),
           openPeer: () => false
         });`;
       assert.ok(text.includes("const investigation = investigationPanel(new Map());"));
@@ -80,6 +82,9 @@ try {
     }
     const body = request.postDataJSON();
     if (request.method() !== "OPTIONS") sent.push({ origin: url.origin, phase: body?.method ?? url.pathname });
+    if (setup === "unavailable" && url.origin === "https://video.example" && url.pathname === "/agent-manifest.json") {
+      return route.fulfill({ status: 503, headers: { "Access-Control-Allow-Origin": origin }, body: "" });
+    }
     if (setup === "rate" && url.origin === "https://video.example" && body?.method === "tools/call") {
       return route.fulfill({ status: 429, headers: { "Access-Control-Allow-Origin": origin }, body: "" });
     }
@@ -111,7 +116,7 @@ try {
     await form.locator("[name=region]").selectOption("US");
     await form.locator("[value=NCII]").check();
     await form.locator("[name=intimate]").selectOption("unknown");
-    const both = ["both", "rate", "lost"].includes(setup);
+    const both = ["both", "rate", "lost", "unavailable"].includes(setup);
     await form.locator("[name=addresses]").fill(both
       ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://social.example/PHOTO/17"
       : setup === "double" ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://video.example/VIDEO/40"
@@ -232,6 +237,35 @@ try {
   await see("Public posts checked: 1");
   assert.deepEqual(sent.slice(previous + 6).filter(s => s.phase === "tools/call").map(s => s.origin),
     ["https://video.example", "https://social.example"]);
+  setup = "unavailable";
+  const held = sent.length;
+  await begin();
+  await page.waitForFunction(() => document.querySelector("#lookup-error").textContent.includes("on hold"));
+  assert.equal(sent.length, held + 1);
+  await click("Withdraw Frame permission");
+  assert.equal(await page.getByRole("button", { name: "Withdraw Weave permission" }).count(), 1);
+  assert.equal(await page.getByRole("button", { name: "Resume investigation" }).count(), 1);
+  await click("Resume investigation");
+  await see("Public posts checked: 1");
+  assert.equal(sent.length, held + 7);
+  assert.ok(sent.slice(held + 1).every(s => s.origin === "https://social.example"));
+  for (setup of ["invalid", "swap"]) {
+    const before = sent.length;
+    await begin();
+    await page.waitForFunction(() => document.querySelector("#lookup-error").textContent.includes("paused"));
+    assert.equal(sent.length, before + (setup === "swap" ? 5 : 0));
+    assert.equal(await page.getByRole("button", { name: "Resume investigation" }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: "End investigation" }).count(), 1);
+    if (setup === "invalid") {
+      await click("Resume investigation");
+      await see("Used 6 of 6 remote calls");
+      assert.equal(sent.length, before + 6);
+    } else {
+      await click("End investigation");
+      assert.equal(sent.length, before + 5);
+      assert.equal(await page.locator("#site-access button").count(), 0);
+    }
+  }
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);

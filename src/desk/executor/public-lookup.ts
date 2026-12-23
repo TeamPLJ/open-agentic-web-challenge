@@ -418,7 +418,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const decision = ledger.judge(projection);
     if (concluding && "allowed" in decision) return;
     const limit = "allowed" in decision ? job?.limit ?? (job?.choice ? undefined : "agent") : decision.limit;
-    if (local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
+    if (!job && local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
         "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
     const change = ledger.extension(limit);
     if (!change || !(localChoice ? live(channel) : permitted(channel))) return;
@@ -451,6 +451,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
   function progress() {
     const report = desk.progress(ledger.budget());
     if (ledger.budget().projected.parallel > 0) return { ...report, state: "WAIT" };
+    if (unresolved()) return { ...report, state: "HOLD" };
     if (continuation()) return { ...report, state: "CONTINUE" };
     if (concluding) {
       const missing = report.unchecked.length || report.skipped.length || !report.investigated;
@@ -467,7 +468,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const local = report.skipped.some(check => check.reason === "RUNNING" ||
       (check.reason === "PENDING" && !ledger.obstacle(undefined, 0, 1)));
     const unavailable = [...channels.values()].some(channel => channel.blocked);
-    if (!local && (hardLimit || unresolved() || unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
+    if (!local && (hardLimit || unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
       return { ...report, state: "HOLD" };
     }
     return report;
@@ -535,12 +536,16 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // Pin the actual R05 allowlist before handing out the mutable, redacted
     // view. D08 can keep the same reference after a version change.
     const offeredClues = new Set<string>();
+    const pendingChecks = new Set<string>();
     const versions = new Map<string, number>();
     let answer: unknown;
     try {
       answer = await ledger.run(action.signal, async () => {
         const context = view(unfinished().clues);
         for (const clue of context.clues) offeredClues.add(clue.clueRef);
+        for (const check of context.checks) {
+          if (check.status === "PENDING") pendingChecks.add(JSON.stringify([check.kind, check.candidateRef]));
+        }
         for (const ref of context.publicRefs) {
           const row = desk.candidate(ref);
           if (row) versions.set(ref, row.version);
@@ -572,6 +577,10 @@ export function createPublicLookup(desk: Desk, options: Options) {
       return completeChecks();
     }
     if (exact(answer, ["kind", "candidateRef"])) {
+      if ((answer.kind !== "COPY" && answer.kind !== "FACE_PAST") ||
+          !pendingChecks.has(JSON.stringify([answer.kind, answer.candidateRef])) ||
+          !desk.progress(ledger.budget()).skipped.some(check => check.reason === "PENDING" &&
+            check.kind === answer.kind && check.candidateRef === answer.candidateRef)) return stop;
       const done = await match(answer);
       return done ? { state: "CHECKED_LOCAL" } as const : held;
     }

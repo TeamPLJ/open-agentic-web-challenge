@@ -52,6 +52,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
   }
   for (const [site, choice] of permissions) approve(site, choice);
 
+  function stop() {
+    if (ended) return;
+    const final = reads.finish("STOP");
+    end();
+    showChecks(final, () => {});
+  }
+
   function draw() {
     if (ended) return;
     const stats = reads.report();
@@ -93,15 +100,27 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
       area.append(line);
     }
     if (permissions.size && !runtime && !waiting.size) notes.push("Waiting for a verified model connection.");
-    warning.textContent = notes.join("\n");
     const report = reads.progress();
     const item = reads.continuation();
+    // A paused plan is not a request for more allowance. Reuse the live
+    // permissions and recheck them on click, including after a site is lost.
+    if (runtime && !running && report.state === "REPLAN" && !item) {
+      if (!message) notes.push("Investigation paused. You can resume the remaining checks.");
+      area.append(button("Resume investigation", () => {
+        if (ended || running || reads.progress().state !== "REPLAN") return draw();
+        viewing = false;
+        message = "";
+        void advance();
+      }));
+    }
+    if (runtime && !running && !item && (report.state === "REPLAN" || report.state === "HOLD")) {
+      area.append(button("End investigation", stop));
+    }
+    warning.textContent = notes.join("\n");
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
-        const final = reads.finish("STOP");
-        end();
-        showChecks(final, () => {});
+        stop();
       } else if (choice === "VIEW") {
         viewing = true;
         message = "Showing current results. Further calls are paused.";
@@ -132,7 +151,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
         const resuming = reads.resume(item);
         draw();
         const resumed = await resuming;
-        if (!valid() || resumed.state === "STOP") return;
+        if (!valid()) return;
+        if (resumed.state === "STOP") {
+          message = "Investigation paused. The previous step is no longer available.";
+          return;
+        }
       }
       while (valid() && reads.progress().state === "REPLAN") {
         const step = reads.step(runtime.choose);
@@ -146,6 +169,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
         }
         if ("plannerFailed" in reply) {
           message = "Investigation paused. The model did not return a usable next step.";
+          break;
+        }
+        if (reply.state === "STOP") {
+          message = "Investigation paused. The proposed step could not be verified against the allowed targets and tools.";
           break;
         }
         if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT"].includes(reply.state)) break;

@@ -1150,10 +1150,7 @@ test("planner errors give the screen a safe reason with no site contact", async 
   assert.equal(calls.length, 0);
 });
 
-test("finishing checks every eligible version locally even with no agent calls left", async t => {
-  const config = settings(16);
-  config.limits.agent = config.maximum.agent = 3;
-  const { reads, desk, allow, clues, sent } = await open(t, { aliases: ["demo"], config });
+function copyFixture(t: TestContext) {
   const compared = new Set<string>();
   const expiresAt = Date.now() + 60_000;
   const module: DeviceModule = {
@@ -1169,6 +1166,14 @@ test("finishing checks every eligible version locally even with no agent calls l
     destroy() {},
   };
   t.mock.method(Device.prototype, "installed", () => module);
+  return compared;
+}
+
+test("finishing checks every eligible version locally even with no agent calls left", async t => {
+  const config = settings(16);
+  config.limits.agent = config.maximum.agent = 3;
+  const { reads, desk, allow, clues, sent } = await open(t, { aliases: ["demo"], config });
+  const compared = copyFixture(t);
   allow("VIDEO");
   desk.request("COPY", { consented: true, source: "COPY", material: "original" });
   const alias = clues("VIDEO").find(item => item.clue === "ACCOUNT");
@@ -1182,4 +1187,38 @@ test("finishing checks every eligible version locally even with no agent calls l
   assert.equal(reads.continuation(), undefined);
   assert.equal(reads.report().used.agent, 3);
   assert.equal(sent().length, 1);
+});
+
+test("a pending local check cannot hide the offer for an already selected remote lookup", async t => {
+  const { reads, desk, allow, clues, calls } = await open(t, { config: settings(6, 7) });
+  const compared = copyFixture(t);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  const [a, b] = clues("VIDEO");
+  assert.equal((await reads.step(async () => a)).state, "MATCH");
+  assert.equal(reads.progress().skipped[0].reason, "PENDING");
+  assert.equal((await reads.step(async () => b)).state, "OVER_BUDGET");
+  assert.equal(calls.length, 6);
+  assert.equal(reads.progress().state, "CONTINUE");
+  const offer = reads.continuation()!;
+  assert.equal(offer.change.limit, "remote");
+  assert.equal((await reads.step(async () => assert.fail("No new plan"))).state, "CONTINUE");
+  assert.equal((await reads.resume(offer)).state, "MATCH");
+  assert.equal((await reads.step(async () => ({ finish: true }))).state, "CHECKED");
+  assert.equal(compared.size, 2);
+  assert.equal(calls.length, 7);
+});
+
+test("an already completed check cannot drive another automatic planning loop", async t => {
+  const { reads, desk, allow, clues } = await open(t);
+  const compared = copyFixture(t);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  assert.equal((await reads.step(async () => clues("VIDEO")[0])).state, "MATCH");
+  const { candidateRef, kind } = reads.progress().skipped[0];
+  const check = async () => ({ candidateRef, kind });
+  assert.equal((await reads.step(check)).state, "CHECKED_LOCAL");
+  assert.equal((await reads.step(check)).state, "STOP");
+  assert.equal(compared.size, 1);
+  assert.equal(reads.report().used.remote, 6);
 });
