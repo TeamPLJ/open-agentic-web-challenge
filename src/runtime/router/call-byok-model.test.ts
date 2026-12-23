@@ -6,6 +6,8 @@ const ROUTE = { route: "BYOK", provider: "https://model.example/v1", model: "dem
 const MESSAGES = [{ role: "user", content: "hello" }] as const;
 const SETUP = { state: "SETUP", calls: 0 };
 const readKey = () => "sk-marker";
+/** These are about the request itself, so the visitor typed the address. */
+const TYPED = { origin: "TYPED" } as const;
 
 /** A fake fetch that answers every request the same way and records what was asked for. */
 function fakeFetch(answer: () => Response) {
@@ -24,7 +26,7 @@ const corsFailure = () => {
 
 test("a CORS failure stops at setup after the one request, with no detour", async () => {
   const { fetch, requests } = fakeFetch(corsFailure);
-  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch), SETUP);
+  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), SETUP);
   assert.deepStrictEqual(
     requests.map(({ url }) => url),
     ["https://model.example/v1/chat/completions"],
@@ -38,7 +40,7 @@ for (const status of [401, 403]) {
   test(`a ${status} refusal stops at setup after the one request`, async () => {
     const error = { type: "error", error: { type: "authentication_error" } };
     const { fetch, requests } = fakeFetch(answered(status, error));
-    assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch), SETUP);
+    assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), SETUP);
     assert.equal(requests.length, 1);
   });
 }
@@ -47,7 +49,7 @@ const completion = { choices: [{ message: { role: "assistant", content: "hi" } }
 
 test("an answer comes back as the reply, to the chosen model with the messages given", async () => {
   const { fetch, requests } = fakeFetch(answered(200, completion));
-  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch), { reply: "hi" });
+  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), { reply: "hi" });
   assert.equal(requests[0]?.init.method, "POST");
   assert.deepStrictEqual(JSON.parse(String(requests[0]?.init.body)), { model: "demo", messages: MESSAGES });
 });
@@ -60,14 +62,14 @@ for (const [name, answer] of [
 ] as const) {
   test(`${name} stops after the one request`, async () => {
     const { fetch, requests } = fakeFetch(answer);
-    assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch), { state: "STOP", calls: 0 });
+    assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), { state: "STOP", calls: 0 });
     assert.equal(requests.length, 1);
   });
 }
 
 test("a redirect is not followed and no cookie goes along", async () => {
   const { fetch, requests } = fakeFetch(corsFailure);
-  await callByokModel(ROUTE, MESSAGES, readKey, fetch);
+  await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED);
   assert.equal(requests[0]?.init.redirect, "error");
   assert.equal(requests[0]?.init.credentials, "omit");
 });
@@ -79,7 +81,7 @@ for (const [provider, url] of [
 ] as const) {
   test(`the request for ${JSON.stringify(provider)} goes to the provider itself`, async () => {
     const { fetch, requests } = fakeFetch(answered(200, completion));
-    await callByokModel({ ...ROUTE, provider }, MESSAGES, readKey, fetch);
+    await callByokModel({ ...ROUTE, provider }, MESSAGES, readKey, fetch, TYPED);
     assert.deepStrictEqual(
       requests.map((request) => request.url),
       [url],
@@ -89,13 +91,13 @@ for (const [provider, url] of [
 
 test("a provider that is not an address stops at setup with no request", async () => {
   const { fetch, requests } = fakeFetch(answered(200, completion));
-  assert.deepStrictEqual(await callByokModel({ ...ROUTE, provider: "https://" }, MESSAGES, readKey, fetch), SETUP);
+  assert.deepStrictEqual(await callByokModel({ ...ROUTE, provider: "https://" }, MESSAGES, readKey, fetch, TYPED), SETUP);
   assert.equal(requests.length, 0);
 });
 
 test("the key goes to the provider in the authorization header and nowhere else in the request", async () => {
   const { fetch, requests } = fakeFetch(answered(200, completion));
-  await callByokModel(ROUTE, MESSAGES, readKey, fetch);
+  await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED);
   assert.deepStrictEqual(requests[0]?.init.headers, {
     authorization: "Bearer sk-marker",
     "content-type": "application/json",
@@ -106,7 +108,7 @@ test("the key goes to the provider in the authorization header and nowhere else 
 
 test("with no key held, no model is called", async () => {
   const { fetch, requests } = fakeFetch(answered(200, completion));
-  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, () => undefined, fetch), SETUP);
+  assert.deepStrictEqual(await callByokModel(ROUTE, MESSAGES, () => undefined, fetch, TYPED), SETUP);
   assert.equal(requests.length, 0);
 });
 
@@ -127,7 +129,7 @@ for (const [name, answer] of [
     for (const method of ["log", "info", "warn", "error", "debug", "trace"] as const) {
       context.mock.method(console, method, (...args: unknown[]) => void written.push(args));
     }
-    const result = await callByokModel(ROUTE, MESSAGES, readKey, fakeFetch(answer).fetch);
+    const result = await callByokModel(ROUTE, MESSAGES, readKey, fakeFetch(answer).fetch, TYPED);
     assert.ok("state" in result && result.calls === 0);
     assert.ok(!JSON.stringify(result).includes("sk-marker"));
     assert.deepStrictEqual(written, []);
