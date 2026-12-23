@@ -7,7 +7,17 @@ import type { ChatDependencies, ChatSession, ChatStore } from "./types.ts";
 
 /** One open chat. Every action lives in its own file under `session/`. */
 export function createChatSession(deps: ChatDependencies): ChatSession {
-  const store: ChatStore = { deps, epoch: 0, saves: 0, saving: false, changes: 0, moves: 0, view: emptyView() };
+  const store: ChatStore = {
+    deps,
+    epoch: 0,
+    saves: 0,
+    saving: false,
+    changes: 0,
+    moves: 0,
+    keys: 0,
+    calls: new Set(),
+    view: emptyView(),
+  };
   return {
     send: (message) => send(store, message),
     showState: (result) => showState(store, result),

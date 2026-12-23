@@ -41,8 +41,15 @@ export type ChatFields = Record<string, unknown>;
 /** One rule of the contract. `undefined` means the next rule decides. */
 export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
 
-/** R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read. */
-export type RunAgent = (input: { agent: "Intake"; message: string }) => Promise<unknown>;
+/**
+ * R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read.
+ * `signal` aborts when the settings or the key change or the tab is cleared: nothing
+ * more may be sent for this message after that.
+ */
+export type RunAgent = (
+  input: { agent: "Intake"; message: string },
+  options: { signal: AbortSignal },
+) => Promise<unknown>;
 
 export type ModelRoute = { route: string; ready: boolean; state?: string };
 
@@ -50,6 +57,8 @@ export type ModelRoute = { route: string; ready: boolean; state?: string };
 export type ConfigureModel = (input: {
   settings: Settings;
   readKey: () => string | undefined;
+  /** Whether provider, model or key differ from what was last set up. */
+  settingsChanged: boolean;
 }) => ModelRoute | Promise<ModelRoute>;
 
 export type ChatDependencies = { runAgent: RunAgent; configureModel: ConfigureModel };
@@ -87,6 +96,12 @@ export type ChatStore = {
   changes: number;
   /** The settings last given to R04. */
   settings?: Settings;
+  /** How many times a different key was entered. */
+  keys: number;
+  /** What R04 last answered ready for. Without it there is nothing a change could end. */
+  setUp?: { settings: Settings; keys?: number };
+  /** One for each call to R05 still on its way. */
+  calls: Set<AbortController>;
 };
 
 export type ChatSession = {
