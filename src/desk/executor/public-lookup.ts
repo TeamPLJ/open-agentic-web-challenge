@@ -64,6 +64,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
   let offer: { item: Offer; channel: Channel; job?: Job } | undefined;
   let changing = false;
   let hardLimit = false;
+  let concluding = false;
   let closed = false;
 
   function live(channel: Channel) {
@@ -75,7 +76,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return [...jobs.values()].some(job => job.status === "ERROR" && current(job));
   }
   function permitted(channel: Channel) {
-    return !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
+    return !concluding && !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
   }
 
   function withdraw(site: Site) {
@@ -107,6 +108,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       channel.message = "This site has limited requests. Try again later.";
     }
     channels.set(site, channel);
+    concluding = false;
     signal.addEventListener("abort", () => {
       channels.delete(site);
       planning?.abort();
@@ -405,14 +407,16 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const { pending, clues } = unfinished();
     const checks = desk.progress(ledger.budget()).skipped.filter(check =>
       check.reason === "PENDING" || check.reason === "BUDGET");
-    const local = checks.length && !ledger.obstacle(undefined, 0, 1) ? desk.candidate(checks[0].candidateRef) : undefined;
+    const local = checks.length && !ledger.obstacle(undefined, 0, concluding ? 0 : 1)
+      ? desk.candidate(checks[0].candidateRef) : undefined;
     const localChoice = local && !pending.length && !clues.length;
     const job = pending[0];
     const channel = job?.channel ?? clues[0]?.channel ?? (local && channels.get(local.key[1] as Site));
     if (!channel) return;
     const next = localChoice ? "on-device check" : channel.peer.next();
-    const projection = localChoice ? ledger.project(undefined, false, true) : ledger.project(channel.peer.delegate, true);
+    const projection = localChoice ? ledger.project(undefined, false, !concluding) : ledger.project(channel.peer.delegate, true);
     const decision = ledger.judge(projection);
+    if (concluding && "allowed" in decision) return;
     const limit = "allowed" in decision ? job?.limit ?? (job?.choice ? undefined : "agent") : decision.limit;
     if (local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
         "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
@@ -439,14 +443,19 @@ export function createPublicLookup(desk: Desk, options: Options) {
       queued.limit = undefined;
       queued.status = "NEW";
     }
+    if (concluding) return completeChecks();
     if (!job || job.status !== "NEW") return { state: "REPLAN" } as const;
-    return run(job.handle);
+    return plannedRun(job.handle);
   }
 
   function progress() {
     const report = desk.progress(ledger.budget());
     if (ledger.budget().projected.parallel > 0) return { ...report, state: "WAIT" };
     if (continuation()) return { ...report, state: "CONTINUE" };
+    if (concluding) {
+      const missing = report.unchecked.length || report.skipped.length || !report.investigated;
+      return { ...report, state: missing ? "HOLD" : "CHECKED" };
+    }
     const { pending, clues } = unfinished();
     if (pending.length || clues.length) {
       const source = pending[0]?.channel ?? clues[0].channel;
@@ -488,13 +497,37 @@ export function createPublicLookup(desk: Desk, options: Options) {
       evidence: ledger.tab.evidence.length };
   }
 
+  // A proposed end concerns discovery only. Finish the mandatory, currently
+  // executable B01 checks, leave every other gap visible and keep evidence
+  // revocable until the user closes the case. Never ask R05 to repeat itself.
+  async function completeChecks() {
+    const { skipped } = desk.progress(ledger.budget());
+    for (const { kind, candidateRef, reason } of skipped) {
+      if (!concluding || closed) break;
+      if (reason === "PENDING") await match({ kind, candidateRef });
+    }
+    return { ...progress(), finishProposed: true } as const;
+  }
+
+  function afterLoss() {
+    return !closed && !hardLimit && !unresolved() && progress().state === "REPLAN"
+      ? { state: "REPLAN" } as const : stop;
+  }
+
+  async function plannedRun(handle?: Attempt) {
+    const signal = handle && jobs.get(handle)?.channel.signal;
+    const reply = await run(handle);
+    return signal?.aborted ? afterLoss() : reply;
+  }
+
   // One R05 proposal at a time. A resumed job already has a choice and never pays
   // for a second planner call. Only this redacted view is passed to the planner.
   async function step(choose: (context: ReturnType<typeof view>, signal: AbortSignal) => Promise<unknown>) {
     if (closed || planning || unresolved()) return held;
+    if (concluding) return progress();
     if (continuation()) return { state: "CONTINUE" } as const;
     const queued = unfinished().pending.find(job => job.status === "NEW");
-    if (queued) return run(queued.handle);
+    if (queued) return plannedRun(queued.handle);
     const report = progress();
     if (report.state !== "REPLAN") return report;
     const action = new AbortController();
@@ -516,22 +549,33 @@ export function createPublicLookup(desk: Desk, options: Options) {
         return structuredClone(await bounded(action.signal, ledger, signal => choose(context, signal)));
       });
     } catch (error) {
-      return error instanceof Blocked ? error.reason : held;
+      if (action.signal.aborted) return afterLoss();
+      return error instanceof Blocked ? error.reason : { ...held, plannerFailed: true } as const;
     } finally {
       planning = undefined;
     }
-    if (action.signal.aborted || closed || !isPlainRecord(answer)) return stop;
+    if (action.signal.aborted) return afterLoss();
+    if (closed || !isPlainRecord(answer)) return stop;
     if ("clueRef" in answer && (typeof answer.clueRef !== "string" || !offeredClues.has(answer.clueRef))) return stop;
     if ("candidateRef" in answer) {
       const ref = answer.candidateRef;
       if (typeof ref !== "string" || !versions.has(ref) || desk.candidate(ref)?.version !== versions.get(ref)) return stop;
     }
-    if (exact(answer, ["finish"]) && answer.finish === true) return finish();
+    if (exact(answer, ["finish"]) && answer.finish === true) {
+      const latest = progress();
+      if (latest.state === "WAIT" || unresolved() ||
+          (!latest.investigated && ![...jobs.values()].some(job => confirmed(job.status)))) {
+        return { ...latest, finishProposed: true } as const;
+      }
+      concluding = true;
+      offer = undefined;
+      return completeChecks();
+    }
     if (exact(answer, ["kind", "candidateRef"])) {
       const done = await match(answer);
       return done ? { state: "CHECKED_LOCAL" } as const : held;
     }
-    return run(request(answer));
+    return plannedRun(request(answer));
   }
 
   async function match(proposal: unknown) {

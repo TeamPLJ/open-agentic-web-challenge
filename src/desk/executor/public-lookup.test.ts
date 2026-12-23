@@ -7,6 +7,7 @@ import type { Site } from "../../platform/common.ts";
 import { socialMcp } from "../../platform/social-mcp/server.ts";
 import { videoMcp } from "../../platform/video-mcp/server.ts";
 import { startInvestigation, type Context } from "../investigation/investigation.ts";
+import { Device, type DeviceModule } from "../investigation/device.ts";
 import { createPublicLookup, siteOrigin } from "./public-lookup.ts";
 import { localLimits, type Limits } from "./read-ledger.ts";
 import type { Propose } from "./bound-read.ts";
@@ -1096,4 +1097,89 @@ test("an unextendable zero execution time cannot be revived by granting more rem
   assert.equal(reads.progress().state, "HOLD");
   assert.match(reads.report().warnings[0].message, /time limit/);
   assert.equal(calls.length, 0);
+});
+
+test("a finish proposal preserves the first result, marks other URLs unchecked and never replans on its own", async t => {
+  const { reads, allow, clues, sent, desk } = await open(t);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  const [a, b] = clues("VIDEO");
+  assert.equal((await reads.step(async () => a)).state, "MATCH");
+  const result = await reads.step(async () => ({ finish: true }));
+  assert.equal(result.state, "HOLD");
+  assert.ok("investigated" in result && result.investigated === 1);
+  assert.ok("unchecked" in result && result.unchecked.length === 1);
+  assert.equal(result.skipped[0].reason, "NOT_READY");
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.continuation(), undefined);
+  assert.equal((await reads.step(async () => assert.fail("automatic replan"))).state, "HOLD");
+  assert.equal(reads.request(b), undefined);
+  assert.equal(reads.report().used.agent, 3);
+  assert.equal(sent().length, 1);
+  reads.withdraw("VIDEO");
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.report().evidence, 0);
+});
+
+test("a lost site session between request and reply permits an independent remaining site", async t => {
+  const entered = deferred(), wait = deferred();
+  const { reads, allow, clues, contexts, sent } = await open(t, { intercept: async (call, send) => {
+    const response = await send();
+    if (call.phase === "tools/call" && call.site === "VIDEO") { entered.release(); await wait.ready; }
+    return response;
+  } });
+  allow("VIDEO");
+  allow("SOCIAL");
+  const first = reads.step(async () => clues("VIDEO")[0]);
+  await entered.ready;
+  contexts.delete("VIDEO");
+  wait.release();
+  assert.equal((await first).state, "REPLAN");
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal((await reads.step(async () => clues("SOCIAL")[0])).state, "MATCH");
+  assert.deepEqual(sent().map(r => r.site), ["VIDEO", "SOCIAL"]);
+});
+
+test("planner errors give the screen a safe reason with no site contact", async t => {
+  const { reads, allow, calls } = await open(t);
+  allow("VIDEO");
+  const reply = await reads.step(async () => { throw new Error("private content"); });
+  assert.equal(reply.state, "HOLD");
+  assert.ok("plannerFailed" in reply && reply.plannerFailed);
+  assert.doesNotMatch(JSON.stringify(reply), /private content/);
+  assert.equal(calls.length, 0);
+});
+
+test("finishing checks every eligible version locally even with no agent calls left", async t => {
+  const config = settings(16);
+  config.limits.agent = config.maximum.agent = 3;
+  const { reads, desk, allow, clues, sent } = await open(t, { aliases: ["demo"], config });
+  const compared = new Set<string>();
+  const expiresAt = Date.now() + 60_000;
+  const module: DeviceModule = {
+    current: scope => ({
+      scope, revision: 1, expiresAt, evaluation: { ready: true, modelVersion: "m1", module: "HASH" },
+      reference: { allowed: true, consented: true, released: true, module: "HASH", ready: true, modelVersion: "m1",
+        installed: "m1", source: "COPY", ref: "H1", purpose: "HASH" },
+    }),
+    async compare(row) {
+      compared.add(row.candidate);
+      return { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
+    },
+    destroy() {},
+  };
+  t.mock.method(Device.prototype, "installed", () => module);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  const alias = clues("VIDEO").find(item => item.clue === "ACCOUNT");
+  assert.equal((await reads.step(async () => alias)).state, "MATCH");
+  const pending = reads.progress().skipped;
+  assert.ok(pending.length >= 2);
+  const result = await reads.step(async () => ({ finish: true }));
+  assert.equal(result.state, "HOLD");
+  assert.ok("performed" in result && result.performed.length === pending.length);
+  assert.deepEqual(compared, new Set(pending.map(item => item.candidateRef)));
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.report().used.agent, 3);
+  assert.equal(sent().length, 1);
 });

@@ -48,16 +48,22 @@ try {
       const inject = `
         import { localLimits } from "/desk/executor/read-ledger.js";
         const config = localLimits();
-        config.limits.remote = ${["both", "rate"].includes(setup) ? 16 : 6};
-        config.maximum.remote = ${["both", "rate"].includes(setup) ? 16 : 8};
+        config.limits.remote = ${["both", "rate", "lost", "finish"].includes(setup) ? 16 : 6};
+        config.maximum.remote = ${["both", "rate", "lost", "finish"].includes(setup) ? 16 : 8};
         ${setup === "fixed" ? "config.maximum.agent = config.limits.agent = 2;" : ""}
         const fixture = new Map();
+        globalThis.expireFrame = () => fixture.delete("VIDEO");
+        globalThis.planCalls = 0;
         for (const site of ["VIDEO", "SOCIAL"]) fixture.set(site, {
           site, tab: "T", account: "A", space: 1, session: "S", expires: Date.now() + 60000,
           origin: "https://" + site.toLowerCase() + ".example" });
         const investigation = investigationPanel(${setup === "blocked" ? "new Map()" : "fixture"}, {
           config,
           choose: async ({ clues, types }) => {
+            globalThis.planCalls++;
+            ${setup === "finish" ? "if (globalThis.planCalls > 1) return { finish: true };" : ""}
+            ${setup === "early" ? "return { finish: true };" : ""}
+            ${setup === "failure" ? 'throw new Error("private detail");' : ""}
             const { site, clue, clueRef } = clues.find(item => item.site === "VIDEO") ?? clues[0];
             return { site, clue, clueRef, type: types[0] };
           },
@@ -105,7 +111,7 @@ try {
     await form.locator("[name=region]").selectOption("US");
     await form.locator("[value=NCII]").check();
     await form.locator("[name=intimate]").selectOption("unknown");
-    const both = setup === "both" || setup === "rate";
+    const both = ["both", "rate", "lost"].includes(setup);
     await form.locator("[name=addresses]").fill(both
       ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://social.example/PHOTO/17"
       : setup === "double" ? "https://video.example/VIDEO/51\nhttps://video.example/VIDEO/52\nhttps://video.example/VIDEO/40"
@@ -200,10 +206,36 @@ try {
   assert.doesNotMatch(await checks.innerText(), /additional allowance required/);
   assert.equal(await checks.locator("button").count(), 0);
   assert.equal(sent.length, fixed + 6);
+  setup = "finish";
+  const previous = sent.length;
+  await begin();
+  await see("Public posts checked: 1");
+  assert.equal(await page.evaluate(() => globalThis.planCalls), 2);
+  assert.match(await checks.innerText(), /Frame.*not yet checked.*1/);
+  assert.equal(await checks.locator("button").count(), 0);
+  assert.equal(sent.length, previous + 6);
+  for (setup of ["early", "failure"]) {
+    await begin();
+    await page.waitForFunction(() => document.querySelector("#lookup-error").textContent.includes("paused"));
+    assert.doesNotMatch(await page.locator("#lookup-error").innerText(), /private detail/);
+    assert.equal(await page.evaluate(() => globalThis.planCalls), 1);
+    assert.equal(sent.length, previous + 6);
+  }
+  setup = "lost";
+  frameSending = Promise.withResolvers();
+  waitForFrame = Promise.withResolvers();
+  await begin();
+  await frameSending.promise;
+  await page.evaluate(() => globalThis.expireFrame());
+  waitForFrame.resolve();
+  await see("site session ended or changed");
+  await see("Public posts checked: 1");
+  assert.deepEqual(sent.slice(previous + 6).filter(s => s.phase === "tools/call").map(s => s.origin),
+    ["https://video.example", "https://social.example"]);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);
-  console.log("PASS D17: origin, two loopback peers, view, double click, live withdrawal, 429, fixed limit, settings, window, mobile.");
+  console.log("PASS D17: origin, both peers, view, double click, withdrawal, 429, cap, finish, session loss, model error, settings, window, mobile.");
 } finally {
   server.kill();
   for (const local of servers) { local.close(); local.closeAllConnections(); }

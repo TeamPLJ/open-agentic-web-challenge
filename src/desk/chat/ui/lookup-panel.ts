@@ -138,7 +138,17 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime
         const step = reads.step(runtime.choose);
         draw();
         const reply = await step;
-        if (!valid() || !["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT"].includes(reply.state)) break;
+        if (!valid()) break;
+        if ("finishProposed" in reply) {
+          message = reply.state === "REPLAN" ? "Investigation paused. No lookup result was available to finish with."
+            : "Public discovery ended. Review the checked and outstanding items below.";
+          break;
+        }
+        if ("plannerFailed" in reply) {
+          message = "Investigation paused. The model did not return a usable next step.";
+          break;
+        }
+        if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT"].includes(reply.state)) break;
       }
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
