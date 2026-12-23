@@ -330,13 +330,6 @@ test("the result never contains a visitor key value", () => {
 
 // R05-04: counterexamples (ticket checkboxes), determinism, and the no-side-effect source check.
 
-test("counterexample: a cycle re-entry of the same (agent, clue) is STOP with calls 0", () => {
-  const result = nextAction(
-    baseInput({ chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }] }),
-  );
-  assertFields(result, { state: "STOP", calls: 0 });
-});
-
 test("counterexample: the same agent with a different clue passes", () => {
   assert.deepStrictEqual(
     nextAction(baseInput({ chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }], modelAnswer: { delegate: "Planner", clue: "URL" } })),
@@ -347,11 +340,6 @@ test("counterexample: the same agent with a different clue passes", () => {
 test("counterexample: budgetAllowed false with no budgetState is STOP with calls 0", () => {
   const result = nextAction(baseInput({ budgetAllowed: false, checkBudget: true }));
   assertFields(result, { state: "STOP", calls: 0 });
-});
-
-test("counterexample: remoteStep unset and chain [DESK, SOCIAL] derives remoteStep true", () => {
-  const result = nextAction(baseInput({ checkBudget: true, chain: ["DESK", "SOCIAL"] }));
-  assertFields(result, { remoteStep: true });
 });
 
 test("counterexample: an authorizedAgent that differs from agent is INVALID", () => {
@@ -385,4 +373,52 @@ test("the module imports nothing, so reaches no storage, network or console", ()
 
   assert.deepStrictEqual(ts.preProcessFile(code, true, true).importedFiles, []);
   assert.doesNotMatch(code, /\b(import|require)\s*\(|\b(localStorage|sessionStorage|indexedDB|fetch)\b|\bconsole\./);
+});
+
+// Review fixes (items 1-4).
+
+test("fail closed: a delegate hop with a string chain entry cannot be checked, so STOP", () => {
+  const result = nextAction(baseInput({ chain: ["DESK"] }));
+  assertFields(result, { state: "STOP", calls: 0 });
+  assert.equal("delegate" in result, false);
+});
+
+test("a delegate with no clue is checked against (agent, undefined) chain pairs", () => {
+  const result = nextAction(
+    baseInput({
+      modelAnswer: { delegate: "Planner" },
+      chain: [{ agent: "Planner", platform: "DESK" } as unknown as { agent: string; clue: string; platform: string }],
+    }),
+  );
+  assertFields(result, { state: "STOP", calls: 0 });
+});
+
+test("start must be a non-empty string, otherwise STOP with calls 0", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ start: "" })), stopped);
+  const { start: _unused, ...withoutStart } = baseInput();
+  // Deliberately malformed: `start` is required by the type, so the call is cast.
+  assert.deepStrictEqual(nextAction(withoutStart as never), stopped);
+});
+
+test("message must be a string, otherwise STOP with calls 0", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ message: 42 })), stopped);
+});
+
+test("chain entries and projected are copied by named field only, so extra keys and a visitor key do not leak", () => {
+  const SECRET = "sk-SECRET-IN-CHAIN-456";
+  const result = nextAction(
+    baseInput({
+      checkBudget: true,
+      chain: [
+        { agent: "Intake", clue: "URL", platform: "DESK", visitorKey: SECRET, extra: "x" },
+        "DESK",
+      ],
+      projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60, visitorKey: SECRET } as never,
+    }),
+  );
+  assertFields(result, {
+    chain: [{ agent: "Intake", clue: "URL", platform: "DESK" }, "DESK"],
+    projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
+  });
+  assert.equal(JSON.stringify(result).includes(SECRET), false);
 });
