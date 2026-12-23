@@ -3,14 +3,14 @@ import { decideRoute } from "../../start/decide-route.ts";
 import { readCapture, type OpenCapture } from "../../capture/read-capture.ts";
 import { builtPaths, recognizeText } from "../../capture/recognize-text.ts";
 import { checkAddress } from "../../address/check-address.ts";
-import { startInvestigation, type Context } from "../../investigation/investigation.ts";
+import { startInvestigation, type Consent, type Context } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
-import { showChecks } from "./checks-panel.ts";
+import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
 import { Device } from "../../investigation/device.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
-export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>): Panel {
+export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>, runtime?: Runtime): Panel {
   return () => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
@@ -26,6 +26,11 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     let desk: ReturnType<typeof startInvestigation> | undefined;
     let reading: AbortController | undefined;
     let pending: OpenCapture | undefined;
+    let lookup: ReturnType<typeof lookupPanel> | undefined;
+
+    for (const selector of ["#settings-form", "#key-form"]) {
+      element(selector).addEventListener("submit", () => lookup?.changeSettings());
+    }
 
     function clearCapture() {
       reading?.abort();
@@ -39,7 +44,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
 
     function discard() {
       clearCapture();
-      if (desk && "close" in desk) desk.close();
+      lookup?.end();
+      lookup = undefined;
       desk = undefined;
       caseId = undefined;
       form.hidden = true;
@@ -74,15 +80,14 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       options.replaceChildren();
       const sites = new Set(locations().flatMap(item => "site" in item ? [item.site as string] : []));
       if (pending && confirmed.checked && site.value) sites.add(site.value);
-      for (const [key, name] of [["SOCIAL", "Weave"], ["VIDEO", "Frame"]]) {
+      for (const key of ["SOCIAL", "VIDEO"] as const) {
         const label = document.createElement("label");
         const item = document.createElement("input");
         item.type = "checkbox";
         item.name = key;
         const exact = sites.has(key);
         item.value = exact ? "TARGETS" : "LIST";
-        label.append(item, exact ? " Look up my clues on " + name :
-          " Allow additional exploration of public posts on " + name + " beyond supplied locations");
+        label.append(item, " " + purpose(key, exact ? "TARGETS" : "LIST"));
         options.append(label);
       }
     }
@@ -154,12 +159,13 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       const notes = ["Recorded in this tab: " + types.join(", ") + "."];
       const bad = locations().filter(item => "state" in item).length;
       if (bad) notes.push("Invalid addresses skipped: " + bad + ".");
+      const permissions = new Map<Site, Consent>();
       for (const key of ["SOCIAL", "VIDEO"] as const) {
         const scope = data.get(key);
         if (scope !== "TARGETS" && scope !== "LIST") continue;
-        desk.authorize(key, { lookup: true, scope, explore: scope === "LIST" });
-        if (!desk.publicScope(key)) notes.push((key === "VIDEO" ? "Frame" : "Weave") + ": waiting for a verified site session.");
+        permissions.set(key, { lookup: true, scope, explore: scope === "LIST" });
       }
+      lookup = lookupPanel(desk, permissions, runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
@@ -170,15 +176,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       addresses.value = "";
       form.hidden = true;
       status.textContent = notes.join("\n");
-      // Before the first verified response the desk has no candidates or allowance to spend.
-      const zero = { depth: 0, agent: 0, remote: 0, parallel: 0, seconds: 0 };
-      const budget = { projected: zero, limits: zero, chain: [], restored: false };
-      const active = desk;
-      const draw = (choice?: "CONTINUE" | "VIEW" | "STOP") => {
-        if (active !== desk) return;
-        showChecks(choice ? active.finish(budget, choice) : active.progress(budget), draw);
-      };
-      draw();
+      void lookup.advance();
     });
 
     return () => {};

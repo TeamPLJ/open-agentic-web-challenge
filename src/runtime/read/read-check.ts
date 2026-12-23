@@ -1,3 +1,5 @@
+import { serviceAt, validSite } from "../../platform/common.ts";
+
 export type ReadInput = {
   restored: boolean;
   action: string;
@@ -42,7 +44,6 @@ const PUBLIC_ACTIONS: Record<string, { purpose: string; allowedArgs: string[] }>
   match_past: { purpose: "FACE_PAST", allowedArgs: ["ref"] },
 };
 
-const KNOWN_SERVICES = ["SOCIAL", "VIDEO"];
 const ALIAS_PATTERN = /^[A-Za-z0-9._]{1,30}$/;
 const POST_ID_PATTERN = /^(0|[1-9][0-9]{0,17})$/;
 
@@ -83,7 +84,7 @@ function hasReadShape(input: ReadInput): boolean {
 // Pre-send check: every condition must hold before one remote call may be made.
 // Anything not explicitly allowed here is refused (fail closed).
 export function checkBeforeSend(input: ReadInput): boolean {
-  if (!hasReadShape(input)) return false;
+  if (!hasReadShape(input) || input.restored || !validSite(input.site)) return false;
   const grant = input.grantRecord;
   if (grant === null || !grant.active) return false;
   if (input.active !== true || input.active !== grant.active) return false;
@@ -93,8 +94,8 @@ export function checkBeforeSend(input: ReadInput): boolean {
   if (grant.session !== undefined && input.session !== grant.session) return false;
   if (!grant.sites.includes(input.site)) return false;
 
-  const rule = PUBLIC_ACTIONS[input.action];
-  if (rule === undefined) return false;
+  if (!Object.hasOwn(PUBLIC_ACTIONS, input.action)) return false;
+  const rule = PUBLIC_ACTIONS[input.action]!;
   if (!grant.purposes.includes(rule.purpose)) return false;
   if (!sameKeys(input.args, rule.allowedArgs)) return false;
 
@@ -105,11 +106,11 @@ export function checkBeforeSend(input: ReadInput): boolean {
   } else {
     const service = input.args.service;
     const postId = input.args.postId;
-    if (typeof service !== "string" || !grant.sites.includes(service) || !KNOWN_SERVICES.includes(service)) return false;
+    if (!serviceAt(input.site, service)) return false;
     if (typeof postId !== "string" || !POST_ID_PATTERN.test(postId)) return false;
   }
 
-  return input.remaining >= 1;
+  return Number.isSafeInteger(input.remaining) && input.remaining >= 1;
 }
 
 // Tab-level quota for public lookups. Held in tab memory only; never saved.
@@ -123,14 +124,16 @@ export function createReadTab(remaining: number): ReadTab {
   return { remaining, attempts: [], requests: new Set() };
 }
 
-// Synchronous check, decrement and attempt record. No await may appear between check and decrement.
-// Only a repeat of the same request (grant, site, tool and arguments) is a duplicate: one consent
-// covers further posts in the same scope.
-export function spendOne(tab: ReadTab, input: ReadInput): "spent" | "held" | "duplicate" {
-  if (tab.remaining < 1) return "held";
+export type ReadAttempt = { requestId: string; attemptId: string };
+
+// The executor supplies the identity from its own tab, never from a model or wire argument.
+// Standalone callers without request handles keep their original argument-based replay guard.
+export function spendOne(tab: ReadTab, input: ReadInput, attempt?: ReadAttempt): "spent" | "held" | "duplicate" {
+  if (!Number.isSafeInteger(tab.remaining) || tab.remaining < 1) return "held";
   const grant = input.grantRecord!.grant;
   const args = Object.keys(input.args).sort().map((key) => [key, input.args[key]]);
-  const request = JSON.stringify([grant, input.site, input.action, args]);
+  const request = attempt ? JSON.stringify([grant, attempt.requestId, attempt.attemptId])
+    : JSON.stringify([grant, input.site, input.action, args]);
   if (tab.requests.has(request)) return "duplicate";
   tab.remaining -= 1;
   tab.requests.add(request);

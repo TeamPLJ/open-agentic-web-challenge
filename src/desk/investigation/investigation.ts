@@ -20,7 +20,7 @@ export type PublicPost = {
   site: string; service: string; postId: string; version: number; public: boolean; code: string;
   alias?: string; bio?: string; relation?: string; conflict?: boolean;
 };
-type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
+export type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
@@ -29,10 +29,11 @@ type History = { version?: number; hidden?: boolean; missingAt?: number; facts?:
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
+  lifetime: AbortController;
   cancel: () => void;
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
-type Ticket = { generation: string; clueRef: string; order: number };
+type Ticket = { generation: string; clueRef: string; order: number; candidate?: Row };
 type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = {
@@ -111,7 +112,11 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function remove(ref: string) {
-    const actions = candidates.get(ref)?.disposals;
+    const candidate = candidates.get(ref);
+    const actions = candidate?.disposals;
+    // A candidate follow-up is specific to the old version, even if D08
+    // keeps the opaque reference for the replacement at this location.
+    candidate?.authority.outcomes.delete(ref);
     candidates.delete(ref);
     checks.forget(ref);
     disposeActions(actions);
@@ -123,6 +128,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     sources.delete(site);
     if (!closed) gaps.set(site, reason);
     authority.cancel();
+    authority.lifetime.abort();
     authority.clues.clear();
     authority.history.clear();
     authority.outcomes.clear();
@@ -147,6 +153,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   // An authorized LIST without a location has no clue refs, but still has a scope.
   function publicScope(site: Site) {
     return live(site)?.scope;
+  }
+
+  /** Tab-only executor boundary. Callers can inspect copies, never issue a grant by editing them. */
+  function access(site: Site) {
+    const source = live(site);
+    if (!source) return;
+    const { context, grant, clues, scope, lifetime } = source;
+    return { context: { ...context }, grant: structuredClone(grant), scope, signal: lifetime.signal,
+      clues: [...clues].map(([clueRef, clue]) => ({ clueRef, ...clue })) };
   }
 
   function current(ref: string) {
@@ -177,26 +192,42 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!grant.active) return [];
     gaps.delete(site);
     const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
-    sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel,
+    sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
       history: new Map(), outcomes: new Map() });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
   }
 
-  function plan(proposal: unknown, budget: Budget) {
+  function plan(proposal: unknown, budget: Budget, retry?: "CONFIRMED_FAILURE") {
     if (closed || !isPlainRecord(proposal) ||
-        Object.keys(proposal).some(key => !["site", "clue", "type", "clueRef"].includes(key))) return invalid;
-    const { site, type, clue, clueRef } = proposal;
+        Object.keys(proposal).some(key => !["site", "clue", "type", "clueRef", "candidateRef"].includes(key))) return invalid;
+    const { site, type, clueRef, candidateRef } = proposal;
+    const follow = Object.hasOwn(proposal, "candidateRef");
+    const clue = follow ? "URL" : proposal.clue;
     if (!isHarmType(type) || !record.eligible.types.includes(type) ||
         (site !== "SOCIAL" && site !== "VIDEO") || (clue !== "URL" && clue !== "ACCOUNT")) return invalid;
     const authority = live(site);
     if (!authority) return invalid;
-    if (clueRef === undefined && authority.clues.size !== 1) return invalid;
-    const matches = [...authority.clues].filter(([id, value]) =>
-      value.clue === clue && (clueRef === undefined || id === clueRef));
-    if (matches.length !== 1) return invalid;
-    const [[id, target]] = matches;
+    let id: string;
+    let target: Clue | { site: Site; clue: "URL"; candidateRef: string; candidates: Row[] };
+    let candidate: Row | undefined;
+    if (follow) {
+      if (!isExactText(candidateRef) || "clue" in proposal || "clueRef" in proposal) return invalid;
+      candidate = current(candidateRef);
+      if (!candidate || candidate.key[0] !== caseId || candidate.key[1] !== site) return invalid;
+      // A follow-up may also answer an exact user-supplied URL. Keep its
+      // D08 binding, but settle that URL once rather than requesting it again.
+      id = [...authority.clues].find(([, item]) => item.clue === "URL" &&
+        item.service === candidate!.key[2] && item.postId === candidate!.key[3])?.[0] ?? candidateRef;
+      target = { site, clue: "URL", candidateRef, candidates: rows() };
+    } else {
+      if (clueRef === undefined && authority.clues.size !== 1) return invalid;
+      const matches = [...authority.clues].filter(([ref, value]) =>
+        value.clue === clue && (clueRef === undefined || ref === clueRef));
+      if (matches.length !== 1) return invalid;
+      [[id, target]] = matches;
+    }
     const reason = authority.outcomes.get(id)?.reason;
-    if (reason && reason !== "CHANGED") return invalid;
+    if (reason && reason !== "CHANGED" && !(retry === "CONFIRMED_FAILURE" && reason === "LOOKUP_FAILED")) return invalid;
     const allowance = checkBudget({ ...budget, remoteStep: true });
     if (!("allowed" in allowance)) return { ...allowance, calls: 0 as const };
     const { grant, context } = authority;
@@ -204,7 +235,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const decision = nextAction({ start: "Intake", agent: "Planner", instructions: "Choose one confirmed clue",
       message: "", ready: true, browser: true, allowed: [delegate], budgetAllowed: allowance.allowed,
       // R06 includes the proposed last hop. R05 compares it with the already active path.
-      modelAnswer: { delegate, clue }, chain: budget.chain.at(-1) === delegate ? budget.chain.slice(0, -1) : budget.chain });
+      publicRefs: candidate ? rows().map(row => row.candidate) : [],
+      modelAnswer: { delegate, clue, candidateRef: candidate?.candidate },
+      chain: budget.chain.at(-1) === delegate ? budget.chain.slice(0, -1) : budget.chain });
     if (!("delegate" in decision) || decision.delegate !== delegate || decision.clue !== clue) return invalid;
     const result = planNextAction({ ...target, caseId, sites: grant.sites, available: [site], active: grant.active,
       purposes: grant.purposes, remaining: allowance.remaining });
@@ -212,7 +245,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       return invalid;
     }
     Object.freeze(result);
-    plans.set(result, { generation: authority.grant.grant, clueRef: id, order: ++order });
+    plans.set(result, { generation: authority.grant.grant, clueRef: id, order: ++order, candidate });
     return result;
   }
 
@@ -220,7 +253,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const ticket = plans.get(plan);
     if (!ticket) return;
     const authority = live(plan.site as Site);
-    if (authority?.grant.grant === ticket.generation && authority.clues.has(ticket.clueRef)) {
+    if (authority?.grant.grant === ticket.generation && (ticket.candidate
+      ? current(ticket.candidate.candidate) === ticket.candidate : authority.clues.has(ticket.clueRef))) {
       return { ...ticket, authority };
     }
   }
@@ -262,12 +296,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const prior = authority.outcomes.get(clueRef);
     if (prior && (prior.order >= order || reason === "CHANGED")) return;
     const target = authority.clues.get(clueRef);
+    const direct = target?.clue === "URL" || !!checked.candidate;
     if (reason !== "CHANGED") {
       const locations = new Set(prior?.locations);
       if (target?.clue === "URL") locations.add(JSON.stringify([caseId, target.site, target.service, target.postId]));
+      if (checked.candidate) locations.add(JSON.stringify(checked.candidate.key));
       if (reported) locations.add(reported);
       for (const location of locations) {
-        loseLocation(checked, location, (hidden && reported === location) || (reason === "EMPTY" && target?.clue === "URL"));
+        loseLocation(checked, location, (hidden && reported === location) || (reason === "EMPTY" && direct));
       }
     }
     authority.outcomes.set(clueRef, { order, reason });
@@ -444,7 +480,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
    * version already known to be private, even after its D08 row has been discarded. */
   function unavailable(ref: string, version: number) {
     const row = current(ref);
-    if (!row || !isVersion(version) || version < row.version) return;
+    if (!row || (isVersion(version) && version < row.version)) return;
+    if (!isVersion(version)) version = row.version;
     recordChange(candidates.get(ref)!.authority, JSON.stringify(row.key), version, true);
     remove(ref);
   }
@@ -524,6 +561,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         if (!outcome) unchecked.push({ site, reason: pending });
         else if (outcome.reason) unchecked.push({ site, reason: outcome.reason });
       }
+      for (const [ref, entry] of authority.outcomes) {
+        if (!authority.clues.has(ref) && entry.reason) unchecked.push({ site, reason: entry.reason });
+      }
     }
     for (const [site, reason] of gaps) unchecked.push({ site, reason });
     const state = result.state === "REPLAN" || unchecked.some(item => item.reason === "PENDING") ? "REPLAN" :
@@ -570,7 +610,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
+  return { authorize, publicScope, access, candidate: (ref: string) => structuredClone(current(ref)),
+    changedClue: (site: Site, ref: string) => live(site)?.outcomes.get(ref)?.reason === "CHANGED",
+    valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
     revoke: checks.withdraw, close };
 }

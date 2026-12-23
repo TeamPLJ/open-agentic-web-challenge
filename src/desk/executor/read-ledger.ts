@@ -1,0 +1,211 @@
+import { checkBudget, type BudgetBlocked, type BudgetInput, type BudgetResult, type Usage } from "../../runtime/engine/check-budget.ts";
+import { createWithdrawTab } from "../../runtime/read/read-withdraw.ts";
+import type { Site } from "../investigation/intake.ts";
+import type { Budget } from "../investigation/checks.ts";
+import { purposeUsage } from "./purpose-usage.ts";
+
+export type Extendable = "remote" | "agent" | "seconds";
+export type Limits = {
+  limits: Usage;
+  maximum: Record<Extendable, number>;
+  add: Record<Extendable, number>;
+  restored: boolean;
+  chain: string[];
+};
+export type Phase = "manifest" | "definition" | "initialize" | "notifications/initialized" | "tools/list" |
+  "tools/call" | "list" | "photo permission" | "photo" | "space" | "planning" | "selection" | "local";
+type Decision = { phase: Phase; site?: Site; input: BudgetInput; result: string; sent: boolean };
+export type Extension = { limit: Extendable; amount: number; used: number; cap: number };
+
+// Local settings only. Include setup for both sites, not just tools/call. Deployment
+// limits must use the measured full flow including space checks and image transfers.
+export function localLimits(): Limits {
+  return { limits: { depth: 4, agent: 32, remote: 40, parallel: 2, seconds: 120 },
+    maximum: { agent: 40, remote: 48, seconds: 180 }, add: { agent: 2, remote: 2, seconds: 30 },
+    restored: false, chain: ["Planner"] };
+}
+
+const adjustable: Extendable[] = ["agent", "remote", "seconds"];
+const dimensions: (keyof Usage)[] = ["depth", "agent", "remote", "parallel", "seconds"];
+const natural = (value: number) => Number.isSafeInteger(value) && value >= 0;
+
+function configured(input: Limits) {
+  return typeof input?.restored === "boolean" && Array.isArray(input.chain) && input.chain.length > 0 &&
+    input.chain.every(id => typeof id === "string" && /^[a-zA-Z0-9.:/_-]{1,160}$/.test(id)) &&
+    dimensions.every(key => natural(input.limits?.[key])) && input.limits.parallel > 0 &&
+    adjustable.every(key => natural(input.maximum?.[key]) && input.maximum[key] >= input.limits[key] &&
+      natural(input.add?.[key]));
+}
+
+export class Blocked extends Error {
+  readonly reason: BudgetBlocked;
+  constructor(reason: BudgetBlocked) {
+    super(reason.state);
+    this.reason = reason;
+  }
+}
+
+/** One per investigating tab. R08 owns the mutable balance. Every other
+ * remote step reserves from that same balance at the fetch boundary. */
+export function createReadLedger(config: Limits, statusReads = 0) {
+  const ok = configured(config);
+  const { limits, chain, maximum, add, restored } = structuredClone(ok ? config : localLimits());
+  if (!ok || restored) limits.remote = 0;
+  const tab = createWithdrawTab(limits.remote);
+  const limited = new Set<Site>();
+  const allows = (site: Site) => !limited.has(site);
+  const purposes = purposeUsage(restored, site => ok && allows(site), statusReads);
+  const queue = new Set<() => void>();
+  const decisions: Decision[] = [];
+  let agents = 0;
+  let active = 0;
+  let started = 0;
+  let elapsed = 0;
+  let timedOut = limits.seconds === 0;
+  let responseBytes = 0;
+  let requestBytes = 0;
+
+  function runningMs() {
+    return elapsed + (active ? performance.now() - started : 0);
+  }
+  function usage(): Usage {
+    return { remote: limits.remote - tab.quota.remaining, agent: agents, seconds: Math.ceil(runningMs() / 1000),
+      depth: chain.length, parallel: active };
+  }
+
+  function project(delegate?: string, remote = false, agent = false, joining = false): BudgetInput {
+    const path = delegate ? [...chain, delegate] : [...chain];
+    const projected = usage();
+    // Once the executor timer fires the next step needs new time, even
+    // when the rounded clock is exactly at the cap. Keep usage() factual.
+    if (timedOut) {
+      projected.seconds = Math.max(projected.seconds, limits.seconds + 1);
+    }
+    projected.depth = path.length;
+    if (joining) projected.parallel++;
+    if (remote) projected.remote++;
+    if (agent) projected.agent++;
+    return { chain: path, remoteStep: remote, projected, limits: { ...limits }, restored };
+  }
+
+  function judge(input: BudgetInput): BudgetResult {
+    if (!ok) return { state: "INVALID" } as const;
+    if (new Set(input.chain).size !== input.chain.length) return { state: "CYCLE" } as const;
+    return checkBudget(input);
+  }
+
+  // A feasibility check for D17 only. No permission is issued and neither the
+  // actual R06 limits nor the R08 balance change until a fresh user decision.
+  function obstacle(delegate: string | undefined, remoteCalls: number, agentCalls: number) {
+    const input = project(delegate);
+    input.remoteStep = remoteCalls > 0;
+    input.projected.remote += remoteCalls;
+    input.projected.agent += agentCalls;
+    if (!restored) {
+      for (const key of adjustable) if (add[key] > 0) input.limits[key] = maximum[key];
+    }
+    const result = judge(input);
+    return "allowed" in result ? undefined : result;
+  }
+
+  function preview(phase: Phase, site: Site, delegate: string) {
+    const input = project(delegate, true);
+    const result = judge(input);
+    if (!("allowed" in result)) {
+      decisions.push({ phase, site, input, sent: false, result: result.state });
+      throw new Blocked(result);
+    }
+    return input;
+  }
+
+  function evaluate(phase: Phase, site: Site | undefined, input: BudgetInput) {
+    const result = judge(input);
+    const entry = { phase, site, input, result: "allowed" in result ? "ALLOWED" : result.state, sent: false };
+    decisions.push(entry);
+    if (!("allowed" in result)) throw new Blocked(result);
+    return entry;
+  }
+
+  function internal(phase: "planning" | "selection" | "local", delegate?: string, site?: Site) {
+    const agent = phase !== "local";
+    evaluate(phase, site, project(delegate, false, agent));
+    if (agent) agents++;
+  }
+
+  // Synchronous until the actual send starts. Only tools/call is debited by spendOne.
+  function remote(phase: Phase, site: Site, delegate: string, send: () => void) {
+    if (!allows(site)) return false;
+    const entry = evaluate(phase, site, project(delegate, true));
+    const before = tab.quota.remaining;
+    if (phase !== "tools/call") tab.quota.remaining--;
+    send();
+    entry.sent = tab.quota.remaining === before - 1;
+    return entry.sent;
+  }
+
+  // A queue is a wait, not a second simultaneous attempt. Release wakes the
+  // next waiter, which must acquire a slot and recheck its own authority.
+  async function run<T>(signal: AbortSignal, task: () => Promise<T>): Promise<T> {
+    while (ok && active >= limits.parallel && !signal.aborted) {
+      await new Promise<void>(resolve => {
+        const wake = () => {
+          queue.delete(wake);
+          signal.removeEventListener("abort", wake);
+          resolve();
+        };
+        queue.add(wake);
+        signal.addEventListener("abort", wake, { once: true });
+      });
+    }
+    signal.throwIfAborted();
+    const input = project(undefined, false, false, true);
+    const result = judge(input);
+    if (!("allowed" in result)) {
+      decisions.push({ phase: "local", input, sent: false, result: result.state });
+      throw new Blocked(result);
+    }
+    if (!active++) started = performance.now();
+    try {
+      return await task();
+    } finally {
+      if (!--active) elapsed += performance.now() - started;
+      for (const wake of queue) wake();
+    }
+  }
+
+  function extension(limit?: keyof Usage): Extension | undefined {
+    if (!ok || restored || (limit !== "agent" && limit !== "remote" && limit !== "seconds")) return;
+    const amount = Math.min(add[limit], maximum[limit] - limits[limit]);
+    const used = usage()[limit];
+    if (amount > 0 && used >= limits[limit]) return { limit, amount, used, cap: limits[limit] };
+  }
+
+  function extend(offer: Extension) {
+    const fresh = extension(offer.limit);
+    if (!fresh || fresh.amount !== offer.amount || fresh.cap !== offer.cap || fresh.used !== offer.used) return false;
+    limits[fresh.limit] += fresh.amount;
+    if (fresh.limit === "seconds") timedOut = false;
+    if (fresh.limit === "remote") tab.quota.remaining += fresh.amount;
+    return true;
+  }
+
+  function budget(): Budget {
+    return { ...project(), extendable: adjustable.filter(key => extension(key)) };
+  }
+  function transfer(request: number, response: number) {
+    requestBytes += request;
+    responseBytes += response;
+  }
+  function report() {
+    return { used: usage(), remaining: tab.quota.remaining, limits: { ...limits }, requestBytes, responseBytes,
+      purposes: purposes.report(),
+      runningMs: runningMs(), decisions: structuredClone(decisions) };
+  }
+  function availableMs() {
+    return Math.max(1, Math.min(2_147_483_647, Math.ceil(limits.seconds * 1000 - runningMs())));
+  }
+  return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, obstacle, budget,
+    internal, remote, run, extension, extend, transfer, report, availableMs, deadline: () => { timedOut = true; } };
+}
+
+export type ReadLedger = ReturnType<typeof createReadLedger>;

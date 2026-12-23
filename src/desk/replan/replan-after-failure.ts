@@ -5,6 +5,8 @@ export interface ReplanInput {
   /** Sources that may be used now, in the order they are preferred. */
   allowed: string[];
   tried: string[];
+  /** The proposed source. Older fixed inputs have no separate selection. */
+  selected?: string;
 }
 
 export type ReplanResult =
@@ -45,6 +47,8 @@ export function replanAfterFailure(input: Readonly<ReplanInput>): ReplanResult {
   if (!isWellFormed(input)) return stop();
   if (!REPLANNABLE_CODES.includes(input.code)) return stop();
   if (input.remaining <= 0) return stop();
-  const site = input.allowed.find((source) => !input.tried.includes(source));
+  if (input.selected !== undefined && typeof input.selected !== "string") return stop();
+  const site = input.allowed.find(source =>
+    (input.selected === undefined || input.selected === source) && !input.tried.includes(source));
   return site === undefined ? stop() : { state: "REPLAN", site };
 }
