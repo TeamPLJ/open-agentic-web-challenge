@@ -25,8 +25,6 @@ export const NAME_PATTERN = /^[A-Za-z0-9]+(?:[-_]+[A-Za-z0-9]+)*$/;
 // ".."처럼 점으로 시작하는 이름과 정의 파일 이름(.json, .hocon)은 네트워크 이름이 아니므로 거절합니다.
 export const PEER_NAME_PATTERN = /^(?!.*\.(?:json|hocon)$)[A-Za-z0-9_-][A-Za-z0-9._-]*$/i;
 
-const invalid = () => ({ state: "INVALID" });
-
 const isPlainObject = (value) =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -34,39 +32,58 @@ const isName = (value) => typeof value === "string" && NAME_PATTERN.test(value);
 
 const isPeerName = (value) => typeof value === "string" && PEER_NAME_PATTERN.test(value);
 
-const isNameList = (value) => Array.isArray(value) && value.every(isName);
-
-export function checkNetworkDefinition(input) {
-  if (!isPlainObject(input)) return invalid();
+// 처음 어긴 규칙과 위치를 돌려주고, 모두 지키면 null입니다.
+// 위치는 입력 7칸 안의 자리(input.agents[2] 등)이며 값은 담지 않습니다.
+export function findRejection(input) {
+  const reject = (rule, path) => ({ rule, path });
+  if (!isPlainObject(input)) return reject("input.shape", "input");
 
   const { front, agents, tools, references, peers, resolved, code } = input;
 
   // 1. 정의 전개와 실행 코드: 정확히 resolved === true, code === false 일 때만 통과합니다.
   //    "true" 같은 문자열이나 빠진 값은 확인하지 못한 것으로 보고 거절합니다.
-  if (resolved !== true || code !== false) return invalid();
+  if (resolved !== true) return reject("definition.unresolved", "input.resolved");
+  if (code !== false) return reject("definition.code", "input.code");
 
   // 2. 형식: 모든 이름 칸은 이름 규칙에 맞는 문자열이어야 합니다. 기본값으로 채우지 않습니다.
-  if (!isName(front)) return invalid();
-  if (![agents, tools, references].every(isNameList)) return invalid();
-  if (!Array.isArray(peers) || !peers.every(isPeerName)) return invalid();
-  if (agents.length === 0) return invalid();
+  if (!isName(front)) return reject("name.format", "input.front");
+  for (const [field, list, accepts] of [
+    ["agents", agents, isName],
+    ["tools", tools, isName],
+    ["references", references, isName],
+    ["peers", peers, isPeerName],
+  ]) {
+    if (!Array.isArray(list)) return reject("input.shape", `input.${field}`);
+    const index = list.findIndex((value) => !accepts(value));
+    if (index !== -1) return reject("name.format", `input.${field}[${index}]`);
+  }
+  if (agents.length === 0) return reject("agents.empty", "input.agents");
 
   // 3. 고유 이름: 에이전트끼리, 도구끼리, 에이전트와 도구 사이에 같은 이름이 있으면 거절합니다.
   //    중복을 지우고 진행하지 않습니다.
   const declared = new Set();
-  for (const name of [...agents, ...tools]) {
-    if (declared.has(name)) return invalid();
-    declared.add(name);
+  for (const [field, list] of [["agents", agents], ["tools", tools]]) {
+    for (const [index, name] of list.entries()) {
+      if (declared.has(name)) return reject("name.duplicate", `input.${field}[${index}]`);
+      declared.add(name);
+    }
   }
 
   // 4. 진입점: front는 도구가 아니라 선언된 에이전트여야 합니다.
-  if (!agents.includes(front)) return invalid();
+  if (!agents.includes(front)) return reject("front.not_agent", "input.front");
 
   // 5. 선언된 위임만: 정의 안에서 부르는 이름은 모두 선언된 에이전트나 도구여야 합니다.
   //    같은 이름을 여러 에이전트가 부르는 것은 정상입니다.
-  if (!references.every((name) => declared.has(name))) return invalid();
+  const unknown = references.findIndex((name) => !declared.has(name));
+  if (unknown !== -1) return reject("reference.undeclared", `input.references[${unknown}]`);
+
+  return null;
+}
+
+export function checkNetworkDefinition(input) {
+  if (findRejection(input) !== null) return { state: "INVALID" };
 
   // 협력 사이트는 여러 에이전트가 같은 곳을 부를 수 있어 처음 나온 순서대로 한 번씩만 냅니다.
   // 명세의 두 필드만 새 값으로 만들어 넘깁니다. 입력에 섞여 온 다른 값은 내보내지 않습니다.
-  return { start: front, available: [...new Set(peers)] };
+  return { start: input.front, available: [...new Set(input.peers)] };
 }

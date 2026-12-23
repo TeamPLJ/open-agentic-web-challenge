@@ -90,6 +90,11 @@ describe("R01 결과 전체 처리", () => {
     };
     const [desk, broken] = checkPublicNetworks(result, deskDefinitions());
     assert.deepEqual(desk.output, { start: "Intake", available: ["SOCIAL", "VIDEO"] });
-    assert.deepEqual(broken, { name: "BROKEN", output: { state: "INVALID" }, peerRefs: [], problems: [] });
+    assert.deepEqual(broken, {
+      name: "BROKEN",
+      output: { state: "INVALID" },
+      peerRefs: [],
+      problems: [{ level: "FAIL", rule: "front.not_agent", path: "input.front" }],
+    });
   });
 });

@@ -44,6 +44,8 @@
 
 정확히 `resolved === true`, `code === false` · 에이전트·도구·참조 이름은 Neuro SAN 이름 규칙(`NAME_PATTERN`) · 협력 사이트 이름은 대회 네트워크 이름 규칙(`PEER_NAME_PATTERN`, `.` 허용, `.json`·`.hocon`으로 끝나면 거절) · 에이전트 1개 이상 · 에이전트·도구 이름 전체에서 중복 없음 · `front`는 에이전트 · `references`는 모두 선언된 에이전트나 도구. 통과하면 `{ start, available }`(협력 사이트는 처음 나온 순서로 한 번씩), 아니면 `{ state: "INVALID" }`.
 
+`checkPublicNetworks`는 거절 사유를 `problems`에 `{ level: "FAIL", rule, path }`로 덧붙입니다. 처음 어긴 규칙 하나이며 위치는 입력 7칸 기준입니다. 규칙: `input.shape` · `definition.unresolved` · `definition.code` · `name.format` · `agents.empty` · `name.duplicate` · `front.not_agent` · `reference.undeclared`.
+
 ## 파일
 
 - `judge.mjs`, `from-public-list.mjs`, `schema.mjs`, `index.mjs`: 브라우저와 Node 공용, import는 같은 폴더 파일만
