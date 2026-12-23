@@ -51,7 +51,7 @@
 ## 파일
 
 - `judge.mjs`, `from-public-list.mjs`, `schema.mjs`, `index.mjs`: 브라우저와 Node 공용, import는 같은 폴더 파일만
-- `site.mjs`: Node 전용 연결 코드. `checkSitePublicList(url)` → `checkPublicNetworks(result, definitions)`. R01 `index.mjs`가 `node:url`을 가져와 브라우저에서 import되지 않습니다. 실행: `node src/runtime/network/site.mjs <HTTPS 주소> [--origin <다른 출처>]`
+- `site.mjs`: Node 전용 연결 코드. `checkSitePublicList(url)` → `checkPublicNetworks(result, definitions)`. R01 `index.mjs`가 `node:url`을 가져와 브라우저에서 import되지 않습니다. 실행: `node src/runtime/network/site.mjs <HTTPS 주소> [--origin <다른 출처>]`. 표준 출력은 네트워크별 명세 출력만이고, 거절 사유와 경고는 `<네트워크> <FAIL|WARN> <규칙> <위치>` 줄로 표준 오류에 냅니다. R01 문제 기록의 `detail`(fetch 오류 문장)은 주소 속 계정 정보가 실릴 수 있어 내지 않습니다
 - `network.test.ts`: 저장소의 `npm test`가 `test/*.test.mjs`를 함께 돌리게 하는 진입 파일
 
 ## 시험
@@ -62,7 +62,11 @@ node --test "src/runtime/network/test/*.test.mjs"
 
 브라우저: 저장소 루트를 정적 서버로 띄우고 `src/runtime/network/test/browser.html`을 엽니다.
 
-`test/platform.test.mjs`는 저장소에 있는 실제 정의 `social.network.json`, `video.network.json`을 읽어 판정합니다. DESK는 가상 정의로 시험합니다. 실제 정의는 R01의 `src/runtime/public/site/desk/desk.network.json`이고, 협력 사이트를 `https://…/SOCIAL` 형식으로 적습니다. 이 정의를 읽는 자동 시험은 아직 없습니다.
+`test/platform.test.mjs`는 저장소에 있는 실제 정의 `social.network.json`, `video.network.json`을 읽어 판정합니다. DESK는 가상 정의로 시험합니다. 저장소에는 `desk.network.json`이 아직 없습니다(R01은 DESK 매니페스트만 있음).
+
+`test/connection.test.mjs`는 R01 → R02 → 다음 단계 연결을 가짜 응답으로 확인합니다. R05는 만들지 않았고, `start`가 있을 때만 모델을 부르는 가짜 다음 단계를 씁니다.
+
+대회 검사기 `conformance/check_site.mjs`는 이 저장소에 없어 R02 판정과 직접 비교하지 않았습니다. 위 규칙과 아래 항목의 검사기 동작은 문서·소스 조사에 근거한 것이며 실행 결과가 아닙니다.
 
 ## 정해야 할 것
 
