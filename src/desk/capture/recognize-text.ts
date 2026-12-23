@@ -1,4 +1,4 @@
-import { createWorker, OEM, type ImageLike } from "tesseract.js";
+import type { ImageLike } from "tesseract.js";
 
 /** Where the engine's own files are. All required, so none falls back to a CDN. */
 export type OcrPaths = { workerPath: string; corePath: string; langPath: string };
@@ -18,6 +18,8 @@ export function builtPaths(folder: URL): OcrPaths {
  * Aborting the signal ends the worker without waiting for the read.
  */
 export async function recognizeText(image: ImageLike, paths: OcrPaths, signal?: AbortSignal): Promise<string> {
+  const { default: { createWorker, OEM } } = await import("tesseract.js");
+  signal?.throwIfAborted();
   // The language is loaded in a second step: if createWorker fails to load it, it never
   // settles, while reinitialize rejects and the worker can still be ended.
   const worker = await createWorker([], OEM.LSTM_ONLY, {

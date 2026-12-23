@@ -1,0 +1,186 @@
+import { newCaseId } from "../../start/case-id.ts";
+import { decideRoute } from "../../start/decide-route.ts";
+import { readCapture, type OpenCapture } from "../../capture/read-capture.ts";
+import { builtPaths, recognizeText } from "../../capture/recognize-text.ts";
+import { checkAddress } from "../../address/check-address.ts";
+import { startInvestigation, type Context } from "../../investigation/investigation.ts";
+import type { Site } from "../../investigation/intake.ts";
+import { showChecks } from "./checks-panel.ts";
+import { Device } from "../../investigation/device.ts";
+import { element, type Panel } from "./panel.ts";
+
+/** A verified peer session is required for every site. No demo account is substituted here. */
+export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>): Panel {
+  return () => {
+    const form = element<HTMLFormElement>("#intake");
+    const status = element("#investigation-status");
+    const options = element("#lookup-options");
+    const capture = element<HTMLInputElement>("#capture");
+    const review = element<HTMLFieldSetElement>("#account-review");
+    const alias = element<HTMLInputElement>('[name="alias"]');
+    const site = element<HTMLSelectElement>('[name="captureSite"]');
+    const confirmed = element<HTMLInputElement>('[name="confirmed"]');
+    const addresses = element<HTMLTextAreaElement>('[name="addresses"]');
+    const device = new Device();
+    let caseId: string | undefined;
+    let desk: ReturnType<typeof startInvestigation> | undefined;
+    let reading: AbortController | undefined;
+    let pending: OpenCapture | undefined;
+
+    function clearCapture() {
+      reading?.abort();
+      reading = undefined;
+      pending?.cancel();
+      pending = undefined;
+      capture.value = alias.value = site.value = "";
+      confirmed.checked = false;
+      review.hidden = true;
+    }
+
+    function discard() {
+      clearCapture();
+      if (desk && "close" in desk) desk.close();
+      desk = undefined;
+      caseId = undefined;
+      form.hidden = true;
+      status.textContent = "";
+      options.replaceChildren();
+      element("#checks").replaceChildren();
+    }
+
+    form.addEventListener("reset", discard);
+    window.addEventListener("pagehide", () => form.reset());
+
+    function open(resume: boolean) {
+      form.reset();
+      const route = decideRoute({ start: true, resume }, newCaseId);
+      if (route.route !== "INTAKE") {
+        status.textContent = "Existing files are for status checks only. No new investigation started.";
+        return;
+      }
+      caseId = route.caseId;
+      form.hidden = false;
+      drawOptions();
+    }
+
+    element("#start-intake").addEventListener("click", () => open(false));
+    element("#restore-intake").addEventListener("click", () => open(true));
+
+    function locations() {
+      return addresses.value.split(/\r?\n/).filter(Boolean).map(checkAddress);
+    }
+
+    function drawOptions() {
+      options.replaceChildren();
+      const sites = new Set(locations().flatMap(item => "site" in item ? [item.site as string] : []));
+      if (pending && confirmed.checked && site.value) sites.add(site.value);
+      for (const [key, name] of [["SOCIAL", "Weave"], ["VIDEO", "Frame"]]) {
+        const label = document.createElement("label");
+        const item = document.createElement("input");
+        item.type = "checkbox";
+        item.name = key;
+        const exact = sites.has(key);
+        item.value = exact ? "TARGETS" : "LIST";
+        label.append(item, exact ? " Look up my clues on " + name :
+          " Allow additional exploration of public posts on " + name + " beyond supplied locations");
+        options.append(label);
+      }
+    }
+
+    addresses.addEventListener("input", drawOptions);
+    confirmed.addEventListener("change", drawOptions);
+    for (const input of [alias, site]) input.addEventListener("input", () => {
+      confirmed.checked = false;
+      drawOptions();
+    });
+    capture.addEventListener("change", async () => {
+      const image = capture.files?.[0];
+      clearCapture();
+      drawOptions();
+      if (!image) return;
+      const controller = new AbortController();
+      reading = controller;
+      status.textContent = "Reading on this device…";
+      const result = await readCapture(image, file =>
+        recognizeText(file, builtPaths(new URL("./ocr/", document.baseURI)), controller.signal));
+      if (controller.signal.aborted) {
+        if ("cancel" in result) result.cancel();
+        return;
+      }
+      reading = undefined;
+      if (!("candidate" in result)) {
+        status.textContent = "Could not read a name. Try another screenshot or continue without it.";
+        return;
+      }
+      pending = result;
+      alias.value = result.candidate ?? "";
+      review.hidden = false;
+      status.textContent = "Check the name and site before using this clue.";
+    });
+
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (!caseId || form.hidden) return;
+      const data = new FormData(form);
+      const types = data.getAll("reason");
+      if (!types.length) {
+        status.textContent = "Choose at least one type of harm.";
+        return;
+      }
+      const captures = [];
+      if (pending && confirmed.checked) {
+        const ocr = pending.candidate;
+        if (!site.value || !pending.confirm(alias.value).released) {
+          status.textContent = "Check the site and account name.";
+          return;
+        }
+        captures.push({ site: site.value, ocr, edited: alias.value, confirmed: true });
+      }
+      const intimate = data.get("intimate");
+      const owner = { caseId, person: crypto.randomUUID() };
+      desk = startInvestigation({ ...owner, subject: data.get("subject"), region: data.get("region"),
+        type: types[0], types, intimate: intimate === "unknown" ? null : intimate === "yes",
+        addresses: addresses.value.split(/\r?\n/), captures }, key => {
+          const session = sessions.get(key);
+          return session && { ...session, ...owner };
+        });
+      if ("state" in desk) {
+        status.textContent = desk.state === "GUIDANCE" ? "This route is for adults in the US acting for themselves. No lookup started."
+          : "Check your answers. No lookup started.";
+        clearCapture();
+        drawOptions();
+        return;
+      }
+      const notes = ["Recorded in this tab: " + types.join(", ") + "."];
+      const bad = locations().filter(item => "state" in item).length;
+      if (bad) notes.push("Invalid addresses skipped: " + bad + ".");
+      for (const key of ["SOCIAL", "VIDEO"] as const) {
+        const scope = data.get(key);
+        if (scope !== "TARGETS" && scope !== "LIST") continue;
+        desk.authorize(key, { lookup: true, scope, explore: scope === "LIST" });
+        if (!desk.publicScope(key)) notes.push((key === "VIDEO" ? "Frame" : "Weave") + ": waiting for a verified site session.");
+      }
+      for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
+        if (!data.has(field)) continue;
+        desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
+        notes.push(label + (device.installed(kind) ? " check pending: reference material required."
+          : " check not performed: module unavailable."));
+      }
+      clearCapture();
+      addresses.value = "";
+      form.hidden = true;
+      status.textContent = notes.join("\n");
+      // Before the first verified response the desk has no candidates or allowance to spend.
+      const zero = { depth: 0, agent: 0, remote: 0, parallel: 0, seconds: 0 };
+      const budget = { projected: zero, limits: zero, chain: [], restored: false };
+      const active = desk;
+      const draw = (choice?: "CONTINUE" | "VIEW" | "STOP") => {
+        if (active !== desk) return;
+        showChecks(choice ? active.finish(budget, choice) : active.progress(budget), draw);
+      };
+      draw();
+    });
+
+    return () => {};
+  };
+}

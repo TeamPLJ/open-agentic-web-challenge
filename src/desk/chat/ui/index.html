@@ -5,11 +5,57 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Victim desk</title>
   <link rel="stylesheet" href="chat.css">
+  <script type="importmap">{"imports":{"tesseract.js":"./ocr/tesseract.esm.min.js"}}</script>
   <script type="module" src="desk/chat/ui/main.js"></script>
 </head>
 <body>
   <main>
     <h1>Victim desk</h1>
+
+    <section id="investigation" aria-label="Investigation">
+      <h2>Start here</h2>
+      <p>Use fictional information only. This form stays in this tab. No previews or automatic submissions.</p>
+      <button id="start-intake" type="button">New case</button>
+      <button id="restore-intake" type="button">Check an existing request</button>
+      <form id="intake" autocomplete="off" hidden>
+        <label>Are you the person affected and currently an adult?
+          <select name="subject" required><option value="">Choose</option><option value="SELF_ADULT">Yes</option><option value="OTHER">No</option></select>
+        </label>
+        <label>Do you live in the United States?
+          <select name="region" required><option value="">Choose</option><option value="US">Yes</option><option value="OTHER">No</option></select>
+        </label>
+        <fieldset><legend>What happened? Select all that apply.</legend>
+          <label><input type="checkbox" name="reason" value="NCII"> Intimate images shared without permission</label>
+          <label><input type="checkbox" name="reason" value="SYNTHETIC"> Altered or synthetic images</label>
+          <label><input type="checkbox" name="reason" value="IMPERSONATION"> Impersonation</label>
+        </fieldset>
+        <label>Does this involve private intimate material?
+          <select name="intimate" required><option value="">Choose</option><option value="yes">Yes</option>
+            <option value="no">No</option><option value="unknown">Unsure</option></select>
+        </label>
+        <label>Post addresses, one per line (optional)<textarea rows="2" name="addresses" spellcheck="false"></textarea></label>
+        <label>Screenshot with an account name (optional, read on this device)
+          <input id="capture" type="file" accept="image/png,image/jpeg,image/webp">
+        </label>
+        <fieldset id="account-review" hidden><legend>Check the account</legend>
+          <label>Site<select name="captureSite"><option value="">Choose</option><option value="SOCIAL">Weave</option><option value="VIDEO">Frame</option></select></label>
+          <label>Confirm or correct the name<input name="alias" spellcheck="false"></label>
+          <label><input type="checkbox" name="confirmed"> I confirm this name and site</label>
+        </fieldset>
+        <fieldset><legend>Optional investigation permissions</legend>
+          <p>Only the confirmed name or post location goes to each selected site. Decline to skip that site.
+            Permissions and search material last until the search ends, you withdraw, or this tab closes.</p>
+          <div id="lookup-options"></div>
+          <label><input type="checkbox" name="copy"> Find copies of the shared image on this device.
+            Neither the original nor its fingerprint goes to a platform.</label>
+          <label><input type="checkbox" name="face"> I consent to comparing my face on this device using at least two accepted reference photos.</label>
+          <p>Declining skips only that check. Photos and derived features stay on this device. These choices do not approve a report, fingerprint submission or protection.</p>
+        </fieldset>
+        <button type="submit">Review investigation</button>
+      </form>
+      <p id="investigation-status" role="status" aria-live="polite"></p>
+      <div id="checks" aria-live="polite"></div>
+    </section>
 
     <section id="model-settings" aria-label="Model settings">
       <h2>Model settings</h2>

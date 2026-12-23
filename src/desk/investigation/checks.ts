@@ -1,0 +1,257 @@
+import { checkBudget, type BudgetInput, type Usage } from "../../runtime/engine/check-budget.ts";
+import type { Row } from "../candidates/dedup-candidate.ts";
+import { isExactText } from "../eligibility/check-eligibility.ts";
+import { issueGrant, type Grant } from "../grants/issue-grant.ts";
+import { discardGrant } from "../grants/discard-grant.ts";
+import { withdrawGrant } from "../revoke/withdraw-grant.ts";
+import { planNextAction } from "../planner/plan-next-action.ts";
+import {
+  Device, usable, verdict, type Choice, type DeviceModule, type Kind, type LocalScope, type Receipt,
+} from "./device.ts";
+
+export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usage)[] };
+type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
+type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
+type Permission = {
+  scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule;
+  expiry?: { at: number; cancel: () => void };
+};
+type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
+type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING";
+type Job = {
+  site: string; stamp: string; controller: AbortController; finished: Promise<Done | undefined>;
+  result?: Done; failed?: boolean;
+};
+type Identity = { candidateRef: string; version: number; kind: Kind };
+type Ready = { receipt: Receipt; module: DeviceModule; stamp: string; permission: Permission };
+
+/** A timeout may fire early and has a signed 32-bit delay. Always use the
+ * absolute deadline, including when resuming a suspended tab. */
+export function expireAt(at: number, expire: () => void) {
+  let cancelled = false;
+  let timer: ReturnType<typeof setTimeout>;
+  function schedule() {
+    timer = setTimeout(() => {
+      if (cancelled) return;
+      if (Date.now() < at) schedule();
+      else expire();
+    }, Math.max(1, Math.min(2_147_483_647, at - Date.now())));
+    (timer as unknown as { unref?: () => void }).unref?.();
+  }
+  schedule();
+  return () => { cancelled = true; clearTimeout(timer); };
+}
+
+export function retire(grant: Grant) {
+  if ("active" in withdrawGrant({ withdraw: true, grant: grant.grant, current: grant.grant })) {
+    const cleared = discardGrant({ issued: grant, derived: [], answers: [], approvals: [], revoked: [] });
+    delete grant.session;
+    delete grant.account;
+    Object.assign(grant, cleared.issued);
+  }
+}
+
+/** One instance per intake. A candidate id is issued once, by this tab. */
+export function localChecks(caseId: string, current: (ref: string) => Row | undefined,
+  invalidate: (candidate: string, kind: Kind) => void) {
+  const device = new Device();
+  const requested = new Set<Kind>();
+  const waiting = new Map<Kind, "MATERIAL" | "NOT_READY">();
+  const permissions = new Map<Kind, Permission>();
+  const jobs = new Map<Kind, Map<string, Job>>([["COPY", new Map()], ["FACE_PAST", new Map()]]);
+
+  function drop(ref: string, kind: Kind) {
+    const group = jobs.get(kind)!;
+    const job = group.get(ref);
+    if (!job) return;
+    group.delete(ref);
+    job.controller.abort();
+    invalidate(ref, kind);
+  }
+
+  function withdraw(kind: Kind) {
+    waiting.delete(kind);
+    const old = permissions.get(kind);
+    permissions.delete(kind);
+    old?.expiry?.cancel();
+    for (const ref of jobs.get(kind)!.keys()) drop(ref, kind);
+    if (!old) return;
+    for (const access of old.face?.values() ?? []) {
+      access.cancel();
+      retire(access.grant);
+    }
+    old.face?.clear();
+    // Deny any further use before asking the core to stop outstanding work.
+    try { (old.owner ?? device.installed(kind))?.destroy({ ...old.scope }); } catch { /* remain revoked */ }
+  }
+
+  // A lookup may be withdrawn independently. The original account and session must still be
+  // current for each face grant, even between withdrawal and a later public authorization.
+  function refreshFace() {
+    const access = permissions.get("FACE_PAST")?.face;
+    if (!access) return;
+    for (const [site, entry] of access) {
+      if (entry.valid()) continue;
+      access.delete(site);
+      entry.cancel();
+      retire(entry.grant);
+      for (const [ref, job] of jobs.get("FACE_PAST")!) if (job.site === site) drop(ref, "FACE_PAST");
+    }
+    if (!access.size) withdraw("FACE_PAST");
+  }
+
+  function unavailable(kind: Kind, reason: "NOT_READY" | "MATERIAL") {
+    withdraw(kind);
+    waiting.set(kind, reason);
+    return reason;
+  }
+
+  function request(kind: Kind, choice: Choice, sources: Source[]) {
+    if (kind !== "COPY" && kind !== "FACE_PAST") return;
+    withdraw(kind);
+    requested.add(kind);
+    if (choice?.consented !== true || (kind === "COPY" ? choice.source !== "COPY" :
+      choice.source !== "SELF" || choice.direct !== true)) return;
+    if (!isExactText(choice.material)) {
+      // The user can choose the check before a module exists. A choice by itself is not a grant.
+      waiting.set(kind, device.installed(kind) ? "MATERIAL" : "NOT_READY");
+      return;
+    }
+    const scope = { caseId, grant: crypto.randomUUID(), material: choice.material, kind };
+    if (kind === "COPY") {
+      // A tab-only copyScope belongs to the case and material. Each candidate must independently
+      // pass current() for its own site. Losing a source cancels its jobs, not this consent.
+      permissions.set(kind, { scope });
+    } else {
+      const face = new Map<string, FaceAccess>();
+      for (const { site, account, session, valid, expires } of sources) {
+        if (!valid()) continue;
+        const grant = issueGrant({ caseId, sites: [site], account, session, grant: crypto.randomUUID(),
+          purposes: ["FACE_PAST"], consents: { pastFace: true } });
+        if (!grant.active) continue;
+        face.set(site, { grant, valid, cancel: expireAt(expires, refreshFace) });
+      }
+      if (face.size) permissions.set(kind, { scope, face });
+    }
+  }
+
+  function inspect(kind: Kind, row: Row): Ready | Reason {
+    if (kind === "FACE_PAST") refreshFace();
+    const missing = waiting.get(kind);
+    if (missing) return missing;
+    const permission = permissions.get(kind);
+    if (!permission || (kind === "FACE_PAST" && !permission.face?.get(row.key[1])?.grant.active)) return "NO_CONSENT";
+    const { scope } = permission;
+    const deadline = permission.expiry?.at ?? Infinity;
+    if (deadline <= Date.now()) return unavailable(kind, "MATERIAL");
+    try {
+      const module = device.installed(kind);
+      if (permission.owner && module !== permission.owner) {
+        return unavailable(kind, "NOT_READY");
+      }
+      if (!module) return "NOT_READY";
+      permission.owner = module;
+      const receipt = structuredClone(module.current({ ...scope }));
+      if (!receipt) return "MATERIAL";
+      const now = Date.now();
+      if (deadline <= now || receipt.expiresAt <= now) return unavailable(kind, "MATERIAL");
+      if (!usable(scope, receipt, now)) return "NOT_READY";
+      // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
+      if (receipt.expiresAt < deadline) {
+        permission.expiry?.cancel();
+        permission.expiry = {
+          at: receipt.expiresAt, cancel: expireAt(receipt.expiresAt, () => unavailable(kind, "MATERIAL")),
+        };
+      }
+      const stamp = JSON.stringify([row.key, row.version, scope.grant, scope.material, receipt.revision,
+        receipt.reference.ref, receipt.evaluation.modelVersion, receipt.expiresAt, receipt.requiresSSCD,
+        receipt.reference.case_id ?? receipt.reference.toolResults?.created.case_id]);
+      return { module, receipt, stamp, permission };
+    } catch { return "UNKNOWN"; }
+  }
+
+  function stage(ref: string, kind: Kind, budget: Budget): Reason | Job | (Ready & { row: Row }) {
+    const row = current(ref);
+    if (!row || !requested.has(kind)) return "CHANGED";
+    const ready = inspect(kind, row);
+    const job = jobs.get(kind)!.get(ref);
+    if (job && (typeof ready === "string" || job.stamp !== ready.stamp)) drop(ref, kind);
+    else if (job) return job;
+    if (typeof ready === "string") return ready;
+    const allowance = checkBudget({ ...budget, remoteStep: false });
+    if (budget.restored !== false) return "LIMIT";
+    if (!("allowed" in allowance)) {
+      return allowance.state === "OVER_BUDGET" && allowance.limit && budget.extendable?.includes(allowance.limit)
+        ? "BUDGET" : "LIMIT";
+    }
+    if (kind === "FACE_PAST") {
+      const face = ready.permission.face!.get(row.key[1])!.grant;
+      const plan = planNextAction({ caseId, site: row.key[1], available: [row.key[1]], sites: face.sites,
+        active: face.active, purposes: face.purposes, clue: "PAST", ready: true, candidateRef: ref,
+        candidates: [row], remaining: allowance.remaining, localBudget: budget });
+      if (!("action" in plan) || plan.action !== "match_past") return "NO_CONSENT";
+    }
+    return { ...ready, row };
+  }
+
+  function run(ref: string, kind: Kind, budget: Budget): Promise<Done | undefined> {
+    const state = stage(ref, kind, budget);
+    if (typeof state === "string") return Promise.resolve(undefined);
+    if ("finished" in state) return state.finished;
+    const { row, receipt, module, stamp } = state;
+    const group = jobs.get(kind)!;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let resolve!: (result: Done | undefined) => void;
+    const promise = new Promise<Done | undefined>(done => { resolve = done; });
+    const job: Job = { site: row.key[1], controller, stamp, finished: promise };
+    group.set(ref, job);
+    signal.addEventListener("abort", () => resolve(undefined), { once: true });
+    // Reserve before starting the job. Late completion may never replace a newer job.
+    void (async () => {
+      try {
+        const result = await module.compare(structuredClone(row), structuredClone(receipt), signal);
+        const latest = current(ref);
+        const actual = latest && inspect(kind, latest);
+        if (signal.aborted || group.get(ref) !== job) return;
+        if (!actual || typeof actual === "string" || actual.stamp !== stamp) return drop(ref, kind);
+        job.result = verdict(receipt, result);
+      } catch { /* an unknown error is held, not retried on every proposal */ }
+      finally {
+        job.failed = !job.result;
+        resolve(job.result);
+      }
+    })();
+    return promise;
+  }
+
+  function progress(rows: Row[], budget: Budget) {
+    const performed: (Identity & { result: Done })[] = [];
+    const skipped: (Identity & { reason: Reason })[] = [];
+    for (const { candidate: ref, version } of rows) {
+      for (const kind of requested) {
+        const id = { candidateRef: ref, version, kind };
+        const state = stage(ref, kind, budget);
+        if (typeof state === "string") skipped.push({ ...id, reason: state });
+        else if ("row" in state) skipped.push({ ...id, reason: "PENDING" });
+        else if (state.result) performed.push({ ...id, result: state.result });
+        else skipped.push({ ...id, reason: state.failed ? "UNKNOWN" : "RUNNING" });
+      }
+    }
+    const has = (reason: Reason) => skipped.some(item => item.reason === reason);
+    const state = has("PENDING") ? "REPLAN" : has("RUNNING") ? "WAIT" : has("BUDGET") ? "CONTINUE" :
+      skipped.length ? "HOLD" : "CHECKED";
+    return { state, performed, skipped };
+  }
+
+  function forget(ref: string) {
+    for (const kind of requested) drop(ref, kind);
+  }
+
+  function close() {
+    for (const kind of requested) withdraw(kind);
+    requested.clear();
+  }
+
+  return { request, refreshFace, forget, run, progress, withdraw, close };
+}

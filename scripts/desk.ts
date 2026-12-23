@@ -3,7 +3,9 @@ import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { extname, join, normalize } from "node:path";
 
-const TYPES: Record<string, string> = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css" };
+const TYPES: Record<string, string> = {
+  ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".gz": "application/gzip", ".txt": "text/plain",
+};
 const port = Number(process.argv[2] ?? 4320);
 
 createServer(async (request, response) => {
@@ -13,8 +15,8 @@ createServer(async (request, response) => {
   const type = TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");
-    const content = await readFile(join("dist/desk", path));
-    response.writeHead(200, { "Content-Type": `${type}; charset=utf-8`, "Cache-Control": "no-store" });
+    const content = await readFile(join(path.startsWith("/ocr/") ? "dist" : "dist/desk", path));
+    response.writeHead(200, { "Content-Type": type === "application/gzip" ? type : `${type}; charset=utf-8`, "Cache-Control": "no-store" });
     response.end(content);
   } catch {
     response.writeHead(404).end();
