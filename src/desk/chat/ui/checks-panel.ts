@@ -29,7 +29,8 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
   area.replaceChildren(summary);
   const counts = new Map<string, number>();
   for (const item of report.unchecked) {
-    const reason = (item.site === "SOCIAL" ? "Weave" : "Frame") + " — " + reasons[item.reason];
+    const detail = item.reason === "BUDGET" && report.state === "HOLD" ? "lookup paused" : reasons[item.reason];
+    const reason = (item.site === "SOCIAL" ? "Weave" : "Frame") + " — " + detail;
     counts.set(reason, (counts.get(reason) ?? 0) + 1);
   }
   for (const item of report.skipped) {

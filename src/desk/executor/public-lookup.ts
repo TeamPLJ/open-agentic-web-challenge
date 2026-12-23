@@ -30,6 +30,18 @@ const held = { state: "HOLD" } as const;
 const confirmed = (value: unknown): value is LookupFailure =>
   value === "EMPTY" || value === "UNSUPPORTED" || value === "LOOKUP_FAILED" || value === "DENIED";
 
+function blockedMessage(reason: BudgetBlocked) {
+  if (reason.state === "CYCLE") return "This path returns to an active agent.";
+  if (reason.state === "INVALID" || !reason.limit) return "The execution limits are invalid.";
+  return {
+    agent: "Too few agent calls remain to finish another lookup.",
+    remote: "Too few remote calls remain for setup and a lookup.",
+    seconds: "The investigation time limit has been reached.",
+    depth: "This step exceeds the delegation depth limit.",
+    parallel: "Waiting for an active lookup to finish.",
+  }[reason.limit];
+}
+
 export function siteOrigin(site: Site) {
   const entry = ALLOWED.find(value => value.site === site);
   return entry ? "https://" + entry.host : "";
@@ -133,6 +145,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return desk.plannerView(ledger.budget()).clues.flatMap(item => {
       const channel = channels.get(item.site);
       if (!channel || !permitted(channel)) return [];
+      if (!channel.peer.supports(item.clue === "ACCOUNT" ? "lookup_profile" : "get_post_public")) return [];
       const clue = live(channel)?.clues.find(c => c.clueRef === item.clueRef);
       if (!clue) return [];
       const key = keyFor(clue);
@@ -142,7 +155,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     });
   }
 
-  function view() {
+  function view(available = routes()) {
     const base = desk.plannerView(ledger.budget());
     const history = [...jobs.values()].filter(job => job.sent || confirmed(job.status))
       .map(job => ({ site: job.channel.site, ref: job.binding.ref, status: job.status, sent: job.sent }));
@@ -150,7 +163,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       const row = desk.candidate(candidateRef);
       return row ? [{ candidateRef, site: row.key[1] }] : [];
     });
-    return { ...base, candidates, clues: routes().map(({ item, tried }) => ({ ...item, tried })), history,
+    return { ...base, candidates, clues: available.map(({ item, tried }) => ({ ...item, tried })), history,
       remaining: ledger.tab.quota.remaining };
   }
 
@@ -162,6 +175,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const data = desk.plannerView(ledger.budget());
     if (!data.types.includes(type)) return;
     if (exact(answer, ["site", "type", "candidateRef"]) && typeof answer.candidateRef === "string") {
+      if (!channel.peer.supports("get_post_public")) return;
       const ref = answer.candidateRef;
       const row = desk.candidate(ref);
       if (!row || row.key[1] !== site || !data.publicRefs.includes(ref)) return;
@@ -270,8 +284,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       job.limit = reason.limit;
     } else {
       status(job, "CLOSED");
-      job.channel.message = reason.state === "CYCLE" ? "This path returns to an active agent." :
-        reason.state === "INVALID" ? "The execution limits are invalid." : "No further allowance for this step.";
+      job.channel.message = blockedMessage(reason);
     }
     return reason;
   }
@@ -367,9 +380,24 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   function unfinished() {
-    const pending = [...jobs.values()].filter(job => (job.status === "PAUSED" || job.status === "NEW") &&
-      current(job) && permitted(job.channel));
-    return { pending, clues: routes() };
+    // An unplanned route needs R05 and the peer selector. A queued job
+    // already has its plan and may also have paid for the selection.
+    const blocked = new Map<Channel, BudgetBlocked>();
+    function feasible(channel: Channel, agents: number) {
+      const { peer } = channel;
+      const problem = ledger.obstacle(peer.delegate, peer.callsToResult(), agents);
+      if (problem) blocked.set(channel, problem);
+      return !problem;
+    }
+    const pending = [...jobs.values()].filter(job => {
+      if (!(job.status === "PAUSED" || job.status === "NEW") || !current(job) || !permitted(job.channel)) return false;
+      const { peer } = job.channel;
+      return peer.supports(job.answer.clue === "ACCOUNT" ? "lookup_profile" : "get_post_public") &&
+        feasible(job.channel, job.choice ? 0 : 1);
+    });
+    const clues = routes().filter(({ channel }) => feasible(channel, 2));
+    for (const { channel } of [...pending, ...clues]) blocked.delete(channel);
+    return { pending, clues, blocked };
   }
 
   function continuation(): Offer | undefined {
@@ -377,7 +405,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const { pending, clues } = unfinished();
     const checks = desk.progress(ledger.budget()).skipped.filter(check =>
       check.reason === "PENDING" || check.reason === "BUDGET");
-    const local = checks.length ? desk.candidate(checks[0].candidateRef) : undefined;
+    const local = checks.length && !ledger.obstacle(undefined, 0, 1) ? desk.candidate(checks[0].candidateRef) : undefined;
     const localChoice = local && !pending.length && !clues.length;
     const job = pending[0];
     const channel = job?.channel ?? clues[0]?.channel ?? (local && channels.get(local.key[1] as Site));
@@ -427,7 +455,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
         return { ...report, state: "REPLAN" };
       }
     }
-    const local = report.skipped.some(check => check.reason === "PENDING" || check.reason === "RUNNING");
+    const local = report.skipped.some(check => check.reason === "RUNNING" ||
+      (check.reason === "PENDING" && !ledger.obstacle(undefined, 0, 1)));
     const unavailable = [...channels.values()].some(channel => channel.blocked);
     if (!local && (hardLimit || unresolved() || unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
       return { ...report, state: "HOLD" };
@@ -450,6 +479,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
   function report() {
     const warnings = [...channels.values()].flatMap(channel => live(channel) && channel.message
       ? [{ site: channel.site, message: channel.message }] : []);
+    if (!closed && !ledger.budget().projected.parallel) {
+      for (const [channel, reason] of unfinished().blocked) {
+        if (!channel.message) warnings.push({ site: channel.site, message: blockedMessage(reason) });
+      }
+    }
     return { ...ledger.report(), warnings, hardLimit, attempts: structuredClone(events),
       evidence: ledger.tab.evidence.length };
   }
@@ -465,19 +499,33 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (report.state !== "REPLAN") return report;
     const action = new AbortController();
     planning = action;
+    // Pin the actual R05 allowlist before handing out the mutable, redacted
+    // view. D08 can keep the same reference after a version change.
+    const offeredClues = new Set<string>();
+    const versions = new Map<string, number>();
     let answer: unknown;
     try {
       answer = await ledger.run(action.signal, async () => {
-        const context = view();
+        const context = view(unfinished().clues);
+        for (const clue of context.clues) offeredClues.add(clue.clueRef);
+        for (const ref of context.publicRefs) {
+          const row = desk.candidate(ref);
+          if (row) versions.set(ref, row.version);
+        }
         ledger.internal("planning");
-        return bounded(action.signal, ledger, signal => choose(context, signal));
+        return structuredClone(await bounded(action.signal, ledger, signal => choose(context, signal)));
       });
     } catch (error) {
       return error instanceof Blocked ? error.reason : held;
     } finally {
       planning = undefined;
     }
-    if (action.signal.aborted || closed) return stop;
+    if (action.signal.aborted || closed || !isPlainRecord(answer)) return stop;
+    if ("clueRef" in answer && (typeof answer.clueRef !== "string" || !offeredClues.has(answer.clueRef))) return stop;
+    if ("candidateRef" in answer) {
+      const ref = answer.candidateRef;
+      if (typeof ref !== "string" || !versions.has(ref) || desk.candidate(ref)?.version !== versions.get(ref)) return stop;
+    }
     if (exact(answer, ["finish"]) && answer.finish === true) return finish();
     if (exact(answer, ["kind", "candidateRef"])) {
       const done = await match(answer);
@@ -496,7 +544,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     } catch { return; }
   }
 
-  return { approve, withdraw, changeSettings, view, request, run, retry, recheck, confirmFailure, report, step,
+  return { approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step,
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

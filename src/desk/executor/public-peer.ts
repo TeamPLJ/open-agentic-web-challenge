@@ -236,6 +236,8 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   }
 
   return { delegate, connect, accepts, call, completed: () => phases.slice(0, completed),
+    callsToResult: () => phases.length - completed + 1,
+    supports: (name: Tool) => available === undefined || available.includes(name),
     next: () => phases[completed] ?? "tools/call",
     discard: (settings: boolean) => {
       if (settings) peer.changeSettings();

@@ -933,3 +933,118 @@ test("an unrelated site error never discards an already paid response from the o
   assert.equal(reads.progress().investigated, 1);
   assert.equal(reads.report().used.remote, 12);
 });
+
+test("D17 cannot request more calls for a lookup that another fixed limit prevents", async t => {
+  for (const mode of ["no agent", "one agent", "no increment", "not enough setup"]) await t.test(mode, async t => {
+    const config = settings(0, mode === "not enough setup" ? 5 : 6);
+    if (mode === "no agent") config.limits.agent = config.maximum.agent = 0;
+    if (mode === "one agent") config.limits.agent = config.maximum.agent = 1;
+    if (mode === "no increment") {
+      config.limits.agent = 0;
+      config.add.agent = 0;
+    }
+    const { reads, allow, calls, clues } = await open(t, { config, addresses: [urls[0]] });
+    allow("VIDEO");
+    assert.equal(reads.continuation(), undefined);
+    assert.equal(reads.progress().state, "HOLD");
+    assert.equal((await reads.step(async () => assert.fail("unreachable plan"))).state, "HOLD");
+    assert.equal(calls.length, 0);
+    if (mode === "one agent") {
+      // The tab already has a valid planner answer. Only the peer selection is still needed.
+      const handle = reads.request(clues("VIDEO")[0]);
+      assert.ok(handle);
+      for (let i = 0; i < 3; i++) {
+        const offer = reads.continuation()!;
+        assert.equal(offer.change.limit, "remote");
+        assert.equal((await reads.resume(offer)).state, i === 2 ? "MATCH" : "OVER_BUDGET");
+      }
+      assert.equal(reads.report().used.agent, 1);
+      assert.equal(calls.length, 6);
+    }
+  });
+});
+
+test("D17 skips a cold peer that cannot finish and resumes the prepared peer exactly once", async t => {
+  const { reads, allow, perform, clues, sent } = await open(t, { config: settings(6, 7) });
+  allow("SOCIAL");
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  assert.equal((await perform(a)).state, "MATCH");
+  const cold = reads.request(clues("SOCIAL")[0]);
+  const warm = reads.request(b);
+  assert.ok(cold && warm);
+  const offer = reads.continuation()!;
+  assert.equal(offer.site, "VIDEO");
+  assert.equal(offer.remainingWork, 1);
+  assert.equal((await reads.resume(offer)).state, "MATCH");
+  assert.deepEqual(sent().map(call => call.site), ["VIDEO", "VIDEO"]);
+  assert.equal(reads.report().used.remote, 7);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+});
+
+test("discovery rules out all other requests needing the same absent tool", async t => {
+  const { reads, allow, perform, clues, calls } = await open(t, { config: settings(5, 8),
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.phase !== "tools/list") return response;
+      const data = await response.json();
+      data.result.tools.pop();
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  const [a, b] = clues("VIDEO");
+  assert.deepEqual(await perform(a), { state: "END_CLUE", code: "UNSUPPORTED" });
+  assert.equal(reads.request(b), undefined);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(calls.length, 5);
+});
+
+test("R05 cannot restore a route excluded from this decision by editing its view", async t => {
+  const { reads, allow, clues, perform, calls } = await open(t, { config: settings(7) });
+  allow("SOCIAL");
+  allow("VIDEO");
+  const [unprepared] = clues("SOCIAL");
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  const attempt = await reads.step(async context => {
+    assert.deepEqual(context.clues.map(c => c.site), ["VIDEO"]);
+    context.clues.push({ ...unprepared, tried: [] });
+    return unprepared;
+  });
+  assert.equal(attempt.state, "STOP");
+  assert.equal(calls.length, 6);
+  assert.equal(reads.report().remaining, 1);
+  assert.equal((await reads.step(async () => clues("VIDEO")[0])).state, "MATCH");
+  assert.equal(calls.length, 7);
+  assert.ok(calls.every(call => call.site === "VIDEO"));
+});
+
+test("R05 cannot rebind a pending decision to a candidate replaced while it was thinking", async t => {
+  const { reads, allow, clues, perform, sent, candidate, desk } = await open(t, { aliases: ["demo"],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.body?.params?.arguments?.alias !== "demo") return response;
+      const data = await response.json();
+      data.result.structuredContent.posts[0].version = 2;
+      return received(response.url, data);
+    } });
+  allow("VIDEO");
+  const [a, , alias] = clues("VIDEO");
+  const first = await perform(a);
+  assert.ok("rows" in first && first.rows);
+  const ref = first.rows[0].candidate;
+  const entered = deferred(), wait = deferred();
+  const planning = reads.step(async context => {
+    assert.ok(context.publicRefs.includes(ref));
+    entered.release();
+    await wait.ready;
+    return candidate(ref);
+  });
+  await entered.ready;
+  assert.equal((await perform(alias)).state, "MATCH");
+  assert.equal(desk.candidate(ref)?.version, 2);
+  wait.release();
+  assert.equal((await planning).state, "STOP");
+  assert.equal(sent().length, 2);
+});

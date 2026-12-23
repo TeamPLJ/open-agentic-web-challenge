@@ -88,6 +88,20 @@ export function createReadLedger(config: Limits, statusReads = 0) {
     return checkBudget(input);
   }
 
+  // A feasibility check for D17 only. No permission is issued and neither the
+  // actual R06 limits nor the R08 balance change until a fresh user decision.
+  function obstacle(delegate: string | undefined, remoteCalls: number, agentCalls: number) {
+    const input = project(delegate);
+    input.remoteStep = remoteCalls > 0;
+    input.projected.remote += remoteCalls;
+    input.projected.agent += agentCalls;
+    if (!restored) {
+      for (const key of adjustable) if (add[key] > 0) input.limits[key] = maximum[key];
+    }
+    const result = judge(input);
+    return "allowed" in result ? undefined : result;
+  }
+
   function preview(phase: Phase, site: Site, delegate: string) {
     const input = project(delegate, true);
     const result = judge(input);
@@ -183,7 +197,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   function availableMs() {
     return Math.max(1, Math.min(2_147_483_647, Math.ceil(limits.seconds * 1000 - runningMs())));
   }
-  return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, budget,
+  return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, obstacle, budget,
     internal, remote, run, extension, extend, transfer, report, availableMs };
 }
 

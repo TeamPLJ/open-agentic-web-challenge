@@ -50,6 +50,7 @@ try {
         const config = localLimits();
         config.limits.remote = ${["both", "rate"].includes(setup) ? 16 : 6};
         config.maximum.remote = ${["both", "rate"].includes(setup) ? 16 : 8};
+        ${setup === "fixed" ? "config.maximum.agent = config.limits.agent = 2;" : ""}
         const fixture = new Map();
         for (const site of ["VIDEO", "SOCIAL"]) fixture.set(site, {
           site, tab: "T", account: "A", space: 1, session: "S", expires: Date.now() + 60000,
@@ -191,10 +192,18 @@ try {
   assert.equal(sent.length, after + 12);
   assert.deepEqual(sent.slice(after).filter(s => s.phase === "tools/call").map(s => s.origin),
     ["https://video.example", "https://social.example"]);
+  setup = "fixed";
+  const fixed = sent.length;
+  await begin();
+  await see("Public posts checked: 1");
+  assert.match(await page.locator("#lookup-error").innerText(), /Frame.*agent calls/i);
+  assert.doesNotMatch(await checks.innerText(), /additional allowance required/);
+  assert.equal(await checks.locator("button").count(), 0);
+  assert.equal(sent.length, fixed + 6);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);
-  console.log("PASS D17: origin, two loopback peers, view, double click, live withdrawal, 429, settings, window, mobile.");
+  console.log("PASS D17: origin, two loopback peers, view, double click, live withdrawal, 429, fixed limit, settings, window, mobile.");
 } finally {
   server.kill();
   for (const local of servers) { local.close(); local.closeAllConnections(); }
