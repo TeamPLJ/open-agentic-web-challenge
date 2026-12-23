@@ -136,6 +136,7 @@ function judge(input: unknown): WriteOutcome {
  *   on UNKNOWN_OUTCOME or INVALID.
  * - After INVALID, look up the original number if the response caused it, not if
  *   the record did: check the saved record's `site` and `requestId` to tell.
+ *   `sendWrite` does this by judging that record again with `null`.
  * - Pass `null` only for a lost connection, which any throw or abort after `fetch`
  *   was called is. `attempted: false` means it was not called.
  * - An HTTP error body is not a rejection: passed as it is, it is INVALID and the

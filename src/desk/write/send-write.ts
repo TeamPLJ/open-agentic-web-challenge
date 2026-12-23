@@ -166,10 +166,7 @@ export type WriteResult =
       attempted: true;
       remaining: number;
       calls: 1;
-      /**
-       * The R10 judgment of this call, as `updateCard` takes it: a confirmed receipt, REJECTED or
-       * UNKNOWN_OUTCOME. It is INVALID only when the attempt record itself cannot be judged.
-       */
+      /** The R10 judgment of this call, as `updateCard` takes it: a confirmed receipt, REJECTED or UNKNOWN_OUTCOME. */
       outcome: WriteOutcome;
     };
 
@@ -383,15 +380,23 @@ function mayReport(input: WriteInput, tab: TabOriginal): boolean {
 
 const RESET = Symbol("reset");
 
+function isInvalid(outcome: WriteOutcome): boolean {
+  return "state" in outcome && outcome.state === "INVALID";
+}
+
+/** R10's judgment of this attempt with `response` as the reply of its one call. */
+function judgeAttempt(attempt: Attempt, response: unknown): WriteOutcome {
+  const { site, requestId } = attempt;
+  return judgeWriteOutcome({ attempt, site, requestId, attempted: true, response });
+}
+
 /**
- * R10's judgment of the one call. A reply it cannot accept is dropped and the attempt is judged as
- * unanswered, so it keeps its original number for a lookup. An incomplete record stays INVALID.
+ * A reply R10 cannot accept is dropped and the attempt is judged as unanswered, so it keeps its
+ * original number for a lookup.
  */
 function judgeSent(attempt: Attempt, response: unknown): WriteOutcome {
-  const { site, requestId } = attempt;
-  const judge = (reply: unknown) => judgeWriteOutcome({ attempt, site, requestId, attempted: true, response: reply });
-  const outcome = judge(response);
-  return "state" in outcome && outcome.state === "INVALID" ? judge(null) : outcome;
+  const outcome = judgeAttempt(attempt, response);
+  return isInvalid(outcome) ? judgeAttempt(attempt, null) : outcome;
 }
 
 /**
@@ -430,6 +435,9 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     requestId: body.requestId,
   };
 
+  // A record R10 cannot judge would leave even a real receipt unusable, so it is not sent.
+  if (isInvalid(judgeAttempt(attempt, null))) return stop(input);
+
   // The attempt is saved before the call, with quota and approval in the same unit.
   const reserved = ports.reserve({ attempt, approval: input.approval });
   if (reserved === null) return stop(input);
@@ -444,9 +452,9 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
     ports.invalidate?.();
   }
   const outcome = judgeSent(attempt, settled === RESET ? null : settled);
-  const settledBySite = "response" in outcome || outcome.state === "REJECTED";
+  const answeredBySite = "response" in outcome || outcome.state === "REJECTED";
   return {
-    state: settledBySite ? "SENT" : "UNRESOLVED",
+    state: answeredBySite ? "SENT" : "UNRESOLVED",
     args: body,
     site: binding.site,
     requestId: body.requestId,

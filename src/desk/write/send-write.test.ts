@@ -572,13 +572,11 @@ test("a reply that cannot be accepted leaves the original attempt unresolved as 
   }
 });
 
-test("an attempt record that cannot be judged stays INVALID, with no number to look up", async () => {
+test("an attempt record that cannot be judged is not reserved or sent", async () => {
   const input = example1();
   input.approval = { ...input.approval, binding: { ...input.approval.binding, account: " " } };
   input.current = { ...input.current, account: " " };
-  for (const reply of [RECEIPT, null]) {
-    assert.deepStrictEqual(await sentWith(reply, structuredClone(input)), { state: "UNRESOLVED", outcome: { state: "INVALID" } });
-  }
+  await assertStopsWithNoCall(input);
 });
 
 test("after an UNRESOLVED result, retrying the same request sends nothing", async () => {
