@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Victim desk</title>
   <link rel="stylesheet" href="chat.css">
-  <script type="module" src="chat/ui/main.js"></script>
+  <script type="module" src="desk/chat/ui/main.js"></script>
 </head>
 <body>
   <main>
@@ -13,6 +13,11 @@
 
     <section id="model-settings" aria-label="Model settings">
       <h2>Model settings</h2>
+      <ul id="model-notice">
+        <li>Your key is sent only to the provider you select.</li>
+        <li>Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.</li>
+        <li>The default model route also uses real tools and the network.</li>
+      </ul>
       <form id="settings-form">
         <label for="model-mode">Mode</label>
         <select id="model-mode" autocomplete="off">

@@ -15,9 +15,9 @@ function open(route: () => unknown = () => ({ route: "direct", ready: true }), a
       configured.push(input);
       return route() as ModelRoute;
     },
-    runAgent: async (input) => {
+    runAgent: async (input, options) => {
       sent.push(input);
-      return agent(input);
+      return agent(input, options);
     },
   });
   return { session, configured, sent };

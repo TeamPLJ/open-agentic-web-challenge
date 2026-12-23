@@ -22,8 +22,12 @@ export async function send(store: ChatStore, message: string): Promise<boolean> 
     if (!store.view.error) showState(store, { state: "RESET" });
     return true;
   };
+  const call = new AbortController();
+  store.calls.add(call);
   try {
-    const result = await store.deps.runAgent(output);
+    // A copy: what R05 does to it does not reach the next call.
+    const modelRoute = store.route && { ...store.route };
+    const result = await store.deps.runAgent(output, { signal: call.signal, ...(modelRoute && { modelRoute }) });
     if (dropped()) return false;
     if (!isPlainRecord(result)) return refuse(store, { state: "STOP" });
     const { reply, state, code } = result;
@@ -35,5 +39,7 @@ export async function send(store: ChatStore, message: string): Promise<boolean> 
   } catch {
     if (!dropped()) showCallFailure(store);
     return false;
+  } finally {
+    store.calls.delete(call);
   }
 }
