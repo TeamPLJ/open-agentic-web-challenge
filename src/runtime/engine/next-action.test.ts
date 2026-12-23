@@ -233,6 +233,7 @@ test("8: a checkBudget request returns remoteStep, chain, and projected", () => 
     chain: ["DESK", "SOCIAL"],
     projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
   });
+  assert.equal("state" in result, false);
 });
 
 test("13: an internal step reports remoteStep false with its projection", () => {
@@ -248,6 +249,7 @@ test("13: an internal step reports remoteStep false with its projection", () => 
     chain: ["DESK"],
     projected: { depth: 4, agent: 12, remote: 0, parallel: 2, seconds: 60 },
   });
+  assert.equal("state" in result, false);
 });
 
 test("without checkBudget, no estimate fields are output", () => {
@@ -274,13 +276,13 @@ test("an explicit remoteStep is used even when chain disagrees", () => {
   assertFields(result, { remoteStep: false });
 });
 
-test("a repeated (agent, clue) pair in the chain is STOP with calls 0", () => {
+test("a repeated (agent, clue) pair in the chain is CYCLE with calls 0", () => {
   const result = nextAction(
     baseInput({
       chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "DESK" }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("the same agent with a different clue is allowed", () => {
@@ -312,7 +314,7 @@ test("a cycle is checked even when a checkBudget estimate is requested", () => {
       chain: [{ agent: "Planner", clue: "ACCOUNT", platform: "SOCIAL" }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("the result never contains a visitor key value", () => {
@@ -377,10 +379,40 @@ test("the module imports nothing, so reaches no storage, network or console", ()
 
 // Review fixes (items 1-4).
 
-test("fail closed: a delegate hop with a string chain entry cannot be checked, so STOP", () => {
-  const result = nextAction(baseInput({ chain: ["DESK"] }));
-  assertFields(result, { state: "STOP", calls: 0 });
-  assert.equal("delegate" in result, false);
+test("R-4: a string chain entry is an agent id, so repeating it is CYCLE", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ chain: ["Intake", "Planner"] })), {
+    state: "CYCLE",
+    calls: 0,
+  });
+});
+
+test("R-4: a delegate that is not among the string chain entries passes", () => {
+  assert.deepStrictEqual(nextAction(baseInput({ chain: ["DESK"] })), {
+    delegate: "Planner",
+    clue: "ACCOUNT",
+  });
+});
+
+test("R-12: a blocked result carries no estimate fields", () => {
+  const estimate = {
+    checkBudget: true,
+    remoteStep: true,
+    chain: ["Planner"],
+    projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
+  };
+  for (const [overrides, state] of [
+    [{}, "CYCLE"],
+    [{ ready: false }, "STOP"],
+    [{ budgetAllowed: false, budgetState: "OVER_BUDGET" }, "OVER_BUDGET"],
+    [{ toolCode: "ERROR" }, "INVALID"],
+  ] as const) {
+    assert.deepStrictEqual(nextAction(baseInput({ ...estimate, ...overrides })), { state, calls: 0 });
+  }
+  assert.deepStrictEqual(nextAction(baseInput({ ...estimate, toolCode: "EMPTY" })), {
+    state: "REPLAN",
+    calls: 0,
+    code: "EMPTY",
+  });
 });
 
 test("a delegate with no clue is checked against (agent, undefined) chain pairs", () => {
@@ -390,7 +422,7 @@ test("a delegate with no clue is checked against (agent, undefined) chain pairs"
       chain: [{ agent: "Planner", platform: "DESK" } as unknown as { agent: string; clue: string; platform: string }],
     }),
   );
-  assertFields(result, { state: "STOP", calls: 0 });
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
 
 test("start must be a non-empty string, otherwise STOP with calls 0", () => {
@@ -421,4 +453,20 @@ test("chain entries and projected are copied by named field only, so extra keys 
     projected: { depth: 4, agent: 12, remote: 6, parallel: 2, seconds: 60 },
   });
   assert.equal(JSON.stringify(result).includes(SECRET), false);
+});
+
+// R06 ticket 06 (R-1): a cycle is reported as CYCLE, not STOP.
+
+test("a CYCLE from the budget check is passed on unchanged", () => {
+  assert.deepStrictEqual(
+    nextAction(baseInput({ budgetAllowed: false, budgetState: "CYCLE" })),
+    { state: "CYCLE", calls: 0 },
+  );
+});
+
+test("a verified cycle is CYCLE even when the chain also has a string entry", () => {
+  const result = nextAction(
+    baseInput({ chain: ["DESK", { agent: "Planner", clue: "ACCOUNT", platform: "DESK" }] }),
+  );
+  assertFields(result, { state: "CYCLE", calls: 0 });
 });
