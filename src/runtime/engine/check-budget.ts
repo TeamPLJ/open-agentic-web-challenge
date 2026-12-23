@@ -27,7 +27,7 @@ export type BudgetResult = BudgetAllowed | BudgetBlocked;
 const LIMIT_KEYS = ["depth", "agent", "remote", "parallel", "seconds"] as const;
 
 // R-3: wrong shapes are INVALID. A missing (undefined) value is not a shape error; it is handled below.
-// projected values must be finite numbers; limit values must be integers.
+// projected values must be integers; limit values must be integers.
 function hasValidShape(input: BudgetInput): boolean {
   const { restored, remoteStep, chain, projected, limits } = input;
   if (typeof restored !== "boolean" || typeof remoteStep !== "boolean") return false;
@@ -35,7 +35,7 @@ function hasValidShape(input: BudgetInput): boolean {
   if (typeof projected !== "object" || projected === null || Array.isArray(projected)) return false;
   if (typeof limits !== "object" || limits === null || Array.isArray(limits)) return false;
   const projectedOk = LIMIT_KEYS.every(
-    (key) => projected[key] === undefined || (typeof projected[key] === "number" && Number.isFinite(projected[key])),
+    (key) => projected[key] === undefined || Number.isInteger(projected[key]),
   );
   const limitsOk = LIMIT_KEYS.every((key) => limits[key] === undefined || Number.isInteger(limits[key]));
   return projectedOk && limitsOk;
@@ -76,10 +76,7 @@ export function checkBudget(input: BudgetInput): BudgetResult {
   }
 
   // Remote-only blocks. A restored tab's general remote limit is 0 (fixed test 14).
-  if (remoteStep && restored) {
-    return { state: "OVER_BUDGET", limit: "remote" };
-  }
-  if (remoteStep && (projected.remote < 1 || projected.remote > limits.remote)) {
+  if (remoteStep && (restored || projected.remote < 1 || projected.remote > limits.remote)) {
     return { state: "OVER_BUDGET", limit: "remote" };
   }
 
