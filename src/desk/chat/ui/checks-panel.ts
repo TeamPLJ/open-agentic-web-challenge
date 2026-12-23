@@ -9,6 +9,8 @@ const reasons = {
   MATERIAL: "reference material missing or expired", CHANGED: "target changed",
   UNKNOWN: "incomplete check or unknown failure", BUDGET: "additional allowance required",
   LIMIT: "limit reached", PENDING: "not yet checked", RUNNING: "not finished",
+  EMPTY: "no public result", DENIED: "lookup denied", UNSUPPORTED: "unsupported lookup",
+  LOOKUP_FAILED: "lookup failed",
 };
 
 /** D17 displays only the confirmed scope and outstanding work. Never render model text as a result. */
@@ -19,6 +21,10 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     report.performed.length + ". Not checked: " + report.skipped.length + ".";
   area.replaceChildren(summary);
   const counts = new Map<string, number>();
+  for (const item of report.unchecked) {
+    const reason = (item.site === "SOCIAL" ? "Weave" : "Frame") + " — " + reasons[item.reason];
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
   for (const item of report.skipped) {
     const reason = (item.kind === "COPY" ? "Copy" : "Face") + " — " + reasons[item.reason];
     counts.set(reason, (counts.get(reason) ?? 0) + 1);

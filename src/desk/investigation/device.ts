@@ -2,7 +2,7 @@ import { isExactText, isPlainRecord } from "../eligibility/check-eligibility.ts"
 import type { Row } from "../candidates/dedup-candidate.ts";
 
 export type Kind = "COPY" | "FACE_PAST";
-export type Choice = { material: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
+export type Choice = { material?: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
 export type Reference = {
   ref: string; purpose: "HASH" | "FACE_PAST"; released: true;
   source: Choice["source"]; allowed: boolean; consented: boolean;

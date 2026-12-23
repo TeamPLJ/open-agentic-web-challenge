@@ -10,7 +10,7 @@ import { Device } from "../../investigation/device.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
-export function investigationPanel(sessions: ReadonlyMap<Site, Context>): Panel {
+export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>): Panel {
   return () => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
@@ -137,9 +137,13 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Context>): Panel 
         captures.push({ site: site.value, ocr, edited: alias.value, confirmed: true });
       }
       const intimate = data.get("intimate");
-      desk = startInvestigation({ caseId, person: crypto.randomUUID(), subject: data.get("subject"), region: data.get("region"),
+      const owner = { caseId, person: crypto.randomUUID() };
+      desk = startInvestigation({ ...owner, subject: data.get("subject"), region: data.get("region"),
         type: types[0], types, intimate: intimate === "unknown" ? null : intimate === "yes",
-        addresses: addresses.value.split(/\r?\n/), captures }, key => sessions.get(key));
+        addresses: addresses.value.split(/\r?\n/), captures }, key => {
+          const session = sessions.get(key);
+          return session && { ...session, ...owner };
+        });
       if ("state" in desk) {
         status.textContent = desk.state === "GUIDANCE" ? "This route is for adults in the US acting for themselves. No lookup started."
           : "Check your answers. No lookup started.";
@@ -153,11 +157,14 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Context>): Panel 
       for (const key of ["SOCIAL", "VIDEO"] as const) {
         const scope = data.get(key);
         if (scope !== "TARGETS" && scope !== "LIST") continue;
-        const refs = desk.authorize(key, { lookup: true, scope, explore: scope === "LIST" });
-        if (!refs.length) notes.push((key === "VIDEO" ? "Frame" : "Weave") + ": waiting for a verified site session.");
+        desk.authorize(key, { lookup: true, scope, explore: scope === "LIST" });
+        if (!desk.publicScope(key)) notes.push((key === "VIDEO" ? "Frame" : "Weave") + ": waiting for a verified site session.");
       }
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
-        if (data.has(field) && !device.installed(kind)) notes.push(label + " check not performed: module unavailable.");
+        if (!data.has(field)) continue;
+        desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
+        notes.push(label + (device.installed(kind) ? " check pending: reference material required."
+          : " check not performed: module unavailable."));
       }
       clearCapture();
       addresses.value = "";

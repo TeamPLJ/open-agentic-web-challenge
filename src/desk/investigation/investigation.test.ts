@@ -1,4 +1,6 @@
 import { bindIntake } from "./intake.ts";
+import { readFileSync } from "node:fs";
+import { selectVideoTool } from "../../platform/video-agent/index.ts";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { checkEligibility } from "../eligibility/check-eligibility.ts";
@@ -461,5 +463,173 @@ test("withdrawing during a face check aborts just that work and keeps an indepen
   assert.equal(await running, undefined);
   assert.deepEqual(destroyed, ["FACE_PAST"]);
   assert.deepEqual(desk.progress(policy).performed.map(item => item.kind), ["COPY"]);
+  desk.close();
+});
+
+test("a newly started lookup still cannot revive a known private or older version", () => {
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: ref } = candidate(desk, 3);
+  desk.unavailable(ref, 4);
+  for (const version of [1, 3, 4]) {
+    const plan = desk.plan(byUrl, remote);
+    assert.ok("purpose" in plan);
+    assert.equal(desk.receive(plan, { ...post, version }), undefined);
+  }
+  assert.equal(desk.progress(policy).investigated, 0);
+  assert.equal(candidate(desk, 5).version, 5);
+  desk.close();
+});
+
+test("finish accounts for every authorized clue, before and after the first result", () => {
+  const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+  const refs = desk.authorize("VIDEO", consent);
+  assert.equal(desk.finish(remote).state, "REPLAN");
+  const get = (n: number) => {
+    const plan = desk.plan({ ...byUrl, clueRef: refs[n].clueRef }, remote);
+    assert.ok("purpose" in plan);
+    const row = desk.receive(plan, { ...post, postId: String(51 + n) });
+    assert.ok(row);
+    return row;
+  };
+  const first = get(0);
+  assert.equal(desk.finish(remote).state, "REPLAN");
+  assert.equal(desk.finish({ ...remote, limits: zero, extendable: ["remote"] }).state, "CONTINUE");
+  get(1);
+  desk.unavailable(first.candidate, 2);
+  const end = desk.finish(remote);
+  assert.equal(end.state, "HOLD");
+  assert.equal(end.unchecked[0]?.reason, "CHANGED");
+  assert.equal(end.investigated, 1);
+});
+
+test("concurrent replies cannot hide a newer removal; equal versions still refresh D09 facts", () => {
+  for (const visible of [false, true]) {
+    const desk = open();
+    desk.authorize("VIDEO", consent);
+    const { candidate: ref } = candidate(desk);
+    const next = () => {
+      const plan = desk.plan(byUrl, remote);
+      assert.ok("purpose" in plan);
+      return plan;
+    };
+    let invalidations = 0;
+    desk.onDiscard(ref, 1, () => invalidations++);
+    desk.receive(next(), { ...post, conflict: true });
+    assert.deepEqual(desk.evidence(ref), { state: "HOLD" });
+    assert.equal(invalidations, 1);
+    const a = next(), b = next();
+    desk.receive(a, { ...post, version: 2 });
+    desk.onDiscard(ref, 2, () => invalidations++);
+    desk.receive(b, { ...post, version: 3, public: visible });
+    assert.equal(invalidations, 2);
+    const result = desk.evidence(ref);
+    if (visible) {
+      assert.ok("qualified" in result);
+      assert.equal(result.basisVersion, 3);
+    } else assert.deepEqual(result, { state: "HOLD" });
+    desk.close();
+  }
+});
+
+test("only the selected address reaches P03 and a failed clue has its own final reason", async () => {
+  const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+  const [first, second] = desk.authorize("VIDEO", consent);
+  const plan = desk.plan({ ...byUrl, clueRef: second.clueRef }, remote);
+  assert.ok("purpose" in plan);
+  const agent = JSON.parse(readFileSync(new URL("../../platform/video-agent/video.network.json", import.meta.url), "utf8")).tools[0];
+  const calls: unknown[] = [];
+  const selected = await selectVideoTool(plan, {
+    agent, mcpUrl: "http://127.0.0.1:4312/mcp", available: ["get_post_public"], current: () => true,
+    propose: async request => {
+      calls.push(request.target);
+      return { action: "get_post_public", args: request.target };
+    },
+  });
+  assert.deepEqual(calls, [{ service: "VIDEO", postId: "52" }]);
+  assert.deepEqual(selected, { action: "get_post_public", args: calls[0] });
+  desk.receive(plan, { ...post, postId: "52" });
+  const remaining = desk.plan({ ...byUrl, clueRef: first.clueRef }, remote);
+  assert.ok("purpose" in remaining);
+  desk.failed(remaining, "ERROR");
+  const report = desk.finish(remote);
+  assert.equal(report.investigated, 1);
+  assert.deepEqual(report.unchecked, [{ site: "VIDEO", reason: "UNKNOWN" }]);
+  assert.equal(report.state, "HOLD");
+});
+
+test("no ready material means no core access; a model switch invalidates an already checked reference", async t => {
+  const { calls, module } = fake(t, ["COPY"]);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  desk.request("COPY", { source: "COPY", consented: true });
+  assert.equal(desk.progress(policy).skipped[0]?.reason, "MATERIAL");
+  assert.equal(calls.length, 0);
+  desk.request("COPY", copy);
+  await desk.match({ kind: "COPY", candidateRef }, policy);
+  let approvals = 1;
+  desk.onDiscard(candidateRef, 1, () => approvals--);
+  module.current = scope => {
+    const changed = receipt(scope);
+    changed.evaluation.modelVersion = "m2";
+    return changed;
+  };
+  assert.equal(desk.progress(policy).performed.length, 0);
+  assert.equal(approvals, 0);
+  assert.equal(calls.length, 1);
+  desk.close();
+});
+
+test("a delayed peer reply does not erase a later conflict at the same post version", () => {
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const before = desk.plan(byUrl, remote);
+  const after = desk.plan(byUrl, remote);
+  assert.ok("purpose" in before && "purpose" in after);
+  const row = desk.receive(after, { ...post, conflict: true });
+  assert.ok(row);
+  desk.receive(before, post);
+  assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" });
+  desk.close();
+});
+
+test("a terminal lookup failure does not loop or end another address", () => {
+  const desk = open({ addresses: ["https://video.example/VIDEO/52"] });
+  const refs = desk.authorize("VIDEO", consent);
+  const pick = { ...byUrl, clueRef: refs[0].clueRef };
+  const plan = desk.plan(pick, remote);
+  assert.ok("purpose" in plan);
+  desk.failed(plan, "LOOKUP_FAILED");
+  assert.deepEqual(desk.plan(pick, remote), invalid);
+  assert.equal(desk.finish(remote).state, "REPLAN");
+  assert.ok("purpose" in desk.plan({ ...byUrl, clueRef: refs[1].clueRef }, remote));
+  desk.close();
+});
+
+test("location-free LIST requires a separate choice and makes no candidate or address", () => {
+  const desk = open({ clue: undefined });
+  desk.authorize("VIDEO", { lookup: true, scope: "LIST" });
+  assert.equal(desk.publicScope("VIDEO"), undefined);
+  desk.authorize("VIDEO", { lookup: true, scope: "LIST", explore: true });
+  assert.equal(desk.publicScope("VIDEO"), "LIST");
+  assert.deepEqual(desk.plannerView(policy).publicRefs, []);
+  assert.deepEqual(desk.plan(byUrl, remote), invalid);
+  desk.close();
+});
+
+test("late face module readiness cannot revive a withdrawn choice", async t => {
+  const installed: Kind[] = [];
+  const { calls } = fake(t, installed);
+  const desk = open();
+  desk.authorize("VIDEO", consent);
+  const { candidate: candidateRef } = candidate(desk);
+  desk.request("FACE_PAST", face);
+  assert.equal(desk.progress(policy).skipped[0]?.reason, "NOT_READY");
+  desk.revoke("FACE_PAST");
+  installed.push("FACE_PAST");
+  await desk.match({ candidateRef, kind: "FACE_PAST" }, policy);
+  assert.deepEqual(calls, []);
+  assert.equal(desk.progress(policy).skipped[0]?.reason, "NO_CONSENT");
   desk.close();
 });

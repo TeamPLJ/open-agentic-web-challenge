@@ -32,6 +32,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   invalidate: (candidate: string, kind: Kind) => void) {
   const device = new Device();
   const requested = new Set<Kind>();
+  const waiting = new Map<Kind, "MATERIAL" | "NOT_READY">();
   const permissions = new Map<Kind, Permission>();
   const jobs = new Map<Kind, Map<string, Job>>([["COPY", new Map()], ["FACE_PAST", new Map()]]);
   const expiry = new Map<Kind, ReturnType<typeof setTimeout>>();
@@ -46,6 +47,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   function withdraw(kind: Kind) {
+    waiting.delete(kind);
     const old = permissions.get(kind);
     permissions.delete(kind);
     clearTimeout(expiry.get(kind));
@@ -61,12 +63,19 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     if (kind !== "COPY" && kind !== "FACE_PAST") return;
     withdraw(kind);
     requested.add(kind);
-    if (!sites.length || choice?.consented !== true || !isExactText(choice.material)) return;
+    if (choice?.consented !== true || (kind === "COPY" ? choice.source !== "COPY" :
+      choice.source !== "SELF" || choice.direct !== true)) return;
+    if (!isExactText(choice.material)) {
+      // The user can choose the check before a module exists. A choice by itself is not a grant.
+      waiting.set(kind, device.installed(kind) ? "MATERIAL" : "NOT_READY");
+      return;
+    }
+    if (!sites.length) return;
     const scope = { caseId, grant: crypto.randomUUID(), material: choice.material, kind };
     if (kind === "COPY") {
       // A tab-only copyScope. No fingerprint submission or face grant is issued here.
-      if (choice.source === "COPY") permissions.set(kind, { scope, sites });
-    } else if (choice.source === "SELF" && choice.direct === true) {
+      permissions.set(kind, { scope, sites });
+    } else {
       const face = issueGrant({ caseId, sites, grant: scope.grant, purposes: ["FACE_PAST"], consents: { pastFace: true } });
       if (face.active) permissions.set(kind, { scope, sites, face });
     }
@@ -80,6 +89,8 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   function inspect(kind: Kind, row: Row): Ready | Reason {
+    const missing = waiting.get(kind);
+    if (missing) return missing;
     const permission = permissions.get(kind);
     if (!permission?.sites.includes(row.key[1]) || (kind === "FACE_PAST" && !permission.face?.active)) return "NO_CONSENT";
     const { scope } = permission;
