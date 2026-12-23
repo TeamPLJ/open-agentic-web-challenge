@@ -7,9 +7,10 @@
 // 이 파일은 판단하지 않습니다. 정의에 적힌 것을 칸에 맞게 옮기기만 하고,
 // 중복·미선언 참조·잘못된 이름도 지우거나 고치지 않고 그대로 옮겨 판정 함수가 거절하게 합니다.
 // 정의를 직접 내려받지 않습니다(명세 exclude). R01이 넘긴 definitions만 씁니다.
-// 같은 폴더의 schema.mjs만 가져오고 네트워크 호출·저장·로그 출력이 없어 브라우저에서도 그대로 돌아갑니다.
+// 같은 폴더의 schema.mjs와 judge.mjs만 가져오고 네트워크 호출·저장·로그 출력이 없어 브라우저에서도 그대로 돌아갑니다.
 
 import { isToolEntry } from "./schema.mjs";
+import { NAME_PATTERN } from "./judge.mjs";
 //
 // 자리만 남긴 값 (R03 incoming): R03은 network(단수)와 definition을 넘깁니다.
 // "상대 정의도 같은 검증을 통과한 뒤 조합"하므로, R03이 생기면 그 값을
@@ -85,7 +86,7 @@ function isMcpUrl(url) {
 }
 
 // 에이전트의 tools 목록 항목 하나를 분류합니다.
-//   내부 이름          → references
+//   내부 이름          → references (links·link_slots에 선언한 심볼은 뒤에서 뺌)
 //   "/이름"            → peers (links.json으로 주소를 찾는 협력 네트워크 이름)
 //   http(s) 네트워크   → peers (경로의 마지막 조각이 공개 네트워크 이름, 규격 3.2)
 //   MCP 서버           → mcp (R02 입력 칸에는 없으므로 따로 돌려줌)
@@ -101,7 +102,8 @@ function classifyReference(entry, out) {
     return;
   }
 
-  if (/^[a-z][a-z0-9+.-]*:/i.test(entry)) {
+  // "action:이름"은 주소가 아니라 사이트 동작 이름입니다. 내부 이름으로 옮겨 이름 규칙이 거절하게 합니다.
+  if (/^[a-z][a-z0-9+.-]*:/i.test(entry) && !entry.startsWith("action:")) {
     let url;
     try {
       url = new URL(entry);
@@ -142,6 +144,19 @@ function classifyReference(entry, out) {
 
 // 정의 항목 하나가 에이전트인지 도구인지는 대회 검사기와 같은 기준으로 나눕니다 (schema.mjs isToolEntry).
 //   class(코드 도구)나 toolbox(툴박스 도구)가 있으면 도구, 그 밖의 객체는 instructions가 없어도 에이전트입니다.
+
+// links.json 심볼은 정의에도 선언합니다: links(이름 → 주소) 또는 link_slots (대회 검사기 network.references).
+// 주소 해석은 R02 범위 밖이므로 이름만 모읍니다.
+function linkSymbols(definition) {
+  const symbols = new Set();
+  if (!isPlainObject(definition)) return symbols;
+  const { links, link_slots: slots } = definition;
+  if (isPlainObject(links)) {
+    for (const [name, url] of Object.entries(links)) if (typeof url === "string") symbols.add(name);
+  }
+  if (isPlainObject(slots)) for (const name of Object.keys(slots)) symbols.add(name);
+  return symbols;
+}
 
 // 공개 목록 항목의 hocon 값으로 R01 definitions에서 정의를 찾습니다. 없으면 undefined입니다.
 export function lookupDefinition(network, definitions) {
@@ -196,12 +211,19 @@ export function toDefinitionInput(network, definitions) {
 
   if (out.localRefs.length > 0) resolved = false;
 
+  // 선언된 심볼은 내부 참조가 아니므로 references에서 뺍니다. 이름 규칙에 어긋나면 남겨 거절합니다.
+  const symbols = linkSymbols(definition);
+  const declared = new Set([...agents, ...tools]);
+  const references = out.references.filter(
+    (name) => declared.has(name) || !symbols.has(name) || !NAME_PATTERN.test(name),
+  );
+
   return {
     input: {
       front,
       agents,
       tools,
-      references: out.references,
+      references,
       peers: out.peers,
       resolved,
       code,

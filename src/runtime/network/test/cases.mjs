@@ -116,6 +116,12 @@ export function mcpStyleDeskDefinition() {
   };
 }
 
+// 가상 DESK는 협력 사이트를 "/이름"으로 적으므로 통과해도 이 경고가 남습니다.
+export const DESK_WARNINGS = Object.freeze([
+  { level: "WARN", rule: "peer.same_site", path: "input.peers[0]" },
+  { level: "WARN", rule: "peer.same_site", path: "input.peers[1]" },
+]);
+
 export const DESK_ENTRY =Object.freeze({ name: "DESK", front_man: "Intake", hocon: "desk.network.json" });
 
 const desk = () => ({ ...DESK_ENTRY });

@@ -67,7 +67,7 @@ describe("스키마 검증과 판정의 연결 (checkPublicNetworks)", () => {
     delete definition.tools[2].instructions;
     const result = run(definition);
     assert.deepEqual(result.output, { start: "Intake", available: ["SOCIAL", "VIDEO"] });
-    assert.deepEqual(rules(result.problems, "WARN"), ["instructions.missing"]);
+    assert.deepEqual(rules(result.problems, "WARN"), ["instructions.missing", "peer.same_site"]);
   });
 
   test("스키마는 통과해도 판정이 거절하면 정의 거절", () => {

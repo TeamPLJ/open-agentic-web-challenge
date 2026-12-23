@@ -33,7 +33,7 @@
 | `front` | 공개 목록의 `front_man` 그대로 |
 | `agents` | 정의 `tools[]` 항목 중 `class`·`toolbox`가 없는 것의 `name` (검사기와 같은 분류, 순서·중복 그대로) |
 | `tools` | 정의 `tools[]` 항목 중 `class`(코드 도구)나 `toolbox`(툴박스 도구)가 있는 것의 `name` |
-| `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로) |
+| `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로). 정의의 `links`(이름 → 주소)나 `link_slots`에 선언한 심볼은 해석하지 않고 뺍니다 |
 | `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름. MCP 주소는 제외(경로가 비었거나 경로에 `mcp` 조각이 있음, 주소에 `//mcp.`나 `.mcp.`가 있음) |
 | `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·도구 목록의 서버 파일 경로(`/a/b.hocon`)·어디에 있든 `file:` 주소 값이 없으면 `true` |
 | `code` | `tools[]` 항목 중 하나라도 `class`가 있으면 `true` |
@@ -43,6 +43,8 @@
 ## 판정 규칙
 
 정확히 `resolved === true`, `code === false` · 에이전트·도구·참조 이름은 Neuro SAN 이름 규칙(`NAME_PATTERN`) · 협력 사이트 이름은 대회 네트워크 이름 규칙(`PEER_NAME_PATTERN`, `.` 허용, `.json`·`.hocon`으로 끝나면 거절) · 에이전트 1개 이상 · 에이전트·도구 이름 전체에서 중복 없음 · `front`는 에이전트 · `references`는 모두 선언된 에이전트나 도구. 통과하면 `{ start, available }`(협력 사이트는 처음 나온 순서로 한 번씩), 아니면 `{ state: "INVALID" }`.
+
+`checkPublicNetworks`는 통과에 영향이 없는 경고도 `problems`에 `{ level: "WARN", rule, path }`로 덧붙입니다: `front.not_first`(`front_man`이 정의의 첫 항목이 아님) · `peer.same_site`(`/이름` 형식) · `peer.duplicate`(같은 협력 사이트 이름이 다시 나옴).
 
 `checkPublicNetworks`는 거절 사유를 `problems`에 `{ level: "FAIL", rule, path }`로 덧붙입니다. 처음 어긴 규칙 하나이며 위치는 입력 7칸 기준입니다. 규칙: `input.shape` · `definition.unresolved` · `definition.code` · `name.format` · `agents.empty` · `name.duplicate` · `front.not_agent` · `reference.undeclared`.
 
@@ -64,11 +66,11 @@ node --test "src/runtime/network/test/*.test.mjs"
 
 ## 정해야 할 것
 
-1. Neuro SAN은 `tools[0]`을 front man으로 봅니다. `front_man`과 첫 항목이 달라도 지금은 거절하지 않습니다.
+1. Neuro SAN은 `tools[0]`을 front man으로 봅니다. `front_man`과 첫 항목이 달라도 거절하지 않고 경고만 남깁니다.
 2. `llm_config.class`는 실행 코드로 세지 않고, `commondefs`가 남아 있어도 미전개로 보지 않습니다.
 3. `available`은 정의에 적힌 협력 사이트 전부입니다. 실제 지원 여부는 R03 연결 뒤 걸러야 합니다.
-4. `peers`에 같은 이름이 여러 번 오면 지금은 한 번씩만 내고 통과시킵니다. 거절할지 정해야 합니다.
-5. links.json 심볼(예: `transit`)은 지금 내부 참조로 보고 거절합니다. 검사기는 받으므로, 지원하려면 R01이 links.json을 함께 넘겨야 합니다.
+4. `peers`에 같은 이름이 여러 번 오면 한 번씩만 내고 경고와 함께 통과시킵니다.
+5. links.json에만 있고 정의의 `links`·`link_slots`에 선언하지 않은 심볼은 선언되지 않은 참조로 거절합니다. 받으려면 R01이 links.json을 함께 넘겨야 합니다. 통과한 심볼도 주소를 해석하지 않아 `available`에는 들어가지 않습니다.
 6. 사이트 동작: 검사기는 `website_<이름>`, `action:<이름>`, `site_action:<이름>`, `site_action_<이름>`과 매니페스트가 선언한 이름을 받습니다. R02는 지금 이를 선언되지 않은 참조로 보고 거절합니다.
 7. `lookup_profile` 같은 플랫폼 도구를 정의에 어떻게 적을지: 툴박스 도구(`toolbox`)로 적으면 `tools`에 들어가고, MCP 서술자로 적으면 `tools`·`references` 밖에서 처리됩니다. 시험은 두 모양 모두 통과합니다.
 8. 진입 에이전트에 지시문이 없으면 거절합니다. 검사기는 지시문 있는 에이전트가 하나라도 있으면 통과시키므로 이 항목만 검사기보다 엄격합니다.
