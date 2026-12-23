@@ -89,6 +89,20 @@ describe("checkPublicNetworks: 거절에는 사유가 붙는다", () => {
     assert.doesNotMatch(JSON.stringify(problems), /sk-/);
   });
 
+  test("인자 이름과 MCP 주소에 섞인 값도 사유에 들어가지 않는다", () => {
+    const { problems } = run({
+      change: (d) => {
+        agent(d, "lookup_profile").function.parameters.properties = { alias: {}, "sk-proj-FAKE-SECRET-1234567890": "string" };
+        agent(d, "Planner").tools = [{ url: "ftp://user:sk-proj-FAKE-SECRET@tools.example/mcp" }];
+      },
+    });
+    assert.ok(
+      problems.some((p) => p.rule === "schema.not_object" && p.path === "tools[4].function.parameters.properties[1]"),
+      JSON.stringify(problems),
+    );
+    assert.doesNotMatch(JSON.stringify(problems), /sk-|alias|example/);
+  });
+
   test("통과한 정의에는 사유가 없다", () => {
     const { output, problems } = run();
     assert.deepEqual(output, { start: "Intake", available: ["SOCIAL", "VIDEO"] });

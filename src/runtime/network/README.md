@@ -16,12 +16,12 @@
 
 ## 스키마 검증 기준
 
-대회 검사 프로그램(`conformance/check_site.mjs`)의 network 검사를 따릅니다. 검사기가 FAIL로 보는 것과 런타임이 실행할 수 없는 것만 거절하고, 검사기가 WARN으로 보는 것은 `problems`에 기록만 합니다. 검사기를 통과하는 상대 정의를 R02가 더 엄격하게 거절하지 않기 위해서입니다. `problems`에는 위치와 규칙만 남기고 정의 속 값은 남기지 않습니다.
+대회 검사 프로그램(`conformance/check_site.mjs`)의 network 검사를 따릅니다. 검사기가 FAIL로 보는 것과 런타임이 실행할 수 없는 것만 거절하고, 검사기가 WARN으로 보는 것은 `problems`에 기록만 합니다. 검사기를 통과하는 상대 정의를 R02가 더 엄격하게 거절하지 않기 위해서입니다. `problems`에는 위치와 규칙만 남기고 정의 속 값은 남기지 않습니다. 인자 이름도 정의 속 값이라 `properties[1]`처럼 순번으로 적습니다.
 
 | 수준 | 규칙 |
 |---|---|
 | FAIL | 정의가 `tools` 배열을 가진 객체가 아님 · `instructions`가 문자열이 아님 · 지시문 있는 에이전트가 하나도 없음(검사기 N7) · 진입 에이전트에 지시문 없음(런타임이 모델로 실행함) |
-| FAIL | `function`이 객체가 아님 · `function.description`이 문자열이 아님 · `parameters`가 객체가 아니거나 `type`이 `"object"`가 아님 · JSON Schema 모양 오류(`type`·`properties`·`required`·`items`·`enum`, 깊이 64 초과) |
+| FAIL | `function`이 객체가 아님 · `function.description`이 문자열이 아님 · `parameters`가 객체가 아니거나 `type`이 `"object"`가 아님 · JSON Schema 모양 오류(`type`·`properties`·`required`·`items`·`enum`·`anyOf`·`oneOf`·`allOf`, 깊이 64 초과) |
 | FAIL | `allow`가 객체가 아님 · `sly_data` 규칙이 `true`·`"*"`·그 밖의 잘못된 값(검사기 N11) |
 | FAIL | `tools` 목록 안 객체(MCP 서술자)의 `url`이 없거나 http(s)·경로가 아님, 서술자의 `tools`가 문자열 배열이 아님(검사기 N8) |
 | WARN | 함수 설명 없음 · 진입점이 아닌 에이전트에 지시문 없음 · `parameters.type` 없음 · `required`에 `properties`에 없는 이름 · 툴박스 도구가 `tools`를 가짐 |
@@ -35,7 +35,7 @@
 | `tools` | 정의 `tools[]` 항목 중 `class`(코드 도구)나 `toolbox`(툴박스 도구)가 있는 것의 `name` |
 | `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로) |
 | `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름. MCP 주소는 제외(경로가 비었거나 경로에 `mcp` 조각이 있음, 주소에 `//mcp.`나 `.mcp.`가 있음) |
-| `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·서버 파일 경로(`/a/b.hocon`, `file:`)가 없으면 `true` |
+| `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·도구 목록의 서버 파일 경로(`/a/b.hocon`)·어디에 있든 `file:` 주소 값이 없으면 `true` |
 | `code` | `tools[]` 항목 중 하나라도 `class`가 있으면 `true` |
 
 `networks`는 입력에 넣지 않습니다. R03의 `network`, `definition`은 자리만 남겼습니다(`from-public-list.mjs` 머리말).

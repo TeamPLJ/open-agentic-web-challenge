@@ -46,8 +46,11 @@ const asName = (value) => (typeof value === "string" ? value : malformed(value))
 // HOCON include 문장: include "a.conf", include required("a.conf"), include file(...)/url(...)/classpath(...)
 const INCLUDE_TEXT = /^\s*include\s+(?:required\s*\(|file\s*\(|url\s*\(|classpath\s*\(|")/i;
 
+// 값 전체가 file: 주소인 문자열. "File: …"처럼 공백이 있는 지시문은 세지 않습니다.
+const FILE_URI = /^\s*file:\S+\s*$/i;
+
 function isUnresolvedText(text) {
-  return text.includes("${") || INCLUDE_TEXT.test(text);
+  return text.includes("${") || INCLUDE_TEXT.test(text) || FILE_URI.test(text);
 }
 
 // 정의 전체를 훑어 환경 치환·include·서버 전용 파일 키가 남았는지 봅니다. 사실만 확인하고 판정하지 않습니다.

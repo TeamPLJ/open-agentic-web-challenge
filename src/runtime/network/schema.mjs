@@ -52,9 +52,10 @@ function checkJsonSchema(schema, path, report, depth) {
     if (!isPlainObject(schema.properties)) {
       report("FAIL", "schema.properties", `${path}.properties`);
     } else {
-      for (const [name, child] of Object.entries(schema.properties)) {
-        checkJsonSchema(child, `${path}.properties.${name}`, report, depth + 1);
-      }
+      // 속성 이름은 정의 속 값이므로 위치에는 순번만 남깁니다.
+      Object.values(schema.properties).forEach((child, index) =>
+        checkJsonSchema(child, `${path}.properties[${index}]`, report, depth + 1),
+      );
     }
   }
   if (hasOwn(schema, "required")) {
@@ -80,6 +81,15 @@ function checkJsonSchema(schema, path, report, depth) {
   }
   if (hasOwn(schema, "additionalProperties") && typeof schema.additionalProperties !== "boolean") {
     checkJsonSchema(schema.additionalProperties, `${path}.additionalProperties`, report, depth + 1);
+  }
+  for (const keyword of ["anyOf", "oneOf", "allOf"]) {
+    if (!hasOwn(schema, keyword)) continue;
+    const branches = schema[keyword];
+    if (!Array.isArray(branches) || branches.length === 0) {
+      report("FAIL", "schema.combinator", `${path}.${keyword}`);
+      continue;
+    }
+    branches.forEach((child, index) => checkJsonSchema(child, `${path}.${keyword}[${index}]`, report, depth + 1));
   }
   if (hasOwn(schema, "enum") && (!Array.isArray(schema.enum) || schema.enum.length === 0)) {
     report("FAIL", "schema.enum", `${path}.enum`);
