@@ -1,0 +1,5 @@
+# 정적 호스팅(Netlify, Cloudflare Pages 등) 응답 헤더 예시.
+# 규격 M2·N2: 매니페스트, 네트워크 정의, links.json 모두 다른 출처에서 읽을 수 있어야 합니다.
+/*.json
+  Access-Control-Allow-Origin: *
+  Content-Type: application/json; charset=utf-8
