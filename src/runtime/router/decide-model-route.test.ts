@@ -22,6 +22,36 @@ test("example 1: BYOK with a key and a direct connection takes the BYOK route", 
   });
 });
 
+test("example 2: a peer that changes the router or key stops with no model call", () => {
+  assert.deepStrictEqual(decideModelRoute({ ...BASE, peerChange: true }), { state: "STOP", calls: 0 });
+});
+
+const RESET = { state: "RESET", active: false, cleared: ["session", "grant", "approval", "key"], calls: 0 };
+
+test("example 6: a settings change resets the session, grant, approval and key with no model call", () => {
+  assert.deepStrictEqual(decideModelRoute({ ...BASE, settingsChanged: true }), RESET);
+});
+
+for (const [name, other] of [
+  ["DEFAULT", { mode: "DEFAULT" }],
+  ["BYOK without a key", { keyReady: false }],
+] as const) {
+  test(`a peer change stops and a settings change resets: ${name}`, () => {
+    assert.deepStrictEqual(decideModelRoute({ ...BASE, ...other, peerChange: true }), { state: "STOP", calls: 0 });
+    assert.deepStrictEqual(decideModelRoute({ ...BASE, ...other, settingsChanged: true }), RESET);
+  });
+}
+
+test("a request after a reset carries nothing over from before it", () => {
+  decideModelRoute({ ...BASE, settingsChanged: true });
+  assert.deepStrictEqual(decideModelRoute({ ...BASE, settingsChanged: false }), {
+    route: "BYOK",
+    provider: "model.example",
+    model: "demo",
+    ready: true,
+  });
+});
+
 const SETUP = { state: "SETUP", calls: 0 };
 
 test("example 3: BYOK without a key stops at setup with no model call", () => {
