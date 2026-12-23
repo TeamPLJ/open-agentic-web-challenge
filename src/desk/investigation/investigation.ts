@@ -23,7 +23,7 @@ type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean }
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
 type Lookup = { location?: string; reason?: Outcome; order: number };
-type History = { version?: number; hidden?: boolean; failedAt?: number };
+type History = { version?: number; hidden?: boolean; failedAt?: number; missingAt?: number };
 type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
@@ -203,16 +203,16 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (location && reason !== "CHANGED") {
       const found = [...candidates.values()].find(item =>
         item.authority === authority && JSON.stringify(item.row.key) === location);
+      const history = authority.history.get(location);
+      const missing = hidden || (reason === "EMPTY" && target?.clue === "URL");
+      authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
+        missingAt: Math.max(history?.missingAt ?? 0, missing ? order : 0),
+        hidden: history?.hidden || (missing && (!found || found.order < order)) });
       if (found && found.order > order) {
         if (!prior) authority.outcomes.set(clueRef, { order, reason });
         return;
       }
-      const history = authority.history.get(location);
-      authority.history.set(location, { ...history, failedAt: Math.max(history?.failedAt ?? 0, order),
-        hidden: history?.hidden || hidden || (reason === "EMPTY" && target?.clue === "URL") });
-      for (const [ref, outcome] of authority.outcomes) {
-        if (outcome.location === location) authority.outcomes.set(ref, { location, order, reason: "CHANGED" });
-      }
+      markChanged(authority, location, order);
       if (found) remove(found.row.candidate);
     }
     authority.outcomes.set(clueRef, { order, reason });
@@ -228,11 +228,17 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     rejectClue(checked, reason);
   }
 
-  function hide(authority: Authority, location: string, version: number) {
-    authority.history.set(location, { ...authority.history.get(location), version, hidden: true });
+  function markChanged(authority: Authority, location: string, order = 0) {
     for (const [ref, outcome] of authority.outcomes) {
-      if (outcome.location === location) authority.outcomes.set(ref, { ...outcome, reason: "CHANGED" });
+      if (outcome.location === location) {
+        authority.outcomes.set(ref, { location, order: Math.max(outcome.order, order), reason: "CHANGED" });
+      }
     }
+  }
+
+  function recordChange(authority: Authority, location: string, version: number, hidden: boolean) {
+    authority.history.set(location, { ...authority.history.get(location), version, hidden });
+    markChanged(authority, location);
   }
 
   /** R08 hands back checked public data, never a proposed target or a predicted version. */
@@ -245,26 +251,38 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       rejectClue(checked, reason, location, hidden);
       return undefined;
     };
-    const previous = checked.authority.outcomes.get(checked.clueRef);
-    if (previous?.reason && previous.reason !== "CHANGED" && previous.order > checked.order) return;
     if (post?.site !== plan.site || !isSiteService(post.site, post.service) || !isPostId(post.postId) ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
           post.service !== plan.service || post.postId !== plan.postId)) return reject("UNKNOWN");
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
+    const previous = checked.authority.outcomes.get(checked.clueRef);
     const history = checked.authority.history.get(location);
-    if ((history?.failedAt ?? 0) > checked.order) return reject("CHANGED");
+    const stale = (history?.failedAt ?? 0) > checked.order ||
+      (previous?.reason && previous.reason !== "CHANGED" && previous.order > checked.order);
     // A malformed version cannot order publications. Use the same attempt ordering as a
     // failed lookup, including for private replies that omit a version.
-    if (!isVersion(post.version)) return reject("UNKNOWN", location, post.public === false);
+    if (!isVersion(post.version)) return stale ? reject("CHANGED") : reject("UNKNOWN", location, post.public === false);
     if (history?.version !== undefined && (post.version < history.version ||
         (history.hidden && post.version === history.version))) return reject("CHANGED");
     const last = Math.max(checked.order, previous?.order ?? 0);
     const all = rows();
     if (sources.get(plan.site as Site) !== checked.authority) return;
     const existing = all.find(row => sameKey(row.key, [caseId, post.site, post.service, post.postId]));
+    // Attempt order controls admission, post version controls invalidation. A response that
+    // lost a race with a failed refresh must never create a candidate, but can still establish
+    // that another clue's result is too old. Keep only this bound inside the same live grant.
+    if (stale) {
+      const hidden = post.public !== true || post.code !== "MATCH" ||
+        ((history?.missingAt ?? 0) > checked.order && (!existing || existing.version < post.version));
+      if (hidden || !existing || existing.version < post.version) {
+        recordChange(checked.authority, location, post.version, hidden);
+        if (existing) remove(existing.candidate);
+      }
+      return reject("CHANGED");
+    }
     if (post.public !== true || post.code !== "MATCH") {
       checked.authority.outcomes.set(checked.clueRef, { location, order: last, reason: "CHANGED" });
-      hide(checked.authority, location, post.version);
+      recordChange(checked.authority, location, post.version, true);
       if (existing) remove(existing.candidate);
       return;
     }
@@ -297,7 +315,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   function unavailable(ref: string, version: number) {
     const row = current(ref);
     if (!row || !isVersion(version) || version < row.version) return;
-    hide(candidates.get(ref)!.authority, JSON.stringify(row.key), version);
+    recordChange(candidates.get(ref)!.authority, JSON.stringify(row.key), version, true);
     remove(ref);
   }
 

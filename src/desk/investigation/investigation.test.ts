@@ -977,3 +977,70 @@ test("an empty refresh cannot lower the version floor for a later clue on the sa
     desk.close();
   }
 });
+
+test("late replies still bound the newest safe version across URL and account failure orderings", () => {
+  const orders = ["abc", "acb", "bac", "bca", "cab", "cba"];
+  for (const sequence of orders) for (const source of ["URL", "ACCOUNT"]) {
+    for (const isPublic of [true, false]) for (const failure of ["EMPTY", "LOOKUP_FAILED"]) {
+      for (const version of [3, 5, ...(isPublic ? [] : [4])]) {
+        const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+        const [url, account] = desk.authorize("VIDEO", consent);
+        const attempt = (clue: string) => {
+          const plan = desk.plan({ ...byUrl, clue, clueRef: clue === "URL" ? url.clueRef : account.clueRef }, remote);
+          assert.ok("purpose" in plan);
+          return plan;
+        };
+        const a = attempt(source), b = attempt(source), c = attempt(source === "URL" ? "ACCOUNT" : "URL");
+        let last = "", invalidated = 0;
+        for (const step of sequence) {
+          if (step === "a") desk.receive(a, { ...post, alias: "ok", version: 4, public: isPublic });
+          if (step === "b") desk.failed(b, failure);
+          if (step === "c") {
+            const row = desk.receive(c, { ...post, alias: "ok", version });
+            if (row) {
+              last = row.candidate;
+              desk.onDiscard(last, version, () => invalidated++);
+            }
+          }
+        }
+        const detail = JSON.stringify({ sequence, source, isPublic, failure, version });
+        const refs = desk.plannerView(policy).publicRefs;
+        assert.equal(refs.length, version > 4 ? 1 : 0, detail);
+        if (last && version <= 4) {
+          assert.equal(invalidated, 1, detail);
+          assert.deepEqual(desk.evidence(last), { state: "HOLD" }, detail);
+        }
+        if (version > 4) assert.equal(invalidated, 0, detail);
+        desk.close();
+      }
+    }
+  }
+});
+
+test("a stale account failure cannot roll back a newer private address decision after removal", () => {
+  for (const registered of [false, true]) for (const sequence of ["abc", "acb", "bac", "bca", "cab", "cba"]) {
+    const desk = open({ captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }] });
+    const [url, account] = desk.authorize("VIDEO", consent);
+    const lookup = (byAccount = false) => {
+      const plan = desk.plan({ ...byUrl, ...(byAccount ?
+        { clue: "ACCOUNT", clueRef: account.clueRef } : { clueRef: url.clueRef }) }, remote);
+      assert.ok("purpose" in plan);
+      return plan;
+    };
+    if (registered) assert.ok(desk.receive(lookup(true), { ...post, alias: "ok" }));
+    const a = lookup(true), b = lookup(), c = lookup();
+    for (const step of sequence) {
+      if (step === "a") {
+        if (registered) desk.failed(a, "LOOKUP_FAILED");
+        else desk.receive(a, { ...post, public: false, version: 0, alias: "ok" });
+      }
+      if (step === "b") desk.failed(b, "EMPTY");
+      if (step === "c") desk.receive(c, { ...post, public: false, version: 2 });
+    }
+    const report = desk.progress(remote);
+    assert.equal(report.investigated, 0);
+    assert.equal(report.unchecked[0].reason, "CHANGED", sequence);
+    assert.equal(lookup().purpose, "PUBLIC");
+    desk.close();
+  }
+});
