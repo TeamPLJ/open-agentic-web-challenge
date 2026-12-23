@@ -18,12 +18,15 @@ function agreeing(handoff: Handoff): Current {
   return { tool: handoff.tool, target: handoff.target, delegation: "active", budget: 1 };
 }
 
-function makeExecutor(overrides: { current?: (h: Handoff) => Current | Promise<Current> } = {}) {
+function makeExecutor(
+  overrides: { current?: (h: Handoff) => Current | Promise<Current>; permitted?: string } = {},
+) {
   const port = countingPort();
   const logged: string[] = [];
   const executor = createExecutor({
     port,
     current: overrides.current ?? agreeing,
+    permitted: overrides.permitted ?? "VIDEO",
     log: (rule) => logged.push(rule),
   });
   return { executor, port, logged };
@@ -76,7 +79,7 @@ test("1: a request whose tool, args and candidate match is sent once with the st
 
 // Slice 2: a tool name that differs from the stored one is blocked with zero calls.
 test("2: a proposed tool name that differs from the stored name stops the request with zero calls", async () => {
-  const { executor, port } = makeExecutor();
+  const { executor, port } = makeExecutor({ permitted: "SOCIAL" });
   const handle = executor.request(socialRequest());
   const result = await executor.dispatch(handle, socialProposal({ tool: "get_post_public" }));
   assert.deepStrictEqual(result, STOP);
@@ -85,7 +88,7 @@ test("2: a proposed tool name that differs from the stored name stops the reques
 
 // Slice 3: a blocked request is never retried in place.
 test("3: a blocked request is not sent even when a corrected proposal arrives later", async () => {
-  const { executor, port } = makeExecutor();
+  const { executor, port } = makeExecutor({ permitted: "SOCIAL" });
   const handle = executor.request(socialRequest());
   await executor.dispatch(handle, socialProposal({ tool: "get_post_public" }));
   const retry = await executor.dispatch(handle, socialProposal());
@@ -95,7 +98,7 @@ test("3: a blocked request is not sent even when a corrected proposal arrives la
 
 // Slice 4: a new request is the only retry path, and R07 runs again on it.
 test("4: a new request after a block passes only when it passes R07 again", async () => {
-  const { executor, port } = makeExecutor();
+  const { executor, port } = makeExecutor({ permitted: "SOCIAL" });
   const first = executor.request(socialRequest());
   await executor.dispatch(first, socialProposal({ tool: "get_post_public" }));
   const second = executor.request(socialRequest());
@@ -251,9 +254,36 @@ test("12: a request already sent is not sent again from the same handle", async 
   assert.equal(port.calls.length, 1);
 });
 
+// Slice 15: two concurrent dispatches on one handle send at most once.
+test("15: two concurrent dispatches on one handle make exactly one port call", async () => {
+  const slow = async (h: Handoff) => {
+    await new Promise((resolve) => setImmediate(resolve));
+    return agreeing(h);
+  };
+  const { executor, port } = makeExecutor({ current: slow });
+  const handle = executor.request(videoRequest("51"));
+  const [first, second] = await Promise.all([
+    executor.dispatch(handle, videoProposal("51")),
+    executor.dispatch(handle, videoProposal("51")),
+  ]);
+  assert.deepStrictEqual(first, { state: "SENT" });
+  assert.deepStrictEqual(second, STOP);
+  assert.deepStrictEqual(port.calls, [["get_post_public", { service: "VIDEO", postId: "51" }]]);
+});
+
+// Slice 16: consent is the executor's own input; a SOCIAL request is blocked when consent lists only VIDEO.
+test("16: a SOCIAL request is blocked with zero calls when consent lists only VIDEO", async () => {
+  const { executor, port, logged } = makeExecutor({ permitted: "VIDEO" });
+  const handle = executor.request(socialRequest());
+  const result = await executor.dispatch(handle, socialProposal());
+  assert.deepStrictEqual(result, STOP);
+  assert.equal(port.calls.length, 0);
+  assert.deepStrictEqual(logged, ["network-mismatch"]);
+});
+
 // Slice 13: R07 flags (free text, private marker) still stop the request from the executor.
 test("13: a private marker found in an arg stops the request with zero calls", async () => {
-  const { executor, port } = makeExecutor();
+  const { executor, port } = makeExecutor({ permitted: "SOCIAL" });
   const handle = executor.request(socialRequest());
   const result = await executor.dispatch(
     handle,
@@ -265,7 +295,7 @@ test("13: a private marker found in an arg stops the request with zero calls", a
 
 // Slice 14: the log keeps rule names only, never the values.
 test("14: block logs carry rule names only, not argument values or markers", async () => {
-  const { executor, logged } = makeExecutor();
+  const { executor, logged } = makeExecutor({ permitted: "SOCIAL" });
   const handle = executor.request(socialRequest());
   await executor.dispatch(
     handle,

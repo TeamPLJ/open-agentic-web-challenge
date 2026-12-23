@@ -56,13 +56,31 @@ export type SendPort = {
   send(action: string, args: Record<string, string>): void;
 };
 
+/** Every rule name the filter can log. Rule names only: never values or markers. */
+export type FilterRule =
+  | "input-shape"
+  | "free-text"
+  | "network-mismatch"
+  | "action-unknown"
+  | "network-not-applicable"
+  | "field-unknown"
+  | "required-missing"
+  | "args-key-mismatch"
+  | "value-rule"
+  | "private-marker";
+
 export type FilterDeps = {
   port: SendPort;
   /** Receives the rule name only, for each block. Optional. */
-  log?: (rule: string) => void;
+  log?: (rule: FilterRule) => void;
 };
 
 export type BlockResult = { state: "STOP"; calls: 0 };
+
+/** The one place a STOP result is built. The executor uses it too. */
+export function stopResult(): BlockResult {
+  return { state: "STOP", calls: 0 };
+}
 
 export type FilterResult = Record<string, string> | BlockResult;
 
@@ -72,9 +90,9 @@ export type FilterResult = Record<string, string> | BlockResult;
  * the caller reads the port's call count, which stays 0.
  */
 export function filterLookupRequest(input: unknown, deps: FilterDeps): FilterResult {
-  const block = (rule: string): BlockResult => {
+  const block = (rule: FilterRule): BlockResult => {
     deps.log?.(rule);
-    return { state: "STOP", calls: 0 };
+    return stopResult();
   };
 
   const shape = readShape(input);
@@ -159,6 +177,8 @@ function readShape(input: unknown): Shape | undefined {
     if (!Array.isArray(privateMarkers) || !privateMarkers.every((m) => typeof m === "string")) {
       return undefined;
     }
+    // An empty marker is a substring of every value, so it is refused as input shape.
+    if (privateMarkers.some((m) => m === "")) return undefined;
   }
 
   return {
