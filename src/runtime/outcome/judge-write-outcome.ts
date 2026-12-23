@@ -11,8 +11,11 @@ export type Receipt = {
   site: string;
   requestId: string;
   receiptId: string;
-  code: "PENDING";
+  code: "PENDING" | "RESOLVED";
   revision: 1;
+  /** Only on PROTECT and CANCEL receipts, for a later cancellation and alerts. */
+  registration?: string;
+  enabled?: boolean;
 };
 
 export type WriteOutcome =
@@ -54,15 +57,22 @@ function originalAttempt(value: unknown, inputSite: unknown, inputRequestId: unk
   return { caseId, site, account, purpose, target, requestId };
 }
 
-/** The first receipt of this attempt with only its five fields, or null when any condition fails. */
+/** The first receipt of this attempt with only the fields of its purpose, or null when any condition fails. */
 function firstReceipt(response: unknown, attempt: Attempt): Receipt | null {
   const reply = asRecord(response);
   if (reply === null) return null;
   const { site, requestId, receiptId, code, revision } = reply;
   if (site !== attempt.site || requestId !== attempt.requestId) return null;
   if (!isFilled(receiptId) || revision !== 1) return null;
-  if (attempt.purpose !== "REPORT" || code !== "PENDING") return null;
-  return { site: attempt.site, requestId: attempt.requestId, receiptId, code, revision };
+  const expected = attempt.purpose === "REPORT" ? "PENDING" : "RESOLVED";
+  if (code !== expected) return null;
+  const receipt: Receipt = { site: attempt.site, requestId: attempt.requestId, receiptId, code: expected, revision };
+  if (attempt.purpose !== "PROTECT" && attempt.purpose !== "CANCEL") return receipt;
+
+  const { registration, enabled } = reply;
+  if (!isFilled(registration) || enabled !== (attempt.purpose === "PROTECT")) return null;
+  if (attempt.purpose === "CANCEL" && registration !== attempt.target) return null;
+  return { ...receipt, registration, enabled };
 }
 
 function judge(input: unknown): WriteOutcome {
