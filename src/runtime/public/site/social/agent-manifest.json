@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "SOCIAL",
+      "front_man": "SocialAgent",
+      "hocon": "social.network.json"
+    }
+  ],
+  "allowed_peers": []
+}

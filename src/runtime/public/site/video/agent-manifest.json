@@ -1,0 +1,10 @@
+{
+  "networks": [
+    {
+      "name": "VIDEO",
+      "front_man": "VideoAgent",
+      "hocon": "video.network.json"
+    }
+  ],
+  "allowed_peers": []
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "scenario": "정상",
+    "input": {
+      "networks": [
+        { "name": "SOCIAL", "front_man": "SocialAgent", "hocon": "social.network.json" }
+      ],
+      "https": true,
+      "cors": true
+    },
+    "expected": {
+      "networks": [
+        { "name": "SOCIAL", "front_man": "SocialAgent", "hocon": "social.network.json" }
+      ]
+    }
+  },
+  {
+    "scenario": "예외",
+    "input": {
+      "networks": [
+        { "name": "SOCIAL", "front_man": "SocialAgent", "hocon": "social.network.json" }
+      ],
+      "https": true,
+      "cors": false
+    },
+    "expected": { "state": "INVALID" }
+  },
+  {
+    "scenario": "경계",
+    "input": {
+      "networks": [
+        { "name": "SOCIAL", "front_man": "SocialAgent", "hocon": "social.network.json" },
+        { "name": "SOCIAL", "front_man": "SocialAgent", "hocon": "social.network.json" }
+      ],
+      "https": true,
+      "cors": true
+    },
+    "expected": { "state": "INVALID" }
+  },
+  {
+    "scenario": "진입점 누락",
+    "input": {
+      "networks": [
+        { "name": "SOCIAL", "hocon": "x.json" }
+      ],
+      "https": true,
+      "cors": true
+    },
+    "expected": { "state": "INVALID" }
+  },
+  {
+    "scenario": "진입점 공백",
+    "input": {
+      "networks": [
+        { "name": "SOCIAL", "front_man": " ", "hocon": "social.network.json" }
+      ],
+      "https": true,
+      "cors": true
+    },
+    "expected": { "state": "INVALID" }
+  }
+]
