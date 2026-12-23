@@ -15,4 +15,6 @@ export function checkDefinitionAddress(hocon, origin) {
   const url = new URL(hocon, base);
   if (url.protocol !== "https:") return { state: "STOP", reason: "DEFINITION_NOT_HTTPS" };
   if (url.origin !== origin) return { state: "STOP", reason: "DEFINITION_CROSS_ORIGIN" };
+  // 주소에 든 user:pw@는 인증 정보를 싣는 것이라 요청하지 않습니다.
+  if (url.username || url.password) return { state: "STOP", reason: "DEFINITION_HAS_CREDENTIALS" };
 }

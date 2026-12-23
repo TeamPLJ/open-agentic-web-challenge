@@ -23,7 +23,8 @@ let originalFetch;
 const request = async (url, init) => {
   calls += 1;
   sent = { url: String(url), init };
-  return answer;
+  // 본문은 한 번만 읽히므로 매 요청에 복사본을 줍니다.
+  return answer instanceof Response ? answer.clone() : answer;
 };
 beforeEach(() => {
   calls = 0;
@@ -260,4 +261,93 @@ describe("리디렉션", () => {
       "Stopped because a redirect occurred. The destination address cannot be seen in this browser.",
     );
   });
+});
+
+describe("정의 파일 받기", () => {
+  test("쿠키·인증 정보·키 없이 요청한다", async () => {
+    const key = "sk-test-model-key";
+    const printed = [];
+    const methods = ["log", "info", "warn", "error", "debug"];
+    const originals = methods.map((method) => console[method]);
+    methods.forEach((method) => (console[method] = (...args) => printed.push(args)));
+    try {
+      // 입력에 키가 섞여 들어와도 요청에는 실리지 않습니다.
+      await run({ apiKey: key });
+    } finally {
+      methods.forEach((method, i) => (console[method] = originals[i]));
+    }
+    // 헤더를 하나도 더하지 않고, 브라우저의 쿠키·HTTP 인증·클라이언트 인증서를 뺍니다.
+    assert.deepStrictEqual(sent.init, { redirect: "manual", credentials: "omit" });
+    assert.equal(sent.url, "https://social.example/social.network.json");
+    assert.deepStrictEqual(printed, []);
+  });
+
+  test("사용자 정보가 든 정의 주소는 STOP, 접촉 0회", async () => {
+    for (const hocon of ["https://user:pw@social.example/a.json", "https://user@social.example/a.json", "https://:pw@social.example/a.json"]) {
+      assert.deepStrictEqual(await runAt(hocon), { result: STOP, reason: "DEFINITION_HAS_CREDENTIALS" }, hocon);
+    }
+    assert.equal(calls, 0);
+  });
+});
+
+describe("받은 정의 파일 검사", () => {
+  const rejects = async (body, result, reason) => {
+    answer = body instanceof Response || body.fails ? body : new Response(body);
+    assert.deepStrictEqual(await run(), { result, reason }, String(body));
+  };
+
+  test("JSON이 아니면 INVALID", async () => {
+    for (const body of ["", "<!doctype html>", "{", '{"a":1,}', 'include "base.conf"\n{}', "name = SOCIAL"]) {
+      await rejects(body, INVALID, "DEFINITION_NOT_JSON");
+    }
+  });
+
+  test("include 토큰이 있으면 깊이와 상관없이 INVALID", async () => {
+    for (const body of [
+      '{"include":"base.json"}',
+      '{"tools":[{"name":"a","include":"https://other.example/x.json"}]}',
+      '{"\\u0069nclude":"base.json"}',
+    ]) {
+      await rejects(body, INVALID, "DEFINITION_HAS_INCLUDE");
+    }
+    assert.equal(calls, 3);
+  });
+
+  test("설명 글 속의 include라는 단어는 토큰이 아니다", async () => {
+    answer = new Response('{"instructions":"Always include the post URL.","includes":[]}');
+    assert.deepStrictEqual((await run()).result, { network: "SOCIAL", definition: "social.network.json" });
+  });
+
+  test("받은 내용을 실행하지 않는다", async () => {
+    // 코드는 JSON이 아니라 거부하고, 문자열 속 코드는 글자로만 남습니다.
+    await rejects("globalThis.peerRan = true", INVALID, "DEFINITION_NOT_JSON");
+    answer = new Response('{"tools":[{"name":"a","code":"globalThis.peerRan = true"}]}');
+    await run();
+    assert.equal("peerRan" in globalThis, false);
+  });
+
+  test("2xx가 아니면 본문이 JSON이어도 STOP", async () => {
+    for (const status of [204, 401, 404, 500]) {
+      const body = status === 204 ? null : "{}";
+      const expected = status === 204 ? [INVALID, "DEFINITION_NOT_JSON"] : [STOP, "DEFINITION_HTTP_ERROR"];
+      await rejects(new Response(body, { status }), ...expected);
+    }
+  });
+
+  test("연결·CORS 오류와 본문 읽기 실패는 STOP, 예외를 던지지 않는다", async () => {
+    const failed = { result: STOP, reason: "DEFINITION_FETCH_FAILED" };
+    const offline = async () => {
+      throw new TypeError("Failed to fetch");
+    };
+    assert.deepStrictEqual(await lookupPeerNetwork(base(), { request: offline }), failed);
+    answer = {
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new TypeError("network error");
+      },
+    };
+    assert.deepStrictEqual(await run(), failed);
+  });
+
 });

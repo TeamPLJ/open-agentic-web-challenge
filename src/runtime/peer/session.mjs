@@ -21,6 +21,12 @@ const MESSAGES = {
   DEFINITION_BAD_URL: "The definition address is not a valid URL.",
   DEFINITION_NOT_HTTPS: "Stopped because the definition address does not use HTTPS.",
   DEFINITION_CROSS_ORIGIN: "Stopped because the definition is on a different site from the one you approved.",
+  DEFINITION_HAS_CREDENTIALS: "Stopped because the definition address contains a user name or password.",
+  DEFINITION_NOT_JSON: "The definition file is not valid JSON.",
+  DEFINITION_HAS_INCLUDE: "Stopped because the definition file uses include.",
+  DEFINITION_HTTP_ERROR: "Stopped because the site did not return the definition file.",
+  DEFINITION_FETCH_FAILED:
+    "Stopped because the definition file could not be read. The site may be unreachable or may not allow this page to read it.",
   REDIRECT_REPORTED: REDIRECT_MESSAGE,
   REDIRECT_RESPONSE: REDIRECT_MESSAGE,
   SETTINGS_CHANGED:

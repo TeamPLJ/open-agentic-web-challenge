@@ -3,6 +3,7 @@
 // 입출력 형식과 reason 코드, 뒤 티켓이 검사를 붙일 자리는 README.md에 적었습니다.
 
 import { checkDefinitionAddress } from "./address.mjs";
+import { checkDefinition } from "./definition.mjs";
 import { requestWithoutRedirect } from "./redirect.mjs";
 
 const invalid = (reason) => ({ result: { state: "INVALID" }, reason });
@@ -49,7 +50,14 @@ export async function lookupPeerNetwork(input, options = {}) {
   if (rejected) return (rejected.state === "STOP" ? stop : invalid)(rejected.reason);
   if (input.redirect !== "") return stop("REDIRECT_REPORTED");
   const url = new URL(network.hocon, `${origin}/`);
-  const { redirected } = await requestWithoutRedirect(url, options.request ?? globalThis.fetch);
-  if (redirected) return stop("REDIRECT_RESPONSE");
+  try {
+    const { redirected, response } = await requestWithoutRedirect(url, options.request ?? globalThis.fetch);
+    if (redirected) return stop("REDIRECT_RESPONSE");
+    const refused = await checkDefinition(response);
+    if (refused) return (refused.state === "STOP" ? stop : invalid)(refused.reason);
+  } catch {
+    // 연결·CORS 오류나 본문이 끊긴 경우. 브라우저는 원인을 구별해 주지 않습니다.
+    return stop("DEFINITION_FETCH_FAILED");
+  }
   return { result: { network: network.name, definition: network.hocon } };
 }

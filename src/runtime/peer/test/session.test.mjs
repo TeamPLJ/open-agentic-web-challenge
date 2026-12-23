@@ -191,6 +191,30 @@ describe("화면에 보일 이유", () => {
     }
   });
 
+  test("정의 파일을 받다가 멈춘 이유도 따로 알려 준다", async () => {
+    const answers = [
+      () => new Response("x"),
+      () => new Response('{"include":"a"}'),
+      () => new Response("{}", { status: 404 }),
+      () => Promise.reject(new TypeError("Failed to fetch")),
+    ];
+    const seen = [];
+    for (const answer of answers) {
+      const { reason, message } = await approvedSession().lookup(base(), { request: async () => answer() });
+      seen.push(reason);
+      assert.notEqual(message, "Stopped before using the partner network.", reason);
+    }
+    assert.deepStrictEqual(seen, [
+      "DEFINITION_NOT_JSON",
+      "DEFINITION_HAS_INCLUDE",
+      "DEFINITION_HTTP_ERROR",
+      "DEFINITION_FETCH_FAILED",
+    ]);
+    const credentials = [{ ...base().networks[0], hocon: "https://user:pw@social.example/a.json" }];
+    const { message } = await run(approvedSession(), { networks: credentials });
+    assert.notEqual(message, "Stopped before using the partner network.");
+  });
+
   test("리디렉션으로 멈추면 리디렉션 안내 문구를 준다", async () => {
     const reported = await run(approvedSession(), { redirect: "https://other.example/q" });
     assert.deepStrictEqual(reported, { result: STOP, reason: "REDIRECT_REPORTED", message: REDIRECT_MESSAGE });

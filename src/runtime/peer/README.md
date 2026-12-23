@@ -9,6 +9,7 @@
 | `address.mjs` | 정의 위치 검사 `checkDefinitionAddress(hocon, origin)` |
 | `redirect.mjs` | 리디렉션을 따르지 않는 요청 `requestWithoutRedirect(url, request)`와 안내 문구 `REDIRECT_MESSAGE` |
 | `session.mjs` | `createPeerSession()`. 진입점을 감싸 승인 폐기·재동의를 맡고, 멈춘 이유의 영어 문구를 줌 |
+| `definition.mjs` | 받은 정의 파일 검사 `checkDefinition(response)` |
 | `test/session.test.mjs` | 승인 폐기·재동의·이유 문구 시험. `npm test`에 포함 |
 | `test/lookup.test.mjs` | 진입점 입출력과 접촉 횟수 시험. `npm test`에 포함 |
 
@@ -23,11 +24,11 @@ const { result, reason } = await lookupPeerNetwork(input, { request });
 ```
 
 - `input`: `{ networks: [{ name, front_man, hocon }], requested, consent, cookies, origin, approved, redirect }`
-- `options.request`: 접촉에 쓸 `fetch` 모양의 함수 `(url, init) => Promise<Response>`. 시험은 가짜 함수를 넣어 접촉 횟수를 셉니다. 기본은 `fetch`입니다. 모든 검사를 통과했을 때만 한 번 부릅니다. 요청이 실패하면(연결·CORS 오류) 그 예외를 그대로 던집니다.
+- `options.request`: 접촉에 쓸 `fetch` 모양의 함수 `(url, init) => Promise<Response>`. 시험은 가짜 함수를 넣어 접촉 횟수를 셉니다. 기본은 `fetch`입니다. 접속 전 검사를 모두 통과했을 때만 한 번 부릅니다. 요청이 실패해도 예외를 던지지 않고 `STOP`을 돌려줍니다.
 - `result`: 이슈의 출력 그대로입니다. 성공 `{ network, definition }`, 멈춤 `{ state: "STOP", calls: 0 }`(`calls`는 새 출처 접촉 횟수라, 승인 출처에 요청한 뒤 멈춰도 0), 형식 오류 `{ state: "INVALID" }`. `definition`은 고른 항목의 `hocon` 값 그대로입니다.
 - `reason`: 멈추거나 실패한 이유 코드. 성공이면 없습니다. 화면 문구(영어)는 아래 `session.mjs`가 붙입니다.
 
-검사는 위에서부터 순서대로 하고, 처음 걸린 것에서 끝냅니다.
+검사는 위에서부터 순서대로 하고, 처음 걸린 것에서 끝냅니다. `REDIRECT_RESPONSE`부터는 요청을 한 번 보낸 뒤의 검사입니다.
 
 | `reason` | `result.state` | 조건 |
 |---|---|---|
@@ -42,15 +43,23 @@ const { result, reason } = await lookupPeerNetwork(input, { request });
 | `DEFINITION_BAD_URL` | `INVALID` | 정의 위치를 URL로 해석할 수 없음 |
 | `DEFINITION_NOT_HTTPS` | `STOP` | 계산한 주소가 `https`가 아님. loopback 예외 없음 |
 | `DEFINITION_CROSS_ORIGIN` | `STOP` | 계산한 주소의 출처(scheme, host, port)가 `origin`과 다름 |
+| `DEFINITION_HAS_CREDENTIALS` | `STOP` | 정의 주소에 사용자 이름이나 비밀번호(`user:pw@`)가 있음 |
 | `REDIRECT_REPORTED` | `STOP` | 입력 `redirect`가 빈 문자열이 아님. 요청하지 않음 |
 | `REDIRECT_RESPONSE` | `STOP` | 정의 주소 요청의 응답이 리디렉션. 같은 출처 안이어도 멈춤. 요청 1회 |
+| `DEFINITION_HTTP_ERROR` | `STOP` | 응답 상태가 2xx가 아님. 본문을 읽지 않음 |
+| `DEFINITION_NOT_JSON` | `INVALID` | 본문이 JSON이 아님. HOCON 문법(주석, `include` 문 등)도 여기 |
+| `DEFINITION_HAS_INCLUDE` | `INVALID` | 어느 깊이든 키가 정확히 `include`인 항목이 있음. 값 속의 단어는 상관없음 |
+| `DEFINITION_FETCH_FAILED` | `STOP` | 연결·CORS 오류 또는 본문 읽기 실패 |
 
 정의 위치는 `origin + "/"`를 기준 주소로 WHATWG URL 규칙에 따라 계산합니다. `//`와 `/`는 URL 해석기가 읽는 모양으로 봅니다(앞 공백과 탭·개행은 버리고 `\`는 `/`). 주소 검사는 고른 항목에만 합니다.
 
-## 뒤 티켓이 붙일 자리
+## 정의 파일 받기
 
-- 정의 파일 받기(R03-04): 요청은 `redirect.mjs`의 `requestWithoutRedirect`가 보냅니다. **지금은 `{ redirect: "manual" }`만 지정하고 쿠키·인증 제외(`credentials`), 상태 코드 확인, 본문 읽기를 하지 않습니다.** `definition`은 여전히 `hocon` 값입니다.
-- 승인 폐기와 재동의(R03-05): 진입점은 상태를 저장하지 않습니다. 아래 `session.mjs`가 맡습니다.
+요청의 init은 `{ redirect: "manual", credentials: "omit" }`뿐입니다. 헤더를 더하지 않아 쿠키, HTTP 인증, 모델 제공자 키가 실리지 않고, 이 모듈은 키를 받지도 로그를 남기지도 않습니다.
+
+본문은 `JSON.parse`로만 읽고 어떤 내용도 실행하지 않습니다. 출력은 이슈 형식 그대로라 `definition`은 `hocon` 값이고, **읽은 정의 내용은 돌려주지 않습니다.** 내용이 필요한 뒤 작업(R02)에 어떻게 넘길지는 정하지 않았습니다.
+
+진입점은 상태를 저장하지 않습니다. 승인 폐기와 재동의는 아래 `session.mjs`가 맡습니다.
 
 ## 승인 폐기와 재동의 (`session.mjs`)
 
