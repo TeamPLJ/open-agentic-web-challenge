@@ -90,8 +90,9 @@ export async function bounded<T>(lifetime: AbortSignal, ledger: ReadLedger,
   } catch (error) {
     // Only the executor's own time limit is extendable. A lost tools/call
     // remains an unknown outcome, even when the cause was a timeout.
-    if (resumable && timer.aborted && signal.reason === timer.reason && !lifetime.aborted) {
-      throw new Blocked({ state: "OVER_BUDGET", limit: "seconds" });
+    if (timer.aborted && signal.reason === timer.reason && !lifetime.aborted) {
+      ledger.deadline();
+      if (resumable) throw new Blocked({ state: "OVER_BUDGET", limit: "seconds" });
     }
     throw error;
   } finally {

@@ -1048,3 +1048,52 @@ test("R05 cannot rebind a pending decision to a candidate replaced while it was 
   assert.equal((await planning).state, "STOP");
   assert.equal(sent().length, 2);
 });
+
+test("the planner deadline stays spent when the clock rounds to the exact second", async t => {
+  for (const offset of [999, 1000, 1001]) await t.test(String(offset), async t => {
+    const config = settings(6);
+    config.limits.seconds = 1;
+    config.maximum.seconds = 31;
+    const { reads, allow, calls, clues } = await open(t, { config, addresses: [urls[0]] });
+    allow("VIDEO");
+    let clock = 1000;
+    const time = t.mock.method(performance, "now", () => clock);
+    const deadline = new AbortController();
+    const timer = t.mock.method(AbortSignal, "timeout", () => deadline.signal);
+    let plans = 0;
+    const timeout = await reads.step(async () => {
+      plans++;
+      clock += offset;
+      deadline.abort(new DOMException("Timeout", "TimeoutError"));
+      return new Promise(() => {});
+    });
+    timer.mock.restore();
+    assert.deepEqual(timeout, { state: "OVER_BUDGET", limit: "seconds" });
+    assert.equal(reads.progress().state, "CONTINUE");
+    const offer = reads.continuation()!;
+    assert.equal(offer.change.limit, "seconds");
+    assert.equal(offer.change.used, Math.ceil(offset / 1000));
+    clock += 60_000;
+    assert.equal((await reads.step(async () => ++plans)).state, "CONTINUE");
+    assert.equal(plans, 1);
+    assert.equal(calls.length, 0);
+    assert.equal(reads.report().runningMs, offset);
+    assert.equal((await reads.resume(offer)).state, "REPLAN");
+    assert.equal((await reads.resume(offer)).state, "STOP");
+    assert.equal((await reads.step(async () => clues("VIDEO")[0])).state, "MATCH");
+    assert.equal(calls.length, 6);
+    assert.equal(reads.report().used.agent, 3);
+    time.mock.restore();
+  });
+});
+
+test("an unextendable zero execution time cannot be revived by granting more remote calls", async t => {
+  const config = settings(0, 6);
+  config.limits.seconds = config.maximum.seconds = 0;
+  const { reads, allow, calls } = await open(t, { config, addresses: [urls[0]] });
+  allow("VIDEO");
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.match(reads.report().warnings[0].message, /time limit/);
+  assert.equal(calls.length, 0);
+});

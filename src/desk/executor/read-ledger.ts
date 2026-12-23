@@ -61,6 +61,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   let active = 0;
   let started = 0;
   let elapsed = 0;
+  let timedOut = limits.seconds === 0;
   let responseBytes = 0;
   let requestBytes = 0;
 
@@ -75,6 +76,11 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   function project(delegate?: string, remote = false, agent = false, joining = false): BudgetInput {
     const path = delegate ? [...chain, delegate] : [...chain];
     const projected = usage();
+    // Once the executor timer fires the next step needs new time, even
+    // when the rounded clock is exactly at the cap. Keep usage() factual.
+    if (timedOut) {
+      projected.seconds = Math.max(projected.seconds, limits.seconds + 1);
+    }
     projected.depth = path.length;
     if (joining) projected.parallel++;
     if (remote) projected.remote++;
@@ -178,6 +184,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
     const fresh = extension(offer.limit);
     if (!fresh || fresh.amount !== offer.amount || fresh.cap !== offer.cap || fresh.used !== offer.used) return false;
     limits[fresh.limit] += fresh.amount;
+    if (fresh.limit === "seconds") timedOut = false;
     if (fresh.limit === "remote") tab.quota.remaining += fresh.amount;
     return true;
   }
@@ -198,7 +205,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
     return Math.max(1, Math.min(2_147_483_647, Math.ceil(limits.seconds * 1000 - runningMs())));
   }
   return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, obstacle, budget,
-    internal, remote, run, extension, extend, transfer, report, availableMs };
+    internal, remote, run, extension, extend, transfer, report, availableMs, deadline: () => { timedOut = true; } };
 }
 
 export type ReadLedger = ReturnType<typeof createReadLedger>;
