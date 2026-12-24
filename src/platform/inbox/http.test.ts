@@ -711,6 +711,8 @@ test('B06 at expiry seals unreceived numbers, replays accepted bodies and keeps 
   assert.deepEqual(expired.result, refused)
   assert.deepEqual((await send(path, hashBody, h)).result, accepted.result)
   assert.deepEqual((await send(path, { ...hashBody, ref: 'H2' }, h)).result, collision)
+  assert.deepEqual((await send(path, { ...hashBody, reason: 'SYNTHETIC' }, h)).result, collision)
+  assert.deepEqual((await send(path, { ...hashBody, ref: 'P1' }, h)).result, collision)
   const p = await context('work/protect-context')
   assert.deepEqual((await send('work/protect', { ...protectBody, requestId: 'QH' }, p)).result, collision)
   const fresh = await context(path + '-context')

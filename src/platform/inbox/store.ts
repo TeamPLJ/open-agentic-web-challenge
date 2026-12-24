@@ -1,7 +1,7 @@
 import { solve as status, type Lookup } from '../status/index.ts'
 import { randomUUID } from 'node:crypto'
 import { exact, positive, type Site } from '../common.ts'
-import { report, type Report } from '../draft/index.ts'
+import { report, requestNumber, type Report } from '../draft/index.ts'
 import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
 import { required, services } from '../forms/index.ts'
@@ -157,7 +157,16 @@ export class Inbox {
   submitReference(session: Session, action: Action, input: unknown, edition?: number) {
     const actor = accounts[session.identity]
     const args = readArgs(input)
-    if (!this.#registry || actor?.role !== 'VIEWER' || !args || args.kind !== action) return refused()
+    if (!this.#registry || actor?.role !== 'VIEWER') return refused()
+    if (!args || args.kind !== action) {
+      // Even an invalid HTTP body must not contradict an earlier receipt for this number.
+      if (edition !== undefined && input && typeof input === 'object') {
+        const id = Object.getOwnPropertyDescriptor(input, 'requestId')?.value
+        if (requestNumber(id) && (this.#entries.has(key(actor.account, id)) || this.#registry.has(actor.account, id)))
+          return refused('CONFLICT')
+      }
+      return refused()
+    }
     if (this.#entries.has(key(actor.account, args.requestId))) return refused('CONFLICT')
     return this.#registry.submit(actor.account, args, edition)
   }
