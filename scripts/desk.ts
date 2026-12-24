@@ -7,7 +7,7 @@ const TYPES: Record<string, string> = {
   ".wasm": "application/wasm", ".mjs": "text/javascript",
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".gz": "application/gzip", ".txt": "text/plain",
 };
-export async function serveDesk(request: IncomingMessage, response: ServerResponse) {
+export async function serveDesk(request: IncomingMessage, response: ServerResponse, root = "dist/desk") {
   const pathname = (request.url ?? "/").split("?")[0];
   if (!["GET", "HEAD"].includes(request.method ?? "") || !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_.-]*$/.test(pathname)
       || pathname.includes("..")) return response.writeHead(404).end();
@@ -20,7 +20,7 @@ export async function serveDesk(request: IncomingMessage, response: ServerRespon
     ? "application/octet-stream" : TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");
-    const content = await readFile(join(path.startsWith("/ocr/") ? "dist" : "dist/desk", path));
+    const content = await readFile(join(path.startsWith("/ocr/") ? "dist" : root, path));
     response.writeHead(200, { "Content-Type": type.startsWith("application/") ? type : `${type}; charset=utf-8`,
       "Content-Length": content.length, "Cache-Control": "no-store" });
     response.end(content);

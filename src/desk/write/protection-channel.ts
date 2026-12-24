@@ -1,3 +1,5 @@
+import { standalone } from "../../site-config.ts";
+import { envelope } from "../../platform/web/write-version.mjs";
 import { exact, positive, type Site } from "../../platform/common.ts";
 import type { SiteWindow } from "../drafting/preview.ts";
 import { siteOrigin } from "../executor/public-lookup.ts";
@@ -69,7 +71,7 @@ export function protectionPort(peer: SiteWindow, login: StatusLogin, site: Site)
       reserved({ expiresAt: value.expiresAt, send: finish, release: async () => { await finish(); } });
     };
     try {
-      target.postMessage({ id, type: "protection", site, account: login.account, session: login.session, action },
+      target.postMessage(envelope({ id, type: "protection", site, account: login.account, session: login.session, action }, !standalone),
         siteOrigin(site), [port2]);
     } catch { close(); }
   }

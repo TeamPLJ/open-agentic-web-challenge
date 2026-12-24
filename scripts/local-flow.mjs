@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 
 // Run in a fresh HTTPS desk tab. Success uses the browser's own CORS implementation,
-// the emitted modules and the two actual MCP endpoints. Login, model decisions,
-// preview and the final report channel are fixtures. No report leaves the page.
+// the emitted modules and both MCP endpoints. Only the local demo site receives
+// a report. The test supplies the model answers and binds the signed-in window.
 export async function checkFlow(page, sites) {
   const requests = [];
   function observe(request) {
@@ -13,25 +13,35 @@ export async function checkFlow(page, sites) {
   }
   page.on("request", observe);
   const definition = sites.VIDEO.origin + "/video.network.json";
+  // Reuse the browser response. Node does not inherit Chromium's local host mappings.
+  let original;
+  function capture(response) {
+    if (response.url() === definition && !original) original = response;
+  }
+  page.on("response", capture);
   try {
-    for (const scenario of ["withdraw", "success", "empty", "unresolved", "missing"]) {
+    for (const scenario of ["withdraw", "success", "empty", "unresolved", "missing", "html", "cors"]) {
       requests.length = 0;
       const fault = !["withdraw", "success"].includes(scenario);
       const replace = async route => {
         const headers = { "Access-Control-Allow-Origin": sites.DESK.origin };
+        if (scenario === "html") return route.fulfill({headers, contentType:"text/html", body:"<html></html>"});
+        if (scenario === "cors") return route.fulfill({json:await original.json()});
         let json = {};
         if (scenario === "unresolved") {
-          const original = await route.fetch();
           json = await original.json();
           json.tools[0].instructions = "${UNRESOLVED}";
         }
         await route.fulfill({ status: scenario === "missing" ? 404 : 200, headers, json });
       };
       if (fault) await page.route(definition, replace);
-      let result;
+      let frame;
       try {
-        result = await page.evaluate(runCase, { sites, scenario });
+        if (scenario === "success") frame = await openFrame(page, sites.VIDEO.origin);
+        await page.evaluate(runCase, { sites, scenario, peer: frame?.peer, login: frame?.login });
+        if (frame) await frame.verify();
       } finally {
+        if (frame) await frame.close();
         if (fault) await page.unroute(definition, replace);
       }
       if (scenario === "withdraw") assert.deepEqual(requests, []);
@@ -40,7 +50,6 @@ export async function checkFlow(page, sites) {
           [sites.VIDEO.origin, "/agent-manifest.json"], [sites.VIDEO.origin, "/video.network.json"],
         ], scenario);
       } else {
-        assert.equal(result, 1, "one video report reached the in-page test channel");
         for (const [site, service, postId] of [["SOCIAL", "PROFILE", "17"], ["VIDEO", "VIDEO", "51"]]) {
           const calls = requests.filter(r => r.origin === sites[site].origin);
           assert.deepEqual(calls.map(r => r.phase), ["/agent-manifest.json", "/" + site.toLowerCase() + ".network.json",
@@ -50,12 +59,57 @@ export async function checkFlow(page, sites) {
       }
     }
   } finally {
+    page.off("response", capture);
     page.off("request", observe);
   }
-  console.log("HTTPS desk and both MCP reads passed. Login, model, preview and report delivery used local fixtures.");
+  console.log("HTTPS reads and one Frame demo report passed. Model answers and login handoff supplied by the test.");
 }
 
-async function runCase({ sites, scenario }) {
+// Simulate consenting to open Frame and use the actual viewer login. Only the
+// public session label and account are bound to the desk, never the cookie or ETag.
+async function openFrame(page, origin) {
+  const popup = page.waitForEvent("popup");
+  const peer = await page.evaluateHandle(url => window.open(url + "/#prepare", "_blank"), origin);
+  const tab = await popup;
+  await tab.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+  assert.equal(await tab.opener(), page);
+  assert.equal(new URL(tab.url()).origin, origin);
+  const login = await tab.evaluate(async () => {
+    const response = await fetch("/private/work/context", { credentials: "same-origin", cache: "no-store", redirect: "error" });
+    if (!response.ok) throw Error("Frame viewer not ready");
+    return { account: response.headers.get("X-Local-Account"), session: response.headers.get("X-Local-Session") };
+  });
+  assert.ok(login.account && login.session);
+  const posts = [], replies = [];
+  tab.on("request", request => {
+    if (request.method() === "POST") posts.push(request);
+  });
+  tab.on("response", response => {
+    if (response.request().method() === "POST") replies.push(response);
+  });
+  return {
+    peer, login,
+    async verify() {
+      const work = origin + "/private/work/";
+      assert.deepEqual(posts.map(request => request.url()), [work + "report-number", work + "report"]);
+      assert.deepEqual(replies.map(response => response.status()), [200, 200]);
+      assert.deepEqual(posts[0].postDataJSON(), {});
+      const ticket = await replies[0].json();
+      const body = posts[1].postDataJSON();
+      assert.deepEqual(Object.keys(body).sort(), ["category", "formId", "postId", "requestId"]);
+      assert.equal(body.postId, "51");
+      const receipt = await replies[1].json();
+      assert.ok(ticket.requestId && ticket.requestId === body.requestId && receipt.requestId === ticket.requestId);
+      assert.ok(receipt.site === "VIDEO" && receipt.receiptId && receipt.code === "PENDING");
+    },
+    async close() {
+      await peer.dispose();
+      await tab.close();
+    },
+  };
+}
+
+async function runCase({ sites, scenario, peer, login }) {
   function check(ok, stage) {
     if (!ok) throw Error("Local flow failed at " + scenario + " / " + stage);
   }
@@ -75,7 +129,7 @@ async function runCase({ sites, scenario }) {
     statement: { id: "E", revision: 1, material: "shared", targets: ["VIDEO/51"],
       ageAtCreation: "ADULT", denied: true, private: true },
   }, site => ({ ...owner, site, origin: sites[site].origin, account: "U1", session: "S",
-    space: 1, tab: "T", expires }), network);
+    ...(site === "VIDEO" && login), space: 1, tab: "T", expires }), network);
   check("authorize" in desk, "desk intake");
   let proposals = 0;
   const reads = createPublicLookup(desk, { propose: async ({ target }) => {
@@ -112,43 +166,52 @@ async function runCase({ sites, scenario }) {
     const { reportFlow } = await import("/desk/write/report-flow.js");
     const { resetOnAbort } = await import("/desk/write/reset-signal.js");
     const { purposeUsage } = await import("/desk/executor/purpose-usage.js");
+    const { readPreview } = await import("/desk/drafting/preview.js");
+    const { reportChannel } = await import("/desk/drafting/report-channel.js");
+    const siteWindow = site => site === "VIDEO" ? peer : null;
+    const channel = reportChannel(siteWindow);
+    const usage = purposeUsage(false, site => site === "VIDEO", 1);
+    const flow = reportFlow({ remaining: 2, usage, availableMs: () => 10_000,
+      resetSignal: () => resetOnAbort(new AbortController().signal) });
     const book = draftBook(desk, {
-      async preview(where) {
-        return { ...where, previewRef: "/preview/VIDEO/51/" + where.version,
-          account: "U1", session: "S", space: 1, signal: new AbortController().signal };
+      occupied: flow.occupied,
+      preview: (where, signal) => reads.reportContext(where.site, signal,
+        (stop, life) => readPreview(siteWindow, where, stop, life)),
+      refresh: reads.refreshVideo,
+      number(view, signal) {
+        const action = { site: view.site, purpose: "REPORT", requestId: "", expires,
+          valid: () => !signal.aborted && !view.signal.aborted && !peer.closed };
+        if (!usage.prepare(action, "session")) return;
+        return channel.number(view, signal, () => usage.prepare(action, "number"), 7000);
       },
-      async refresh() { return false; },
-      issue() { return "QV1"; },
     });
     check(book.allow("VIDEO"), "report permission");
     const item = () => book.review().list.find(row => row.target === "VIDEO/51");
     const ref = item()?.ref;
     check(ref, "video candidate");
-    await book.prepare(ref);
+    await book.prepare(ref, true);
     book.edit(ref, "description", "local demo");
     book.edit(ref, "medium", "IMAGE");
     book.edit(ref, "timeRange", "00:12");
-    await book.prepare(ref);
+    await book.prepare(ref, true);
     const { draft, answerVersion } = item();
     check(draft, "video draft");
     function read() {
       const active = book.approve(ref, draft, answerVersion);
       if (!active) return;
-      const { once, binding, body, signal, grantRecord, expiresAt } = active;
-      return { approval: { once, binding, body }, signal, grantRecord, expiresAt };
+      const { once, binding, body, signal, grantRecord, expiresAt, preview } = active;
+      if (!preview.peer || preview.peer.closed || preview.peer !== siteWindow("VIDEO")) return;
+      return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview, space: preview.space };
     }
     check(read()?.approval.binding.origin === video.host, "full origin to host");
-    const flow = reportFlow({ remaining: 2, usage: purposeUsage(false, () => true, 1),
-      availableMs: () => 6000, resetSignal: () => resetOnAbort(new AbortController().signal) });
-    const delivered = [];
-    const open = async () => async body => {
-      delivered.push(body);
-      return { site: "VIDEO", requestId: body.requestId, receiptId: "RV1", code: "PENDING", revision: 1 };
+    const open = async signal => {
+      const current = read();
+      return current && channel.open(current.preview, draft.requestId, signal);
     };
-    check((await flow.submit(read, open)).state === "SENT", "D12 to R09");
+    const sent = await flow.submit(read, open);
+    check(sent.state === "SENT", "D12 to R09 " + sent.state);
     check((await flow.submit(read, open)).state === "STOP", "no repeat");
-    check(delivered[0]?.postId === "51", "only video 51");
-    return delivered.length;
+    check(flow.attempts().length === 1, "one demo report");
   } finally {
     desk.close();
   }

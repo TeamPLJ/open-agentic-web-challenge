@@ -1,3 +1,5 @@
+import { standalone } from "../../site-config.ts";
+import { envelope } from "../../platform/web/write-version.mjs";
 import { exact, type Site } from "../../platform/common.ts";
 import type { SiteWindow } from "../drafting/preview.ts";
 import { siteOrigin } from "../executor/public-lookup.ts";
@@ -56,7 +58,7 @@ export function referenceChannel(peer: SiteWindow, login: StatusLogin, site: Sit
       }) });
     };
     try {
-      target.postMessage({ id, type: "reference-context", site, account, session, purpose }, siteOrigin(site), [port2]);
+      target.postMessage(envelope({ id, type: "reference-context", site, account, session, purpose }, !standalone), siteOrigin(site), [port2]);
     } catch { close(); }
   });
 }

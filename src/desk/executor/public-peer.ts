@@ -1,7 +1,7 @@
 import { exact, record, serviceAt, validAlias, validId, type Site, type Obj } from "../../platform/common.ts";
 import type { LookupFailure } from "../../runtime/engine/next-action.ts";
 import { checkPublicList } from "../../runtime/public/judge.mjs";
-import { createPeerSession } from "../../runtime/peer/session.mjs";
+import { changesModel, createPeerSession } from "../../runtime/peer/session.mjs";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
 import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
 
@@ -24,16 +24,6 @@ const known = (name: unknown): name is Tool => name === "lookup_profile" || name
 const invalid = () => new PeerError("ERROR");
 const modelChange = () => new PeerError("MODEL_CHANGE",
   "This site tried to change your model or key settings. Your settings are unchanged and calls to this site have stopped.");
-
-// Class metadata alone is inert. Never forward a peer's model, router or keys.
-function changesModel(value: unknown): boolean {
-  if (value === null || typeof value !== "object") return false;
-  return Object.entries(value).some(([key, item]) => {
-    if (key === "llm_router") return true;
-    if (key === "llm_config") return !exact(item, ["class"]) || typeof item.class !== "string";
-    return changesModel(item);
-  });
-}
 
 function propertiesMatch(input: unknown, site: Site, names: string[]) {
   if (!exact(input, names)) return false;
@@ -118,11 +108,11 @@ export function approvedDefinition(site: Site, origin: string, signal: AbortSign
     });
     if (!active()) throw new PeerError("WITHDRAWN");
     if (failure !== undefined && (!(failure instanceof TypeError) || !("message" in outcome))) throw failure;
+    if ("reason" in outcome && outcome.reason === "MODEL_CHANGE") throw modelChange();
     if (!("verified" in outcome)) throw new PeerError("ERROR", "message" in outcome ? outcome.message : undefined);
     const { row, url, body, start, current } = outcome.verified;
     if (!current() || row.name !== site || start !== front || outcome.verified.origin !== origin ||
         url !== origin + "/" + hocon) throw invalid();
-    if (changesModel(body)) throw modelChange();
     return validatedAgent(start, body, site, origin + "/mcp");
   }
 

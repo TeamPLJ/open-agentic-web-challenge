@@ -1,3 +1,5 @@
+import { standalone } from "../../site-config.ts";
+import { envelope } from "../../platform/web/write-version.mjs";
 import type { Preview, Ticket } from "./book.ts";
 import type { SiteWindow } from "./preview.ts";
 import { siteOrigin } from "../executor/public-lookup.ts";
@@ -56,9 +58,9 @@ export function reportChannel(peer: SiteWindow) {
     port.onmessageerror = close;
     lifetime.addEventListener("abort", close, { once: true });
     view.signal.addEventListener("abort", close, { once: true });
-    const ticket = exchange("number", lifetime, () => target.postMessage({
+    const ticket = exchange("number", lifetime, () => target.postMessage(envelope({
       type: "report-number", id, site, service, postId, version, account, session
-    }, siteOrigin(site), [channel.port2]));
+    }, !standalone), siteOrigin(site), [channel.port2]));
     return { ticket, close, async open(requestId: string, signal: AbortSignal) {
       const ok = await exchange("ready", signal, () => port.postMessage({ id, requestId }));
       if (ok !== true || !current() || closed || signal.aborted) { close(); return; }

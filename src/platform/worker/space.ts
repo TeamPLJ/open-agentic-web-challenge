@@ -27,7 +27,7 @@ export class PlatformSpace {
   #resolve?: Resolve
 
   constructor(state: State, env: Env) {
-    state.storage.sql.exec('SELECT sqlite_version()')
+    state.storage.sql.exec('SELECT 1')
     this.#env = env
   }
 
@@ -74,7 +74,17 @@ export class PlatformSpace {
     if (keys.length > 1) return res.deny()
     let current = keys.length ? this.#visitors.get(digest(keys[0])) : undefined
     if (method === 'POST' && path === '/session') {
-      if (request.body !== null) return res.deny(400)
+      // workerd can forward a zero-byte POST as a non-null stream.
+      if (request.body) {
+        const reader = request.body.getReader()
+        try {
+          while (true) {
+            const { done, value } = await reader.read()
+            if (done) break
+            if (value.byteLength) return res.deny(400)
+          }
+        } finally { reader.releaseLock() }
+      }
       if (!current) {
         if (this.#visitors.size >= 128) return res.deny(429)
         const key = cookie + crypto.randomUUID()
