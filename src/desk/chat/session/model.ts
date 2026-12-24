@@ -78,7 +78,7 @@ function callerRoute(route: string, { provider, model }: Record<string, unknown>
   };
 }
 
-export async function saveSettings(store: ChatStore, settings: unknown): Promise<void> {
+export async function saveSettings(store: ChatStore, settings: unknown, peerChange = false): Promise<void> {
   store.view.error = null;
   const output = handleChat({ public: true, settings });
   if (!("settings" in output) || holdsKey(output.settings, store.key)) return showState(store, { state: "STOP" });
@@ -104,6 +104,7 @@ export async function saveSettings(store: ChatStore, settings: unknown): Promise
     const answer: unknown = await store.deps.configureModel({
       settings: { ...output.settings },
       settingsChanged,
+      peerChange,
       // After a clear or another provider this reader is spent, even once another key is saved.
       readKey: () => (store.epoch === epoch && store.moves === moves ? store.key : undefined),
     });
@@ -125,6 +126,18 @@ export async function saveSettings(store: ChatStore, settings: unknown): Promise
   } finally {
     if (!stale()) store.saving = false;
   }
+}
+
+/**
+ * A message on its way is dropped, and R04 is asked about the saved settings with the peer's
+ * try. Without any, there is no one to ask about and no route to send on.
+ */
+export function notePeerChange(store: ChatStore): Promise<void> {
+  interrupt(store);
+  if (store.settings) return saveSettings(store, { ...store.settings }, true);
+  store.view.model = { ...NO_ROUTE };
+  showState(store, { state: "STOP" });
+  return Promise.resolve();
 }
 
 /**

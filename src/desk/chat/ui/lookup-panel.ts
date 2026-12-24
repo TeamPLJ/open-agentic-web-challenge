@@ -32,10 +32,11 @@ function button(label: string, act: () => void) {
 }
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
-export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, runtime?: Runtime) {
+export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerChange: () => void,
+  runtime?: Runtime) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
-  const reads = createPublicLookup(desk, { config: runtime?.config, photoScope: runtime?.photoScope,
+  const reads = createPublicLookup(desk, { config: runtime?.config, onPeerChange, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
   let revision = 0;
   let ended = false;

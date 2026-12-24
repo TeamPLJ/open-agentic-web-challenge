@@ -20,7 +20,7 @@ import { Blocked, createReadLedger, localLimits, type Extension, type Limits, ty
 type Channel = {
   listing?: boolean; pageSize?: number; uncertain?: boolean;
   site: Site; grant: string; signal: AbortSignal; peer: Peer;
-  latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT"; message?: string;
+  latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT" | "MODEL_CHANGE"; message?: string;
 };
 type Status = "NEW" | "ACTIVE" | "PAUSED" | "CLOSED" | "ERROR" | LookupFailure | "MATCH" | "CHANGED";
 type Job = {
@@ -30,8 +30,12 @@ type Job = {
 };
 type Event = { site: Site; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
 type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
-type Options = { propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
-  photoScope?: ScopeReader };
+type Options = {
+  propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
+  photoScope?: ScopeReader;
+  /** A peer's public file named a model setting. The owner of the settings passes it to R04. */
+  onPeerChange?: () => void;
+};
 const stop = { state: "STOP" } as const;
 const held = { state: "HOLD" } as const;
 const confirmed = (value: unknown): value is LookupFailure =>
@@ -85,6 +89,18 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
   function permitted(channel: Channel) {
     return !concluding && !!live(channel) && ledger.allows(channel.site) && !channel.blocked && !hardLimit && !unresolved();
+  }
+
+  // A single peer setup may have several waiters. Report its attempted
+  // settings change once, no matter which approved lookup started setup.
+  function modelChange(channel: Channel, error: unknown) {
+    if (!(error instanceof PeerError) || error.code !== "MODEL_CHANGE") return false;
+    if (channel.blocked !== "MODEL_CHANGE") {
+      channel.blocked = "MODEL_CHANGE";
+      channel.message = error.message;
+      options.onPeerChange?.();
+    }
+    return true;
   }
 
   function withdraw(site: Site) {
@@ -213,6 +229,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
         return { state: "MATCH", rows } as const;
       });
     } catch (error) {
+      if (modelChange(channel, error)) return stop;
       if (!live(channel)) return stop;
       if (error instanceof Blocked && !dispatched) {
         if (page) desk.releasePage(site, page);
@@ -442,6 +459,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   function failed(job: Job, error: unknown) {
     const { channel } = job;
+    // The try was made, whatever became of this job meanwhile.
+    if (modelChange(channel, error)) return refuse(job);
     // 429, a site refusal and an unknown transport outcome belong to a
     // live channel, even if the post version changed in another response.
     const transport = job.sent && !(error instanceof Blocked) &&
@@ -777,7 +796,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
             return await receivePhoto({ site, desk, access, scope: options.photoScope, peer: channel.peer, ledger,
               markers, permitted: () => photoAllowed(channel) }, task);
           } catch (error) {
-            if (live(channel) && error instanceof PeerError) {
+            if (!modelChange(channel, error) && live(channel) && error instanceof PeerError) {
               if (error.code === "RATE_LIMIT") {
                 ledger.limit(site);
                 channel.blocked = "RATE_LIMIT";

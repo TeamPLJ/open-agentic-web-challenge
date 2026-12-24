@@ -206,6 +206,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     if (!confirmed || !ready()) return failure("HOLD");
     return work.completed;
   } catch (error) {
+    if (error instanceof PeerError && error.code === "MODEL_CHANGE") throw error;
     if (error instanceof Blocked && ready() && ledger.extension(error.reason.limit)) return "PAUSED";
     if (!life.aborted && error instanceof PeerError &&
         (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED" || error.code === "ERROR")) throw error;

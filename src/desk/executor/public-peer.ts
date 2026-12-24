@@ -5,7 +5,7 @@ import { createPeerSession } from "../../runtime/peer/session.mjs";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
 import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
 
-export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "PAGE_REJECTED" | "WITHDRAWN" | LookupFailure;
+export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | "PAGE_REJECTED" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
   constructor(code: PeerFailure, message = "Could not verify this site’s response. Further calls are on hold.") {
@@ -22,6 +22,14 @@ type Tool = "lookup_profile" | "get_post_public" | typeof pageTool;
 type Agent = { instructions: string; name: string; tools: [{ url: string; tools: Tool[] }] };
 const known = (name: unknown): name is Tool => name === "lookup_profile" || name === "get_post_public" || name === pageTool;
 const invalid = () => new PeerError("ERROR");
+const modelChange = () => new PeerError("MODEL_CHANGE",
+  "This site tried to change your model or key settings. Your settings are unchanged and calls to this site have stopped.");
+
+/** Whether `key` is at any depth: a network or one of its agents can each name a model. */
+function hasKey(value: unknown, key: string): boolean {
+  if (value === null || typeof value !== "object") return false;
+  return Object.hasOwn(value, key) || Object.values(value).some(item => hasKey(item, key));
+}
 
 function propertiesMatch(input: unknown, site: Site, names: string[]) {
   if (!exact(input, names)) return false;
@@ -197,7 +205,9 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     if (!("network" in outcome.result) || outcome.result.network !== site || raw === undefined) {
       throw new PeerError("ERROR", "message" in outcome ? outcome.message : undefined);
     }
-    return validatedAgent(networks, hocon, JSON.parse(raw), site, mcpUrl);
+    const file: unknown = JSON.parse(raw);
+    if (hasKey(file, "llm_config")) throw modelChange();
+    return validatedAgent(networks, hocon, file, site, mcpUrl);
   }
 
   async function prepare() {
@@ -206,6 +216,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       const phase = phases[completed];
       if (phase === "manifest") {
         const manifest = JSON.parse(await exchange(phase, origin + "/agent-manifest.json"));
+        if (record(manifest) && Object.hasOwn(manifest, "llm_router")) throw modelChange();
         const entry = manifest?.networks?.[0];
         if (!Array.isArray(manifest?.networks) || manifest.networks.length !== 1 ||
             entry?.name !== site || entry.front_man !== front || entry.hocon !== hocon) throw invalid();

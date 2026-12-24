@@ -11,7 +11,7 @@ import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
 export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>, runtime?: Runtime): Panel {
-  return () => {
+  return (session, redraw) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
     const options = element("#lookup-options");
@@ -179,7 +179,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         const explore = scope === "LIST" || data.has("explore-" + key);
         permissions.set(key, { lookup: true, scope: explore ? "LIST" : "TARGETS", explore });
       }
-      lookup = lookupPanel(desk, permissions, runtime);
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
