@@ -77,9 +77,14 @@ export function draftBook(desk: Desk, ports: Ports) {
     return scope(s, s.eligible.type, field);
   }
   function suppress(s: Source, site: Site, field: Field) {
-    const fields = suppressed.get(site) ?? new Map<string, Field>();
-    fields.set(declaration(s, field), field);
-    suppressed.set(site, fields);
+    // "private" describes the material on both sites. Only invalidate the initial
+    // fact on the other site. A service-specific permission never crosses sites.
+    const sites: Site[] = field === "private" && s.material?.[0] !== s.target ? ["SOCIAL", "VIDEO"] : [site];
+    for (const destination of sites) {
+      const fields = suppressed.get(destination) ?? new Map<string, Field>();
+      fields.set(declaration(s, field), field);
+      suppressed.set(destination, fields);
+    }
   }
   // A post refresh drops the answers, but must not make the initial statement
   // authoritative again. A new statement revision has a different key.
@@ -152,6 +157,39 @@ export function draftBook(desk: Desk, ports: Ports) {
     return { source: s, grant: p.grant, context: access.context };
   }
 
+  // New, refreshed and re-included posts all rejoin through this one path.
+  function inheritCurrentAnswers(source: Source, r: RecordState) {
+    if (!source.applicable || r.edits.exception) return;
+    const { site } = r;
+    for (const field of ["ageAtCreation", "private", "consent"] as const) {
+      if (suppressed.get(site)?.has(declaration(source, field))) r.edits[field] = null;
+    }
+    const reason = assess(desk, source, r.edits).type;
+    if (reason) {
+      for (const field of ["ageAtCreation", "private", "consent", "description"] as const) {
+        if (field === "consent" && r.ownPermission) continue;
+        const category = field === "description" ? assess(desk, source, r.edits).type : reason;
+        if (!category) continue;
+        // Age is a local fact about this material, independent of F1 category.
+        // D11 common answers still require a matching reason.
+        const key = field === "ageAtCreation" ? declaration(source, field) : scope(source, category, field);
+        const values = new Set<Answer | null>();
+        for (const other of records.values()) {
+          if (other.shared.get(field) !== key || other.edits.exception || !current(other)) continue;
+          const value = other.edits[field];
+          if (value !== undefined) values.add(value);
+        }
+        if (values.size !== 1) continue;
+        const value = [...values][0];
+        // A cleared answer suppresses the initial declaration. It carries no permission.
+        if (field === "consent" && value !== null && source.post.service === "PROFILE" &&
+            assess(desk, source, r.edits).answers.ageAtCreation !== "ADULT") continue;
+        r.edits[field] = value;
+        r.shared.set(field, key);
+      }
+    }
+  }
+
   function register(source: Source, site: Site) {
     const { candidate: ref, version } = source.row;
     let r = records.get(ref);
@@ -164,36 +202,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       for (const field of previous?.fields ?? []) r.edits[field] = null;
       const excepted = exceptions.get(site);
       if (excepted?.size && (!source.post.alias || excepted.has(source.post.alias))) r.edits.exception = true;
-      // Late arrivals can use a confirmed group answer only while its source is still live.
-      if (source.applicable && !r.edits.exception) {
-        for (const field of ["ageAtCreation", "private", "consent"] as const) {
-          if (suppressed.get(site)?.has(declaration(source, field))) r.edits[field] = null;
-        }
-        const reason = assess(desk, source, r.edits).type;
-        if (reason) {
-          for (const field of ["ageAtCreation", "private", "consent", "description"] as const) {
-            if (field === "consent" && r.ownPermission) continue;
-            const category = field === "description" ? assess(desk, source, r.edits).type : reason;
-            if (!category) continue;
-            // Age is a local fact about this material, independent of F1 category.
-            // D11 common answers still require a matching reason.
-            const key = field === "ageAtCreation" ? declaration(source, field) : scope(source, category, field);
-            const values = new Set<Answer | null>();
-            for (const other of records.values()) {
-              if (other.shared.get(field) !== key || other.edits.exception || !current(other)) continue;
-              const value = other.edits[field];
-              if (value !== undefined) values.add(value);
-            }
-            if (values.size !== 1) continue;
-            const value = [...values][0];
-            // A cleared answer suppresses the initial declaration. It carries no permission.
-            if (field === "consent" && value !== null && source.post.service === "PROFILE" &&
-                assess(desk, source, r.edits).answers.ageAtCreation !== "ADULT") continue;
-            r.edits[field] = value;
-            r.shared.set(field, key);
-          }
-        }
-      }
+      inheritCurrentAnswers(source, r);
       records.set(ref, r);
       const owned = r;
       desk.onDiscard(ref, version, () => {
@@ -244,8 +253,25 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (item !== r) {
         if (!group || !before.source.applicable || !other.source.applicable) continue;
         if (field === "ageAtCreation") {
-          if (key !== declaration(other.source, field) || currentStage.type === "IMPERSONATION") continue;
-        } else if (currentStage.type !== reason || scope(other.source, reason, field) !== key) continue;
+          if (key !== declaration(other.source, field)) continue;
+        } else if (scope(other.source, reason, field) !== key) continue;
+        if (currentStage.type !== reason) {
+          // A different active form cannot continue relying on a retracted
+          // declaration later. Do not copy a D11 answer between reasons.
+          if (field !== "private" && field !== "ageAtCreation" && field !== "consent") continue;
+          if (field === "consent" && item.ownPermission) continue;
+          const independent = currentStage.type === "IMPERSONATION" ||
+            (currentStage.type === "SYNTHETIC" && other.source.post.service !== "PROFILE");
+          if (!independent) invalidate(item);
+          else if (item.ready) item.preferred = currentStage.type;
+          item.edits[field] = field === "ageAtCreation" ? value : null;
+          item.shared.delete(field);
+          if (field === "ageAtCreation" && value !== "ADULT") {
+            item.edits.consent = null;
+            item.shared.delete("consent");
+          }
+          continue;
+        }
       }
       if (item !== r && field === "consent" && (item.ownPermission ||
           (original.answers.consent === true) !== (currentStage.answers.consent === true))) continue;
@@ -282,6 +308,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (!permissions.has(site) || !aliases.every(validAlias)) return;
     recheckExceptions.delete(site);
     exceptions.set(site, new Set(aliases));
+    const rejoin: RecordState[] = [];
     for (const r of records.values()) {
       if (r.site !== site) continue;
       const s = current(r)?.source;
@@ -294,7 +321,14 @@ export function draftBook(desk: Desk, ports: Ports) {
         if (field !== "exception") r.edits[field as Field] = null;
       }
       r.edits.exception = exception;
+      r.preferred = undefined;
       r.shared.clear();
+      if (!exception) rejoin.push(r);
+    }
+    // Finish excluding newly disallowed sources before reading any remaining answers.
+    for (const r of rejoin) {
+      const s = current(r)?.source;
+      if (s) inheritCurrentAnswers(s, r);
     }
   }
 

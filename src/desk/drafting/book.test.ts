@@ -669,3 +669,56 @@ test("a group age correction clears initial permissions even if the first post h
   assert.equal(out.list.every(i => i.outcome === "WAITING"), true);
   assert.equal(issued.length, 1);
 });
+
+test("restoring an account exception applies all corrections made while excluded", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  for (const later of [[], [b]]) for (const age of [false, true]) {
+    const { prepare, receiveLater, book, ref, issued, item } = open([a, b], facts, {}, ["NCII"], 36, later);
+    await prepare();
+    const before = issued.length;
+    book.exceptAccounts("SOCIAL", ["acct18"]);
+    if (age) book.edit(ref(a), "ageAtCreation", "MINOR");
+    else book.edit(ref(a), "consent", null);
+    receiveLater();
+    await prepare();
+    assert.equal(item(b).outcome, "EXCLUDED");
+    book.exceptAccounts("SOCIAL", []);
+    const view = await prepare();
+    if (age) assert.deepEqual(view.report?.counts, { UNAVAILABLE: 2 });
+    else assert.deepEqual(view.questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
+    assert.equal(issued.length, before);
+  }
+});
+
+test("a different category cannot hide a withdrawn fact when switching back", async () => {
+  for (const service of ["PROFILE", "PHOTO"]) {
+    const a = service + "/17", b = service + "/18";
+    const { prepare, book, ref, item, issued } = open([a, b], { ...facts, identity: "Alex", unauthorized: true,
+      otherOperator: true }, {}, ["NCII", "IMPERSONATION"]);
+    await prepare();
+    assert.ok(book.choose(ref(b), "IMPERSONATION"));
+    await prepare();
+    const unaffected = item(b);
+    const approval = book.approve(unaffected.ref, unaffected.draft!, unaffected.answerVersion!)!;
+    const before = issued.length;
+    if (service === "PROFILE") book.edit(ref(a), "ageAtCreation", "MINOR");
+    else book.edit(ref(a), "consent", null);
+    assert.equal(approval.signal.aborted, false);
+    book.choose(ref(b), "NCII");
+    await prepare();
+    assert.notEqual(item(b).draft?.category, "NCII");
+    assert.equal(issued.length, before);
+  }
+});
+
+test("a common private declaration cannot reappear on a late second site after refresh", async () => {
+  const a = "PHOTO/17", b = "VIDEO/51";
+  const { prepare, receiveLater, book, ref, desk, item } = open([a, b], facts, {}, ["NCII"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "private", null);
+  desk.confirmPublication(desk.candidate(ref(a))!, { site: "SOCIAL", code: "MATCH", service: "PHOTO",
+    postId: "17", version: 2, alias: "acct17" });
+  receiveLater();
+  await prepare();
+  assert.deepEqual(item(b).questions, ["private"]);
+});
