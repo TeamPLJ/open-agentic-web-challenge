@@ -16,17 +16,22 @@ export type Preview = Location & {
   account: string; session: string; space: number; previewRef: string;
   /** A site session or post change revokes the reference even when its path looks identical. */
   signal: AbortSignal;
+  peer?: Window;
 };
+export type Ticket = { requestId: string; expiresAt: number };
+type Issue = { ref: string; checked: (item: Omit<Report, "requestId">, version: number) => Ticket | undefined };
 export type Ports = {
   preview: (where: Location, signal: AbortSignal) => Promise<Preview | undefined>;
   refresh: (ref: string, signal: AbortSignal) => Promise<boolean>;
   // B05 supplies an issuer bound to the current site tag. No local fallback or write port.
   issue?: (where: Location, signal: AbortSignal) => string;
+  number?: (preview: Preview, signal: AbortSignal) => Promise<Ticket | undefined>;
   suggest?: (where: Location, reasons: HarmType[]) => HarmType | undefined;
+  occupied?: (target: string) => boolean;
   changed?: () => void;
 };
 type Item = ReportOutput["report"]["items"][number];
-type Ready = { body: Report; binding: Binding; controller: AbortController };
+type Ready = { body: Report; expiresAt: number; binding: Binding; controller: AbortController };
 // Scope controls reuse. Object identity records which posts received a single
 // confirmation, even when their proposed categories later diverge.
 type Confirmation = Readonly<{ scope: string }>;
@@ -40,7 +45,7 @@ type Work = {
 };
 export type Display = Item & {
   ref: string; version: number; site: Site; reasons: HarmType[]; reason?: HarmType;
-  questions: Field[]; editable: Field[]; draft?: Report; answerVersion?: number;
+  questions: Field[]; editable: Field[]; draft?: Report; answerVersion?: number; expiresAt?: number; account?: string;
 };
 type Permission = { grant: Grant; publicSignal: AbortSignal; life: AbortController };
 
@@ -364,15 +369,35 @@ export function draftBook(desk: Desk, ports: Ports) {
       v.previewRef === "/preview/" + s.target + "/" + r.version;
   }
 
+  // Run the same group and form checks on both sides of the asynchronous number request.
+  async function number(r: RecordState, preview: Preview, pending: AbortController) {
+    const ref = r.ref;
+    let before: { item: Omit<Report, "requestId">; version: number } | undefined;
+    evaluate({ ref, checked(item, version) {
+      before = { item, version };
+      return ports.number ? undefined : { requestId: ports.issue?.(preview, pending.signal) ?? "", expiresAt: Infinity };
+    } }, pending);
+    if (!before || !ports.number || pending.signal.aborted || r.preview !== preview) return;
+    const ticket = await ports.number(preview, pending.signal);
+    if (!ticket || pending.signal.aborted || preview !== r.preview || !current(r) ||
+        !/^RQ_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket.requestId) ||
+        !Number.isSafeInteger(ticket.expiresAt) || Date.now() >= ticket.expiresAt) return;
+    const { item, version } = before;
+    evaluate({ ref, checked(now, answer) {
+      if (answer === version && now.postId === item.postId && now.category === item.category &&
+          now.formId === item.formId) return ticket;
+    } }, pending);
+  }
+
   async function prepare(ref: string, retry = false) {
     const first = desk.formSource(ref);
     const where = first && location(first);
-    if (!first || !where || !permissions.has(where.site) || recheckExceptions.has(where.site)) return;
+    if (!first || ports.occupied?.(first.target) || !where || !permissions.has(where.site) || recheckExceptions.has(where.site)) return;
     const r = register(first, where.site);
     if (!current(r) || r.pending) return;
     if (validPreview(first, r, r.preview)) {
-      if (retry && !r.ready) evaluate(ref);
-      return;
+      if (!retry || (r.ready && r.ready.expiresAt > Date.now())) return;
+      invalidate(r);
     }
     const stage = inspect(first, r);
     if (stage.questions.length || stage.hold || stage.guide) return;
@@ -392,7 +417,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         invalidate(r);
         ports.changed?.();
       }, { once: true, signal: r.observed.signal });
-      evaluate(ref);
+      await number(r, v, pending);
     } catch { /* No current preview means D10 holds just this item. */ }
     finally {
       if (r.pending === pending) r.pending = undefined;
@@ -400,7 +425,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     }
   }
 
-  function publish(work: Work, row: SharedTarget, out: Display, issue: boolean) {
+  function publish(work: Work, row: SharedTarget, out: Display, issue?: Issue, pending?: AbortController) {
     const { source: s, record: r, stage, target, grant } = work;
     const where = location(s);
     const eligible = { ...s.eligible, intimate: stage.facts.private ?? s.eligible.intimate };
@@ -432,13 +457,16 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (r.ready && (r.ready.binding.answerVersion !== row.answerVersion || r.ready.binding.reason !== target.type)) {
       return held("DRAFT_NOT_READY");
     }
+    if (r.ready && Date.now() >= r.ready.expiresAt) return held("NUMBER_EXPIRED");
     if (!r.ready) {
-      if (!issue) return held("NUMBER_UNAVAILABLE");
+      if (!issue || !pending) return held("NUMBER_UNAVAILABLE");
       const active = current(r);
-      if (!active || !ports.issue) return held("NUMBER_UNAVAILABLE");
-      const controller = new AbortController();
+      if (!active) return held("NUMBER_UNAVAILABLE");
+      const controller = pending;
       const preview = r.preview;
-      const body = issueDraft(checked, () => ports.issue!(where, controller.signal));
+      const ticket = issue.checked(checked, row.answerVersion);
+      if (!ticket) return held("NUMBER_UNAVAILABLE");
+      const body = issueDraft(checked, () => ticket.requestId);
       if ("state" in body || preview !== r.preview || !validPreview(s, r, preview) || r.previous !== row) {
         controller.abort();
         return held("NUMBER_UNAVAILABLE");
@@ -447,14 +475,22 @@ export function draftBook(desk: Desk, ports: Ports) {
       const binding = { caseId, account, origin: new URL(origin).host, session, site: where.site,
         grant: grant.grant, purpose: "REPORT", action: "report", target: s.target, version: r.version,
         reason: target.type, answerVersion: row.answerVersion };
-      r.ready = { binding, body, controller };
+      r.ready = { binding, body, controller, expiresAt: ticket.expiresAt };
+      if (Number.isFinite(ticket.expiresAt)) {
+        const timeout = setTimeout(() => {
+          if (r.ready?.controller === controller) ports.changed?.();
+        }, Math.max(1, ticket.expiresAt - Date.now() + 1));
+        controller.signal.addEventListener("abort", () => clearTimeout(timeout), { once: true });
+      }
     }
+    out.account = r.ready.binding.account;
+    out.expiresAt = r.ready.expiresAt;
     out.draft = { ...r.ready.body };
     out.outcome = "READY";
     out.reasonCode = "DRAFT_PREPARED";
   }
 
-  function evaluate(issueRef?: string) {
+  function evaluate(issue?: Issue, pending?: AbortController) {
     const list: Display[] = [];
     const groups = new Map<string, Work[]>();
     const outputs = new Map<string, Display>();
@@ -464,7 +500,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     const values = new Map<string, Answer>();
     for (const record of records.values()) {
       const s = current(record)?.source;
-      if (!s || !s.applicable || s.excluded || record.edits.exception) continue;
+      if (!s || ports.occupied?.(s.target) || !s.applicable || s.excluded || record.edits.exception) continue;
       const stage = inspect(s, record);
       if (!stage.type || stage.guide || stage.hold) continue;
       const field = s.post.service === "VIDEO" ? "description" : "consent";
@@ -478,7 +514,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     for (const ref of desk.formRefs()) {
       const s = desk.formSource(ref);
       const where = s && location(s);
-      if (!s || !where || closed) continue;
+      if (!s || !where || closed || ports.occupied?.(s.target)) continue;
       caseId = s.eligible.caseId;
       const out: Display = { ref, site: where.site, version: where.version, target: s.target,
         outcome: "HELD", reasonCode: "DRAFT_NOT_READY", questions: [], reasons: [], editable: [] };
@@ -542,7 +578,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       for (const w of group) {
         const out = outputs.get(w.record.ref)!;
         const row = "targets" in shared && shared.targets.find(item => item.target === w.source.target);
-        if (row) publish(w, row, out, w.record.ref === issueRef);
+        if (row) publish(w, row, out, w.record.ref === issue?.ref ? issue : undefined, pending);
         else {
           if (w.record.preview || w.record.ready) invalidate(w.record);
           out.reasonCode = "CONFLICT";
@@ -570,18 +606,26 @@ export function draftBook(desk: Desk, ports: Ports) {
 
   // B05 must still atomically reserve and consume this approval at send time.
   function approve(ref: string, shown: Report, version: number) {
+    const displayed = evaluate().list.find(item => item.ref === ref);
+    if (displayed?.draft?.requestId !== shown.requestId) return;
     const r = records.get(ref);
     const active = r && current(r);
-    if (!r?.ready || !active || !validPreview(active.source, r, r.preview) ||
+    if (!r?.ready || !active || Date.now() >= r.ready.expiresAt || r.ready.controller.signal.aborted || !validPreview(active.source, r, r.preview) ||
         version !== r.ready.binding.answerVersion || shown.requestId !== r.ready.body.requestId) return;
     const { binding, controller, body } = r.ready;
     if (shown.formId !== body.formId || shown.category !== body.category || shown.postId !== body.postId) return;
     const result = approveDraft({ binding, body: shown, postVersion: r.version, grantRecord: active.grant,
       approved: true, active: true, restored: false, sent: false });
-    if ("once" in result) return { ...result, signal: controller.signal };
+    if ("once" in result) return { ...result, signal: controller.signal, preview: r.preview,
+      grantRecord: structuredClone(active.grant), expiresAt: r.ready.expiresAt };
   }
 
-  return { allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
+  function discardNumber(ref: string, requestId: string) {
+    const r = records.get(ref);
+    if (r?.ready?.body.requestId === requestId) invalidate(r);
+  }
+
+  return { discardNumber, allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
     close() {
       closed = true;
       for (const site of permissions.keys()) withdraw(site);

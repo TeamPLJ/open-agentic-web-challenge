@@ -12,6 +12,9 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
+const lost = process.argv.includes("--lost");
+const delivery = lost || process.argv.includes("--report");
+const reports = [];
 const peers = new Map();
 const errors = [];
 const contexts = [];
@@ -38,10 +41,10 @@ const fixture = `
     propose: async ({target}) => ({action: "get_post_public", args: target}),
     drafts: {
       siteWindow: site => windows.get(sessions.get(site)?.origin),
-      issue({service, postId}, signal) {
+      issue: ${delivery ? "undefined" : `function({service, postId}, signal) {
         issued.push({target: service + "/" + postId, signal});
         return "B05-" + issued.length;
-      }
+      }`}
     }
   });`;
 
@@ -89,6 +92,17 @@ async function forward(route) {
       assert.deepEqual(params.arguments, { service, postId });
       lookups.push(service + "/" + postId);
     }
+  } else if (delivery && method === "POST" && pathname.includes("/work/")) {
+    assert.equal(headers.origin, origin);
+    assert.ok(headers["if-match"]);
+    const payload = req.postDataJSON();
+    if (pathname.endsWith("/report-number")) assert.deepEqual(payload, {});
+    else {
+      assert.equal(pathname, "/local/80/work/report");
+      assert.deepEqual(payload, { postId: "51", formId: "Y1", category: "NCII", requestId: payload.requestId });
+      assert.match(payload.requestId, /^RQ_/);
+      reports.push(payload);
+    }
   } else if (method === "POST") {
     assert.equal(pathname, "/local/80/session");
     assert.equal(headers.origin, origin);
@@ -103,13 +117,14 @@ async function forward(route) {
       contexts.push(origin);
     } else if (pathname.includes("/preview/")) {
       assert.equal(new URL(req.frame().url()).hash, "#post/PROFILE/17");
-    } else assert.ok(["/local/80/session", "/local/80/state"].includes(pathname));
+    } else if (delivery && pathname.includes("/work/")) assert.equal(origin, frame);
+    else assert.ok(["/local/80/session", "/local/80/state"].includes(pathname));
   }
 
   // Virtual HTTPS has an empty location.port, so P01 mounts its cookie at /local/80/.
   // Preserve the desk CORS origin and translate only same-site requests to loopback.
   const outgoing = { host: "127.0.0.1:80" };
-  for (const key of ["content-type", "mcp-protocol-version", "origin", "cookie", "range"]) {
+  for (const key of ["if-match", "content-type", "mcp-protocol-version", "origin", "cookie", "range"]) {
     if (headers[key]) outgoing[key] = headers[key];
   }
   if (outgoing.origin === origin) outgoing.origin = "http://127.0.0.1";
@@ -143,6 +158,7 @@ async function forward(route) {
     assert.equal(returned["x-local-session"], peer.session);
     assert.ok(returned.etag);
   }
+  if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
 
@@ -257,109 +273,129 @@ try {
   await field("VIDEO/52", "consent").selectOption("no");
   await check();
   await counts(1, 1);
-  assert.match(await first.innerText(), /Form Y1 · NCII · Request B05-1/);
-  assert.doesNotMatch(await second.innerText(), /Request /);
-  assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
-  for (const name of ["medium", "description", "timeRange"])
-    assert.equal(await field("VIDEO/52", name).inputValue(), "");
-  await field("VIDEO/52", "medium").selectOption("VOICE");
-  await field("VIDEO/52", "description").fill("Private voice in clip 52");
-  await field("VIDEO/52", "timeRange").fill("00:48"); // Exactly the duration, outside the clip.
-  await check();
-  await counts(1, 1);
-  assert.equal(await area.locator("form [name]").count(), 1);
-  assert.equal(await field("VIDEO/52", "timeRange").getAttribute("aria-invalid"), "true");
-  assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
-  await field("VIDEO/52", "timeRange").fill("00:35");
-  await check();
-  await counts(2, 0);
-  assert.match(await second.innerText(), /Form Y1 · NCII · Request B05-2/);
+  if (delivery) {
+    assert.match(await first.innerText(), /Demo only.+No real report/);
+    assert.match(await first.innerText(), /Photos, statements and answers stay on this device/);
+    assert.equal(await second.getByRole("button", { name: /Approve/ }).count(), 0);
+    const send = first.getByRole("button", { name: "Approve and send demo report" });
+    assert.equal(reports.length, 0);
+    await send.evaluate(button => { button.click(); button.click(); });
+    await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
+    await click("Withdraw Frame preparation");
+    await click("Allow Frame preparation");
+    assert.equal(await first.count(), 0);
+    assert.equal(await field("VIDEO/51", "consent").count(), 0);
+    assert.equal(reports.length, 1);
+    assert.ok((await area.innerText()).includes(reports[0].requestId));
+    assert.equal(errors.length, 0);
+    console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
+  } else await checkDrafts();
 
-  await first.locator("summary").click();
-  await first.getByRole("button", { name: "Clear start time" }).click();
-  await field("VIDEO/51", "timeRange").waitFor();
-  await counts(1, 1);
-  assert.equal(await field("VIDEO/51", "timeRange").inputValue(), "");
-  assert.doesNotMatch(await first.innerText(), /Request /);
-  assert.match(await second.innerText(), /Request B05-2/);
-  assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", false]]);
-  await field("VIDEO/51", "timeRange").fill("00:12");
-  await check();
-  await counts(2, 0);
-  assert.match(await first.innerText(), /Request B05-3/);
-  assert.match(await second.innerText(), /Request B05-2/);
-  assert.equal(await area.getByRole("button", { name: /approve|send|submit/i }).count(), 0);
-  await click("Withdraw Frame preparation");
-  await counts(0, 0, 2);
-  assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", true], ["VIDEO/51", true]]);
-  await click("Allow Frame preparation");
-  await counts(0, 2);
-  assert.equal(await area.locator("[name=consent]").count(), 2);
-  assert.equal(await area.locator("[name=timeRange]").count(), 0);
-  assert.equal(await profile.count(), 1);
-  assert.ok(contexts.length >= 2 && contexts.every(origin => origin === frame));
-  assert.equal(video.url(), frame + "/#prepare");
-  // The stock Frame bios make no identity claim. Supply just that fictional P05 fact
-  // to exercise the unsupported impersonation route through the real desk link.
-  const db = peers.get(frame).ctx.db;
-  const rows = db.rows.bind(db);
-  db.rows = () => rows().map(row => row.postId === "32" ? { ...row, bio: "Official account of Alex." } : row);
-  const beforeGuidance = (await numbers()).length;
-  const checksBefore = contexts.length;
-  await click("New case");
-  await form.locator("[name=subject]").selectOption("SELF_ADULT");
-  await form.locator("[name=region]").selectOption("US");
-  await form.locator("[value=IMPERSONATION]").check();
-  await form.locator("[name=intimate]").selectOption("no");
-  await form.locator("[name=addresses]").fill(frame + "/VIDEO/32");
-  await form.locator("summary").click();
-  await form.locator("[name=identity]").fill("Alex");
-  await form.locator("[name=unauthorized]").check();
-  await form.locator("[name=VIDEO]").check();
-  await click("Review investigation");
-  await click("Allow Frame preparation");
-  const unsupported = article("VIDEO/32");
-  await unsupported.getByText("No report was submitted automatically.").waitFor();
-  const nextPage = context.waitForEvent("page");
-  await unsupported.getByRole("link", { name: "How to report directly on Frame" }).click();
-  const nextGuide = await nextPage;
-  const videoGuide = nextGuide.locator("#modal .direct-guide");
-  await videoGuide.waitFor();
-  assert.equal(nextGuide.url(), frame + "/#report/VIDEO/32/1");
-  assert.equal(await nextGuide.evaluate(() => window.opener === null && !document.referrer), true);
-  assert.match(await videoGuide.innerText(), /VIDEO\/32[\s\S]*Demo only[\s\S]*No real report is filed/);
-  assert.equal(await videoGuide.locator("form, input, img, video").count(), 0);
-  assert.equal((await numbers()).length, beforeGuidance);
-  assert.equal(contexts.length, checksBefore);
-  await nextGuide.close();
-  await social.goto(weave + "/#prepare");
-  await social.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+  async function checkDrafts() {
+    assert.match(await first.innerText(), /Form Y1 · NCII · Request B05-1/);
+    assert.doesNotMatch(await second.innerText(), /Request /);
+    assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
+    for (const name of ["medium", "description", "timeRange"])
+      assert.equal(await field("VIDEO/52", name).inputValue(), "");
+    await field("VIDEO/52", "medium").selectOption("VOICE");
+    await field("VIDEO/52", "description").fill("Private voice in clip 52");
+    await field("VIDEO/52", "timeRange").fill("00:48"); // Exactly the duration, outside the clip.
+    await check();
+    await counts(1, 1);
+    assert.equal(await area.locator("form [name]").count(), 1);
+    assert.equal(await field("VIDEO/52", "timeRange").getAttribute("aria-invalid"), "true");
+    assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
+    await field("VIDEO/52", "timeRange").fill("00:35");
+    await check();
+    await counts(2, 0);
+    assert.match(await second.innerText(), /Form Y1 · NCII · Request B05-2/);
 
-  await click("New case");
-  await form.locator("[name=subject]").selectOption("SELF_ADULT");
-  await form.locator("[name=region]").selectOption("US");
-  await form.locator("[value=NCII]").check();
-  await form.locator("[name=intimate]").selectOption("yes");
-  await form.locator("[name=addresses]").fill(weave + "/PROFILE/17");
-  await form.locator("details").evaluate(details => { details.open = true; });
-  const age = form.locator("[name=creationStatement]");
-  const denial = form.locator("[name=denial]");
-  await age.selectOption("ADULT");
-  await denial.check();
-  await age.selectOption("MINOR");
-  assert.equal(await denial.isVisible(), false);
-  assert.equal(await denial.isChecked(), false);
-  await age.selectOption("ADULT");
-  await denial.check();
-  await form.locator("[name=SOCIAL]").check();
-  await click("Review investigation");
-  await click("Allow Weave preparation");
-  await profile.getByText(/Form F1 · NCII/).waitFor();
-  assert.equal(await area.locator("form [name]").count(), 0);
-  assert.equal(await denial.isChecked(), false);
-  assert.equal(await age.inputValue(), "");
-  assert.deepEqual(errors, []);
-  console.log("Draft browser passed: Weave guidance, Frame preview ports, separate answers, correction and withdrawal.");
+    await first.locator("summary").click();
+    await first.getByRole("button", { name: "Clear start time" }).click();
+    await field("VIDEO/51", "timeRange").waitFor();
+    await counts(1, 1);
+    assert.equal(await field("VIDEO/51", "timeRange").inputValue(), "");
+    assert.doesNotMatch(await first.innerText(), /Request /);
+    assert.match(await second.innerText(), /Request B05-2/);
+    assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", false]]);
+    await field("VIDEO/51", "timeRange").fill("00:12");
+    await check();
+    await counts(2, 0);
+    assert.match(await first.innerText(), /Request B05-3/);
+    assert.match(await second.innerText(), /Request B05-2/);
+    assert.equal(await area.getByRole("button", { name: /approve|send|submit/i }).count(), 0);
+    await click("Withdraw Frame preparation");
+    await counts(0, 0, 2);
+    assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", true], ["VIDEO/51", true]]);
+    await click("Allow Frame preparation");
+    await counts(0, 2);
+    assert.equal(await area.locator("[name=consent]").count(), 2);
+    assert.equal(await area.locator("[name=timeRange]").count(), 0);
+    assert.equal(await profile.count(), 1);
+    assert.ok(contexts.length >= 2 && contexts.every(origin => origin === frame));
+    assert.equal(video.url(), frame + "/#prepare");
+    // The stock Frame bios make no identity claim. Supply just that fictional P05 fact
+    // to exercise the unsupported impersonation route through the real desk link.
+    const db = peers.get(frame).ctx.db;
+    const rows = db.rows.bind(db);
+    db.rows = () => rows().map(row => row.postId === "32" ? { ...row, bio: "Official account of Alex." } : row);
+    const beforeGuidance = (await numbers()).length;
+    const checksBefore = contexts.length;
+    await click("New case");
+    await form.locator("[name=subject]").selectOption("SELF_ADULT");
+    await form.locator("[name=region]").selectOption("US");
+    await form.locator("[value=IMPERSONATION]").check();
+    await form.locator("[name=intimate]").selectOption("no");
+    await form.locator("[name=addresses]").fill(frame + "/VIDEO/32");
+    await form.locator("summary").click();
+    await form.locator("[name=identity]").fill("Alex");
+    await form.locator("[name=unauthorized]").check();
+    await form.locator("[name=VIDEO]").check();
+    await click("Review investigation");
+    await click("Allow Frame preparation");
+    const unsupported = article("VIDEO/32");
+    await unsupported.getByText("No report was submitted automatically.").waitFor();
+    const nextPage = context.waitForEvent("page");
+    await unsupported.getByRole("link", { name: "How to report directly on Frame" }).click();
+    const nextGuide = await nextPage;
+    const videoGuide = nextGuide.locator("#modal .direct-guide");
+    await videoGuide.waitFor();
+    assert.equal(nextGuide.url(), frame + "/#report/VIDEO/32/1");
+    assert.equal(await nextGuide.evaluate(() => window.opener === null && !document.referrer), true);
+    assert.match(await videoGuide.innerText(), /VIDEO\/32[\s\S]*Demo only[\s\S]*No real report is filed/);
+    assert.equal(await videoGuide.locator("form, input, img, video").count(), 0);
+    assert.equal((await numbers()).length, beforeGuidance);
+    assert.equal(contexts.length, checksBefore);
+    await nextGuide.close();
+    await social.goto(weave + "/#prepare");
+    await social.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+
+    await click("New case");
+    await form.locator("[name=subject]").selectOption("SELF_ADULT");
+    await form.locator("[name=region]").selectOption("US");
+    await form.locator("[value=NCII]").check();
+    await form.locator("[name=intimate]").selectOption("yes");
+    await form.locator("[name=addresses]").fill(weave + "/PROFILE/17");
+    await form.locator("details").evaluate(details => { details.open = true; });
+    const age = form.locator("[name=creationStatement]");
+    const denial = form.locator("[name=denial]");
+    await age.selectOption("ADULT");
+    await denial.check();
+    await age.selectOption("MINOR");
+    assert.equal(await denial.isVisible(), false);
+    assert.equal(await denial.isChecked(), false);
+    await age.selectOption("ADULT");
+    await denial.check();
+    await form.locator("[name=SOCIAL]").check();
+    await click("Review investigation");
+    await click("Allow Weave preparation");
+    await profile.getByText(/Form F1 · NCII/).waitFor();
+    assert.equal(await area.locator("form [name]").count(), 0);
+    assert.equal(await denial.isChecked(), false);
+    assert.equal(await age.inputValue(), "");
+    assert.deepEqual(errors, []);
+    console.log("Draft browser passed: Weave guidance, Frame preview ports, separate answers, correction and withdrawal.");
+  }
 } catch (error) {
   if (errors.length) throw new AggregateError([...errors, error], "Draft browser failed");
   throw error;

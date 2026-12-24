@@ -44,7 +44,7 @@ export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal
       stop.removeEventListener("abort", close);
       delivered = true;
       clearTimeout(timeout);
-      resolve({ ...where, account: data.account, session: data.session, space: data.space,
+      resolve({ ...where, peer: target, account: data.account, session: data.session, space: data.space,
         previewRef: data.previewRef, signal: life.signal });
     };
     try {

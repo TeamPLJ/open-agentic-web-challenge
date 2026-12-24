@@ -1,6 +1,6 @@
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
 import type { Desk, Propose } from "../../executor/bound-read.ts";
-import type { Limits } from "../../executor/read-ledger.ts";
+import { createReadLedger, localLimits, type Limits } from "../../executor/read-ledger.ts";
 import type { Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { element } from "./panel.ts";
@@ -35,12 +35,13 @@ function button(label: string, act: () => void) {
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
 export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerChange: () => void,
-  runtime?: Runtime) {
+  resetSignal: () => import("../../write/send-write.ts").ResetSignal, runtime?: Runtime) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
-  const reads = createPublicLookup(desk, { config: runtime?.config, onPeerChange, photoScope: runtime?.photoScope,
+  const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
+  const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
-  const forms = draftPanel(desk, reads, runtime?.drafts);
+  const forms = draftPanel(desk, reads, ledger, resetSignal, runtime?.drafts);
   let revision = 0;
   let ended = false;
   let message = "";

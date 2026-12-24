@@ -12,6 +12,7 @@ import { prepareEnrollment } from '../enroll/index.ts'
 import { noticeFromDesk } from '../notice/desk.ts'
 import { cancellationFromDesk, confirmationFromDesk } from '../cancel/desk.ts'
 import { prepareCancellation, confirmCancellation } from '../cancel/index.ts'
+import { Registry } from './store.ts'
 
 const viewer: Session = { identity: 'VIEWER', epoch: 1 }
 const guest: Session = { identity: 'GUEST', epoch: 1 }
@@ -20,6 +21,20 @@ const hash = { kind: 'HASH', ref: 'H1', requestId: 'QH1' }
 const absent = { code: 'NOT_FOUND' }
 const invalid = { code: 'INVALID', stored: 0 }
 const conflict = { code: 'CONFLICT', stored: 0 }
+
+test('P15 reserves the entire RQ_ namespace for reports even on direct registry calls', () => {
+  const registry = new Registry('SOCIAL')
+  const active = registry.submit('U1', { kind: 'PROTECT', ref: 'T1', requestId: 'QP1' })
+  assert.ok('reply' in active && 'registration' in active.reply)
+  const { registration } = active.reply
+  for (const requestId of ['RQ_', 'RQ_unknown', 'RQ_01234567-89ab-4cde-8fab-0123456789ab']) {
+    assert.deepEqual(registry.submit('U1', { kind: 'HASH', ref: 'H1', requestId }), invalid)
+    assert.deepEqual(registry.submit('U1', { kind: 'PROTECT', ref: 'T2', requestId }), invalid)
+    assert.deepEqual(registry.submit('U1', { kind: 'CANCEL', ref: registration, requestId }), invalid)
+    assert.equal(registry.has('U1', requestId), false)
+  }
+  assert.deepEqual(registry.status('U1', 'QP1'), active.reply)
+})
 
 // These are matching demo references. The three-field request alone cannot prove the selected reason.
 for (const [site, reason, purpose, ref] of [

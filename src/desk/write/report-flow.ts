@@ -1,0 +1,156 @@
+import { validSite } from "../../platform/common.ts";
+import { approveDraft } from "../approval/approve-draft.ts";
+import { resetOnAbort } from "./reset-signal.ts";
+import {
+  sendWrite, type Approval, type Attempt, type GrantRecord, type ReportBody, type ResetSignal, type WriteResult,
+} from "./send-write.ts";
+
+type Options = {
+  remaining: number;
+  usage: ReturnType<typeof import("../executor/purpose-usage.ts").purposeUsage>;
+  availableMs: () => number;
+  resetSignal: () => ResetSignal;
+  changed?: () => void;
+};
+type Read = () => { approval: Approval; grantRecord: GrantRecord; signal: AbortSignal; expiresAt: number } | undefined;
+type Open = (signal: AbortSignal) => Promise<((body: ReportBody) => Promise<unknown>) | undefined>;
+type Entry = { attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
+
+function stop(): WriteResult {
+  return { state: "STOP", attempted: false, calls: 0 };
+}
+
+// D12 returns fresh, exact copies. Never hold a mutable book binding across the window check.
+function snapshot(read: Read) {
+  let value: ReturnType<Read>;
+  try { value = read(); } catch { return; }
+  if (!value || value.signal.aborted || !Number.isSafeInteger(value.expiresAt) || Date.now() >= value.expiresAt) return;
+  const { approval, grantRecord, signal, expiresAt } = value;
+  const { binding, body, once } = approval;
+  if (binding.action !== "report" || binding.purpose !== "REPORT") return;
+  if ("account" in grantRecord && grantRecord.account !== binding.account) return;
+  if ("session" in grantRecord && grantRecord.session !== binding.session) return;
+  const checked = approveDraft({ approved: once, binding, body, grantRecord, postVersion: binding.version,
+    active: grantRecord.active, sent: false, restored: false });
+  if (!("once" in checked) || "kind" in checked.body) return;
+  // D12 checked case, grant id, active status and the empty request list.
+  const grantScope = JSON.stringify([grantRecord.sites, grantRecord.purposes,
+    "account" in grantRecord && grantRecord.account, "session" in grantRecord && grantRecord.session]);
+  return { approval: { once: checked.once, binding: checked.binding, body: checked.body },
+    grantRecord, grantScope, signal, expiresAt };
+}
+
+function sameFields<T extends object>(a: T, b: T) {
+  return (Object.keys(a) as (keyof T)[]).every(key => a[key] === b[key]);
+}
+
+/** One flow per case tab. Only the approval click may enter submit. */
+export function reportFlow(options: Options) {
+  const limit = Number.isSafeInteger(options.remaining) && options.remaining > 0 ? options.remaining : 0;
+  const preparing = new Set<Attempt>();
+  let entries: Entry[] = [];
+  const remaining = () => limit - entries.length;
+
+  function notify() {
+    try { options.changed?.(); } catch { /* The next render reads the same ledger. */ }
+  }
+
+  async function submit(read: Read, open: Open): Promise<WriteResult> {
+    const reset = options.resetSignal();
+    if (reset.fired() || !remaining()) return stop();
+    const start = Date.now();
+    const first = snapshot(read);
+    if (!first) return stop();
+    const { approval, expiresAt, signal: draft, grantScope } = first;
+    const { binding, body } = approval;
+    const { caseId, site, account, purpose, target } = binding;
+    if (!validSite(site)) return stop();
+    const { requestId } = body;
+    const scope = { caseId, site, account, purpose, target, requestId };
+    // A direct rejection ends this attempt. A pending receipt still occupies the post.
+    function conflicts(other: Attempt, active: boolean) {
+      return other.site === site && other.account === account &&
+        (other.requestId === requestId || (active && other.target === target));
+    }
+    const blocked = () => entries.some(({ attempt, result }) =>
+      conflicts(attempt, result?.state !== "SENT" || "response" in result.outcome));
+    if (blocked() || [...preparing].some(other => conflicts(other, true))) return stop();
+
+    const controller = new AbortController();
+    const signal = AbortSignal.any([draft, controller.signal]);
+    const interrupted = {
+      fired: () => reset.fired() || signal.aborted,
+      once: Promise.race([reset.once, resetOnAbort(signal).once]),
+    };
+    const abort = () => controller.abort();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let deadline = start + Math.min(2_147_483_647, Math.floor(options.availableMs()));
+    function arm(until: number) {
+      const ms = until - Date.now();
+      if (!(ms > 0)) return false;
+      clearTimeout(timer);
+      timer = setTimeout(abort, ms);
+      return true;
+    }
+    function current() {
+      const now = snapshot(read);
+      if (!now || now.signal !== draft || now.expiresAt !== expiresAt || now.grantScope !== grantScope ||
+          !sameFields(binding, now.approval.binding) || !sameFields(body, now.approval.body) ||
+          interrupted.fired() || Date.now() >= deadline || !remaining() || blocked()) return;
+      return now;
+    }
+    const action = { site, purpose: "REPORT" as const, requestId, expires: expiresAt, valid: () => !!current() };
+    let recorded: Entry | undefined;
+    preparing.add(scope);
+    try {
+      if (!arm(Math.min(deadline, expiresAt)) || !options.usage.prepare(action, "session")) return stop();
+      const send = await Promise.race([open(signal), interrupted.once.then(() => undefined)]);
+      if (typeof send !== "function" || interrupted.fired()) return stop();
+
+      const writing = sendWrite({
+        restored: false, approval, body, grantRecord: first.grantRecord, postVersion: binding.version,
+        active: true, current: binding, attempted: false, unresolved: [], remaining: remaining(),
+      }, {
+        reset: interrupted,
+        readTab: () => {
+          const live = current();
+          return {
+            restored: false, grantRecord: live?.grantRecord ?? null, current: live?.approval.binding ?? binding,
+            postVersion: live?.approval.binding.version ?? binding.version, remaining: remaining(),
+            unresolved: entries.filter(e => e.result?.state !== "SENT").map(e => e.attempt),
+          };
+        },
+        reserve: options.usage.writeReserve(action, ({ attempt }) => {
+          deadline = Math.min(deadline, Date.now() + Math.floor(options.availableMs()));
+          if (!current() || Date.now() >= expiresAt || !arm(deadline)) return null;
+          // An approval includes its number. Appending once consumes it even if read()
+          // rebuilds the approval, and debits exactly one unit via entries.length.
+          const entry = { attempt: { ...attempt }, body: { ...body } };
+          entries = [...entries, entry];
+          recorded = entry;
+          return { remaining: remaining() };
+        }),
+        // A same-turn response can beat the RESET promise even after fired() is true.
+        send: args => "kind" in args ? Promise.resolve(null) : send(args).then(reply =>
+          interrupted.fired() || Date.now() >= deadline ? null : reply),
+        cancel: async () => abort(),
+      });
+      if (recorded) notify();
+      const result = await writing;
+      if (recorded && result.state !== "STOP") {
+        recorded.result = structuredClone(result);
+        notify();
+      }
+      return result;
+    } catch (error) {
+      if (recorded) throw error;
+      return stop();
+    } finally {
+      clearTimeout(timer);
+      preparing.delete(scope);
+      if (!recorded || interrupted.fired()) abort();
+    }
+  }
+
+  return { submit, attempts: () => structuredClone(entries), remaining };
+}

@@ -818,3 +818,56 @@ test("a cleared answer on another category is not a second answer for a late arr
   assert.deepEqual((await prepare()).questions.map(q => q.targets), [[a, c]]);
   assert.equal(item(b).draft?.category, "SYNTHETIC");
 });
+
+test("a delayed site number cannot outlive a corrected answer, withdrawal or the observed preview", async () => {
+  for (const change of ["answer", "withdraw", "preview", "unchanged"]) {
+    function deferred() {
+      let resolve!: () => void;
+      const promise = new Promise<void>(done => { resolve = done; });
+      return { promise, resolve };
+    }
+    const ready = deferred();
+    const finish = deferred();
+    let calls = 0;
+    const { prepare, book, ref, views, item } = open(["PROFILE/1"], facts, {
+      async number() {
+        calls++;
+        ready.resolve();
+        await finish.promise;
+        return { requestId: "RQ_" + crypto.randomUUID(), expiresAt: Date.now() + 120000 };
+      }
+    });
+    const pending = prepare();
+    await ready.promise;
+    const key = ref("PROFILE/1");
+    if (change === "answer") book.edit(key, "consent", true);
+    if (change === "withdraw") book.withdraw("SOCIAL");
+    if (change === "preview") views.get("PROFILE/1")!.abort();
+    finish.resolve();
+    await pending;
+    assert.equal(calls, 1);
+    assert.equal(!!item("PROFILE/1").draft, change === "unchanged");
+    book.close();
+  }
+});
+
+test("the ticket expiry redraw does not cancel a delivery already reserved, withdrawal still does", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  let sent = false;
+  const { book, prepare, item, ref } = open(["PROFILE/1"], facts, {
+    occupied: () => sent,
+    async number() { return { requestId: "RQ_" + crypto.randomUUID(), expiresAt: 2000 }; },
+    changed: () => { book.review(); },
+  });
+  await prepare();
+  t.mock.timers.tick(950);
+  const ready = item("PROFILE/1");
+  const approved = book.approve(ref("PROFILE/1"), ready.draft!, ready.answerVersion!);
+  assert.ok(approved);
+  sent = true;
+  t.mock.timers.tick(100);
+  assert.equal(approved.signal.aborted, false);
+  assert.equal(book.review().list.length, 0);
+  book.withdraw("SOCIAL");
+  assert.equal(approved.signal.aborted, true);
+});

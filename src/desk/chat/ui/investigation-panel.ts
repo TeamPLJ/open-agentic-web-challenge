@@ -200,7 +200,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         const explore = scope === "LIST" || data.has("explore-" + key);
         permissions.set(key, { lookup: true, scope: explore ? "LIST" : "TARGETS", explore });
       }
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, runtime);
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
