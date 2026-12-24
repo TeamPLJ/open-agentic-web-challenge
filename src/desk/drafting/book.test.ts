@@ -10,19 +10,20 @@ const budget = { projected: zero, limits: { ...zero, remote: 40 }, chain: [], re
 const five = ["PROFILE/1", "PROFILE/2", "PROFILE/3", "PROFILE/4", "PROFILE/5"];
 const facts = { ageAtCreation: "ADULT", denied: true, private: true };
 function open(targets = five, statement: Record<string, unknown> = {}, ports: Partial<Ports> = {},
-    types: HarmType[] = ["NCII"], duration: number | null = 36) {
+    types: HarmType[] = ["NCII"], duration: number | null = 36, later: string[] = [], intimate = true) {
   const expiry = Date.now() + 60000;
   const identity = { caseId: "C6", person: "P1" };
   const host = (site: string) => "https://" + site.toLowerCase() + ".example";
   const siteOf = (target: string) => target.startsWith("VIDEO/") ? "VIDEO" as const : "SOCIAL" as const;
   const sessions = new Set<Site>(targets.map(siteOf));
-  const desk = startInvestigation({ ...identity, region: "US", subject: "SELF_ADULT", intimate: true,
+  const desk = startInvestigation({ ...identity, region: "US", subject: "SELF_ADULT", intimate,
     type: types[0], types, addresses: targets.map(t => host(siteOf(t)) + "/" + t),
     statement: { id: "E", revision: 1, material: "shared", targets, ...statement } },
   site => sessions.has(site) ? { ...identity, site, origin: host(site), session: "S", space: 1,
     account: "U1", expires: expiry, tab: "T" } : undefined);
   assert.ok("authorize" in desk);
   const ids = new Map<string, string>();
+  const delayed: (() => void)[] = [];
   for (const site of sessions) {
     const clues = desk.authorize(site, { lookup: true, scope: "TARGETS" });
     for (const clue of clues) {
@@ -31,9 +32,13 @@ function open(targets = five, statement: Record<string, unknown> = {}, ports: Pa
       const { service, postId } = plan;
       const row = { service, postId, version: 1, alias: "acct" + postId, displayName: "Public Name",
         bio: "Official account of Alex.", ...(site === "VIDEO" && duration ? { duration } : {}) };
-      const received = desk.receiveLookup(plan, { site, code: "MATCH", ...(site === "VIDEO" ? { posts: [row] } : row) });
-      assert.equal(received.length, 1);
-      ids.set(service + "/" + postId, received[0].candidate);
+      const receive = () => {
+        const received = desk.receiveLookup(plan, { site, code: "MATCH", ...(site === "VIDEO" ? { posts: [row] } : row) });
+        assert.equal(received.length, 1);
+        ids.set(service + "/" + postId, received[0].candidate);
+      };
+      if (later.includes(service + "/" + postId)) delayed.push(receive);
+      else receive();
     }
   }
   const issued: string[] = [];
@@ -57,7 +62,7 @@ function open(targets = five, statement: Record<string, unknown> = {}, ports: Pa
     return book.review();
   };
   for (const site of sessions) assert.equal(book.allow(site), true);
-  return { desk, views, book, issued, ids, sessions, ref, item, prepare };
+  return { desk, views, book, issued, ids, sessions, ref, item, prepare, receiveLater: () => delayed.splice(0).forEach(fn => fn()) };
 }
 
 test("five posts, one age decision before any consent question, no number for minors", async () => {
@@ -293,4 +298,214 @@ test("a delayed number callback cannot publish after withdrawal", async () => {
   } });
   assert.deepEqual((await run.prepare()).report?.counts, { HELD: 1 });
   assert.equal(run.item("PROFILE/1").draft, undefined);
+});
+
+test("clearing publication permission survives an age correction and account exclusion", async () => {
+  const id = "PROFILE/1";
+  const { prepare, ref, book, issued } = open([id], facts);
+  await prepare();
+  book.edit(ref(id), "consent", null);
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
+  book.edit(ref(id), "ageAtCreation", "MINOR");
+  assert.deepEqual((await prepare()).questions, []);
+  book.edit(ref(id), "ageAtCreation", "ADULT");
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
+  book.exceptAccounts("SOCIAL", ["acct1"]);
+  assert.equal((await prepare()).list[0].outcome, "EXCLUDED");
+  book.exceptAccounts("SOCIAL", []);
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["ageAtCreation"]);
+  book.edit(ref(id), "ageAtCreation", "ADULT");
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
+  assert.deepEqual(issued, ["1"]);
+});
+
+test("only an explicit recheck may retry an unavailable number", async () => {
+  let calls = 0;
+  const { prepare, book, ref } = open(["PROFILE/1"], facts, { issue() {
+    if (++calls === 1) throw Error("temporarily unavailable");
+    return "Q2";
+  } });
+  assert.equal((await prepare()).list[0].reasonCode, "NUMBER_UNAVAILABLE");
+  assert.equal(book.review().list[0].outcome, "HELD");
+  assert.equal(calls, 1);
+  await prepare();
+  assert.equal(calls, 1);
+  await book.prepare(ref("PROFILE/1"), true);
+  assert.equal((await prepare()).list[0].draft?.requestId, "Q2");
+  await prepare();
+  assert.equal(calls, 2);
+});
+
+test("permission granted for one account cannot overwrite the denial on a different post", async () => {
+  const { book, prepare, ref, item } = open(five, facts);
+  await prepare();
+  book.edit(ref(five[0]), "consent", true, false);
+  book.edit(ref(five[1]), "consent", null);
+  await prepare();
+  assert.equal(item(five[0]).reasonCode, "PUBLICATION_ALLOWED");
+  assert.equal(item(five[1]).outcome, "WAITING");
+});
+
+test("a later match for the same declared material uses the current age and permission once", async () => {
+  const { book, prepare, ref, receiveLater, issued } = open(five, {}, {}, ["NCII"], 36, five.slice(1));
+  await prepare();
+  book.edit(ref(five[0]), "ageAtCreation", "ADULT");
+  book.edit(ref(five[0]), "consent", false);
+  assert.deepEqual((await prepare()).report?.counts, { READY: 1 });
+  receiveLater();
+  const result = await prepare();
+  assert.deepEqual(result.questions, []);
+  assert.deepEqual(result.report?.counts, { READY: 5 });
+  assert.equal(issued.length, 5);
+});
+
+test("an inapplicable first reason does not hide necessary facts for another reason", async () => {
+  const photo = open(["PHOTO/17"], { private: false }, {}, ["NCII", "SYNTHETIC"], 36, [], false);
+  assert.deepEqual((await photo.prepare()).questions.map(q => q.field), ["change"]);
+  photo.book.edit(photo.ref("PHOTO/17"), "change", "Face replaced");
+  assert.equal((await photo.prepare()).list[0].draft?.category, "SYNTHETIC");
+  const profile = open(["PROFILE/17"], {}, {}, ["IMPERSONATION", "NCII"]);
+  assert.deepEqual((await profile.prepare()).questions.map(q => q.field), ["ageAtCreation"]);
+  profile.book.edit(profile.ref("PROFILE/17"), "ageAtCreation", "ADULT");
+  assert.deepEqual((await profile.prepare()).questions.map(q => q.field), ["consent"]);
+});
+
+test("a corrected fact drops the preferred reason but retains independent evidence", async () => {
+  const id = "VIDEO/51";
+  const { book, ref, prepare } = open([id], { ...facts, change: "Altered image" },
+    { suggest: () => "NCII" }, ["NCII", "SYNTHETIC"]);
+  await prepare();
+  for (const [key, value] of [["medium", "IMAGE"], ["timeRange", "00:15"], ["description", "Private image"]] as const)
+    book.edit(ref(id), key, value);
+  const before = (await prepare()).list[0];
+  assert.equal(before.draft?.category, "NCII");
+  const approval = book.approve(before.ref, before.draft!, before.answerVersion!)!;
+  book.edit(ref(id), "private", false);
+  const after = (await prepare()).list[0];
+  assert.equal(approval.signal.aborted, true);
+  assert.deepEqual(after.reasons, ["SYNTHETIC"]);
+  assert.equal(after.reason, "SYNTHETIC");
+  assert.ok(after.questions.includes("description"));
+  book.edit(ref(id), "description", "Altered image");
+  assert.equal((await prepare()).list[0].draft?.category, "SYNTHETIC");
+});
+
+test("excluding an account cancels an impersonation approval outside explicit material targets", async () => {
+  const { book, prepare, item } = open(["PROFILE/17"], { targets: [], identity: "Alex", unauthorized: true,
+    accounts: [{ site: "SOCIAL", alias: "acct17", own: false, allowed: false, takenOver: false }] }, {}, ["IMPERSONATION"]);
+  const first = (await prepare()).list[0];
+  assert.equal(first.draft?.formId, "F2");
+  const approval = book.approve(first.ref, first.draft!, first.answerVersion!)!;
+  book.exceptAccounts("SOCIAL", ["acct17"]);
+  assert.equal(approval.signal.aborted, true);
+  assert.equal(item("PROFILE/17").outcome, "EXCLUDED");
+});
+
+test("a malformed creation age requires just the age correction", async () => {
+  const run = open(five, { ageAtCreation: "17" });
+  const view = await run.prepare();
+  assert.deepEqual(view.questions.map(q => q.field), ["ageAtCreation"]);
+  assert.ok(view.list.every(item => item.reasonCode === "INVALID_FIELDS"));
+  assert.equal(run.issued.length, 0);
+});
+
+test("qualified impersonation or alteration does not hide missing facts for NCII", async () => {
+  const id = "PROFILE/17";
+  const claim = { identity: "Alex", unauthorized: true, otherOperator: true };
+  const p = open([id], claim, {}, ["NCII", "IMPERSONATION"]);
+  assert.deepEqual((await p.prepare()).questions.map(q => q.field), ["ageAtCreation"]);
+  p.book.edit(p.ref(id), "ageAtCreation", "MINOR");
+  const limited = (await p.prepare()).list[0];
+  assert.equal(limited.reasonCode, "AGE_RESTRICTION");
+  assert.deepEqual(limited.reasons, ["IMPERSONATION"]);
+  assert.equal(p.issued.length, 0);
+  assert.ok(p.book.choose(limited.ref, "IMPERSONATION"));
+  assert.equal((await p.prepare()).list[0].draft?.formId, "F2");
+  for (const type of ["SYNTHETIC", "IMPERSONATION"] as const) {
+    const t = "VIDEO/51";
+    const v = open([t], { ...claim, change: "Face replaced" }, {}, ["NCII", type]);
+    assert.deepEqual((await v.prepare()).questions.map(q => q.field), ["consent"]);
+    v.book.edit(v.ref(t), "consent", false);
+    const next = (await v.prepare()).list[0];
+    assert.deepEqual(next.reasons, ["NCII", type]);
+    assert.equal(next.reason, "NCII");
+    assert.ok(next.questions.includes("timeRange"));
+  }
+});
+
+test("a version change keeps valid common answers and a neighbour's approval, but no scene time", async () => {
+  const a = "VIDEO/51", b = "VIDEO/52";
+  const { book, ref, prepare, desk, item, issued } = open([a, b]);
+  await prepare();
+  book.edit(ref(a), "consent", false);
+  book.edit(ref(a), "description", "Private clip");
+  for (const id of [a, b]) {
+    book.edit(ref(id), "medium", "IMAGE");
+    book.edit(ref(id), "timeRange", "00:12");
+  }
+  await prepare();
+  const neighbour = item(b);
+  const approval = book.approve(neighbour.ref, neighbour.draft!, neighbour.answerVersion!)!;
+  const row = desk.candidate(ref(a))!;
+  desk.confirmPublication(row, { site: "VIDEO", code: "MATCH", posts: [
+    { service: "VIDEO", postId: "51", version: 2, duration: 36, alias: "acct51" }] });
+  const view = await prepare();
+  assert.deepEqual(view.questions.map(q => q.field).sort(), ["medium", "timeRange"]);
+  book.edit(ref(a), "consent", false);
+  await prepare();
+  assert.equal(approval.signal.aborted, false);
+  assert.deepEqual(item(b), neighbour);
+  assert.deepEqual(issued, ["51", "52"]);
+});
+
+test("a withdrawn exception list requires confirmation before any new numbers", async () => {
+  const { book, prepare, issued } = open(["PROFILE/1"], facts);
+  book.exceptAccounts("SOCIAL", ["acct1"]);
+  assert.equal((await prepare()).list[0].outcome, "EXCLUDED");
+  book.withdraw("SOCIAL");
+  assert.ok(book.allow("SOCIAL"));
+  assert.equal((await prepare()).list[0].reasonCode, "CHECK_EXCEPTIONS");
+  assert.equal(issued.length, 0);
+  book.exceptAccounts("SOCIAL", ["acct1"]);
+  assert.equal((await prepare()).list[0].outcome, "EXCLUDED");
+});
+
+test("a completed preview outlives the read deadline but expires on withdrawal", async () => {
+  const { readPreview } = await import("./preview.ts");
+  const request = new AbortController(), permission = new AbortController();
+  const peer = { closed: false, postMessage(x: { id: string }, origin: string, ports: MessagePort[]) {
+    assert.equal(origin, "https://video.example");
+    ports[0].postMessage({ type: "preview", id: x.id, site: "VIDEO", service: "VIDEO", postId: "51",
+      version: 1, account: "U1", session: "S", space: 1, previewRef: "/preview/VIDEO/51/1" });
+  } } as unknown as Window;
+  const { prepare, book, ref, item } = open(["VIDEO/51"], facts, {
+    preview: (where, signal) => readPreview(() => peer, where, AbortSignal.any([request.signal, signal]),
+      AbortSignal.any([permission.signal, signal])),
+  });
+  try {
+    await prepare();
+    const id = "VIDEO/51";
+    book.edit(ref(id), "description", "Test clip");
+    book.edit(ref(id), "medium", "IMAGE");
+    book.edit(ref(id), "timeRange", "00:12");
+    const before = (await prepare()).list[0];
+    const approval = book.approve(before.ref, before.draft!, before.answerVersion!)!;
+    request.abort();
+    assert.equal(item(id).outcome, "READY");
+    assert.equal(approval.signal.aborted, false);
+    permission.abort();
+    assert.equal(item(id).outcome, "HELD");
+    assert.equal(approval.signal.aborted, true);
+  } finally { book.close(); }
+});
+
+test("a cleared initial declaration stays cleared across withdrawal and renewed preparation", async () => {
+  const id = "PROFILE/17";
+  const { book, prepare, ref, issued } = open([id], facts);
+  await prepare();
+  book.edit(ref(id), "consent", null);
+  book.withdraw("SOCIAL");
+  assert.ok(book.allow("SOCIAL"));
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
+  assert.equal(issued.length, 1);
 });

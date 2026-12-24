@@ -29,6 +29,7 @@ const explain: Record<string, string> = {
   AGE_RESTRICTION: "You were under 18 when this material was created. This form is unavailable.",
   PUBLICATION_ALLOWED: "You allowed this publication. This reporting route is unavailable.",
   NO_SUPPORTED_FORM: "This service has no supported form for this reason.",
+  CHECK_EXCEPTIONS: "Your earlier exceptions were cleared. Confirm the current list before preparing reports.",
   EXCEPTION: "Excluded under your account or publication permissions.",
   INSUFFICIENT_EVIDENCE: "There is insufficient evidence for this post.",
   DRAFT_NOT_READY: "Preparation on hold. A current post and preview are required.",
@@ -60,13 +61,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     issue: runtime?.issue, suggest: runtime?.suggest,
     preview: async (where, signal) => {
       if (!runtime || !runtime.siteWindow(where.site)) return;
-      return reads.reportContext(where.site, signal, stop => readPreview(runtime.siteWindow, where, stop));
+      return reads.reportContext(where.site, signal, (stop, life) => readPreview(runtime.siteWindow, where, stop, life));
     },
     refresh: reads.refreshVideo,
     changed: () => queueMicrotask(() => draw(running)),
   });
 
-  async function prepare(site: Site) {
+  async function prepare(site: Site, retry = false) {
     if (closed || running || checking.has(site) || !book.allowed(site)) return;
     checking.add(site);
     draw(running);
@@ -74,7 +75,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const items = book.review().list.filter(item => item.site === site);
       for (const item of items) {
         if (closed || !book.allowed(site)) break;
-        await book.prepare(item.ref);
+        await book.prepare(item.ref, retry);
       }
     } finally {
       checking.delete(site);
@@ -100,7 +101,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         area.append(allow);
       } else {
         area.append(button("Withdraw " + names[site] + " preparation", () => { book.withdraw(site); draw(running); }));
-        const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site));
+        const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site, true));
         again.disabled = checking.has(site) || busy;
         area.append(again);
         const exceptions = node("details");
@@ -111,7 +112,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         aliases.spellcheck = false;
         label.append(aliases);
         aliases.addEventListener("input", () => aliases.setCustomValidity(""));
-        exceptions.append(label, button("Update exceptions", () => {
+        exceptions.open = list.some(i => i.site === site && i.reasonCode === "CHECK_EXCEPTIONS");
+        const update = button("Update exceptions", () => {
           if (running || checking.has(site)) return;
           const values = aliases.value.split(",").map(x => x.trim().replace(/^@/, "")).filter(Boolean);
           if (values.some(value => !/^[A-Za-z0-9_.]{1,30}$/.test(value))) {
@@ -122,7 +124,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
           aliases.value = "";
           book.exceptAccounts(site, values);
           void prepare(site);
-        }));
+        });
+        update.disabled = aliases.disabled = running || checking.has(site);
+        exceptions.append(label, update);
         area.append(exceptions);
       }
     }
@@ -144,11 +148,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         link.rel = "noopener noreferrer";
         box.append(node("p", "No report was submitted automatically."), link);
       }
-      if (item.reasons.length > 1) {
-        box.append(node("p", "Supported evidence: " + item.reasons.join(", ") + ". Proposed category: " +
-          item.reason + ". Only one reason will be sent. A different reason changes the report category and may change the form."));
+      if (item.reasons.length > 1 || item.reasons.some(type => type !== item.reason)) {
+        box.append(node("p", "Supported evidence: " + item.reasons.join(", ") + "." +
+          (item.reason && item.reasons.includes(item.reason) ? " Proposed category: " + item.reason + "." : "") +
+          " Each report uses one reason. Changing it changes the category and may change the form."));
         for (const type of item.reasons) {
-          if (type !== item.reason && !(site === "VIDEO" && type === "IMPERSONATION")) {
+          if (!item.questions.length && type !== item.reason && !(site === "VIDEO" && type === "IMPERSONATION")) {
             box.append(button("Use " + type, () => { if (book.choose(ref, type)) void prepare(site); }));
           }
         }

@@ -17,6 +17,7 @@ export type Stage = {
   guide?: "AGE_RESTRICTION" | "PUBLICATION_ALLOWED" | "NO_SUPPORTED_FORM";
   hold?: "INSUFFICIENT_EVIDENCE" | "CONFLICT" | "EXCEPTION" | "RECHECK_POST";
   type?: HarmType;
+  invalidAge?: boolean;
 };
 
 export function scope(source: Source, type: HarmType, field: Field) {
@@ -50,6 +51,7 @@ export function assess(desk: Desk, source: Source, edits: Edits, preferred?: Har
     if ("change" in edits) facts.change = isExactText(change) ? change : undefined;
     if (isExactText(change)) answers.change = change;
     if (age === "ADULT" || age === "MINOR") answers.ageAtCreation = age;
+    else if (age != null && age !== "") stage.invalidAge = true;
     if (typeof consent === "boolean" && (post.service !== "PROFILE" || age === "ADULT")) answers.consent = consent;
     if ("consent" in edits) facts.denied = typeof consent === "boolean" ? !consent : undefined;
   }
@@ -57,8 +59,15 @@ export function assess(desk: Desk, source: Source, edits: Edits, preferred?: Har
   const decision = desk.evidence(row.candidate, facts);
   if ("qualified" in decision) stage.reasons = decision.reasons;
   const canReport = (reason: HarmType) => reason !== "IMPERSONATION" || post.service !== "VIDEO";
-  const selected = preferred ?? stage.reasons.find(canReport) ?? stage.reasons[0];
-  const intent = selected ?? eligible.type;
+  // A user choice must still qualify. Otherwise collect the missing NCII facts
+  // before suggesting a category, even if another reason is already supported.
+  const choice = preferred && stage.reasons.includes(preferred) && canReport(preferred) ? preferred : undefined;
+  const selected = choice ?? stage.reasons.find(canReport);
+  const needsNcii = applicable && eligible.types.includes("NCII") && facts.private !== false &&
+    answers.consent !== true && (facts.private === undefined || answers.consent === undefined);
+  const needsChange = applicable && eligible.types.includes("SYNTHETIC") && !stage.reasons.includes("SYNTHETIC");
+  const intent = choice ?? (needsNcii ? "NCII" : selected ??
+    (needsChange ? "SYNTHETIC" : stage.reasons[0] ?? eligible.type));
   stage.type = intent;
   if (intent !== "IMPERSONATION" && applicable) {
     const f1 = post.service === "PROFILE";
@@ -81,8 +90,8 @@ export function assess(desk: Desk, source: Source, edits: Edits, preferred?: Har
       return ask("change");
     }
   }
-  if (!selected || !stage.reasons.includes(selected)) return hold("INSUFFICIENT_EVIDENCE");
-  if (!canReport(selected)) return { ...stage, guide: "NO_SUPPORTED_FORM" };
+  if (!canReport(intent) && stage.reasons.includes(intent)) return { ...stage, guide: "NO_SUPPORTED_FORM" };
+  if (!selected) return hold("INSUFFICIENT_EVIDENCE");
   if (!serviceAt(post.site, post.service)) return hold("RECHECK_POST");
   for (const name of ["description", "medium", "timeRange"] as const) {
     const value = edits[name];

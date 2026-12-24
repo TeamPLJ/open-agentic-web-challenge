@@ -847,14 +847,14 @@ export function createPublicLookup(desk: Desk, options: Options) {
     }
   }
 
-  async function reportContext<T>(site: Site, signal: AbortSignal, read: (stop: AbortSignal) => Promise<T>) {
+  async function reportContext<T>(site: Site, signal: AbortSignal, read: (stop: AbortSignal, lifetime: AbortSignal) => Promise<T>) {
     const channel = channels.get(site);
     if (!channel || !photoAllowed(channel)) return;
     const lifetime = AbortSignal.any([signal, channel.signal]);
     return ledger.run(lifetime, () => bounded(lifetime, ledger, async stop => {
       if (!photoAllowed(channel) || stop.aborted) return;
       let pending!: Promise<T>;
-      if (!ledger.remote("report context", site, channel.peer.delegate, () => { pending = read(stop); })) return;
+      if (!ledger.remote("report context", site, channel.peer.delegate, () => { pending = read(stop, lifetime); })) return;
       const result = await pending;
       if (!stop.aborted && live(channel)) return result;
     }));

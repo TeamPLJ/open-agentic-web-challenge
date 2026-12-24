@@ -21,6 +21,14 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     const site = element<HTMLSelectElement>('[name="captureSite"]');
     const confirmed = element<HTMLInputElement>('[name="confirmed"]');
     const addresses = element<HTMLTextAreaElement>('[name="addresses"]');
+    const creation = element<HTMLSelectElement>('[name="creationStatement"]');
+    const denial = element<HTMLInputElement>('[name="denial"]');
+    function updateDeclaration() {
+      const adult = creation.value === "ADULT";
+      element("#publication-statement").hidden = denial.disabled = !adult;
+      if (!adult) denial.checked = false;
+    }
+    creation.addEventListener("change", updateDeclaration);
     const device = new Device();
     let caseId: string | undefined;
     let desk: ReturnType<typeof startInvestigation> | undefined;
@@ -43,6 +51,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     }
 
     function discard() {
+      creation.value = "";
+      updateDeclaration();
       clearCapture();
       lookup?.end();
       lookup = undefined;
@@ -157,11 +167,15 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       const intimate = data.get("intimate");
       const owner = { caseId, person: crypto.randomUUID() };
       const targets = locations().flatMap(item => "site" in item ? [item.service + "/" + item.postId] : []);
+      const ageAtCreation = targets.length ? creation.value || undefined : undefined;
       const statement = { id: crypto.randomUUID(), revision: 1, targets,
+        ageAtCreation, denied: ageAtCreation === "ADULT" && data.has("denial") ? true : undefined,
         private: intimate === "unknown" ? undefined : intimate === "yes",
         change: String(data.get("change") ?? "").trim() || undefined,
         identity: String(data.get("identity") ?? "").trim() || undefined,
         unauthorized: data.has("unauthorized"), otherOperator: data.has("unauthorized") };
+      creation.value = "";
+      updateDeclaration();
       for (const name of ["change", "identity"]) element<HTMLInputElement>('[name="' + name + '"]').value = "";
       desk = startInvestigation({ ...owner, statement, subject: data.get("subject"), region: data.get("region"),
         type: types[0], types, intimate: intimate === "unknown" ? null : intimate === "yes",

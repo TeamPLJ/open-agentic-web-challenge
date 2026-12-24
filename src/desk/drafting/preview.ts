@@ -6,10 +6,10 @@ export type SiteWindow = (site: Site) => Window | null;
 
 // A fresh MessageChannel is transferred to the pinned peer for this one request.
 // No query string, answers, public-list payload, comparison ticket or image crosses this boundary.
-export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal): Promise<Preview | undefined> {
+export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal, lifetime: AbortSignal): Promise<Preview | undefined> {
   const { site, service, postId, version } = where;
   const target = peer(site);
-  if (!target || target.closed || stop.aborted) return Promise.resolve(undefined);
+  if (!target || target.closed || stop.aborted || lifetime.aborted) return Promise.resolve(undefined);
   const id = crypto.randomUUID();
   const channel = new MessageChannel();
   const local = channel.port1;
@@ -20,6 +20,7 @@ export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal
       clearTimeout(timeout);
       clearInterval(interval);
       stop.removeEventListener("abort", close);
+      lifetime.removeEventListener("abort", close);
       local.postMessage("close");
       local.close();
       life.abort();
@@ -30,6 +31,7 @@ export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal
       if (target!.closed || peer(site) !== target) close();
     }, 500);
     stop.addEventListener("abort", close, { once: true });
+    lifetime.addEventListener("abort", close, { once: true });
     local.onmessageerror = close;
     local.onmessage = ({ data }) => {
       if (delivered || target.closed || peer(site) !== target || stop.aborted ||
@@ -38,6 +40,8 @@ export function readPreview(peer: SiteWindow, where: Location, stop: AbortSignal
           data.postId !== postId || data.version !== version || typeof data.account !== "string" ||
           typeof data.session !== "string" || typeof data.space !== "number" ||
           data.previewRef !== "/preview/" + service + "/" + postId + "/" + version) return close();
+      // The read budget ends with the response. The tab and permission still govern the reference.
+      stop.removeEventListener("abort", close);
       delivered = true;
       clearTimeout(timeout);
       resolve({ ...where, account: data.account, session: data.session, space: data.space,

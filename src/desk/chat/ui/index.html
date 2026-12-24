@@ -38,6 +38,16 @@
           <summary>Statement about the posts above (optional)</summary>
           <p>Use only facts that apply to the posts listed above. Leave uncertain details blank.
             These details stay on this device.</p>
+          <label>When the material in these posts was created
+            <select name="creationStatement">
+              <option value="">Leave unspecified</option>
+              <option value="ADULT">I was an adult</option>
+              <option value="MINOR">I was under 18</option>
+            </select>
+          </label>
+          <div id="publication-statement" hidden>
+            <label><input type="checkbox" name="denial" disabled> I did not allow publication in any of these posts.</label>
+          </div>
           <label>What was altered? <input name="change" maxlength="300"></label>
           <label>Name used to impersonate you <input name="identity" maxlength="64"></label>
           <label><input type="checkbox" name="unauthorized"> Someone else runs the impersonating account without my permission.</label>
