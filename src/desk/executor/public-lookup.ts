@@ -147,9 +147,12 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return true;
   }
 
+  /** Ends every delegation this tab's lookups and on-device checks hold (D16). */
   function changeSettings() {
     changing = true;
     try {
+      desk.revoke("COPY");
+      desk.revoke("FACE_PAST");
       for (const site of channels.keys()) withdraw(site);
     } finally { changing = false; }
   }
