@@ -387,6 +387,7 @@ try {
       assert.equal(statusReads.length, supplement ? 3 : 1);
       await consent.click();
       await area.getByText(/Receipt confirmed/).waitFor();
+      assert.equal(await area.getByText(/WAIT ·/).count(), supplement ? 0 : 1);
       assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
       assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
       assert.equal(reports.length, 1);

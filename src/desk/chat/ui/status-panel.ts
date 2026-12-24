@@ -1,5 +1,6 @@
 import { validSite } from "../../../platform/common.ts";
 import { reportReply, describeDelivery, originalReport, closed, type SentReport } from "../../card/report-delivery.ts";
+import { decideFollowup } from "../../followup/decide-followup.ts";
 import { siteOrigin } from "../../executor/public-lookup.ts";
 import type { purposeUsage } from "../../executor/purpose-usage.ts";
 import { reportStatus } from "../../restore/report-status.ts";
@@ -99,7 +100,14 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   function render(line: HTMLElement) {
     const state = engine.view();
     const entry = delivery?.entry;
-    if (delivery && !(delivery.progress && state.history === "NOT_FOUND") && (!owner || owner === sessions.get(site)?.account)) line.append(note(describeDelivery(delivery)));
+    if (delivery && !(delivery.progress && state.history === "NOT_FOUND") && (!owner || owner === sessions.get(site)?.account)) {
+      line.append(note(describeDelivery(delivery)));
+      const step = decideFollowup({ site, requestId, target: sent?.attempt.target, entry });
+      if ("next" in step && step.next === "WAIT" && entry?.code === "PENDING")
+        line.append(note("WAIT · The demo site is reviewing this report. No new submission is needed."));
+      if (restored && "next" in step && step.next === "CONFIRM_TARGET")
+        line.append(note("Check the original post and requested details on the demo site. This file contains no answers."));
+    }
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
     if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend. If the delivery window is open, wait until it ends before using your one recheck."));
