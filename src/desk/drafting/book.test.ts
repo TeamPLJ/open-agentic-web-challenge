@@ -798,3 +798,23 @@ test("after categories converge, revocation follows the original confirmation ac
     assert.deepEqual((await prepare()).list.map(i => i.outcome === "WAITING"), expected);
   }
 });
+
+test("a cleared answer on another category is not a second answer for a late arrival", async () => {
+  const a = "PHOTO/17", b = "PHOTO/18", c = "PHOTO/19";
+  const { prepare, ref, book, receiveLater, item, desk } = open([a, b, c], { ...facts, change: "Face replaced" },
+    {}, ["NCII", "SYNTHETIC"], 36, [c]);
+  await prepare();
+  book.edit(ref(a), "consent", null);
+  assert.ok(book.choose(ref(b), "SYNTHETIC"));
+  book.edit(ref(a), "consent", false);
+  receiveLater();
+  assert.deepEqual((await prepare()).questions, []);
+  assert.equal(item(c).draft?.category, "NCII");
+  desk.confirmPublication(desk.candidate(ref(c))!, { site: "SOCIAL", code: "MATCH", service: "PHOTO",
+    postId: "19", version: 2, alias: "acct19" });
+  assert.deepEqual((await prepare()).questions, []);
+  assert.equal(item(c).draft?.category, "NCII");
+  book.edit(ref(a), "consent", null);
+  assert.deepEqual((await prepare()).questions.map(q => q.targets), [[a, c]]);
+  assert.equal(item(b).draft?.category, "SYNTHETIC");
+});

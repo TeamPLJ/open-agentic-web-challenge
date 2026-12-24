@@ -176,17 +176,17 @@ export function draftBook(desk: Desk, ports: Ports) {
         // Age is a local fact about this material, independent of F1 category.
         // D11 common answers still require a matching reason.
         const key = field === "ageAtCreation" ? declaration(source, field) : scope(source, category, field);
-        const values = new Map<Answer | null, Confirmation>();
+        const values = new Map<Answer, Confirmation>();
         for (const other of records.values()) {
           const confirmation = other.shared.get(field);
           if (confirmation?.scope !== key || other.edits.exception || !current(other)) continue;
           const value = other.edits[field];
-          if (value !== undefined) values.set(value, confirmation);
+          // Suppression is applied above. A cleared field is not an answer.
+          if (value != null) values.set(value, confirmation);
         }
         if (values.size !== 1) continue;
         const [value, confirmation] = [...values][0];
-        // A cleared answer suppresses the initial declaration. It carries no permission.
-        if (field === "consent" && value !== null && source.post.service === "PROFILE" &&
+        if (field === "consent" && source.post.service === "PROFILE" &&
             assess(desk, source, r.edits).answers.ageAtCreation !== "ADULT") continue;
         r.edits[field] = value;
         r.shared.set(field, confirmation);
