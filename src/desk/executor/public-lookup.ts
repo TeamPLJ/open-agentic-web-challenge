@@ -1,7 +1,7 @@
 import { exact, validSite, type Service, type Site } from "../../platform/common.ts";
 import { pageLimit, pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
 import { checkBeforeSend } from "../../runtime/read/read-check.ts";
-import { filterPage } from "../profile-filter/filter-lookup-request.ts";
+import { filterPage, filterLookupRequest } from "../profile-filter/filter-lookup-request.ts";
 import { receivePhoto, type ScopeReader } from "./receive-photo.ts";
 import { scopePattern } from "../../platform/compare/contracts.ts";
 import type { Selection } from "../../platform/public-tool.ts";
@@ -816,7 +816,51 @@ export function createPublicLookup(desk: Desk, options: Options) {
     } catch { return; }
   }
 
-  return { approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
+  // B04 rechecks only a missing P05 length, never a location supplied by the model.
+  async function refreshVideo(ref: string, stop: AbortSignal) {
+    const channel = channels.get("VIDEO");
+    const row = desk.candidate(ref);
+    if (!row || !channel || row.key[1] !== "VIDEO" || row.key[2] !== "VIDEO") return false;
+    const { peer, site } = channel;
+    const args = { service: "VIDEO", postId: row.key[3] };
+    const action = "get_post_public";
+    const signal = AbortSignal.any([stop, channel.signal]);
+    try {
+      return await ledger.run(signal, async () => {
+        const access = live(channel);
+        if (!access || !photoAllowed(channel) || desk.candidate(ref)?.version !== row.version ||
+            !peer.accepts(action, args) || signal.aborted) return false;
+        const checked = filterLookupRequest({ network: site, permitted: site, action, args,
+          fields: ["service", "postId"], privateMarkers: markers, freeText: false }, { port: { send() {} } });
+        const { caseId, account, session } = access.context;
+        if ("state" in checked || !checkBeforeSend({ caseId, account, session, site, action, args, active: true,
+            ready: true, bound: true, discovery: true, execute: true, manifest: true, grantRecord: access.grant,
+            remaining: ledger.tab.quota.remaining, restored: ledger.budget().restored })) return false;
+        let pending!: ReturnType<Peer["call"]>;
+        if (!ledger.remote("verify post", site, peer.delegate, () => { pending = peer.call(action, args); })) return false;
+        const result = await pending;
+        return !signal.aborted && photoAllowed(channel) && desk.confirmPublication(row, result) === true;
+      });
+    } catch (error) {
+      if (error instanceof PeerError && error.code === "RATE_LIMIT") ledger.limit(site);
+      return false;
+    }
+  }
+
+  async function reportContext<T>(site: Site, signal: AbortSignal, read: (stop: AbortSignal) => Promise<T>) {
+    const channel = channels.get(site);
+    if (!channel || !photoAllowed(channel)) return;
+    const lifetime = AbortSignal.any([signal, channel.signal]);
+    return ledger.run(lifetime, () => bounded(lifetime, ledger, async stop => {
+      if (!photoAllowed(channel) || stop.aborted) return;
+      let pending!: Promise<T>;
+      if (!ledger.remote("report context", site, channel.peer.delegate, () => { pending = read(stop); })) return;
+      const result = await pending;
+      if (!stop.aborted && live(channel)) return result;
+    }));
+  }
+
+  return { refreshVideo, reportContext, approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

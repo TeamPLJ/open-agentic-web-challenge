@@ -4,10 +4,12 @@ import type { Limits } from "../../executor/read-ledger.ts";
 import type { Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { element } from "./panel.ts";
+import { draftPanel, type DraftRuntime } from "./draft-panel.ts";
 import { showChecks } from "./checks-panel.ts";
 
 type Reads = ReturnType<typeof createPublicLookup>;
 export type Runtime = {
+  drafts?: DraftRuntime;
   photoScope?: import("../../executor/receive-photo.ts").ScopeReader;
   choose: Parameters<Reads["step"]>[0];
   propose: Propose;
@@ -38,6 +40,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const warning = element("#lookup-error");
   const reads = createPublicLookup(desk, { config: runtime?.config, onPeerChange, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
+  const forms = draftPanel(desk, reads, runtime?.drafts);
   let revision = 0;
   let ended = false;
   let message = "";
@@ -64,6 +67,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function draw() {
     if (ended) return;
     const stats = reads.report();
+    forms.draw(running);
     area.replaceChildren();
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
     if (stats.hardLimit) notes.push("The shared service limit has been reached.");
@@ -205,6 +209,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (ended) return;
     revision++;
     ended = true;
+    forms.close();
     desk.close();
     warning.textContent = "";
     area.replaceChildren();

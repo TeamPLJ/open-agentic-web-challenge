@@ -1,3 +1,4 @@
+import { watchDrafts } from './draft-context.mjs'
 import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
 import { demoAccounts, readChange, siteResponse } from './view.mjs'
@@ -20,6 +21,7 @@ let state,
   stream,
   eventTimer,
   waiting = false
+const invalidateDrafts = watchDrafts(() => waiting ? undefined : state)
 const latest = { epoch: 0, revision: 0 }
 const superseded = (next) => next.epoch < latest.epoch || next.revision < latest.revision
 function observe({ epoch, revision }) {
@@ -109,6 +111,32 @@ const badge = () =>
   '<button data-act="guide" class="sandbox" aria-label="Demo guide" aria-haspopup="dialog">Demo ' +
   icon('down', 12) +
   '</button>'
+const postOptions = (p) =>
+  `<button type="button" class="post-options" data-act="more" data-id="${key(p)}"
+    data-version="${p.version}" aria-label="More options for ${key(p)}" aria-haspopup="dialog">⋯</button>`
+function showReportGuide(target) {
+  // Compare the whole reference against the validated public catalog. Never echo the hash.
+  const post = state.posts.find(p => key(p) + '/' + p.version === target)
+  const site = video ? 'Frame' : 'Weave'
+  const notice = `<footer><h3>Demo only</h3>
+    <p>${site} is a fictional service for a competition demo. These instructions are for guidance only.
+    No real report is filed and no information is sent to any outside organization.</p></footer>`
+  const steps = post
+    ? `<strong>${key(post)} · v${post.version} · @${esc(post.alias)}</strong>
+       <p>${esc(post.caption)}</p>
+       <ol>
+         <li>Open the ⋯ menu on this ${video ? 'video' : 'post'} and choose <b>Report</b>.</li>
+         <li>Choose the reason that best describes the issue. ${video
+           ? 'For a specific scene, note when it starts in this video.'
+           : 'Identify the image or part of the post that concerns you.'}</li>
+         <li>Check the details before sending a report to ${site} for review. This demo stops here.</li>
+       </ol>`
+    : '<p>This link may have expired, or the post may no longer be public. Check for a current public version before trying again.</p>'
+  popup(post ? 'How to report on ' + site : 'Report guide unavailable',
+    `<div class="dialog-body guide direct-guide">${steps}${notice}</div>`)
+  if (post && root.dataset.page !== 'report') modal.querySelector('.direct-guide').dataset.target = target
+  modal.querySelector('[data-act="close"]').focus()
+}
 function operator(post, isPrivate = false) {
   if (state.role !== 'OPERATOR') return ''
   const action = (op, text) =>
@@ -172,9 +200,23 @@ function framePlayer() {
 }
 function render(keepStatus = false) {
   if (!state || waiting) return
-  cleanup(keepStatus)
   const [page, id, no] = route().split('/'),
     post = page === 'post' ? find(id + '/' + no) : null
+  cleanup(keepStatus && page !== 'report')
+  root.dataset.page = page
+  root.dataset.role = state.role
+  root.dataset.alias = state.alias
+  if (page === 'prepare') {
+    root.innerHTML = '<main class="empty">' + brand() +
+      '<p>Report preparation · Keep this window open to check post versions. No report has been sent.</p></main>'
+    return
+  }
+  if (page === 'report') {
+    // A desk link opens instructions only, without loading a feed, preview or player.
+    document.title = video ? 'Frame' : 'Weave'
+    root.innerHTML = '<main class="empty">' + brand() + '</main>'
+    return showReportGuide(route().slice('report/'.length))
+  }
   const q = query().toLowerCase().trim().replace(/^@/, '')
   const posts = state.posts
     .slice()
@@ -207,6 +249,7 @@ function render(keepStatus = false) {
     accountAttrs,
     badge,
     composeButton,
+    postOptions,
     operator,
     search,
     query,
@@ -216,9 +259,6 @@ function render(keepStatus = false) {
     '<a class="skip" href="#content" data-act="skip">Skip to content</a>' +
     (video ? videoPage(helpers) : socialPage(helpers))
   if (page === 'post' && !post) void explainLink(id + '/' + no)
-  root.dataset.page = page
-  root.dataset.role = state.role
-  root.dataset.alias = state.alias
   const main = root.querySelector('main') ?? root.querySelector('.empty')
   if (main) {
     main.tabIndex = -1
@@ -359,10 +399,11 @@ let interrupted
 function rememberView() {
   const player = root.querySelector('video')
   const composing = modal.open && !!modal.querySelector('[data-act="swap"]')
-  if (!player && !composing) return
+  const report = modal.open && modal.querySelector('.direct-guide')?.dataset.target
+  if (!player && !composing && !report) return
   const choice = state.choices[modal.querySelector('input[name=choice]:checked')?.value]
   interrupted = {
-    route: route(), epoch: state.epoch, composing, choice: choice && key(choice),
+    route: route(), epoch: state.epoch, report, composing, choice: choice && key(choice),
     src: player?.getAttribute('src'), time: player?.currentTime, playing: player && !player.paused,
   }
 }
@@ -376,6 +417,7 @@ function restoreView() {
     player.currentTime = saved.time
     if (saved.playing) player.play().catch(() => {})
   }
+  if (saved.report) return showReportGuide(saved.report)
   if (saved.composing && state.role === 'AUTHOR') {
     const index = state.choices.findIndex(p => key(p) === saved.choice)
     if (saved.choice && index < 0) return
@@ -407,6 +449,7 @@ function stopListening() {
   stream = undefined
 }
 function disconnected() {
+  invalidateDrafts()
   generation++
   interrupted = undefined
   busy = false
@@ -425,6 +468,7 @@ function apply(next) {
   if (state && next.epoch !== state.epoch) local = stored()
   const sameViewer = state?.epoch === next.epoch && state.alias === next.alias && next.role === 'VIEWER'
   state = next
+  invalidateDrafts(next)
   resume()
   render(sameViewer)
   restoreView()
@@ -583,6 +627,13 @@ document.addEventListener('click', async (event) => {
     showGuide()
     return
   }
+  if (act === 'more') {
+    root.querySelector('video')?.pause()
+    return popup('Post options', `<div class="account-list">
+      <button type="button" class="report-link" data-act="report" data-id="${esc(id)}"
+        data-version="${esc(b.dataset.version)}">${icon('shield', 18)}Report</button></div>`)
+  }
+  if (act === 'report') return showReportGuide(id + '/' + b.dataset.version)
   if (act === 'share') {
     showLinks(id)
     return
@@ -681,7 +732,12 @@ modal.addEventListener('click', (e) => {
   if (e.target.closest('a[href^="#"]')) modal.close()
 })
 modal.addEventListener('close', () => {
-  if (!modal.open) modal.replaceChildren()
+  if (modal.open) return
+  if (modal.querySelector('.direct-guide') && root.dataset.page === 'report') {
+    history.replaceState(history.state, '', '#home')
+    render()
+  }
+  modal.replaceChildren()
 })
 // Keep the first entry distinct even after returning to it via browser Back.
 // New hash entries start with null state. Traversal restores the original flag.

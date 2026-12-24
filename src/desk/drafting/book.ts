@@ -1,0 +1,413 @@
+import { positive, validAlias, versioned, type Site, type Versioned } from "../../platform/common.ts";
+import { checkDeskDraft } from "../../platform/draft/desk.ts";
+import { issueDraft, type Report } from "../../platform/draft/index.ts";
+import { approveDraft, type Binding } from "../approval/approve-draft.ts";
+import { reportCase, type ReportOutput } from "../card/report.ts";
+import type { HarmType } from "../eligibility/check-eligibility.ts";
+import type { Desk } from "../executor/bound-read.ts";
+import { issueGrant, type Grant } from "../grants/issue-grant.ts";
+import { retire } from "../investigation/checks.ts";
+import { shareAnswers, type Answer, type QuestionTarget, type SharedTarget } from "../questions/share-answers.ts";
+import type { DraftTarget } from "../selection/select-draft-target.ts";
+import { answerFields, assess, planFor, scope, type Field, type Edits, type Source, type Stage } from "./facts.ts";
+
+export type Location = Versioned & { site: Site };
+export type Preview = Location & {
+  account: string; session: string; space: number; previewRef: string;
+  /** A site session or post change revokes the reference even when its path looks identical. */
+  signal: AbortSignal;
+};
+export type Ports = {
+  preview: (where: Location, signal: AbortSignal) => Promise<Preview | undefined>;
+  refresh: (ref: string, signal: AbortSignal) => Promise<boolean>;
+  // B05 supplies an issuer bound to the current site tag. No local fallback or write port.
+  issue?: (where: Location, signal: AbortSignal) => string;
+  suggest?: (where: Location, reasons: HarmType[]) => HarmType | undefined;
+  changed?: () => void;
+};
+type Item = ReportOutput["report"]["items"][number];
+type Ready = { body: Report; binding: Binding; controller: AbortController };
+type RecordState = {
+  site: Site; ref: string; version: number; edits: Edits; preferred?: HarmType;
+  clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
+  pending?: AbortController; observed?: AbortController;
+};
+type Work = {
+  source: Source; record: RecordState; stage: Stage; grant: Grant; target: DraftTarget; input: QuestionTarget;
+};
+export type Display = Item & {
+  ref: string; version: number; site: Site; reasons: HarmType[]; reason?: HarmType;
+  questions: Field[]; editable: Field[]; draft?: Report; answerVersion?: number;
+};
+type Permission = { grant: Grant; publicSignal: AbortSignal; life: AbortController };
+
+function location(source: Source): Location | undefined {
+  const { site, postId, version } = source.post;
+  if ((site !== "VIDEO" && site !== "SOCIAL") || !versioned(source.post, site)) return;
+  return { site, service: source.post.service, postId, version };
+}
+
+function invalidate(r: RecordState) {
+  r.observed?.abort();
+  r.pending?.abort();
+  r.pending = undefined;
+  r.observed = undefined;
+  r.preview = undefined;
+  r.ready?.controller.abort();
+  r.ready = undefined;
+  r.previous = undefined;
+  r.clock++;
+}
+
+// Scoped to one case and person. Only the trusted desk screen can edit or request preparation.
+// The model receives neither the book nor any of its answers, questions or credentials.
+export function draftBook(desk: Desk, ports: Ports) {
+  const records = new Map<string, RecordState>();
+  const permissions = new Map<Site, Permission>();
+  const sequences = new Map<string, number>();
+  const exceptions = new Map<Site, Set<string>>();
+  let closed = false;
+
+  function forget(r: RecordState) {
+    invalidate(r);
+    r.edits = {};
+    if (records.get(r.ref) === r) records.delete(r.ref);
+    ports.changed?.();
+  }
+
+  function withdraw(site: Site) {
+    const permission = permissions.get(site);
+    if (!permission) return;
+    permissions.delete(site);
+    exceptions.delete(site);
+    permission.life.abort();
+    retire(permission.grant);
+    for (const r of records.values()) if (r.site === site) forget(r);
+    for (const key of sequences.keys()) if ((key.startsWith("VIDEO/") ? "VIDEO" : "SOCIAL") === site) sequences.delete(key);
+    ports.changed?.();
+  }
+
+  function allow(site: Site) {
+    const access = desk.access(site);
+    if (closed || !access || access.signal.aborted) return false;
+    if (permissions.get(site)?.publicSignal === access.signal) return true;
+    withdraw(site);
+    const { caseId, account, session } = access.context;
+    const grant = issueGrant({ caseId, account, session, sites: [site], grant: crypto.randomUUID(),
+      purposes: ["REPORT"], consents: { report: true } });
+    if (!grant.active) return false;
+    const life = new AbortController();
+    permissions.set(site, { grant, life, publicSignal: access.signal });
+    access.signal.addEventListener("abort", () => withdraw(site), { once: true, signal: life.signal });
+    return true;
+  }
+
+  function current(r: RecordState) {
+    const { site, ref } = r;
+    const access = desk.access(site);
+    const p = permissions.get(site);
+    const s = desk.formSource(ref);
+    if (closed || !access || !p || p.publicSignal !== access.signal || p.publicSignal.aborted ||
+        !p.grant.active || !s || s.row.version !== r.version || records.get(ref) !== r) return;
+    return { source: s, grant: p.grant, context: access.context };
+  }
+
+  function register(source: Source, site: Site) {
+    const { candidate: ref, version } = source.row;
+    let r = records.get(ref);
+    if (!r) {
+      r = { ref, site, version, clock: sequences.get(source.target) ?? 0, edits: {} };
+      const excepted = exceptions.get(site);
+      if (excepted?.size && (!source.post.alias || excepted.has(source.post.alias))) r.edits.exception = true;
+      records.set(ref, r);
+      const owned = r;
+      desk.onDiscard(ref, version, () => forget(owned));
+    }
+    return r;
+  }
+
+  function inspect(s: Source, r: RecordState) {
+    const stage = assess(desk, s, r.edits, r.preferred);
+    if (!r.preferred && stage.reasons.length > 1 && ports.suggest) {
+      const where = location(s);
+      let suggested: HarmType | undefined;
+      try { suggested = where && ports.suggest(where, [...stage.reasons]); } catch { /* Keep all supported reasons. */ }
+      if (suggested && stage.reasons.includes(suggested) && !(where?.site === "VIDEO" && suggested === "IMPERSONATION")) {
+        r.preferred = suggested;
+        return assess(desk, s, r.edits, suggested);
+      }
+    }
+    return stage;
+  }
+
+  function edit(ref: string, field: Field, value: Answer | null, group = true) {
+    const r = records.get(ref);
+    const before = r && current(r);
+    if (!before || !r) return;
+    const reason = inspect(before.source, r).type;
+    if (!reason) return;
+    const key = scope(before.source, reason, field);
+    for (const item of records.values()) {
+      const other = current(item);
+      if (!other || item.edits.exception || other.source.excluded) continue;
+      if (item !== r && (!group || !before.source.applicable || !other.source.applicable ||
+          inspect(other.source, item).type !== reason || scope(other.source, reason, field) !== key)) continue;
+      invalidate(item);
+      item.edits[field] = value;
+      if (field === "ageAtCreation" && value !== "ADULT") delete item.edits.consent;
+    }
+  }
+
+  // This is invoked only when the user volunteers exceptions. It does not prompt for an account list.
+  function exceptAccounts(site: Site, aliases: string[]) {
+    if (!permissions.has(site) || !aliases.every(validAlias)) return;
+    exceptions.set(site, new Set(aliases));
+    for (const r of records.values()) {
+      if (r.site !== site) continue;
+      const s = current(r)?.source;
+      if (!s || !s.applicable || s.excluded) continue;
+      const exception = aliases.length > 0 && (!s.post.alias || aliases.includes(s.post.alias));
+      if (exception === !!r.edits.exception) continue;
+      invalidate(r);
+      r.edits = { exception };
+    }
+  }
+
+  function choose(ref: string, type: HarmType) {
+    const r = records.get(ref);
+    const active = r && current(r);
+    if (!r || !active || !inspect(active.source, r).reasons.includes(type)) return false;
+    invalidate(r);
+    r.preferred = type;
+    delete r.edits.description;
+    return true;
+  }
+
+  function validPreview(s: Source, r: RecordState, v?: Preview): v is Preview {
+    const a = current(r);
+    return !!a && !!v && !v.signal.aborted && v.site === r.site && v.session === a.context.session &&
+      v.account === a.context.account && v.space === a.context.space && v.version === r.version &&
+      v.service === s.post.service && v.postId === s.post.postId &&
+      v.previewRef === "/preview/" + s.target + "/" + r.version;
+  }
+
+  async function prepare(ref: string) {
+    const first = desk.formSource(ref);
+    const where = first && location(first);
+    if (!first || !where || !permissions.has(where.site)) return;
+    const r = register(first, where.site);
+    if (!current(r) || r.pending || validPreview(first, r, r.preview)) return;
+    const stage = inspect(first, r);
+    if (stage.questions.length || stage.hold || stage.guide) return;
+    const pending = new AbortController();
+    r.pending = pending;
+    try {
+      if (where.service === "VIDEO" && !positive(first.post.duration)) {
+        if (!await ports.refresh(ref, pending.signal)) return;
+        if (pending.signal.aborted || !positive(current(r)?.source.post.duration)) return;
+      }
+      if (pending.signal.aborted || !current(r)) return;
+      const v = await ports.preview(where, pending.signal);
+      if (pending.signal.aborted || !validPreview(first, r, v)) return;
+      r.preview = v;
+      r.observed = pending;
+      v.signal.addEventListener("abort", () => {
+        invalidate(r);
+        ports.changed?.();
+      }, { once: true, signal: r.observed.signal });
+      evaluate(ref);
+    } catch { /* No current preview means D10 holds just this item. */ }
+    finally {
+      if (r.pending === pending) r.pending = undefined;
+      if (r.observed !== pending) pending.abort();
+    }
+  }
+
+  function publish(work: Work, row: SharedTarget, out: Display, issue: boolean) {
+    const { source: s, record: r, stage, target, grant } = work;
+    const where = location(s);
+    const eligible = { ...s.eligible, intimate: stage.facts.private ?? s.eligible.intimate };
+    const held = (reason: string) => {
+      if (r.ready) invalidate(r);
+      out.outcome = "HELD";
+      out.reasonCode = reason;
+    };
+    if (!where || !validPreview(s, r, r.preview)) return held("DRAFT_NOT_READY");
+    row.answerVersion = Math.max(row.answerVersion, r.clock + 1);
+    r.previous = row;
+    sequences.set(s.target, row.answerVersion);
+    r.clock = row.answerVersion - 1;
+    const checked = checkDeskDraft(eligible, target, { targets: [row], questions: [] }, false, [whereWithPost(s, where)]);
+    if ("state" in checked) {
+      if (r.ready) invalidate(r);
+      if (checked.state === "GUIDANCE") {
+        out.outcome = "UNAVAILABLE";
+        out.reasonCode = "NO_SUPPORTED_FORM";
+      } else if (checked.missing?.length && checked.target === s.target &&
+                 checked.missing.every(name => editableFields.includes(name as Field))) {
+        out.outcome = "WAITING";
+        out.reasonCode = checked.state === "INVALID" ? "INVALID_FIELDS" : "MISSING_FIELDS";
+        out.questions = checked.missing as Field[];
+      } else held("DRAFT_NOT_READY");
+      return;
+    }
+    out.answerVersion = row.answerVersion;
+    if (r.ready && (r.ready.binding.answerVersion !== row.answerVersion || r.ready.binding.reason !== target.type)) {
+      return held("DRAFT_NOT_READY");
+    }
+    if (!r.ready) {
+      if (!issue) return held("NUMBER_UNAVAILABLE");
+      const active = current(r);
+      if (!active || !ports.issue) return held("NUMBER_UNAVAILABLE");
+      const controller = new AbortController();
+      const preview = r.preview;
+      const body = issueDraft(checked, () => ports.issue!(where, controller.signal));
+      if ("state" in body || preview !== r.preview || !validPreview(s, r, preview) || r.previous !== row) {
+        controller.abort();
+        return held("NUMBER_UNAVAILABLE");
+      }
+      const { caseId, account, origin, session } = active.context;
+      const binding = { caseId, account, origin: new URL(origin).host, session, site: where.site,
+        grant: grant.grant, purpose: "REPORT", action: "report", target: s.target, version: r.version,
+        reason: target.type, answerVersion: row.answerVersion };
+      r.ready = { binding, body, controller };
+    }
+    out.draft = { ...r.ready.body };
+    out.outcome = "READY";
+    out.reasonCode = "DRAFT_PREPARED";
+  }
+
+  function evaluate(issueRef?: string) {
+    const list: Display[] = [];
+    const groups = new Map<string, Work[]>();
+    const outputs = new Map<string, Display>();
+    // Include answers whose previews are still pending. Never issue on a partial group
+    // when another member has already given a contradictory answer.
+    const conflicts = new Set<string>();
+    const values = new Map<string, Answer>();
+    for (const record of records.values()) {
+      const s = current(record)?.source;
+      if (!s || !s.applicable || s.excluded || record.edits.exception) continue;
+      const stage = inspect(s, record);
+      if (!stage.type || stage.guide || stage.hold) continue;
+      const field = s.post.service === "VIDEO" ? "description" : "consent";
+      const value = stage.answers[field];
+      if (value === undefined) continue;
+      const key = scope(s, stage.type, field);
+      if (values.has(key) && values.get(key) !== value) conflicts.add(key);
+      values.set(key, value);
+    }
+    let caseId = "";
+    for (const ref of desk.formRefs()) {
+      const s = desk.formSource(ref);
+      const where = s && location(s);
+      if (!s || !where || closed) continue;
+      caseId = s.eligible.caseId;
+      const out: Display = { ref, site: where.site, version: where.version, target: s.target,
+        outcome: "HELD", reasonCode: "DRAFT_NOT_READY", questions: [], reasons: [], editable: [] };
+      list.push(out);
+      outputs.set(ref, out);
+      if (!permissions.has(where.site)) continue;
+      const r = register(s, where.site);
+      const active = current(r);
+      if (!active) continue;
+      const stage = inspect(s, r);
+      out.reasons = stage.reasons;
+      out.reason = stage.type;
+      if (s.applicable && stage.type !== "IMPERSONATION" && !r.edits.exception) {
+        if (where.service === "PROFILE" || stage.type === "NCII") out.editable.push("private");
+        if (where.service === "PROFILE") out.editable.push("ageAtCreation");
+        if (stage.guide !== "AGE_RESTRICTION" &&
+            (stage.answers.consent !== undefined || stage.questions.includes("consent"))) out.editable.push("consent");
+        if (stage.type === "SYNTHETIC") out.editable.push("change");
+      }
+      const sharedField = s.post.service === "VIDEO" ? "description" : "consent";
+      if (stage.type && conflicts.has(scope(s, stage.type, sharedField)) && !stage.hold && !stage.guide) {
+        if (r.ready) invalidate(r);
+        out.reasonCode = "CONFLICT";
+        out.questions = [sharedField];
+      } else if (stage.hold) {
+        out.reasonCode = stage.hold;
+        if (stage.hold === "EXCEPTION") out.outcome = "EXCLUDED";
+      } else if (stage.guide) {
+        out.outcome = "UNAVAILABLE";
+        out.reasonCode = stage.guide;
+      } else if (stage.questions.length) {
+        out.outcome = "WAITING";
+        out.reasonCode = "MISSING_FIELDS";
+        out.questions = stage.questions;
+      } else if (stage.type && validPreview(s, r, r.preview)) {
+        const preview = r.preview;
+        const target = desk.prepare(ref, stage.type, preview.previewRef, () => current(r)?.grant,
+          () => validPreview(s, r, preview) ? preview.previewRef : undefined, stage.facts);
+        if (!("purpose" in target)) continue;
+        const plan = planFor(s, stage, target);
+        if ("state" in plan) {
+          out.outcome = "UNAVAILABLE";
+          out.reasonCode = "NO_SUPPORTED_FORM";
+          continue;
+        }
+        if (where.service === "VIDEO") out.editable.push("medium", "description", "timeRange");
+        const input = { ...target, ...plan, target: s.target, answers: answerFields(plan, stage, s) };
+        const key = scope(s, target.type, "description");
+        const bucket = groups.get(key) ?? [];
+        bucket.push({ source: s, record: r, stage, grant: active.grant, target, input });
+        groups.set(key, bucket);
+      }
+    }
+    for (const group of groups.values()) {
+      const previous = Object.fromEntries(group.flatMap(w => w.record.previous ? [[w.source.target, w.record.previous]] : []));
+      const shared = shareAnswers({ targets: group.map(w => w.input), previous });
+      for (const w of group) {
+        const out = outputs.get(w.record.ref)!;
+        const row = "targets" in shared && shared.targets.find(item => item.target === w.source.target);
+        if (row) publish(w, row, out, w.record.ref === issueRef);
+        else {
+          if (w.record.ready) invalidate(w.record);
+          out.reasonCode = "CONFLICT";
+        }
+      }
+    }
+    const questions = new Map<string, { field: Field; refs: string[]; targets: string[] }>();
+    for (const out of list) {
+      const s = desk.formSource(out.ref);
+      if (!s || !out.reason) continue;
+      for (const field of out.questions) {
+        const key = scope(s, out.reason, field);
+        const q = questions.get(key) ?? { field, refs: [], targets: [] };
+        q.refs.push(out.ref);
+        q.targets.push(out.target);
+        questions.set(key, q);
+      }
+    }
+    const result = reportCase({ caseId, entries: [] }, list.map(({ target, outcome, reasonCode }) =>
+      ({ target, outcome, reasonCode })), []);
+    return { list, questions: [...questions.values()], report: "report" in result ? result.report : undefined };
+  }
+
+  // B05 must still atomically reserve and consume this approval at send time.
+  function approve(ref: string, shown: Report, version: number) {
+    const r = records.get(ref);
+    const active = r && current(r);
+    if (!r?.ready || !active || !validPreview(active.source, r, r.preview) ||
+        version !== r.ready.binding.answerVersion || shown.requestId !== r.ready.body.requestId) return;
+    const { binding, controller, body } = r.ready;
+    if (shown.formId !== body.formId || shown.category !== body.category || shown.postId !== body.postId) return;
+    const result = approveDraft({ binding, body: shown, postVersion: r.version, grantRecord: active.grant,
+      approved: true, active: true, restored: false, sent: false });
+    if ("once" in result) return { ...result, signal: controller.signal };
+  }
+
+  return { allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
+    close() {
+      closed = true;
+      for (const site of permissions.keys()) withdraw(site);
+      sequences.clear();
+    } };
+}
+
+const editableFields: Field[] = ["ageAtCreation", "consent", "description", "change", "medium", "timeRange"];
+function whereWithPost(source: Source, where: Location) {
+  const { duration, alias, displayName } = source.post;
+  return { ...where, duration, alias, displayName };
+}

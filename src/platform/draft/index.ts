@@ -18,6 +18,7 @@ export type NotReady = {
   target?: string
 }
 export type Draft = Report | NotReady
+export type DraftCheck = Omit<Report, 'requestId'> | NotReady
 export function identifier(v: unknown): v is string {
   return text(v, 100) && v.trim() === v && !/[\u0000-\u001f\u007f]/.test(v)
 }
@@ -50,11 +51,10 @@ export function stampSeconds(v: unknown): number | null {
 // D09 markers plus common standalone replies. This is not a free-text classifier.
 const unknownChanges = new Set(['모름', '미확인', '모르겠어요', '잘 모르겠어요', 'unknown', 'not sure', "i don't know"])
 
-function assemble(x: unknown, issue: () => unknown, post?: PublicPost): Draft {
+function checkAnswers(x: unknown, post?: PublicPost): DraftCheck {
   if (!record(x)) return rejected()
-  if (x.directOnly === true) return guide()
   if (
-    x.directOnly !== false ||
+    typeof x.directOnly !== 'boolean' ||
     x.verified !== true ||
     !formId(x.formId) ||
     !supports(x.formId, x.type) ||
@@ -73,6 +73,22 @@ function assemble(x: unknown, issue: () => unknown, post?: PublicPost): Draft {
   )
     return rejected()
   const target = service + '/' + postId
+  for (const [field, value] of Object.entries({ capacity: 'SELF', kind: type, profile: postId })) {
+    if (Object.hasOwn(answers, field) && !missing(answers[field]) && answers[field] !== value) return rejected()
+  }
+  if (x.directOnly) return guide()
+  if (id === 'F1') {
+    // Only an adult at creation can be asked about publication.
+    const age = Object.hasOwn(answers, 'ageAtCreation') ? answers.ageAtCreation : undefined
+    if (age === 'MINOR') return guide()
+    if (age !== 'ADULT') return {
+      state: missing(age) ? 'NEED_INPUT' : 'INVALID', write: false, target, missing: ['ageAtCreation'],
+    }
+    const consent = Object.hasOwn(answers, 'consent') ? answers.consent : undefined
+    if (consent === true) return guide()
+    if (!missing(consent) && typeof consent !== 'boolean')
+      return { state: 'INVALID', write: false, target, missing: ['consent'] }
+  }
   const errors: string[] = []
   // Only the live path has P04 metadata. Missing public data requires another lookup.
   if (post && (id === 'F2' || id === 'I2')) {
@@ -106,15 +122,11 @@ function assemble(x: unknown, issue: () => unknown, post?: PublicPost): Draft {
     (answers.subject !== 'SELF' || answers.relationship !== 'SELF' || answers.position !== 'PHOTO')
   )
     return rejected()
-  if (id === 'F1' && answers.consent !== false) return guide()
-  for (const [k, v] of Object.entries({
-    capacity: 'SELF',
-    kind: type,
-    ageAtCreation: 'ADULT',
-    profile: postId,
-  })) {
-    if (k in answers && answers[k] !== v) return rejected()
-  }
+  return { postId, formId: id, category: type }
+}
+
+export function issueDraft(checked: DraftCheck, issue: () => unknown): Draft {
+  if ('state' in checked) return checked
   let requestId: unknown
   try {
     requestId = issue()
@@ -122,23 +134,30 @@ function assemble(x: unknown, issue: () => unknown, post?: PublicPost): Draft {
     return rejected()
   }
   if (!requestNumber(requestId)) return rejected()
-  return { postId, formId: id, category: type, requestId }
+  const { postId, formId, category } = checked
+  return { postId, formId, category, requestId }
 }
 // Standalone examples supply a deterministic issued identifier and may omit duration.
 export function solve(x: unknown) {
-  return assemble(x, () => (record(x) ? x.issued : null))
+  return issueDraft(checkAnswers(x), () => (record(x) ? x.issued : null))
 }
 
-// Live path: only current, unique metadata can supply duration. No posted answers ever leave this function.
-export function prepareDraft(x: unknown, basis: Versioned, posts: PublicPost[], issue: () => string): Draft {
-  if (!record(x)) return rejected()
-  if (x.directOnly === true) return guide()
-  if (!versioned(basis) || x.service !== basis.service || x.postId !== basis.postId ||
-      ('version' in x && x.version !== basis.version) ||
-      !Array.isArray(posts) || !Array.from(posts).every(row => versioned(row))) return rejected()
+// Live path: only current, unique metadata can supply duration.
+export function currentPost(basis: Versioned, posts: PublicPost[]): PublicPost | undefined {
+  if (!versioned(basis) || !Array.isArray(posts) || !Array.from(posts).every(row => versioned(row))) return
   const hits = posts.filter((row) => same(row, basis))
-  if (hits.length !== 1 || hits[0].version !== basis.version) return rejected()
-  const { duration } = hits[0]
-  if (basis.service === 'VIDEO' && !positive(duration)) return rejected()
-  return assemble({ ...x, duration }, issue, hits[0])
+  if (hits.length !== 1 || hits[0].version !== basis.version) return
+  if (basis.service === 'VIDEO' && !positive(hits[0].duration)) return
+  return hits[0]
+}
+
+export function checkDraft(x: unknown, post: PublicPost): DraftCheck {
+  if (!record(x) || x.service !== post.service || x.postId !== post.postId ||
+      ('version' in x && x.version !== post.version)) return rejected()
+  return checkAnswers({ ...x, duration: post.duration }, post)
+}
+
+export function prepareDraft(x: unknown, basis: Versioned, posts: PublicPost[], issue: () => string): Draft {
+  const post = currentPost(basis, posts)
+  return post ? issueDraft(checkDraft(x, post), issue) : rejected()
 }

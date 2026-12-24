@@ -11,7 +11,7 @@ import { Library } from '../fixtures/catalog.ts'
 import { selectForm, type Category } from '../forms/index.ts'
 import { solve as readSocial } from '../social-mcp/index.ts'
 import { solve as readVideo } from '../video-mcp/index.ts'
-import { draftFromDesk } from './desk.ts'
+import { checkDeskDraft, draftFromDesk } from './desk.ts'
 
 function scene(post: PublicPost, type: Category, answers: Record<string, string | boolean>) {
   const { service, postId, version } = post
@@ -59,6 +59,8 @@ test('P05 to D12: only a valid start on the current 36-second clip yields a four
   assert.equal(draws, 0)
   const filled = amend('00:35')
   assert.ok('targets' in filled)
+  assert.deepEqual(checkDeskDraft(eligible, target, filled, false, posts),
+    { postId: '53', formId: 'Y1', category: 'NCII' })
   const body = check(filled)
   assert.deepEqual(body, { postId: '53', formId: 'Y1', category: 'NCII', requestId: 'QV1' })
   const grantRecord = issueGrant({ caseId: 'C6', sites: ['VIDEO'], grant: 'G1', purposes: ['PUBLIC', 'REPORT'],
@@ -94,6 +96,36 @@ test('one case and reason, two videos: never borrow a time, answer row or eviden
   ]
   for (const s of broken) assert.deepEqual(check(s), { state: 'INVALID', write: false })
   assert.equal(draws, 0)
+})
+
+test('F1 desk checks return the same stops without issuing a number or copying answers', () => {
+  const post = { service: 'PROFILE', postId: '17', version: 1 } as const
+  const base = { capacity: 'SELF', kind: 'NCII' }
+  const adult = { ...base, ageAtCreation: 'ADULT' }
+  const correction = { target: 'PROFILE/17', write: false }
+  let draws = 0
+  const issue = () => 'Q' + ++draws
+  const check = (answers: Record<string, string | boolean>, expected: object) => {
+    const { eligible, target, shared } = scene(post, 'NCII', answers)
+    assert.deepEqual(checkDeskDraft(eligible, target, shared, false, [post]), expected)
+    assert.deepEqual(draftFromDesk(eligible, target, shared, false, [post], issue), expected)
+  }
+  check(base, { ...correction, state: 'NEED_INPUT', missing: ['ageAtCreation'] })
+  check({ ...base, ageAtCreation: 'MINOR' }, { state: 'GUIDANCE', write: false })
+  check(adult, { ...correction, state: 'NEED_INPUT', missing: ['consent'] })
+  check({ ...adult, consent: true }, { state: 'GUIDANCE', write: false })
+  assert.equal(draws, 0)
+
+  const { eligible, target, shared } = scene(post, 'NCII', { ...adult, consent: false })
+  const ready = { postId: '17', formId: 'F1', category: 'NCII' }
+  assert.deepEqual(checkDeskDraft(eligible, target, shared, false, [post]), ready)
+  const unsupported = { ...eligible, intimate: false }
+  assert.deepEqual(checkDeskDraft(unsupported, target, shared, false, [post]), { state: 'GUIDANCE', write: false })
+  for (const applicant of [eligible, unsupported])
+    assert.deepEqual(checkDeskDraft(applicant, target, shared, false, [{ ...post, version: 2 }]),
+      { state: 'INVALID', write: false })
+  assert.deepEqual(draftFromDesk(eligible, target, shared, false, [post], issue), { ...ready, requestId: 'Q1' })
+  assert.equal(draws, 1)
 })
 
 test('Weave keeps confirmed false, distinct services and user-only steps in the tab', () => {

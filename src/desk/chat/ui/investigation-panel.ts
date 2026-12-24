@@ -156,7 +156,14 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       }
       const intimate = data.get("intimate");
       const owner = { caseId, person: crypto.randomUUID() };
-      desk = startInvestigation({ ...owner, subject: data.get("subject"), region: data.get("region"),
+      const targets = locations().flatMap(item => "site" in item ? [item.service + "/" + item.postId] : []);
+      const statement = { id: crypto.randomUUID(), revision: 1, targets,
+        private: intimate === "unknown" ? undefined : intimate === "yes",
+        change: String(data.get("change") ?? "").trim() || undefined,
+        identity: String(data.get("identity") ?? "").trim() || undefined,
+        unauthorized: data.has("unauthorized"), otherOperator: data.has("unauthorized") };
+      for (const name of ["change", "identity"]) element<HTMLInputElement>('[name="' + name + '"]').value = "";
+      desk = startInvestigation({ ...owner, statement, subject: data.get("subject"), region: data.get("region"),
         type: types[0], types, intimate: intimate === "unknown" ? null : intimate === "yes",
         addresses: addresses.value.split(/\r?\n/), captures }, key => {
           const session = sessions.get(key);
