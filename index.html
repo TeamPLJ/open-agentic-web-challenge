@@ -149,7 +149,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <div class="row" id="batchFilter" hidden></div>
 <div id="batchList"></div>
 <h3 style="margin-top:22px">사진 파일로 미리 대조</h3>
-<p class="muted" style="margin-top:8px">03에서 만든 템플릿과 처음 보는 사진 속 얼굴을 비교합니다. 두 모델이 모두 임계값을 넘으면 <span class="verdict candidate">후보</span>, 한 모델만 넘으면 <span class="verdict human_review">사람 확인</span>, 둘 다 못 넘으면 <span class="verdict no_match">불일치</span>. 비교 사진은 저장되지 않습니다.</p>
+<p class="muted" style="margin-top:8px">03에서 만든 템플릿과 처음 보는 사진 속 얼굴을 비교합니다. 두 모델이 모두 확실하다고 하면 <span class="verdict candidate">후보</span>, 둘 다 넘었지만 확실하지 않거나 옆얼굴이 SFace 만 넘으면 <span class="verdict human_review">사람 확인</span>, 나머지는 <span class="verdict no_match">불일치</span>. 비교 사진은 저장되지 않습니다.</p>
 <div class="row"><input type="file" id="targets" accept="image/*" multiple><button id="previewBtn">미리 대조</button><span id="previewMsg" class="muted"></span></div>
 <div id="rank"></div>
 <div id="scatterBox" hidden><h3>임베딩 분포 (AuraFace, 512차원 → 2차원)</h3><div id="scatter"></div><div id="legend" class="legend"></div></div>
@@ -196,7 +196,7 @@ const meanUnit = vs => { const m = vs[0].map((_, d) => vs.reduce((a, v) => a + v
 const hamming = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) { let x = parseInt(a[i], 16) ^ parseInt(b[i], 16); while (x) { d += x & 1; x >>= 1; } } return d; };
 const VLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "불일치"};
 const PALETTE = ["#0b7a6f","#c0392b","#2e6fb7","#d68910","#7d3c98","#1e8449","#b9446c","#5d6d7e"];
-let TH = {auraface: 0.31, sface: 0.40, sscd: 0.75};
+let TH = {auraface: 0.31, sface: 0.40, sface_sure: 0.53, sscd: 0.75};
 const MLABEL = {auraface: "AuraFace", sface: "SFace", sscd: "SSCD 사본 지문"};
 let caseId = null, accepted = [], vaultTimer = null, recordDone = false;
 
@@ -229,11 +229,11 @@ models.onStatus(st => {
   showHealth();
 });
 async function showHealth() {
-  const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface, sscd: h.th_sscd};
+  const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface, sface_sure: h.th_sface_sure, sscd: h.th_sscd};
   const sscdOn = h.models.sscd && h.models.sscd.loaded, sscdWait = h.models.sscd && h.models.sscd.loading;
   $("sigAlg").textContent = h.sign_algorithm;
   $("health").textContent = (h.ok ? `✓ 필수 모델 3개 준비됨${sscdOn ? " + SSCD 사본 지문" : (sscdWait ? " (SSCD 사본 지문 불러오는 중…)" : " (SSCD 없이 PDQ 지문만 씀)")} — 아래 01부터 진행하세요` : "모델 파일 3개(YuNet · AuraFace · SFace)를 불러와야 시작할 수 있습니다 (SSCD 는 선택)") +
-    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface}` + (h.th_provisional ? " (임시값)" : "") + (sscdOn ? ` · 사본 SSCD ${TH.sscd}` : "") +
+    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface} (후보는 ${TH.sface_sure} 이상)` + (h.th_provisional ? " (임시값)" : "") + (sscdOn ? ` · 사본 SSCD ${TH.sscd}` : "") +
     ` · 기록 서명 공개키 ${h.sign_public_key.slice(0, 16)}…`;
 }
 $("modelFiles").onchange = async () => {
@@ -451,7 +451,7 @@ $("previewBtn").onclick = async () => {
     const faces = j.items.filter(i => i.face !== null);
     const T = {auraface: meanUnit(accepted.map(r => r.auraface)), sface: meanUnit(accepted.map(r => r.sface))};
     const rows = faces.map(f => { const sa = dot(T.auraface, f.auraface), sb = dot(T.sface, f.sface);
-      const v = sa >= TH.auraface && sb >= TH.sface ? "candidate" : (sa >= TH.auraface || sb >= TH.sface ? "human_review" : "no_match");
+      const a = sa >= TH.auraface, b = sb >= TH.sface, v = a && b && sb >= TH.sface_sure ? "candidate" : (b && (a || f.turned) ? "human_review" : "no_match");   // experiment.js faceVerdict 와 같음
       return {f, sa, sb, v}; }).sort((a, b) => (b.sa + b.sb) - (a.sa + a.sb));
     $("rank").innerHTML = rows.length ? `<div class="rank"><span></span><span class="h">비교 얼굴</span><span class="h">AuraFace</span><span class="h">SFace</span><span class="h">판정</span>` +
       rows.map(x => `<img src="${x.f.crop}" alt=""><span>${esc(x.f.file)}${countFaces(j.items, x.f.file) > 1 ? ` #${x.f.face + 1}` : ""}</span><span>${x.sa.toFixed(3)}</span><span>${x.sb.toFixed(3)}</span><span class="verdict ${x.v}">${VLABEL[x.v]}</span>`).join("") + `</div>` : "";
@@ -583,9 +583,9 @@ function renderExp() {
     ${cur ? `<td>오탐 ${(cur.far * 100).toFixed(2)}% · 놓침 ${(cur.frr * 100).toFixed(1)}%</td>` : ""}</tr></table>`;
   // 실험 3
   const V = R.verdicts, g = V.genuine, im = V.impostor, gt = g.candidate + g.human_review + g.no_match, it = im.candidate + im.human_review + im.no_match;
-  $("x3th").textContent = `AuraFace ${R.thresholds.auraface} · SFace ${R.thresholds.sface}`;
+  $("x3th").textContent = `AuraFace ${R.thresholds.auraface} · SFace ${R.thresholds.sface} (후보는 ${R.thresholds.sface_sure} 이상)`;
   $("x3title").textContent = `본인 ${gt}건 중 ${g.candidate + g.human_review}건을 찾았고, 타인 ${it}건 중 ${im.candidate + im.human_review}건이 잘못 걸렸습니다`;
-  $("x3table").innerHTML = `<table class="xt"><tr><th></th><th>후보 (두 모델 통과)</th><th>사람 확인 (한 모델만)</th><th>불일치</th></tr>
+  $("x3table").innerHTML = `<table class="xt"><tr><th></th><th>후보 (두 모델 통과 · 확실함)</th><th>사람 확인 (확실하지 않음, 또는 옆얼굴이 SFace 만 통과)</th><th>불일치</th></tr>
     <tr><td><b>본인 사진</b></td><td>${g.candidate}</td><td>${g.human_review}</td><td>${g.no_match}${g.no_match ? " ← 놓침" : ""}</td></tr>
     <tr><td><b>타인 사진</b></td><td>${im.candidate}${im.candidate ? " ← 오탐" : ""}</td><td>${im.human_review}${im.human_review ? " ← 사람이 걸러야 함" : ""}</td><td>${im.no_match}</td></tr></table>
     <details style="margin-top:8px"><summary class="muted">본인 사진별 점수</summary><table class="xt"><tr><th>사람</th><th>사진</th><th>AuraFace</th><th>SFace</th><th>판정</th></tr>${R.genuine_detail.map(d => `<tr><td>${esc(d.person)}</td><td>${esc(d.pose)}</td><td>${d.auraface.toFixed(3)}</td><td>${d.sface.toFixed(3)}</td><td><span class="verdict ${d.verdict}">${VLABEL[d.verdict]}</span></td></tr>`).join("")}</table></details>`;

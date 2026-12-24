@@ -50,9 +50,18 @@ export const isTurned = (fp, rule) => !!fp && !!rule && fp.gap <= rule.gap;
 /** 옆얼굴이라 놓쳤을 수 있어 사람이 다시 볼 불일치인가: 옆으로 돌린 얼굴이고 SFace 점수가 바닥값 이상 (확실히 다른 사람은 뺌) */
 export const needsRecheck = (verdict, fp, sface, rule) => verdict === "no_match" && isTurned(fp, rule) && sface >= rule.floor_sface;
 
+/** 두 얼굴 점수 → 판정. th: {auraface, sface, sface_sure} · turned: 옆으로 돌린 얼굴인가
+ *  후보: 두 모델 모두 기준을 넘고 SFace 가 확실한 점수(sface_sure) 이상
+ *  사람 확인: 두 모델 모두 기준을 넘었지만 확실하지 않음, 또는 옆얼굴이고 SFace 가 기준을 넘음 · 나머지는 불일치
+ *  정면 쪽 본인은 두 모델 점수가 모두 높아 한 모델만 넘는 일이 없었고, 옆얼굴 본인은 AuraFace 만 떨어졌음 (2026-12-24, 39명) */
+export function faceVerdict(sa, sb, th, turned) {
+  const a = sa >= th.auraface, b = sb >= th.sface;
+  return a && b && sb >= th.sface_sure ? "candidate" : (b && (a || turned) ? "human_review" : "no_match");
+}
+
 /** items: [{url, label, person, pose, auraface, sface, facePose, again?}] (얼굴이 하나 잡힌 이미지만). again = 옆얼굴을 여러 번 다시 잰 {auraface, sface}
  *  turnRule: {gap, floor_sface} — 옆으로 돌린 얼굴 판별 기준 */
-export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
+export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null, sureB = 0.53) {
   const byPerson = new Map();
   for (const it of items) { if (!byPerson.has(it.person)) byPerson.set(it.person, []); byPerson.get(it.person).push(it); }
   const subjects = [...byPerson.keys()].filter(p => ENROLL.every(e => byPerson.get(p).some(i => i.pose === e))).sort();
@@ -97,12 +106,12 @@ export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
       if (x.person === p && ENROLL.includes(x.pose)) continue;
       const same = x.person === p, sc = {};
       for (const [m] of MODELS) { sc[m] = match(m, tpl, x); (same ? genuine : impostor)[m].push(sc[m]); }
-      const a = sc.auraface >= thA, b = sc.sface >= thB;
-      let v = a && b ? "candidate" : (a || b ? "human_review" : "no_match"), up = false;
+      const turned = !turnRule || isTurned(x.facePose, turnRule);
+      let v = faceVerdict(sc.auraface, sc.sface, { auraface: thA, sface: thB, sface_sure: sureB }, turned), up = false;
       const pr = { same, person: p, pose: x.pose, fp: x.facePose, a: sc.auraface, b: sc.sface };
       if (x.again && needsRecheck(v, x.facePose, sc.sface, turnRule)) {   // service.js compareBytes 와 같은 규칙
         const ra = match("auraface", tpl, x.again), rb = match("sface", tpl, x.again);
-        if (ra >= thA || rb >= thB) { v = "human_review"; up = true; Object.assign(pr, { a: ra, b: rb }); }
+        if (rb >= thB) { v = "human_review"; up = true; Object.assign(pr, { a: ra, b: rb }); }
       }
       verdicts[same ? "genuine" : "impostor"][v]++;
       probes.push({ ...pr, verdict: v, up });
@@ -132,7 +141,7 @@ export function evaluate(items, thA = 0.31, thB = 0.40, turnRule = null) {
 
   const exp5 = turnStudy(items, probes, turnRule);
   return { exp5, subjects, top_k: TOP_K, strategies: STRATEGIES.map(([id, name]) => ({ id, name })), models: MODELS.map(([id, name]) => ({ id, name })),
-           exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { auraface: thA, sface: thB } };
+           exp1, exp2, verdicts, genuine_detail: genDetail, thresholds: { auraface: thA, sface: thB, sface_sure: sureB } };
 }
 
 // ---- 실험 5: 옆으로 돌린 얼굴 표시

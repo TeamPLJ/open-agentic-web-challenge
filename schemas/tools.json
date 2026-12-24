@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "얼굴 임베딩 교차 검증 — 에이전트 도구 정의 (WebMCP)",
   "description": "이 사이트가 document.modelContext.registerTool 로 공개하는 도구의 이름·설명·입력·출력. 사진·임베딩·키는 어떤 도구도 돌려주지 않는다.",
-  "version": "2.6.0",
+  "version": "2.7.0",
   "$defs": {
     "caseId": { "type": "string", "pattern": "^[0-9a-f]{16}$", "description": "face_case_create 가 돌려준 사건 번호 (16자리)" },
     "imageUrl": { "type": "string", "maxLength": 2048, "pattern": "^https://", "description": "허용 주소의 이미지: raw.githubusercontent.com · huggingface.co · hf.co · user-images.githubusercontent.com" },
     "imageBase64": { "type": "string", "maxLength": 14000000, "description": "이미지 파일 내용 (base64, 또는 data:image/...;base64, 로 시작하는 주소). 10MB 이하" },
-    "verdict": { "enum": ["candidate", "human_review", "no_match", "no_face", "error"], "description": "candidate=후보(두 모델 통과, 또는 PDQ·SSCD 지문으로 본 접수 사진의 사본), human_review=사람 확인(한 모델만 통과), no_match=불일치" },
+    "verdict": { "enum": ["candidate", "human_review", "no_match", "no_face", "error"], "description": "candidate=후보(두 모델 통과이면서 SFace 가 sface_sure 이상, 또는 PDQ·SSCD 지문으로 본 접수 사진의 사본), human_review=사람 확인(두 모델을 통과했지만 확실하지 않음, 또는 옆으로 돌린 얼굴이 SFace 만 통과), no_match=불일치" },
     "basis": { "enum": ["pdq", "sscd", "face", "none"], "description": "판정 근거 종류. pdq=PDQ 지문 거리 30 이하(접수 사진을 그대로·회전·반전한 사본), sscd=SSCD 지문 유사도가 임계값 이상(접수 사진을 잘라 내거나 화질을 바꾼 사본), face=두 얼굴 모델의 교차 대조(verdict 가 candidate·human_review·no_match), none=근거 없음(no_face·error). 지문 단서(pdq·sscd)와 얼굴 단서(face)를 구분할 때 쓴다" },
     "error": { "type": "object", "properties": { "error": { "type": "string" } }, "required": ["error"] },
     "face": {
@@ -20,7 +20,7 @@
         "verdict": { "$ref": "#/$defs/verdict" },
         "turned": { "type": "boolean", "description": "옆으로 돌린 얼굴(5점으로 판별). 참이면 본인이어도 점수가 낮게 나올 수 있으니, no_match 여도 본인이 아니라고 단정하지 않는다. 판정 자체는 바꾸지 않는다" },
         "recheck": { "type": "boolean", "description": "옆으로 돌린 얼굴의 불일치 중 점수가 어느 정도 비슷해, 놓쳤을 수 있으니 사람이 다시 볼 얼굴. 여러 번 다시 재어도 임계값을 넘지 못한 얼굴이다" },
-        "remeasured": { "type": "boolean", "description": "옆얼굴을 여러 번 다시 재어 한 모델 이상이 임계값을 넘어 human_review 로 올라온 얼굴. auraface·sface 는 다시 잰 점수다" }
+        "remeasured": { "type": "boolean", "description": "옆얼굴을 여러 번 다시 재어 SFace 가 임계값을 넘어 human_review 로 올라온 얼굴. auraface·sface 는 다시 잰 점수다" }
       },
       "required": ["bbox", "auraface", "sface", "verdict"]
     }
@@ -37,7 +37,7 @@
           "properties": {
             "ready": { "type": "boolean" },
             "models": { "type": "object", "additionalProperties": { "type": "object", "properties": { "label": { "type": "string" }, "loaded": { "type": "boolean" }, "optional": { "type": "boolean" } } } },
-            "thresholds": { "type": "object", "properties": { "auraface": { "type": "number" }, "sface": { "type": "number" }, "sscd": { "type": "number" } } },
+            "thresholds": { "type": "object", "properties": { "auraface": { "type": "number" }, "sface": { "type": "number" }, "sface_sure": { "type": "number", "description": "얼굴만으로 후보가 되려면 넘어야 하는 SFace 점수" }, "sscd": { "type": "number" } } },
             "runtime": { "type": "string" }
           },
           "required": ["ready", "models", "thresholds"]

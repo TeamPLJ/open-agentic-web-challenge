@@ -8,7 +8,7 @@ import { pdqHash, pdqVariants, pdqMatch, PDQ_SAME } from "./pdq.js";
 import { sscdDescriptor, sscdTiles, tilesSimilarity, SSCD_TILES } from "./sscd.js";
 import { AuditLog, CaseVault, sha256hex } from "./vault.js";
 import { fetchPage, fetchImage, extractImageLinks, shortLabel, normalizePageUrl, FetchError } from "./fetcher.js";
-import { evaluate, evaluateCopies, identify, isTurned, needsRecheck, COPY_VARIANTS } from "./experiment.js";
+import { evaluate, evaluateCopies, faceVerdict, identify, isTurned, needsRecheck, COPY_VARIANTS } from "./experiment.js";
 import * as models from "./models.js";
 
 // 테스트 데이터셋 67장 실험(2026-12-18)으로 정한 값: 두 모델 모두 타인 최고 점수(0.306 / 0.457)보다 낮지만
@@ -17,12 +17,14 @@ import * as models from "./models.js";
 // 가로·세로를 70% 만 남기고 잘라 낸 사본 51/67 · 흰 테두리를 붙인 사본 13/67 을 찾음 (PDQ 는 둘 다 0)
 // 2026-12-23: 퍼진 사진의 원본은 조각 15개의 지문을 만들고 테두리를 뗀 사진도 함께 비교 (임계값은 그대로). 67장에서 아무 데나 자른 사본을 찾은 비율:
 // 가로·세로 70% 남김 46 → 100% · 60% 1 → 99% · 50% 0 → 77%, 테두리를 붙인 사본 100%. 다른 사람 73,872쌍 중 0.75 이상 0쌍(최고 0.739)
-export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75,
+// 2026-12-24: 기준을 정할 때 쓰지 않은 31명(187장)으로 재니 타인 5,610건 중 47건이 후보로 잘못 올라감.
+// 그래서 두 모델이 기준을 넘어도 SFace 가 sface_sure(0.53) 이상일 때만 '후보'로 하고, 그 사이는 '사람 확인'으로 보냄
+export const TH = { auraface: 0.31, sface: 0.40, sface_sure: 0.53, sscd: 0.75,
   // 옆으로 돌린 얼굴 표시 (실험 5, 2026-12-22): 두 눈·두 입꼬리가 옆으로 벌어진 정도(평균)가 눈~입 거리의 0.5배 이하.
   // 등록하는 ±45° 는 빼고 ±90° 만 고르려는 기준: 67장에서 정면 쪽 35장은 0장, ±45° 16장은 4장, ±90° 16장은 15장 표시.
   // '다시 보기'는 옆으로 돌린 얼굴의 불일치 중 SFace 0.25 이상에만 붙임: 다른 사람 불일치 480건 중 130 → 24건.
   // 등록 사진을 줄여 놓침을 늘린 5가지 경우(놓침 9건, 서로 다른 사진 3장)에서도 모두 붙음 (놓친 사진의 최저 SFace 0.32)
-  // 이 얼굴들만 여러 번 다시 재고(face.js remeasure), 한 모델이라도 임계값을 넘으면 '사람 확인'으로 올림 ('후보'로는 올리지 않음).
+  // 이 얼굴들만 여러 번 다시 재고(face.js remeasure), SFace 가 임계값을 넘으면 '사람 확인'으로 올림 ('후보'로는 올리지 않음).
   // 2026-12-23 같은 67장: 본인 28건 중 놓침 1 → 0, 타인 484건은 그대로(후보 0 · 사람 확인 4)
   turned: { gap: 0.5, floor_sface: 0.25 } };
 export const TH_PROVISIONAL = false;
@@ -34,14 +36,11 @@ const jobs = new Map(), exps = new Map();
 const rid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b => b.toString(16).padStart(2, "0")).join("");
 setInterval(() => vault.purgeExpired(), 5000);
 
-export const verdictOf = (sa, sb) => {
-  const a = sa >= TH.auraface, b = sb >= TH.sface;
-  return a && b ? "candidate" : (a || b ? "human_review" : "no_match");
-};
+export const verdictOf = (sa, sb, turned) => faceVerdict(sa, sb, TH, turned);
 
 export async function health() {
   await log.ready;
-  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_sscd: TH.sscd, th_provisional: TH_PROVISIONAL,
+  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_sface_sure: TH.sface_sure, th_sscd: TH.sscd, th_provisional: TH_PROVISIONAL,
            sign_public_key: log.publicHex, sign_algorithm: log.algName, runtime: "브라우저 (서버 없음)" };
 }
 
@@ -200,14 +199,14 @@ async function compareNow(cid, bytes, { withCrops = true }) {
     const faces = await extract(img);
     const fl = [];
     for (const f of faces) {
-      const sa = dot(m.a, f.auraface), sb = dot(m.b, f.sface);
+      const sa = dot(m.a, f.auraface), sb = dot(m.b, f.sface), turned = isTurned(f.pose, TH.turned), v = verdictOf(sa, sb, turned);
       fl.push({ bbox: f.bbox, det_score: Math.round(f.det_score * 1000) / 1000, crop: withCrops ? await toDataUrl(f.aligned) : undefined,
-                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: verdictOf(sa, sb), turned: isTurned(f.pose, TH.turned),
-                recheck: needsRecheck(verdictOf(sa, sb), f.pose, sb, TH.turned), remeasured: false });
+                auraface: Math.round(sa * 1e4) / 1e4, sface: Math.round(sb * 1e4) / 1e4, verdict: v, turned,
+                recheck: needsRecheck(v, f.pose, sb, TH.turned), remeasured: false });
       const o = fl[fl.length - 1];
       if (o.recheck && !pdqSame && !(sim !== null && sim >= TH.sscd)) {   // 옆얼굴이라 놓쳤을 수 있는 얼굴만 꼼꼼히 다시 재기
         const r = await remeasure(img, f), ra = dot(m.a, r.auraface), rb = dot(m.b, r.sface);
-        if (verdictOf(ra, rb) !== "no_match") Object.assign(o, { verdict: "human_review", recheck: false, remeasured: true, auraface: Math.round(ra * 1e4) / 1e4, sface: Math.round(rb * 1e4) / 1e4 });
+        if (verdictOf(ra, rb, true) !== "no_match") Object.assign(o, { verdict: "human_review", recheck: false, remeasured: true, auraface: Math.round(ra * 1e4) / 1e4, sface: Math.round(rb * 1e4) / 1e4 });
         r.auraface.fill(0); r.sface.fill(0);
       }
       f.aligned.data.fill(0);
@@ -219,7 +218,8 @@ async function compareNow(cid, bytes, { withCrops = true }) {
     else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", basis: "sscd", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
     else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face",
       reason: "2차 얼굴 대조" + (fl[0].verdict === "no_match" && fl.some(f => f.recheck) ? " · 옆으로 돌린 얼굴이라 놓쳤을 수 있음, 다시 보기"
-        : (fl[0].remeasured ? " · 옆얼굴을 여러 번 다시 재어 한 모델이 임계값을 넘음" : "")) });
+        : (fl[0].remeasured ? " · 옆얼굴을 여러 번 다시 재어 SFace 가 임계값을 넘음"
+        : (fl[0].verdict === "human_review" && fl[0].auraface >= TH.auraface && fl[0].sface >= TH.sface ? " · 두 모델 모두 닮았다고 하지만 확실하지 않음" : ""))) });
     else Object.assign(item, { verdict: "no_face", basis: "none", reason: "얼굴을 찾지 못함" });
     return item;
   } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }
@@ -340,7 +340,7 @@ async function runExperiment(jid, url) {
       } catch (e) { if (job.cancel) throw e; skipped.push({ label, person, pose, reason: e.message }); }
       job.done = i + 1;
     }
-    const result = evaluate(items, TH.auraface, TH.sface, TH.turned);
+    const result = evaluate(items, TH.auraface, TH.sface, TH.turned, TH.sface_sure);
     result.copies = copies && copies.length > 1 ? evaluateCopies(copies, TH.sscd, PDQ_SAME) : null;
     Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
                             images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });
@@ -387,7 +387,7 @@ export async function embedFiles(files) {
     if (!faces.length) items.push({ file: f.name, face: null });
     for (let i = 0; i < faces.length; i++) {
       const face = faces[i];
-      items.push({ file: f.name, face: i, bbox: face.bbox, det_score: Math.round(face.det_score * 1000) / 1000, crop: await toDataUrl(face.aligned),
+      items.push({ file: f.name, face: i, bbox: face.bbox, det_score: Math.round(face.det_score * 1000) / 1000, crop: await toDataUrl(face.aligned), turned: isTurned(face.pose, TH.turned),
                    auraface: Array.from(face.auraface, v => Math.round(v * 1e4) / 1e4), sface: Array.from(face.sface, v => Math.round(v * 1e4) / 1e4) });
     }
   }
