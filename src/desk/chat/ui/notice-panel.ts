@@ -10,7 +10,7 @@ import type { protectionPort } from "../../write/protection-channel.ts";
 
 type Status = ReturnType<typeof protectionStatus>;
 type Port = ReturnType<typeof protectionPort>;
-type Subscription = { grant: Grant; stop: () => void };
+type Subscription = { grant: Grant; current: () => boolean; stop: () => void };
 
 function button(label: string, act: () => void) {
   const node = document.createElement("button");
@@ -26,6 +26,9 @@ export function noticePanel(root: HTMLElement, status: Status) {
   let revoked: string[] = [];
   const key = (s: CancelScope) => JSON.stringify([s.space, s.site, s.account, s.registration]);
   function end(scope: CancelScope) { active.get(key(scope))?.stop(); }
+  function prune() {
+    for (const sub of active.values()) if (!sub.current()) sub.stop();
+  }
   function reset() {
     for (const sub of active.values()) sub.stop();
     root.replaceChildren();
@@ -120,7 +123,7 @@ export function noticePanel(root: HTMLElement, status: Status) {
         }
         message.textContent = "Check complete. No post opened or report sent.";
       }
-      active.set(slot, { grant, stop });
+      active.set(slot, { grant, stop, current });
       allow.disabled = true;
       panel.append(title, message, list, check, withdraw);
       root.append(panel);
@@ -128,5 +131,5 @@ export function noticePanel(root: HTMLElement, status: Status) {
     allow.disabled = active.has(slot);
     return allow;
   }
-  return { offer, reset, end };
+  return { offer, reset, end, prune };
 }

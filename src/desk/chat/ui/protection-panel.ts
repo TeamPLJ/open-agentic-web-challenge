@@ -55,6 +55,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   }
   async function select(site: Site) {
     clearSelection();
+    notices.prune();
     const target = peer?.(site);
     const login = sessions.get(site);
     const origin = siteOrigin(site);
@@ -76,7 +77,13 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         live.site === site && live.origin === origin && live.expires === saved.expires && Date.now() < saved.expires;
     };
     const current = () => !signal.aborted && liveLogin();
-    const expire = () => { if (!signal.aborted) reset(); };
+    // A failed selection never withdraws other live registrations. The
+    // session-wide reset listener above the panel owns full revocation.
+    function expire() {
+      if (signal.aborted) return;
+      notices.prune();
+      clearSelection();
+    }
     const timer = setTimeout(expire, Math.min(2147483647, saved.expires - Date.now()));
     signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
     void resetAtStart.once.then(expire);
@@ -84,7 +91,8 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     reserve = port.reserve;
     show("Choose one registration in the " + names[site] + " window. Your list stays there.");
     target.focus();
-    const selected = selectedRegistration(await port.read({ kind: "choose" }, signal), saved, site, caseId);
+    const choice = await port.read({ kind: "choose" }, signal).catch(() => undefined);
+    const selected = selectedRegistration(choice, saved, site, caseId);
     if (!current()) return expire();
     if (!selected) return show("No registration shared. Nothing sent.");
     const { reason } = selected;
@@ -95,7 +103,10 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       e.attempt.account === account && e.attempt.site === site && e.attempt.target === registration &&
       e.protectionRequestId === protectionRequestId && e.protectionReceiptId === protectionReceiptId)?.attempt;
     const checkButton = () => button("Check " + (scope.cancelRequestId && !rejection ? "cancellation" : "protection") +
-      " once", () => { void check().catch(expire); });
+      " once", () => { void check().catch(() => {
+        if (!current()) return expire();
+        ask("Result unconfirmed. Do not resend.");
+      }); });
     let rejection: Rejection | undefined;
     function ask(message: string) {
       const number = (!rejection && scope.cancelRequestId) || protectionRequestId;
@@ -180,7 +191,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     ask("No permission or approval yet.");
   }
   const sites = (["SOCIAL", "VIDEO"] as const).map(site => button("Choose on " + names[site] + " (" + siteOrigin(site) + ")",
-    () => { void select(site).catch(reset); }));
+    () => { void select(site).catch(() => { notices.prune(); clearSelection(); }); }));
   root.hidden = false;
   root.replaceChildren(note("Manage demo protection. Connect to one fictional site to select your registration. No real report or cancellation."),
     ...sites, area, alerts);

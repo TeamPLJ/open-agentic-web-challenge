@@ -12,6 +12,7 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
+let failManifest = false;
 const notices = process.argv.includes("--notices");
 const cancellation = notices || process.argv.includes("--cancellation");
 const cancelSends = [], holds = [];
@@ -115,6 +116,10 @@ async function forward(route) {
     const source = await response.text();
     assert.ok(source.includes(entry), "Missing B02 entry");
     return route.fulfill({ response, body: source.replace(entry, fixture) });
+  }
+  if (failManifest && origin === weave && pathname === "/agent-manifest.json") {
+    failManifest = false;
+    return route.fulfill({status:503, headers:{"Access-Control-Allow-Origin":desk}, json:{}});
   }
   const peer = peers.get(origin);
   assert.ok(peer, "Unexpected destination " + origin);
@@ -324,6 +329,17 @@ try {
       await check(other);
       assert.deepEqual(await other.locator("li").allTextContents(), ["Candidate · Weave · PHOTO/22"]);
       assert.equal(await b.locator("li").count(), 0);
+      await right.desk.getByRole("button", {name:"Choose on Weave (" + weave + ")"}).click();
+      const pending = right.tab.locator("#modal details").filter({hasText:z1});
+      await pending.locator("summary").click();
+      await pending.getByRole("button", {name:"Share this registration"}).click();
+      failManifest = true;
+      await right.desk.getByRole("button", {name:"Check cancellation once"}).click();
+      await right.desk.getByText(/Result unconfirmed/).waitFor();
+      assert.equal(failManifest, false);
+      assert.deepEqual(await other.locator("li").allTextContents(), ["Candidate · Weave · PHOTO/22"]);
+      assert.equal(cancelSends.length, 1);
+      await check(other);
       assert.ok(db.moderate({identity:"OPERATOR",epoch:1}, {...removed,version:1}, "DELETE"));
       alarmTime = Date.now() + 121000;
       await left.desk.getByRole("button", {name:"Check cancellation once"}).click();
