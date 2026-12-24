@@ -1,0 +1,373 @@
+/** Run after the desk build with Node 24, playwright-core and Chrome. */
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { request } from "node:http";
+import { chromium } from "playwright-core";
+import { createSite } from "../src/platform/server/site.ts";
+import { socialMcp } from "../src/platform/social-mcp/server.ts";
+import { videoMcp } from "../src/platform/video-mcp/server.ts";
+import { attachInbox } from "../src/platform/inbox/http.ts";
+
+const desk = "http://127.0.0.1:4399";
+const weave = "https://social.example";
+const frame = "https://video.example";
+const peers = new Map();
+const errors = [];
+const contexts = [];
+const lookups = [];
+const server = spawn(process.execPath, ["scripts/desk.ts", "4399"], { stdio: ["ignore", "pipe", "inherit"] });
+let browser;
+
+// Only the B02 composition point receives test credentials, planner and B05 issuer.
+// Keep real WindowProxy objects so the desk must transfer its own MessagePort.
+const entry = "const investigation = investigationPanel(new Map());";
+const fixture = `
+  const sessions = new Map(), windows = new Map(), issued = [];
+  globalThis.openSite = origin => { windows.set(origin, window.open(origin + "/#prepare", "_blank")); };
+  globalThis.bindSite = ({site, origin, session}) => {
+    sessions.set(site, { site, origin, session, tab: "T", space: 1, account: "U1", expires: Date.now() + 120000 });
+  };
+  globalThis.numbers = () => issued.map(({target, signal}) => [target, signal.aborted]);
+  const investigation = investigationPanel(sessions, {
+    choose: async ({clues, types}) => {
+      if (!clues.length) return {finish: true};
+      const {site, clue, clueRef} = clues[0];
+      return {site, clue, clueRef, type: types[0]};
+    },
+    propose: async ({target}) => ({action: "get_post_public", args: target}),
+    drafts: {
+      siteWindow: site => windows.get(sessions.get(site)?.origin),
+      issue({service, postId}, signal) {
+        issued.push({target: service + "/" + postId, signal});
+        return "B05-" + issued.length;
+      }
+    }
+  });`;
+
+// A fulfilled EventSource would immediately disconnect. Keep openSession (including
+// the real path-scoped cookie) and deliver just the initial viewer notification.
+function oneEvent(source, revision) {
+  const start = source.indexOf("export function watchSession()");
+  assert.ok(start > 0);
+  return source.slice(0, start) + `
+    export function watchSession() {
+      const source = new EventTarget();
+      let closed = false;
+      source.close = () => { closed = true; };
+      openSession().then(() => {
+        if (!closed) source.onmessage({data: JSON.stringify({epoch: 1, revision: ${revision}})});
+      }).catch(() => source.onerror?.());
+      return source;
+    }`;
+}
+
+async function forward(route) {
+  const req = route.request();
+  const { origin, pathname, search } = new URL(req.url());
+  const method = req.method();
+  if (origin === desk) {
+    assert.equal(method, "GET");
+    if (pathname !== "/desk/chat/ui/main.js") return route.continue();
+    const response = await route.fetch();
+    const source = await response.text();
+    assert.ok(source.includes(entry), "Missing B02 entry");
+    return route.fulfill({ response, body: source.replace(entry, fixture) });
+  }
+  const peer = peers.get(origin);
+  assert.ok(peer, "Unexpected destination " + origin);
+  assert.equal(search, "");
+  const headers = await req.allHeaders();
+  const local = pathname.startsWith("/local/80/");
+  if (method === "POST" && pathname === "/mcp") {
+    assert.equal(headers.origin, desk);
+    const { method: rpc, params } = req.postDataJSON();
+    assert.ok(["initialize", "notifications/initialized", "tools/list", "tools/call"].includes(rpc));
+    if (rpc === "tools/call") {
+      assert.equal(params.name, "get_post_public");
+      const { service, postId } = params.arguments;
+      assert.deepEqual(params.arguments, { service, postId });
+      lookups.push(service + "/" + postId);
+    }
+  } else if (method === "POST") {
+    assert.equal(pathname, "/local/80/session");
+    assert.equal(headers.origin, origin);
+    assert.ok(!req.postData());
+  } else {
+    assert.ok(method === "GET" || (method === "OPTIONS" && pathname === "/mcp"));
+  }
+  if (local) {
+    assert.equal(new URL(req.frame().url()).origin, origin);
+    if (pathname.endsWith("/work/context")) {
+      assert.equal(req.frame().url(), origin + "/#prepare");
+      contexts.push(origin);
+    } else if (pathname.includes("/preview/")) {
+      assert.equal(new URL(req.frame().url()).hash, "#post/PROFILE/17");
+    } else assert.ok(["/local/80/session", "/local/80/state"].includes(pathname));
+  }
+
+  // Virtual HTTPS has an empty location.port, so P01 mounts its cookie at /local/80/.
+  // Preserve the desk CORS origin and translate only same-site requests to loopback.
+  const outgoing = { host: "127.0.0.1:80" };
+  for (const key of ["content-type", "mcp-protocol-version", "origin", "cookie", "range"]) {
+    if (headers[key]) outgoing[key] = headers[key];
+  }
+  if (outgoing.origin === origin) outgoing.origin = "http://127.0.0.1";
+  const upstream = request({ hostname: "127.0.0.1", port: peer.server.address().port,
+    path: pathname, method, headers: outgoing });
+  const reply = once(upstream, "response");
+  upstream.end(req.postDataBuffer() ?? undefined);
+  const [res] = await reply;
+  const chunks = [];
+  for await (const chunk of res) chunks.push(chunk);
+  let body = Buffer.concat(chunks);
+  if (pathname === "/session.mjs") body = Buffer.from(oneEvent(body.toString(), peer.ctx.db.revision));
+  const returned = {};
+  for (const [name, value] of Object.entries(res.headers)) {
+    if (!["connection", "keep-alive", "transfer-encoding", "content-length"].includes(name))
+      returned[name] = Array.isArray(value) ? value[0] : value;
+  }
+  if (pathname.endsWith("/session")) {
+    assert.ok(returned["x-local-stream"]);
+    if (peer.stream) assert.equal(returned["x-local-stream"], peer.stream);
+    peer.stream = returned["x-local-stream"];
+  }
+  if (pathname === "/local/80/state") {
+    const { epoch, role } = JSON.parse(body.toString());
+    assert.equal(role, "VIEWER");
+    assert.ok(Number.isSafeInteger(epoch) && epoch > 0);
+    peer.session = peer.stream + "." + epoch;
+  }
+  if (pathname.endsWith("/work/context")) {
+    assert.equal(returned["x-local-account"], "U1");
+    assert.equal(returned["x-local-session"], peer.session);
+    assert.ok(returned.etag);
+  }
+  return route.fulfill({ status: res.statusCode, headers: returned, body });
+}
+
+try {
+  await Promise.race([once(server.stdout, "data"), once(server, "exit").then(() => { throw Error("No desk"); })]);
+  for (const [origin, site, mcp] of [[weave, "SOCIAL", socialMcp], [frame, "VIDEO", videoMcp]]) {
+    const peer = createSite(site, 80, desk, mcp, attachInbox);
+    peer.ctx.origin = origin; // Advertise the same virtual /mcp URL the desk pins.
+    peers.set(origin, peer);
+    peer.server.listen(0, "127.0.0.1");
+    await once(peer.server, "listening");
+  }
+  browser = await chromium.launch({ channel: "chrome", headless: true });
+  const context = await browser.newContext();
+  context.setDefaultTimeout(9000);
+  context.on("page", tab => tab.on("pageerror", error => errors.push(error)));
+  await context.route("**/*", async route => {
+    try { await forward(route); }
+    catch (error) {
+      errors.push(error);
+      await route.abort().catch(() => {});
+    }
+  });
+  const page = await context.newPage();
+  await page.goto(desk);
+  async function connect(origin) {
+    const popup = page.waitForEvent("popup");
+    await page.evaluate(url => globalThis.openSite(url), origin);
+    const tab = await popup;
+    await tab.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+    assert.equal(await tab.opener(), page);
+    const peer = peers.get(origin);
+    await page.evaluate(data => globalThis.bindSite(data),
+      { site: peer.ctx.site, origin, session: peer.session });
+    return tab;
+  }
+  const social = await connect(weave);
+  const video = await connect(frame);
+  assert.notEqual(peers.get(weave).stream, peers.get(frame).stream);
+
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const numbers = () => page.evaluate(() => globalThis.numbers());
+  const area = page.locator("#drafts");
+  const article = target => area.locator('article[data-target="' + target + '"]');
+  const field = (target, name) => area.locator("form label").filter({ hasText: target + " — " })
+    .locator('[name="' + name + '"]');
+  const profile = article("PROFILE/17");
+  const first = article("VIDEO/51");
+  const second = article("VIDEO/52");
+  const check = async () => {
+    await click("Check my answers");
+    await area.getByText("Checking…", { exact: true }).first().waitFor({ state: "hidden" });
+  };
+  const counts = async (ready, waiting, held = 0) => {
+    await area.getByText(`Ready: ${ready} · Waiting: ${waiting} · On hold: ${held} · Guidance: 1 · Excluded: 0`,
+      { exact: true }).waitFor();
+  };
+  await click("New case");
+  const form = page.locator("#intake");
+  await form.locator("[name=subject]").selectOption("SELF_ADULT");
+  await form.locator("[name=region]").selectOption("US");
+  await form.locator("[value=NCII]").check();
+  await form.locator("[name=intimate]").selectOption("yes");
+  await form.locator("[name=addresses]").fill([weave + "/PROFILE/17", frame + "/VIDEO/51?t=12",
+    frame + "/VIDEO/52"].join("\n"));
+  for (const site of ["SOCIAL", "VIDEO"]) await form.locator("[name=" + site + "]").check();
+  await click("Review investigation");
+  await page.locator("#checks").getByText(/Public posts checked: 3/).first().waitFor();
+  assert.deepEqual(lookups.sort(), ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
+
+  await click("Allow Weave preparation");
+  await field("PROFILE/17", "ageAtCreation").selectOption("MINOR");
+  assert.equal(await area.locator("form [name]").count(), 1);
+  await check();
+  await counts(0, 0, 2);
+  assert.match(await profile.innerText(), /under 18[\s\S]*No report was submitted automatically/);
+  assert.doesNotMatch(await profile.innerText(), /Request |receipt|sharing permission/i);
+  assert.equal(await area.locator("[name=ageAtCreation], [name=consent]").count(), 0);
+  assert.equal(await area.getByRole("button", { name: /approve|send|submit/i }).count(), 0);
+  assert.deepEqual(await numbers(), []);
+  assert.deepEqual(contexts, []);
+
+  const opened = context.waitForEvent("page");
+  await profile.getByRole("link", { name: "How to report directly on Weave" }).click();
+  const guide = await opened;
+  const instructions = guide.locator("#modal .direct-guide");
+  await instructions.waitFor();
+  assert.equal(guide.url(), weave + "/#report/PROFILE/17/2");
+  assert.equal(await guide.evaluate(() => window.opener === null && !document.referrer), true);
+  assert.equal(await instructions.locator("form, input, img, video").count(), 0);
+  const direct = await instructions.innerText();
+  assert.match(direct, /PROFILE\/17 · v2 · @demo/);
+  assert.match(direct, /Demo only[\s\S]*No real report is filed and no information is sent to any outside organization/);
+  await social.goto(weave + "/#post/PROFILE/17");
+  await social.getByRole("button", { name: "More options for PROFILE/17" }).click();
+  await social.getByRole("button", { name: "Report", exact: true }).click();
+  assert.equal(await social.locator("#modal .direct-guide").innerText(), direct);
+  await guide.close();
+  assert.deepEqual(await numbers(), []);
+  assert.deepEqual(contexts, []);
+
+  await click("Allow Frame preparation");
+  await field("VIDEO/51", "consent").selectOption("no");
+  assert.equal(await area.locator("[name=consent]").count(), 2);
+  await check();
+  assert.deepEqual(contexts, [frame]);
+  assert.equal(await field("VIDEO/52", "consent").inputValue(), "");
+  assert.equal(await field("VIDEO/51", "timeRange").inputValue(), "");
+  await field("VIDEO/51", "medium").selectOption("IMAGE");
+  await field("VIDEO/51", "description").fill("Private image in clip 51");
+  await field("VIDEO/51", "timeRange").fill("00:12");
+  await field("VIDEO/52", "consent").selectOption("no");
+  await check();
+  await counts(1, 1);
+  assert.match(await first.innerText(), /Form Y1 · NCII · Request B05-1/);
+  assert.doesNotMatch(await second.innerText(), /Request /);
+  assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
+  for (const name of ["medium", "description", "timeRange"])
+    assert.equal(await field("VIDEO/52", name).inputValue(), "");
+  await field("VIDEO/52", "medium").selectOption("VOICE");
+  await field("VIDEO/52", "description").fill("Private voice in clip 52");
+  await field("VIDEO/52", "timeRange").fill("00:48"); // Exactly the duration, outside the clip.
+  await check();
+  await counts(1, 1);
+  assert.equal(await area.locator("form [name]").count(), 1);
+  assert.equal(await field("VIDEO/52", "timeRange").getAttribute("aria-invalid"), "true");
+  assert.deepEqual(await numbers(), [["VIDEO/51", false]]);
+  await field("VIDEO/52", "timeRange").fill("00:35");
+  await check();
+  await counts(2, 0);
+  assert.match(await second.innerText(), /Form Y1 · NCII · Request B05-2/);
+
+  await first.locator("summary").click();
+  await first.getByRole("button", { name: "Clear start time" }).click();
+  await field("VIDEO/51", "timeRange").waitFor();
+  await counts(1, 1);
+  assert.equal(await field("VIDEO/51", "timeRange").inputValue(), "");
+  assert.doesNotMatch(await first.innerText(), /Request /);
+  assert.match(await second.innerText(), /Request B05-2/);
+  assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", false]]);
+  await field("VIDEO/51", "timeRange").fill("00:12");
+  await check();
+  await counts(2, 0);
+  assert.match(await first.innerText(), /Request B05-3/);
+  assert.match(await second.innerText(), /Request B05-2/);
+  assert.equal(await area.getByRole("button", { name: /approve|send|submit/i }).count(), 0);
+  await click("Withdraw Frame preparation");
+  await counts(0, 0, 2);
+  assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", true], ["VIDEO/51", true]]);
+  await click("Allow Frame preparation");
+  await counts(0, 2);
+  assert.equal(await area.locator("[name=consent]").count(), 2);
+  assert.equal(await area.locator("[name=timeRange]").count(), 0);
+  assert.equal(await profile.count(), 1);
+  assert.ok(contexts.length >= 2 && contexts.every(origin => origin === frame));
+  assert.equal(video.url(), frame + "/#prepare");
+  // The stock Frame bios make no identity claim. Supply just that fictional P05 fact
+  // to exercise the unsupported impersonation route through the real desk link.
+  const db = peers.get(frame).ctx.db;
+  const rows = db.rows.bind(db);
+  db.rows = () => rows().map(row => row.postId === "32" ? { ...row, bio: "Official account of Alex." } : row);
+  const beforeGuidance = (await numbers()).length;
+  const checksBefore = contexts.length;
+  await click("New case");
+  await form.locator("[name=subject]").selectOption("SELF_ADULT");
+  await form.locator("[name=region]").selectOption("US");
+  await form.locator("[value=IMPERSONATION]").check();
+  await form.locator("[name=intimate]").selectOption("no");
+  await form.locator("[name=addresses]").fill(frame + "/VIDEO/32");
+  await form.locator("summary").click();
+  await form.locator("[name=identity]").fill("Alex");
+  await form.locator("[name=unauthorized]").check();
+  await form.locator("[name=VIDEO]").check();
+  await click("Review investigation");
+  await click("Allow Frame preparation");
+  const unsupported = article("VIDEO/32");
+  await unsupported.getByText("No report was submitted automatically.").waitFor();
+  const nextPage = context.waitForEvent("page");
+  await unsupported.getByRole("link", { name: "How to report directly on Frame" }).click();
+  const nextGuide = await nextPage;
+  const videoGuide = nextGuide.locator("#modal .direct-guide");
+  await videoGuide.waitFor();
+  assert.equal(nextGuide.url(), frame + "/#report/VIDEO/32/1");
+  assert.equal(await nextGuide.evaluate(() => window.opener === null && !document.referrer), true);
+  assert.match(await videoGuide.innerText(), /VIDEO\/32[\s\S]*Demo only[\s\S]*No real report is filed/);
+  assert.equal(await videoGuide.locator("form, input, img, video").count(), 0);
+  assert.equal((await numbers()).length, beforeGuidance);
+  assert.equal(contexts.length, checksBefore);
+  await nextGuide.close();
+  await social.goto(weave + "/#prepare");
+  await social.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+
+  await click("New case");
+  await form.locator("[name=subject]").selectOption("SELF_ADULT");
+  await form.locator("[name=region]").selectOption("US");
+  await form.locator("[value=NCII]").check();
+  await form.locator("[name=intimate]").selectOption("yes");
+  await form.locator("[name=addresses]").fill(weave + "/PROFILE/17");
+  await form.locator("details").evaluate(details => { details.open = true; });
+  const age = form.locator("[name=creationStatement]");
+  const denial = form.locator("[name=denial]");
+  await age.selectOption("ADULT");
+  await denial.check();
+  await age.selectOption("MINOR");
+  assert.equal(await denial.isVisible(), false);
+  assert.equal(await denial.isChecked(), false);
+  await age.selectOption("ADULT");
+  await denial.check();
+  await form.locator("[name=SOCIAL]").check();
+  await click("Review investigation");
+  await click("Allow Weave preparation");
+  await profile.getByText(/Form F1 · NCII/).waitFor();
+  assert.equal(await area.locator("form [name]").count(), 0);
+  assert.equal(await denial.isChecked(), false);
+  assert.equal(await age.inputValue(), "");
+  assert.deepEqual(errors, []);
+  console.log("Draft browser passed: Weave guidance, Frame preview ports, separate answers, correction and withdrawal.");
+} catch (error) {
+  if (errors.length) throw new AggregateError([...errors, error], "Draft browser failed");
+  throw error;
+} finally {
+  await browser?.close();
+  for (const peer of peers.values()) {
+    peer.disconnect();
+    peer.server.close();
+  }
+  server.kill();
+}

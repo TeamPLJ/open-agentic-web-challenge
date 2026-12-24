@@ -15,6 +15,7 @@ export function videoPage({
   accountAttrs,
   badge,
   composeButton,
+  postOptions,
   operator,
   search,
   query,
@@ -147,9 +148,10 @@ export function videoPage({
       count(p.metric) +
       ' · ' +
       p.age +
-      '</p>' +
+      '</p><div class="card-options">' +
       info(p) +
-      '</div></div>' +
+      postOptions(p) +
+      '</div></div></div>' +
       operator(p) +
       '</article>'
     )
@@ -191,7 +193,9 @@ export function videoPage({
       local.saved.has(k) +
       '">' +
       icon('bookmark', 18) +
-      'Save</button></span>'
+      'Save</button>' +
+      postOptions(p) +
+      '</span>'
     const jump = p.previewRef
       ? '<form id="seek-form"><label>' +
         icon('clock', 18) +

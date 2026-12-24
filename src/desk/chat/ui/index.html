@@ -14,7 +14,7 @@
 
     <section id="investigation" aria-label="Investigation">
       <h2>Start here</h2>
-      <p>Use fictional information only. This form stays in this tab. No previews or automatic submissions.</p>
+      <p>Use fictional information only. Your answers stay in this tab. Preparing a report does not send it.</p>
       <button id="start-intake" type="button">New case</button>
       <button id="restore-intake" type="button">Check an existing request</button>
       <form id="intake" autocomplete="off" hidden>
@@ -34,6 +34,24 @@
             <option value="no">No</option><option value="unknown">Unsure</option></select>
         </label>
         <label>Post addresses, one per line (optional)<textarea rows="2" name="addresses" spellcheck="false"></textarea></label>
+        <details>
+          <summary>Statement about the posts above (optional)</summary>
+          <p>Use only facts that apply to the posts listed above. Leave uncertain details blank.
+            These details stay on this device.</p>
+          <label>When the material in these posts was created
+            <select name="creationStatement">
+              <option value="">Leave unspecified</option>
+              <option value="ADULT">I was an adult</option>
+              <option value="MINOR">I was under 18</option>
+            </select>
+          </label>
+          <div id="publication-statement" hidden>
+            <label><input type="checkbox" name="denial" disabled> I did not allow publication in any of these posts.</label>
+          </div>
+          <label>What was altered? <input name="change" maxlength="300"></label>
+          <label>Name used to impersonate you <input name="identity" maxlength="64"></label>
+          <label><input type="checkbox" name="unauthorized"> Someone else runs the impersonating account without my permission.</label>
+        </details>
         <label>Screenshot with an account name (optional, read on this device)
           <input id="capture" type="file" accept="image/png,image/jpeg,image/webp">
         </label>
@@ -62,6 +80,7 @@
       <div id="site-access"></div>
       <p id="lookup-error" role="alert"></p>
       <div id="checks" aria-live="polite"></div>
+      <div id="drafts" hidden></div>
     </section>
 
     <section id="model-settings" aria-label="Model settings">

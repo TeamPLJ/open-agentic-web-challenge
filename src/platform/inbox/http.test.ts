@@ -64,6 +64,34 @@ test('concurrent deliveries reuse one receipt and block other numbers for the sa
   }
 })
 
+test('two viewer tabs reporting different reasons for one video leave just one pending receipt', async t => {
+  const { send, context } = await start(t)
+  const first = await context()
+  const login = await send('session', {})
+  const cookie: string = login.headers['set-cookie'][0].split(';')[0]
+  assert.notEqual(cookie, first.cookie)
+  const view = await send('work/context', undefined, { cookie })
+  assert.equal(view.status, 200)
+  assert.ok(view.headers.etag)
+  const second = { cookie, 'if-match': view.headers.etag }
+  const reports = [data, { ...data, category: 'SYNTHETIC', requestId: 'Q2' }]
+  const deliveries = await Promise.all([first, second].map((headers, i) => send('work/report', reports[i], headers)))
+  assert.ok(deliveries.every(r => r.status === 200))
+  const winner = deliveries.findIndex(r => r.result.code === 'PENDING')
+  assert.ok(winner >= 0)
+  const receipt = deliveries[winner].result
+  assert.equal(receipt.requestId, reports[winner].requestId)
+  assert.ok(receipt.receiptId)
+  assert.deepEqual(deliveries[1 - winner].result, { code: 'IN_PROGRESS', stored: 0 })
+
+  assert.equal((await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })).status, 200)
+  const { queue } = (await send('work/queue', undefined, { cookie })).result
+  assert.equal(queue.length, 1)
+  assert.equal(queue[0].receiptId, receipt.receiptId)
+  assert.equal(queue[0].code, 'PENDING')
+  assert.equal(queue[0].category, reports[winner].category)
+})
+
 test('the server binds four fields to its own login, site and current catalog', async t => {
   const { send, context, db } = await start(t)
   const h = await context()
@@ -282,4 +310,33 @@ test('P10 is bound to a login, not to unrelated catalog revisions or another ses
   const switched = await send('role', { identity: 'OPERATOR', epoch: 1 }, h)
   assert.equal(switched.status, 200)
   assert.equal((await send('work/status-context', undefined, h)).status, 403)
+})
+
+test('Frame publishes 53 and binds its 36-second preview to a fresh viewer session and tag', async t => {
+  const { send, context } = await start(t)
+  const old = await context()
+  const { cookie } = old
+  const view = () => send('work/context', undefined, { cookie })
+  const before = await view()
+  assert.equal(before.result.posts.some((post: { postId: string }) => post.postId === '53'), false)
+  assert.equal((await send('role', { identity: 'AUTHOR', epoch: 1 }, { cookie })).status, 200)
+  assert.equal((await send('publish', { service: 'VIDEO', postId: '53', epoch: 2 }, { cookie })).status, 200)
+  assert.equal((await send('role', { identity: 'VIEWER', epoch: 2 }, { cookie })).status, 200)
+  const now = await view()
+  assert.equal(now.result.role, 'VIEWER')
+  assert.ok(now.headers['x-local-session'])
+  assert.notEqual(now.headers['x-local-session'], before.headers['x-local-session'])
+  assert.notEqual(now.headers.etag, old['if-match'])
+  const post = now.result.posts.find((p: { postId: string }) => p.postId === '53')
+  assert.equal(post.duration, 36)
+  assert.equal(post.previewRef, '/preview/VIDEO/53/' + post.version)
+  const rpc = await send('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'get_post_public', arguments: { service: 'VIDEO', postId: '53' } } },
+    { accept: 'application/json, text/event-stream' })
+  assert.equal(rpc.status, 200)
+  const hit = rpc.result.result.structuredContent.posts[0]
+  assert.equal(hit.duration, 36)
+  assert.equal(hit.version, post.version)
+  assert.equal(hit.postId, '53')
+  assert.equal(hit.previewRef, undefined)
 })

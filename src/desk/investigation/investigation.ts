@@ -21,8 +21,9 @@ export type Context = {
 };
 export type PublicPost = {
   site: string; service: string; postId: string; version: number; public: boolean; code: string;
-  alias?: string; bio?: string; relation?: string; conflict?: boolean;
+  alias?: string; bio?: string; duration?: number; displayName?: string; relation?: string; conflict?: boolean;
 };
+export type ConfirmedFacts = { private?: boolean; denied?: boolean; change?: string };
 export type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
 type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "LIST_ONLY" | "NO_SESSION";
@@ -45,7 +46,7 @@ type Ticket = { generation: string; clueRef: string; order: number; candidate?: 
 type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = {
-  row: Row; post: PublicPost; authority: Authority; order: number; listedOnly: boolean;
+  row: Row; post: PublicPost; evidenceVersion?: number; authority: Authority; order: number; listedOnly: boolean;
   confirmedBy: Set<string>; disposals: Set<() => void>;
 };
 
@@ -530,18 +531,27 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     const { site, service, postId, code } = post;
     const relation = facts.relation?.value, conflict = facts.conflict?.value;
-    const publication = { site, service, postId, version, code, public: true, bio: post.bio, alias: post.alias, relation, conflict };
+    const publication = { site, service, postId, version, code, public: true,
+      displayName: post.displayName, duration: post.duration, bio: post.bio, alias: post.alias, relation, conflict };
     if (existing && !result.review) {
       const stored = candidates.get(candidate)!;
       stored.confirmedBy.add(checked.clueRef);
       if (plan.purpose === "LIST") return structuredClone(existing);
       if (checked.order < stored.order && !stored.listedOnly) {
+        publication.duration = stored.post.duration;
+        publication.displayName = stored.post.displayName;
         publication.bio = stored.post.bio;
         publication.alias = stored.post.alias;
       }
       stored.listedOnly = false;
       stored.order = Math.max(stored.order, checked.order);
-      if (stored.post.bio !== publication.bio || stored.post.alias !== publication.alias ||
+      // Completing a missing P05 length at the same revision is not a replacement.
+      // A changed or lost length, alias or display name still cancels the old preparation.
+      if (stored.post.duration === undefined && publication.duration !== undefined) {
+        stored.post.duration = publication.duration;
+      }
+      if (stored.post.displayName !== publication.displayName || stored.post.duration !== publication.duration ||
+          stored.post.bio !== publication.bio || stored.post.alias !== publication.alias ||
           stored.post.relation !== relation || stored.post.conflict !== conflict) {
         stored.post = publication;
         invalidate(candidate);
@@ -586,40 +596,128 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return received?.version === row.version && received.candidate === row.candidate;
   }
 
+  function sameFacts(a: unknown, b: unknown, depth = 0): boolean {
+    if (Object.is(a, b)) return true;
+    if (depth > 6) return false;
+    if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length &&
+      Array.from(a).every((v, i) => sameFacts(v, b[i], depth + 1));
+    return isPlainRecord(a) && isPlainRecord(b) && Object.keys(a).length === Object.keys(b).length &&
+      Object.keys(a).every(k => Object.hasOwn(b, k) && sameFacts(a[k], b[k], depth + 1));
+  }
+
   function reviseStatement(next: unknown) {
     const before = record.statement?.claim;
     if (closed || !before || !isPlainRecord(next) || before.id !== next.id ||
         !isVersion(before.revision) || !isVersion(next.revision) || next.revision <= before.revision) return false;
     const updated = bindIntake({ ...record.eligible, person: record.person, statement: next });
     if (!("statement" in updated) || !updated.statement) return false;
+    const after = updated.statement.claim;
+    const unchanged = (post: PublicPost) => {
+      // A change confined to exceptions for other locations does not revise this post's evidence.
+      // A revision with no such scoped difference always invalidates, even if the text was restored.
+      const other = (claim: Record<string, unknown>) => {
+        const { revision, exceptions = [], accounts, ...rest } = claim;
+        if (!Array.isArray(exceptions) || !Array.from(exceptions).every(isExactText)) return;
+        return { rest, excepted: exceptions.includes(post.service + "/" + post.postId),
+          account: accountFacts(claim, post.site, post.alias), exceptions, accounts };
+      };
+      const a = other(before), b = other(after);
+      if (!a || !b || a.account === "UNKNOWN" || a.account !== b.account || a.excepted !== b.excepted) return false;
+      return sameFacts(a.rest, b.rest) &&
+        (!sameFacts(a.exceptions, b.exceptions) || !sameFacts(a.accounts, b.accounts));
+    };
     record.statement = updated.statement;
-    for (const ref of candidates.keys()) {
+    for (const [ref, candidate] of candidates) {
+      if (unchanged(candidate.post)) {
+        candidate.evidenceVersion ??= before.revision;
+        continue;
+      }
+      candidate.evidenceVersion = undefined;
       checks.forget(ref);
       invalidate(ref);
     }
     return true;
   }
 
-  function evidence(ref: string) {
+  // Only for the in-tab form controller. Never part of plannerView, a tool or a restored case.
+  function formSource(ref: string) {
+    const row = current(ref);
+    const statement = record.statement;
+    if (!row || candidates.get(ref)?.listedOnly) return;
+    const { post } = candidates.get(ref)!;
+    const { service, postId, site, alias } = post;
+    const target = service + "/" + postId;
+    const claim = statement?.claim;
+    const scope = claim?.copies;
+    const same = checks.sameContent(ref);
+    if (current(ref) !== row || record.statement !== statement) return;
+    const explicit = Array.isArray(claim?.targets) && claim.targets.includes(target);
+    const copy = !!same && isPlainRecord(scope) && scope.material === same.material &&
+      Array.isArray(scope.sites) && scope.sites.includes(site) && scope.sites.every(s => s === "SOCIAL" || s === "VIDEO");
+    const account = claim && accountFacts(claim, site, alias);
+    const relation = account ?? post.relation;
+    const excluded = relation === "AUTHORIZED" || (Array.isArray(claim?.exceptions) && claim.exceptions.includes(target));
+    const invalid = !claim || !isExactText(claim.id) || !isVersion(claim.revision) ||
+      !Array.isArray(claim.targets) || !Array.from(claim.targets).every(isExactText) ||
+      (claim.exceptions !== undefined && (!Array.isArray(claim.exceptions) || !Array.from(claim.exceptions).every(isExactText))) ||
+      post.conflict || (relation !== undefined && !openRelation(relation)) ||
+      (account && post.relation && account !== post.relation);
+    const applicable = !invalid && !excluded && (explicit || copy);
+    const eligible = record.eligible;
+    return structuredClone({ row, post, person: record.person, target, applicable, excluded,
+      eligible: { caseId, subject: eligible.subject, region: eligible.region, type: eligible.type,
+        types: eligible.types, intimate: eligible.intimate },
+      facts: claim?.id, revision: candidates.get(ref)?.evidenceVersion ?? claim?.revision,
+      material: applicable ? (copy && same ? [same.material, same.materialRevision] :
+        isExactText(claim?.material) ? [claim.material] : [target, row.version]) : undefined,
+      age: applicable ? claim?.ageAtCreation : undefined,
+      intimate: applicable ? claim?.private : undefined,
+      denied: applicable && (explicit || (isPlainRecord(scope) && scope.denied === true)) ? claim?.denied : undefined,
+      change: applicable && (explicit || (isPlainRecord(scope) && scope.change === claim?.change)) ? claim?.change : undefined });
+  }
+
+  function evidence(ref: string, answers?: ConfirmedFacts) {
     const row = current(ref);
     const statement = record.statement;
     if (!row || !statement || statement.caseId !== caseId || statement.person !== record.person) return hold;
     const { post } = candidates.get(ref)!;
-    const { claim, person } = statement;
+    const { person } = statement;
+    const revision = candidates.get(ref)!.evidenceVersion;
+    let claim = revision ? { ...statement.claim, revision } : statement.claim;
+    if (answers) {
+      const source = formSource(ref);
+      if (!source || current(ref) !== row) return hold;
+      if (source.applicable) {
+        claim = { ...claim };
+        if ("private" in answers) claim.private = answers.private;
+        if ("denied" in answers) claim.denied = answers.denied;
+        if ("change" in answers) claim.change = answers.change;
+        if (isPlainRecord(claim.copies)) {
+          const copies = { ...claim.copies };
+          if ("denied" in answers) copies.denied = answers.denied;
+          if ("change" in answers) copies.change = answers.change;
+          claim.copies = copies;
+        }
+      }
+    }
     const account = accountFacts(claim, post.site, post.alias);
-    const conflict = post.conflict === true || !!(account && post.relation && account !== post.relation);
+    const declaredOther = claim.otherOperator === true && Array.isArray(claim.targets) &&
+      claim.targets.includes(post.service + "/" + post.postId);
+    const relation = account ?? post.relation ?? (declaredOther ? "OTHER" : undefined);
+    const conflict = post.conflict === true || !!(account && post.relation && account !== post.relation) ||
+      (declaredOther && relation !== "OTHER");
     const same = checks.sameContent(ref);
     if (current(ref) !== row || record.statement !== statement) return hold;
     const proof = same && isExactText(claim.id) && isVersion(claim.revision) ?
       { ...same, ...row, person, facts: claim.id, revision: claim.revision } : undefined;
-    return checkEvidence({ ...statement, ...row, types: record.eligible.types, site: post.site,
-      publication: post, relation: account ?? post.relation, conflict }, proof);
+    return checkEvidence({ ...statement, claim, ...row, types: record.eligible.types, site: post.site,
+      publication: post, relation, conflict }, proof);
   }
 
   /** Desk-only handoff before finishing the search. A separately authorized preparation owns
    * the minimal D10 result and its lifetime. It receives no search material or right to send. */
   function prepare(ref: string, type: string, previewRef: string, readReportGrant: () => Grant | undefined,
-    readPreview?: (row: Row) => string | null | undefined) {
+    readPreview?: (row: Row) => string | null | undefined, answers?: ConfirmedFacts) {
     const selected = current(ref);
     if (!selected || !readPreview || !isExactText(previewRef)) return hold;
     const authorized = () => {
@@ -628,7 +726,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
           !isExactText(grant.grant) || !Array.isArray(grant.sites) || grant.sites.length !== 1 ||
           grant.sites[0] !== selected.key[1] || !Array.isArray(grant.purposes) ||
           grant.purposes.length !== 1 || grant.purposes[0] !== "REPORT") return;
-      const basis = evidence(ref);
+      const basis = evidence(ref, answers);
       if (current(ref) !== selected || !("qualified" in basis)) return;
       const { context } = candidates.get(ref)!.authority;
       if (grant.account !== context.account || grant.session !== context.session) return;
@@ -754,6 +852,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   return { authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
+    formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),
     candidate: (ref: string) => structuredClone(current(ref)),
     identityLookups: () => record.eligible.types.includes("IMPERSONATION")
       ? rows().filter(row => candidates.get(row.candidate)?.listedOnly)

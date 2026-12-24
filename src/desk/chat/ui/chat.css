@@ -15,3 +15,8 @@ input, select { box-sizing: border-box; display: block; width: 100%; font: inher
 #site-access, #lookup-error, #checks { overflow-wrap: anywhere; }
 #lookup-error { white-space: pre-line; }
 #investigation button { margin-right: .5rem; }
+#drafts { border-top: 1px solid #b9c5cf; margin-top: 1.25rem; overflow-wrap: anywhere; }
+#drafts article { margin: 1rem 0; padding: .9rem 1rem; background: #f4f7fa; border-left: 3px solid #466981; }
+#drafts article p { margin: .4rem 0; }
+#drafts summary { cursor: pointer; margin-top: .6rem; }
+#drafts [aria-invalid="true"] { border: 2px solid #a40000; }

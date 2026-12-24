@@ -115,7 +115,8 @@ test('direct submission, malformed metadata and unconfirmed changes draw no numb
   let draws = 0
   const issue = () => { draws++; return 'Q1' }
   const invalid = { state: 'INVALID', write: false }
-  assert.deepEqual(prepareDraft({ ...draft, directOnly: true }, row, [], issue), { state: 'GUIDANCE', write: false })
+  assert.deepEqual(prepareDraft({ ...draft, directOnly: true }, row, [row], issue), { state: 'GUIDANCE', write: false })
+  assert.deepEqual(prepareDraft({ ...draft, directOnly: true }, row, [], issue), invalid)
   assert.deepEqual(prepareDraft({ ...draft, version: 2 }, row, [row], issue), invalid)
   // @ts-expect-error malformed metadata at the JS boundary
   assert.deepEqual(prepareDraft(draft, row, [null], issue), invalid)
@@ -143,14 +144,56 @@ test('invalid Y1 answers name the affected fields, not the original answers', ()
   assert.equal(draws, 0)
 })
 
-test('F1 stops on inconsistent facts and never asks the issuer for a number', () => {
-  const profile = { service: 'PROFILE', postId: '17', version: 2 } as const
-  const input = { ...draft, ...profile, formId: 'F1', fields: ['capacity', 'kind', 'consent', 'ageAtCreation'] }
-  const base = { capacity: 'SELF', kind: 'NCII', consent: false, ageAtCreation: 'ADULT' }
+const profile = { service: 'PROFILE', postId: '17', version: 2 } as const
+const f1 = { ...draft, ...profile, formId: 'F1', fields: ['capacity', 'kind', 'consent', 'ageAtCreation'] }
+
+test('F1 checks age before consent in both standalone and live calls for each supported reason', () => {
   let draws = 0
-  for (const patch of [{ ageAtCreation: 'MINOR' }, { capacity: 'OTHER' }, { kind: 'SYNTHETIC' }, { consent: true }]) {
-    assert.deepEqual(prepareDraft({ ...input, answers: { ...base, ...patch } }, profile, [profile], () => 'Q' + ++draws),
-      { state: 'consent' in patch ? 'GUIDANCE' : 'INVALID', write: false })
+  const issue = () => 'Q' + ++draws
+  const guidance = { state: 'GUIDANCE', write: false }
+  const age = { target: 'PROFILE/17', missing: ['ageAtCreation'], write: false }
+  const permission = { target: 'PROFILE/17', missing: ['consent'], write: false }
+  for (const type of ['NCII', 'SYNTHETIC']) {
+    const check = (answers: object, expected: object) => {
+      const input = { ...f1, type, answers }
+      assert.deepEqual(solve({ ...input, issued: 'Q1' }), expected)
+      assert.deepEqual(prepareDraft(input, profile, [profile], issue), expected)
+    }
+    const base = { capacity: 'SELF', kind: type }
+    check({}, { ...age, state: 'NEED_INPUT' })
+    check({ ...base, consent: 'false' }, { ...age, state: 'NEED_INPUT' })
+    for (const ageAtCreation of ['17', 17, false, 'UNKNOWN'])
+      check({ ...base, ageAtCreation }, { ...age, state: 'INVALID' })
+    check({ ageAtCreation: 'MINOR' }, guidance)
+    for (const patch of [{}, { consent: true }, { consent: false }, { consent: 'false' }])
+      check({ ...base, ageAtCreation: 'MINOR', ...patch }, guidance)
+
+    const adult = { ...base, ageAtCreation: 'ADULT' }
+    check(adult, { ...permission, state: 'NEED_INPUT' })
+    for (const consent of ['true', 'false', 0, 1, [], {}])
+      check({ ...adult, consent }, { ...permission, state: 'INVALID' })
+    check({ ...adult, consent: true }, guidance)
+    check({ ageAtCreation: 'ADULT', consent: false },
+      { ...permission, state: 'NEED_INPUT', missing: ['capacity', 'kind'] })
+    assert.equal(draws, 0)
+    assert.deepEqual(solve({ ...f1, type, answers: { ...adult, consent: false }, issued: 'Q1' }),
+      { postId: '17', formId: 'F1', category: type, requestId: 'Q1' })
+  }
+})
+
+test('F1 rejects stale or inconsistent inputs before guidance or follow-up questions', () => {
+  let draws = 0
+  const issue = () => 'Q' + ++draws
+  const invalid = { state: 'INVALID', write: false }
+  for (const answers of [{}, { ageAtCreation: 'MINOR' }, { ageAtCreation: 'ADULT', consent: true }]) {
+    const input = { ...f1, answers }
+    for (const posts of [[], [profile, profile], [{ ...profile, version: 3 }]])
+      assert.deepEqual(prepareDraft(input, profile, posts, issue), invalid)
+    for (const patch of [
+      { type: 'IMPERSONATION' }, { verified: false }, { formId: 'I1' }, { fields: ['ageAtCreation'] },
+      { answers: { ...answers, capacity: 'OTHER' } }, { answers: { ...answers, kind: 'SYNTHETIC' } },
+      { answers: { ...answers, extra: true } },
+    ]) assert.deepEqual(prepareDraft({ ...input, ...patch }, profile, [profile], issue), invalid)
   }
   assert.equal(draws, 0)
 })

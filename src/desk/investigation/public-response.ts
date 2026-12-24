@@ -37,7 +37,9 @@ export function publicResponse(plan: PublicPlan, response: unknown): PublicPost[
     if (seen.has(key)) return "UNKNOWN";
     seen.add(key);
     accepted.push({ site, service, postId, version, code, public: true, alias,
-      bio: typeof bio === "string" ? bio : undefined });
+      bio: typeof bio === "string" ? bio : undefined,
+      ...(typeof displayName === "string" ? { displayName } : {}),
+      ...(typeof duration === "number" ? { duration } : {}) });
   }
   return accepted;
 }

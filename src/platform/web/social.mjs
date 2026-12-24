@@ -12,6 +12,7 @@ export function socialPage({
   accountAttrs,
   badge,
   composeButton,
+  postOptions,
   operator,
   search,
   query,
@@ -146,7 +147,9 @@ export function socialPage({
       k +
       '" aria-label="Share post" aria-haspopup="dialog">' +
       icon('send', 22) +
-      '</button><button data-act="saved" data-id="' +
+      '</button>' +
+      postOptions(p) +
+      '<button data-act="saved" data-id="' +
       k +
       '" aria-label="Saved" aria-pressed="' +
       local.saved.has(k) +

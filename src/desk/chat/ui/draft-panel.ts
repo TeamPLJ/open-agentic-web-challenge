@@ -1,0 +1,220 @@
+import { draftBook, type Ports } from "../../drafting/book.ts";
+import type { Field } from "../../drafting/facts.ts";
+import { readPreview, type SiteWindow } from "../../drafting/preview.ts";
+import type { Desk } from "../../executor/bound-read.ts";
+import { siteOrigin, type createPublicLookup } from "../../executor/public-lookup.ts";
+import type { Site } from "../../investigation/intake.ts";
+import { element } from "./panel.ts";
+
+export type DraftRuntime = {
+  siteWindow: SiteWindow;
+  issue?: Ports["issue"];
+  suggest?: Ports["suggest"];
+};
+const names = { SOCIAL: "Weave", VIDEO: "Frame" };
+const prompts: Record<Field, string> = {
+  private: "Is this private intimate material?",
+  ageAtCreation: "Were you an adult when this material was created?",
+  consent: "Did you allow this material to be shared publicly in these posts?",
+  description: "Briefly describe the harm.",
+  medium: "Which part of the video was affected?",
+  change: "What was changed?",
+  timeRange: "When does the scene start in this video? (mm:ss)",
+};
+const labels: Record<Field, string> = {
+  private: "private material", ageAtCreation: "age at creation", consent: "sharing permission",
+  description: "description", change: "alteration", medium: "medium", timeRange: "start time",
+};
+const explain: Record<string, string> = {
+  AGE_RESTRICTION: "You were under 18 when this material was created. This form is unavailable.",
+  PUBLICATION_ALLOWED: "You allowed this publication. This reporting route is unavailable.",
+  NO_SUPPORTED_FORM: "This service has no supported form for this reason.",
+  CHECK_EXCEPTIONS: "Your earlier exceptions were cleared. Confirm the current list before preparing reports.",
+  EXCEPTION: "Excluded under your account or publication permissions.",
+  INSUFFICIENT_EVIDENCE: "There is insufficient evidence for this post.",
+  DRAFT_NOT_READY: "Preparation on hold. A current post and preview are required.",
+  MISSING_FIELDS: "Waiting for the details below.",
+  INVALID_FIELDS: "Check the highlighted field below.",
+  CONFLICT: "Answers conflict. Review the details for this material.",
+  NUMBER_UNAVAILABLE: "The form passed its checks. A request number is unavailable, so preparation is on hold.",
+  DRAFT_PREPARED: "Draft ready for review. Nothing has been submitted.",
+};
+
+function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
+  const el = document.createElement(tag);
+  el.textContent = text;
+  return el;
+}
+function button(text: string, action: () => void) {
+  const b = node("button", text);
+  b.type = "button";
+  b.addEventListener("click", action);
+  return b;
+}
+
+export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, runtime?: DraftRuntime) {
+  const area = element("#drafts");
+  let closed = false;
+  let running = false;
+  const checking = new Set<Site>();
+  const book = draftBook(desk, {
+    issue: runtime?.issue, suggest: runtime?.suggest,
+    preview: async (where, signal) => {
+      if (!runtime || !runtime.siteWindow(where.site)) return;
+      return reads.reportContext(where.site, signal, (stop, life) => readPreview(runtime.siteWindow, where, stop, life));
+    },
+    refresh: reads.refreshVideo,
+    changed: () => queueMicrotask(() => draw(running)),
+  });
+
+  async function prepare(site: Site, retry = false) {
+    if (closed || running || checking.has(site) || !book.allowed(site)) return;
+    checking.add(site);
+    draw(running);
+    try {
+      const items = book.review().list.filter(item => item.site === site);
+      for (const item of items) {
+        if (closed || !book.allowed(site)) break;
+        await book.prepare(item.ref, retry);
+      }
+    } finally {
+      checking.delete(site);
+      draw(running);
+    }
+  }
+
+  function draw(busy: boolean) {
+    if (closed) return;
+    running = busy;
+    area.replaceChildren();
+    const { list, questions, report } = book.review();
+    area.hidden = !list.length;
+    if (area.hidden) return;
+    area.append(node("h3", "Prepare reports"), node("p",
+      "Allow a site to check the current posts and preview references. No answers or images are sent. This does not approve submission."));
+    for (const site of new Set(list.map(item => item.site))) {
+      if (!book.allowed(site)) {
+        const allow = button("Allow " + names[site] + " preparation", () => {
+          if (!running && book.allow(site)) void prepare(site);
+        });
+        allow.disabled = running;
+        area.append(allow);
+      } else {
+        area.append(button("Withdraw " + names[site] + " preparation", () => { book.withdraw(site); draw(running); }));
+        const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site, true));
+        again.disabled = checking.has(site) || busy;
+        area.append(again);
+        const exceptions = node("details");
+        exceptions.append(node("summary", "Update account exceptions for " + names[site]));
+        const label = node("label", "Only if you gave permission to specific accounts, list all their handles, separated by commas.");
+        const aliases = node("input");
+        aliases.autocomplete = "off";
+        aliases.spellcheck = false;
+        label.append(aliases);
+        aliases.addEventListener("input", () => aliases.setCustomValidity(""));
+        exceptions.open = list.some(i => i.site === site && i.reasonCode === "CHECK_EXCEPTIONS");
+        const update = button("Update exceptions", () => {
+          if (running || checking.has(site)) return;
+          const values = aliases.value.split(",").map(x => x.trim().replace(/^@/, "")).filter(Boolean);
+          if (values.some(value => !/^[A-Za-z0-9_.]{1,30}$/.test(value))) {
+            aliases.setCustomValidity("Check each account name.");
+            aliases.reportValidity();
+            return;
+          }
+          aliases.value = "";
+          book.exceptAccounts(site, values);
+          void prepare(site);
+        });
+        update.disabled = aliases.disabled = running || checking.has(site);
+        exceptions.append(label, update);
+        area.append(exceptions);
+      }
+    }
+    const counts = report?.counts;
+    area.append(node("p", "Ready: " + (counts?.READY ?? 0) + " · Waiting: " + (counts?.WAITING ?? 0) +
+      " · On hold: " + (counts?.HELD ?? 0) + " · Guidance: " + (counts?.UNAVAILABLE ?? 0) +
+      " · Excluded: " + (counts?.EXCLUDED ?? 0)));
+    for (const item of list) {
+      const { site, ref, target, version } = item;
+      if (!book.allowed(site)) continue;
+      const box = node("article");
+      box.dataset.target = target;
+      box.append(node("strong", names[site] + " · " + target + " · v" + version),
+        node("p", explain[item.reasonCode] ?? "Preparation paused."));
+      if (item.outcome === "UNAVAILABLE") {
+        const link = node("a", "How to report directly on " + names[site]);
+        link.href = siteOrigin(site) + "/#report/" + target + "/" + version;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        box.append(node("p", "No report was submitted automatically."), link);
+      }
+      if (item.reasons.length > 1 || item.reasons.some(type => type !== item.reason)) {
+        box.append(node("p", "Supported evidence: " + item.reasons.join(", ") + "." +
+          (item.reason && item.reasons.includes(item.reason) ? " Proposed category: " + item.reason + "." : "") +
+          " Each report uses one reason. Changing it changes the category and may change the form."));
+        for (const type of item.reasons) {
+          if (!item.questions.length && type !== item.reason && !(site === "VIDEO" && type === "IMPERSONATION")) {
+            box.append(button("Use " + type, () => { if (book.choose(ref, type)) void prepare(site); }));
+          }
+        }
+      }
+      if (item.draft) box.append(node("p", "Form " + item.draft.formId + " · " + item.draft.category +
+        " · Request " + item.draft.requestId));
+      const edits = item.editable.filter(name => !item.questions.includes(name));
+      if (edits.length) {
+        const details = node("details");
+        details.append(node("summary", "Correct or clear details"));
+        for (const field of edits) details.append(button("Clear " + labels[field], () => {
+          book.edit(ref, field, null);
+          void prepare(site);
+        }));
+        box.append(details);
+      }
+      area.append(box);
+    }
+    if (busy || checking.size || !questions.length) return;
+    const form = node("form");
+    form.autocomplete = "off";
+    const save: (() => void)[] = [];
+    for (const { field, targets, refs } of questions) {
+      const label = node("label", targets.join(", ") + " — " + prompts[field]);
+      const choices = field === "ageAtCreation" ? [["ADULT", "Yes"], ["MINOR", "No"]] :
+        field === "medium" ? [["IMAGE", "Image"], ["VOICE", "Voice"]] :
+        field === "private" || field === "consent" ? [["yes", "Yes"], ["no", "No"]] : undefined;
+      let control: HTMLSelectElement | HTMLInputElement;
+      if (choices) {
+        control = node("select");
+        control.add(new Option("Unsure / leave unanswered", ""));
+        for (const [value, title] of choices) control.add(new Option(title, value));
+      } else {
+        control = node("input");
+        control.maxLength = 300;
+        control.spellcheck = false;
+      }
+      control.name = field;
+      if (list.some(i => refs.includes(i.ref) && i.reasonCode === "INVALID_FIELDS")) control.setAttribute("aria-invalid", "true");
+      label.append(control);
+      form.append(label);
+      save.push(() => {
+        const value = control.value.trim();
+        if (value) book.edit(refs[0], field, field === "consent" || field === "private" ? value === "yes" : value);
+        control.value = "";
+      });
+    }
+    form.append(node("button", "Check my answers"));
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (closed || !form.isConnected || running || checking.size) return;
+      save.forEach(apply => apply());
+      for (const site of new Set(list.map(item => item.site))) void prepare(site);
+    });
+    area.append(form);
+  }
+
+  return { draw, close() {
+    closed = true;
+    book.close();
+    area.replaceChildren();
+    area.hidden = true;
+  } };
+}

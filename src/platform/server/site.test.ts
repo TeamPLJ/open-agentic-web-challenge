@@ -33,10 +33,24 @@ test('default HTTP port keeps its session path and distinguishes account, post a
     }
   }
   await post('session', {}, 204)
+  async function play(version: number, range: string) {
+    const req = request({ hostname: '127.0.0.1', port, path: '/local/80/play/VIDEO/51/' + version, method: 'HEAD',
+      headers: { host: '127.0.0.1', cookie, range } })
+    const response = once(req, 'response')
+    req.end()
+    const [res] = await response
+    for await (const chunk of res) assert.equal(chunk.length, 0)
+    return res.statusCode
+  }
+  assert.equal(await play(1, 'bytes=0-89'), 206)
+  assert.equal(await play(1, 'bytes=999999999-'), 416)
   await post('role', { identity: 'OPERATOR', epoch: 1 }, 200)
   const target = { service: 'VIDEO', postId: '51', epoch: 2, version: 1, operation: 'PRIVATE' }
   await post('moderate', { ...target, epoch: 1 }, 409, 'CHANGED')
   await post('moderate', { ...target, operation: 'REVISE' }, 200)
+  assert.equal(await play(1, 'bytes=0-89'), 404)
+  assert.equal(await play(1, 'bytes=999999999-'), 404)
+  assert.equal(await play(2, 'bytes=0-89'), 206)
   await post('moderate', target, 409, 'POST_CHANGED')
   await post('role', { identity: 'AUTHOR', epoch: 2 }, 200)
   await post('moderate', { ...target, epoch: 3 }, 403, 'DENIED')
