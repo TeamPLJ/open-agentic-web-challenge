@@ -9,7 +9,7 @@ export type LoginMap = ReadonlyMap<Site, StatusLogin>;
 
 // No private status tool on public MCP. Only consult the approved site's public definition.
 type Prepare = (stage: "manifest" | "definition") => boolean;
-async function verifySite(site: Site, signal: AbortSignal, prepare: Prepare) {
+export async function verifySite(site: Site, signal: AbortSignal, prepare: Prepare) {
   const origin = siteOrigin(site);
   async function get(path: string) {
     const response = await fetch(origin + path, { signal, credentials: "omit", cache: "no-store",

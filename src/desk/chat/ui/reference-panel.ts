@@ -71,7 +71,7 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
   root.hidden = false;
   root.replaceChildren(node("h3", "Optional demo requests"),
     node("p", "You can apply without finding a post or filing a report. Each request needs its own consent and approval."),
-    node("p", "Fictional sites and sample references only. No real report, fingerprint submission or face protection. No alerts or past searches are enabled."));
+    node("p", "Fictional sites and sample references only. No real report, fingerprint submission or face protection. Choose Manage protection separately to check a registration."));
   for (const purpose of ["HASH", "PROTECT"] as const) {
     const slot = flow[purpose];
     const title = purpose === "HASH" ? "Fingerprint submission" : "Future protection";

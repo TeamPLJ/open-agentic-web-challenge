@@ -20,6 +20,9 @@ input, select { box-sizing: border-box; display: block; width: 100%; font: inher
 #drafts article p { margin: .4rem 0; }
 #drafts summary { cursor: pointer; margin-top: .6rem; }
 #drafts [aria-invalid="true"] { border: 2px solid #a40000; }
+#protection { overflow-wrap: anywhere; margin: 1rem 0; padding: .8rem; border: 1px solid #a9bcc8; border-radius: .55rem; }
+#protection p { margin: .4rem 0; }
+#protection article { border-left: 3px solid #297669; padding-left: .8rem; margin-top: 1rem; }
 #references { overflow-wrap: anywhere; margin-block: 1.4rem; }
 #references h3, #references p { margin: .45rem 0; }
 #references fieldset { border: 1px solid #a9bcc8; border-radius: .55rem; padding: .65rem 1rem 1rem; }

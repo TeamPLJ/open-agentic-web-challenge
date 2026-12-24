@@ -224,5 +224,5 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     area.replaceChildren();
   }
 
-  return { advance, changeSettings, end };
+  return { advance, changeSettings, end, usage: ledger.purposes };
 }

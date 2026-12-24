@@ -5,7 +5,7 @@ import { approveDraft } from '../../desk/approval/approve-draft.ts'
 import { externalImports, recordGlobalIo } from '../../desk/testing/io-guard.ts'
 import { solve as lookup } from '../status/index.ts'
 import { noticeFromDesk } from '../notice/desk.ts'
-import { cancellationFromDesk, confirmationFromDesk } from './desk.ts'
+import { cancellationFromDesk, confirmationFromDesk, issueCancellationAuthority } from './desk.ts'
 import type { Scope, CancellationAuthority, Attempt } from './desk.ts'
 
 const scope: Scope = { caseId: 'C6', account: 'U1', session: 'S1', site: 'VIDEO',
@@ -20,6 +20,29 @@ const active = lookup(query)
 const attempt: Attempt = { caseId: 'C6', site: 'VIDEO', account: 'U1', purpose: 'CANCEL', target: 'Z1', requestId: 'QC1' }
 const closed = { ...record, requestId: 'QC1', receiptId: 'RC1', enabled: false }
 const stop = { state: 'STOP' }
+
+test('P14 issues one tab original only for an active, consented registration with its own RP1', () => {
+  assert.equal(issueCancellationAuthority(scope, active, false, false), undefined)
+  assert.equal(issueCancellationAuthority(scope, active, true, true), undefined)
+  assert.equal(issueCancellationAuthority(scope, lookup({ ...query, record: closed }), true, false), undefined)
+  assert.equal(issueCancellationAuthority({ ...scope, receiptId: 'RP2' }, active, true, false), undefined)
+  const selection = { ...scope }
+  const first = issueCancellationAuthority(selection, active, true, false)
+  const second = issueCancellationAuthority(selection, active, true, false)
+  assert.ok(first && second)
+  selection.account = 'U2'
+  assert.deepEqual(first, { ...authority, grant: first.grant })
+  assert.notEqual(first.grant, second.grant)
+  let calls = 0
+  const prepare = (value: CancellationAuthority, live = scope) =>
+    cancellationFromDesk(live, active, value, true, false, () => { calls++; return 'QC1' })
+  assert.deepEqual(prepare(structuredClone(first)), stop)
+  assert.deepEqual(prepare(first), { kind: 'CANCEL', ref: 'Z1', requestId: 'QC1' })
+  assert.deepEqual(prepare(first), stop)
+  assert.deepEqual(prepare(second, selection), stop)
+  assert.deepEqual(prepare(second), stop)
+  assert.equal(calls, 1)
+})
 
 test('P14 with a verified P10 status still needs a dedicated authority and explicit consent', () => {
   let calls = 0

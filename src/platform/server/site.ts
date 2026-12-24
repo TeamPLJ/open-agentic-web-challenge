@@ -67,7 +67,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
       return res.end('export const deskOrigin = ' + JSON.stringify(desk))
     }
-    if (get && /^\/(site|draft-context|reference-context|icons|social|video|session|watch|view|moderation|status)\.(mjs|css)$/.test(route))
+    if (get && /^\/(site|draft-context|protection|reference-context|icons|social|video|session|watch|view|moderation|status)\.(mjs|css)$/.test(route))
       return serve(res, asset(route.slice(1)), route.endsWith('.css') ? 'text/css' : 'text/javascript')
     if (route === '/favicon.ico') {
       res.writeHead(204)

@@ -12,7 +12,9 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
-const references = process.argv.includes("--references");
+const cancellation = process.argv.includes("--cancellation");
+const cancelSends = [], holds = [];
+const references = cancellation || process.argv.includes("--references");
 const submissions = [];
 const requests = [];
 const lost = process.argv.includes("--lost");
@@ -132,7 +134,16 @@ async function forward(route) {
     assert.equal(headers.origin, origin);
     assert.ok(headers["if-match"]);
     const payload = req.postDataJSON();
-    if (references && /\/work\/(hash|protect)$/.test(pathname)) {
+    if (cancellation && pathname.endsWith("/cancel")) {
+      assert.deepEqual(payload, { kind: "CANCEL", ref: holds.at(-1).ref, requestId: holds.at(-1).requestId });
+      cancelSends.push(payload);
+      if (cancelSends.length === 1) return route.fulfill({status: 412, json: {error:"CHANGED"}});
+    } else if (cancellation && pathname.endsWith("/cancel-reservation")) {
+      assert.deepEqual(Object.keys(payload).sort(), ["ref","requestId"]);
+      holds.push(payload);
+    } else if (cancellation && pathname.endsWith("/cancel-context")) {
+      assert.deepEqual(payload, { requestId: submissions[0].requestId });
+    } else if (references && /\/work\/(hash|protect)$/.test(pathname)) {
       const kind = pathname.endsWith("/hash") ? "HASH" : "PROTECT";
       const ref = kind === "HASH" ? "H1" : origin === weave ? "T2" : "T1";
       assert.deepEqual(payload, { kind, ref, requestId: payload.requestId });
@@ -161,7 +172,8 @@ async function forward(route) {
   if (local) {
     assert.equal(new URL(req.frame().url()).origin, origin);
     if (references && pathname.includes("/work/")) {
-      assert.match(pathname, /^\/local\/80\/work\/(hash|protect|status)(-context)?$/);
+      if (!cancellation || !/\/work\/(my-registrations|cancel(-context|-reservation)?)$/.test(pathname))
+        assert.match(pathname, /^\/local\/80\/work\/(hash|protect|status)(-context)?$/);
       requests.push(pathname);
     } else if (pathname.endsWith("/work/context")) {
       assert.equal(req.frame().url(), origin + "/#prepare");
@@ -213,6 +225,10 @@ async function forward(route) {
     assert.equal(JSON.parse(body.toString()).enabled, true);
     return route.fulfill({status: 412, json: {error: "CHANGED"}});
   }
+  if (cancellation && pathname.endsWith("/work/cancel")) {
+    assert.equal(JSON.parse(body.toString()).enabled, false);
+    return route.fulfill({ status:412, json:{error:"CHANGED"} });
+  }
   if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
@@ -243,7 +259,7 @@ try {
       await route.abort().catch(() => {});
     }
   });
-  const page = await context.newPage();
+  let page = await context.newPage();
   await page.goto(desk);
   async function connect(origin) {
     const popup = page.waitForEvent("popup");
@@ -261,7 +277,55 @@ try {
   assert.notEqual(peers.get(weave).stream, peers.get(frame).stream);
 
   const click = name => page.getByRole("button", { name, exact: true }).click();
-  if (references) await runReferences(page, click);
+  if (references) {
+    await runReferences(page, click);
+    if (cancellation) {
+      const reopen = async () => {
+        await page.close();
+        page = await context.newPage();
+        await page.goto(desk);
+        const tab = await connect(weave);
+        await click("Manage protection");
+        await click("Choose on Weave (" + weave + ")");
+        await tab.locator("#modal details summary").click();
+        await tab.getByRole("button", {name:"Share this registration"}).click();
+      };
+      await reopen();
+      await click("Check protection once");
+      await click("Consent to cancellation");
+      await click("Withdraw cancellation consent");
+      assert.equal(holds.length, 0);
+      await click("Check protection once");
+      await click("Consent to cancellation");
+      await click("Approve cancellation");
+      await page.getByText(/Cancellation result unknown/).waitFor();
+      assert.equal(cancelSends.length, 1);
+      await click("Check cancellation once");
+      await page.getByText(/You can check once more/).waitFor();
+      await click("Check cancellation once");
+      await page.getByText(/Check directly on the site/).waitFor();
+      assert.equal(cancelSends.length, 1);
+      alarmTime = Date.now() + 121000;
+      await reopen();
+      await click("Check cancellation once");
+      await page.getByText(/Cancellation was not processed/).waitFor();
+      assert.equal(await page.getByText("Consent to cancellation").count(), 0);
+      await click("Check protection once");
+      await click("Consent to cancellation");
+      await click("Approve cancellation");
+      await page.getByText(/Cancellation result unknown/).waitFor();
+      assert.equal(cancelSends.length, 2);
+      await reopen();
+      await click("Check cancellation once");
+      await page.getByText(/Cancellation confirmed/).waitFor();
+      assert.equal(cancelSends.length, 2);
+      assert.equal(new Set(cancelSends.map(x => x.requestId)).size, 2);
+      assert.deepEqual(statusReads.map(x => x.id), [submissions[0].requestId,
+        cancelSends[0].requestId, cancelSends[0].requestId, ...cancelSends.map(x => x.requestId)]);
+      assert.deepEqual([lookups, reports, errors], [[], [], []]);
+      console.log("PASS Separate approvals, unused reservation closure, fresh QP, lost QC reply and read-only recovery without resending.");
+    }
+  }
   else await runReports(page, click, social, video);
 } catch (error) {
   if (errors.length) throw new AggregateError([...errors, error], "Draft browser failed");
@@ -330,6 +394,7 @@ async function runReferences(page, click) {
   assert.deepEqual([lookups, reports, errors], [[], [], []]);
   await click("Check an existing request");
   assert.equal(await area.isVisible(), false);
+  assert.equal(await page.locator("#manage-protection").isDisabled(), true);
   console.log("PASS No lookup or report. Missing module held, Weave T2 lost reply recovered, H1 and Frame T1 separately approved.");
 }
 

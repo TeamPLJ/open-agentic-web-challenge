@@ -1,3 +1,4 @@
+import { protection } from './protection.mjs'
 import { prepareReference } from './reference-context.mjs'
 import { checkView, demoAccounts } from './view.mjs'
 import { localPath } from './session.mjs'
@@ -23,6 +24,13 @@ export function watchDrafts(current) {
   window.addEventListener('pagehide', () => invalidate())
   window.addEventListener('message', async event => {
     const x = event.data
+    if (x?.type === 'protection' && deskOrigin && window.opener && event.source === window.opener &&
+        event.origin === deskOrigin && event.ports.length === 1 && x.site === site &&
+        typeof x.id === 'string' && /^[a-f0-9-]{36}$/.test(x.id) && Object.keys(x).length === 6 &&
+        !seen.has(x.id) && seen.size < 1024) {
+      seen.add(x.id)
+      return protection(x, event.ports[0], current)
+    }
     if (x?.type === 'reference-context' && deskOrigin && window.opener && event.source === window.opener &&
         event.origin === deskOrigin && event.ports.length === 1 && x.site === site &&
         (x.purpose === 'PROTECT' || (site === 'SOCIAL' && x.purpose === 'HASH')) &&
