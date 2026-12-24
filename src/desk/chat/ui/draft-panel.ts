@@ -72,6 +72,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   const reports = reportFlow({ remaining: runtime?.reportLimit ?? 12, usage: ledger.purposes,
     availableMs: ledger.availableMs, resetSignal, changed });
   const book = draftBook(desk, {
+    occupied: target => reports.attempts().some(e => e.attempt.target === target),
     number: channel && (async (view, signal) => {
       if (reports.attempts().some(({attempt}) => attempt.account === view.account &&
           attempt.target === view.service + "/" + view.postId)) return;
