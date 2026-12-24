@@ -13,7 +13,8 @@ const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
 const lost = process.argv.includes("--lost");
-const closed = process.argv.includes("--closed");
+const withdraw = process.argv.includes("--withdraw");
+const closed = withdraw || process.argv.includes("--closed");
 let alarmTime;
 const supplement = process.argv.includes("--supplement");
 const delivery = supplement || closed || lost || process.argv.includes("--report");
@@ -308,8 +309,20 @@ try {
       alarmTime = alarm.dueAt;
       inbox.runDelivery(alarm);
       alarmTime = undefined;
+      if (withdraw) await click("Withdraw Frame preparation");
       await click("Allow one status check");
       await click("Review a new draft");
+      if (withdraw) {
+        assert.equal(await area.getByText("Review a new draft").count(), 0);
+        assert.equal(await send.count(), 0);
+        await click("Allow Frame preparation");
+        await field("VIDEO/51", "consent").selectOption("no");
+        await check();
+        await field("VIDEO/51", "medium").selectOption("IMAGE");
+        await field("VIDEO/51", "description").fill("Private image in clip 51");
+        await field("VIDEO/51", "timeRange").fill("00:12");
+        await check();
+      }
       await send.waitFor();
       assert.equal(reports.length, 1);
       assert.equal(inbox.original("U1", reports[0].requestId), undefined);
@@ -319,7 +332,7 @@ try {
       assert.notEqual(reports[0].requestId, reports[1].requestId);
       assert.equal(inbox.original("U1", reports[1].requestId).current.code, "PENDING");
       assert.equal(statusReads.length, 2);
-      console.log("PASS Awaiting closure → final non-receipt → fresh approval and new number. One receipt.");
+      console.log(withdraw ? "PASS Withdrawn and separately reauthorized." : "PASS", "Awaiting closure → final non-receipt → fresh approval and new number. One receipt.");
     } else await checkSavedReport();
     async function checkSavedReport() {
       await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
