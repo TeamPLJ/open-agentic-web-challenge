@@ -14,15 +14,16 @@ export { checkPublicList } from "./judge.mjs";
 export { probeSite } from "./probe.mjs";
 
 export async function checkSitePublicList(siteOrManifestUrl, options = {}) {
-  const { input, problems, definitions } = await probeSite(siteOrManifestUrl, options);
+  const { input, problems, definitions, links, warnings } = await probeSite(siteOrManifestUrl, options);
   // 공개 파일에 키가 들어 있으면 읽을 수 있어도 게시하면 안 되므로 배포 오류입니다 (규격 F1).
   if (problems.some((problem) => problem.kind === "secret-in-public-file")) {
-    return { result: { state: "INVALID" }, problems, definitions: {} };
+    return { result: { state: "INVALID" }, problems, definitions: {}, links: {}, warnings };
   }
   const result = checkPublicList(input);
-  // result는 명세 출력 그대로입니다. 읽은 정의 JSON은 R02로 넘길 내부 값으로 따로 돌려줍니다.
+  // result는 명세 출력 그대로입니다. 읽은 정의 JSON과 links.json의 networks는 R02로 넘길 내부 값으로 따로 돌려줍니다.
   // 배포 오류일 때는 넘기지 않습니다 (해당 분기에 실제로 있는 값만 전달).
-  return { result, problems, definitions: "networks" in result ? definitions : {} };
+  const published = "networks" in result;
+  return { result, problems, definitions: published ? definitions : {}, links: published ? links : {}, warnings };
 }
 
 async function main(argv) {
@@ -39,10 +40,13 @@ async function main(argv) {
     return 2;
   }
 
-  const { result, problems } = await checkSitePublicList(url, { origin });
+  const { result, problems, warnings } = await checkSitePublicList(url, { origin });
   process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
   for (const problem of problems) {
     process.stderr.write(`배포 오류 원인: ${JSON.stringify(problem)}\n`);
+  }
+  for (const warning of warnings) {
+    process.stderr.write(`경고: ${JSON.stringify(warning)}\n`);
   }
   return "networks" in result ? 0 : 1;
 }

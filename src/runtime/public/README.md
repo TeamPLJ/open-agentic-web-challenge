@@ -8,11 +8,13 @@
 |---|---|
 | `judge.mjs` | 판정 함수 `checkPublicList(input)`. 네트워크·파일·로그에 접근하지 않는 순수 함수 |
 | `probe.mjs` | 검사 모듈 `probeSite(url, options)`. 공개 GET으로 `networks`, `https`, `cors`를 계산 |
-| `index.mjs` | `checkSitePublicList(url, options)`와 명령줄 진입점. `{ result, problems, definitions }`를 반환 |
+| `index.mjs` | `checkSitePublicList(url, options)`와 명령줄 진입점. `{ result, problems, definitions, links, warnings }`를 반환 |
 | `site/desk/agent-manifest.json`, `site/desk/desk.network.json` | 제출 사이트(DESK)가 정적 호스팅에 올릴 매니페스트와 네트워크 정의 |
 | `site/desk/_headers` | 정적 호스팅용 CORS 헤더 예시 |
 
 `result`가 명세의 출력입니다. `definitions`는 읽은 정의 JSON을 `hocon` 값별로 모은 내부 값이며, 원격 정의를 내려받지 않는 R02에 넘깁니다.
+
+`links`는 매니페스트 옆 `links.json`의 `networks`(네트워크 이름 → 심볼 → 주소)이며 R02에 함께 넘깁니다. 선택 파일이라 없으면 빈 값이고, 읽지 못하거나 `networks` 객체가 없으면 빈 값과 `warnings`만 남깁니다. 키가 들어 있으면 다른 공개 파일처럼 INVALID입니다.
 
 ```sh
 node src/runtime/public/index.mjs https://<사이트> [--origin https://<데스크 출처>]
@@ -72,4 +74,4 @@ node --test "src/runtime/public/test/*.test.mjs"
 - 실제 사이트 게시와 응답 헤더, `node conformance/check_site.mjs <주소>` 통과
 - 데스크 탭에서 직접 읽기. 검사 모듈은 Node 기준이며, 브라우저는 `redirect: "manual"` 응답의 헤더를 보여 주지 않아 리디렉션이 있는 주소를 실패로 처리합니다.
 - `src/platform`의 로컬 서버(`http://127.0.0.1`) 검사. https가 아니므로 INVALID입니다.
-- `links.json`. 심볼을 쓸지 정해지지 않았습니다.
+- 우리 사이트의 `links.json` 게시. 협력 사이트를 전체 HTTPS 주소로 적어 심볼을 쓰지 않습니다.

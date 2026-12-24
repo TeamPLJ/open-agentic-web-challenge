@@ -92,7 +92,6 @@ describe("links.json 심볼", () => {
   // 공개 정의에서 형식이 맞는 심볼: 정의의 links(이름 → 주소)나 link_slots에 선언한 이름입니다 (검사기 network.references).
   for (const [scenario, declare] of [
     ["link_slots에 선언", (d) => (d.link_slots = { transit: { callers: ["Planner"] } })],
-    ["links에 선언", (d) => (d.links = { transit: "https://peer.example/agents/transit" })],
   ]) {
     test(`${scenario}한 심볼은 통과하고, 해석하지 않으므로 available에 넣지 않는다`, () => {
       const { output, problems } = run(desk([SOCIAL, "transit"], declare));
@@ -116,6 +115,58 @@ describe("links.json 심볼", () => {
 
   test("이름 규칙에 맞지 않는 심볼은 선언해도 거절한다", () => {
     const { output } = run(desk(["my transit"], (d) => (d.link_slots = { "my transit": {} })));
+    assert.deepEqual(output, { state: "INVALID" });
+  });
+});
+
+describe("심볼 주소 해석", () => {
+  const TRANSIT = "https://peer.example/agents/transit";
+  const linked = (peers, bindings, change) => {
+    const network = { ...DESK_ENTRY };
+    const links = { [network.name]: bindings };
+    return checkPublicNetworks({ networks: [network] }, { [network.hocon]: desk(peers, change) }, links)[0];
+  };
+
+  test("links.json의 전체 주소는 참조 순서대로 available에 들어간다", () => {
+    const { output, peerRefs, problems } = linked([SOCIAL, "transit", VIDEO], { transit: TRANSIT });
+    assert.deepEqual(output, { start: "Intake", available: ["SOCIAL", "transit", "VIDEO"] });
+    assert.deepEqual(peerRefs[1], { name: "transit", ref: TRANSIT });
+    assert.deepEqual(problems, []);
+  });
+
+  test("정의의 links에 적은 전체 주소도 해석한다", () => {
+    const { output } = run(desk(["transit"], (d) => (d.links = { transit: TRANSIT })));
+    assert.deepEqual(output, { start: "Intake", available: ["transit"] });
+  });
+
+  test("links.json이 정의의 links보다 앞선다", () => {
+    const { peerRefs } = linked(["transit"], { transit: TRANSIT },
+      (d) => (d.links = { transit: "https://other.example/agents/transit" }));
+    assert.deepEqual(peerRefs, [{ name: "transit", ref: TRANSIT }]);
+  });
+
+  for (const [scenario, value] of [["/이름", "/transit"], ["빈 문자열", ""], ["다른 방식", "file:///a"]]) {
+    test(`전체 주소가 아닌 값(${scenario})은 통과하고 available에 넣지 않는다`, () => {
+      const { output } = linked(["transit"], { transit: value });
+      assert.deepEqual(output, { start: "Intake", available: [] });
+    });
+  }
+
+  test("에이전트 이름과 같으면 links.json보다 내부 참조가 앞선다", () => {
+    const { output } = linked(["Drafter"], { Drafter: TRANSIT });
+    assert.deepEqual(output, { start: "Intake", available: [] });
+  });
+
+  test("다른 네트워크의 링크와 상속 속성은 쓰지 않는다", () => {
+    const network = { ...DESK_ENTRY };
+    const [other] = checkPublicNetworks({ networks: [network] }, { [network.hocon]: desk(["transit"]) },
+      { OTHER: { transit: TRANSIT } });
+    assert.deepEqual(other.output, { state: "INVALID" });
+    assert.deepEqual(linked(["constructor"], {}).output, { state: "INVALID" });
+  });
+
+  test("협력 이름 규칙에 맞지 않는 주소는 거절한다", () => {
+    const { output } = linked(["transit"], { transit: "https://peer.example/agents/transit.json" });
     assert.deepEqual(output, { state: "INVALID" });
   });
 });

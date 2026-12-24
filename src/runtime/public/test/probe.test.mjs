@@ -43,6 +43,7 @@ describe("정상 게시", () => {
     assert.deepStrictEqual(site.calls.map((c) => c.url), [
       `${SITE}/agent-manifest.json`,
       `${SITE}/social.network.json`,
+      `${SITE}/links.json`,
     ]);
   });
 
@@ -320,5 +321,48 @@ describe("주소 해석", () => {
     assert.equal(toManifestUrl("https://a.example"), "https://a.example/agent-manifest.json");
     assert.equal(toManifestUrl("https://a.example/site"), "https://a.example/site/agent-manifest.json");
     assert.equal(toManifestUrl("https://a.example/x/agent-manifest.json"), "https://a.example/x/agent-manifest.json");
+  });
+});
+
+describe("links.json (선택 파일)", () => {
+  const BINDINGS = { SOCIAL: { transit: "https://peer.example/agents/transit" } };
+  const withLinks = (route) => ({ ...goodRoutes(), [`${SITE}/links.json`]: route });
+  const read = async (routes) => (await run(routes).promise);
+
+  test("networks 값을 공개 목록과 따로 넘긴다", async () => {
+    const { result, links, problems, warnings } = await read(withLinks(json({ version: 1, networks: BINDINGS })));
+    assert.deepStrictEqual(result, { networks: [SOCIAL] });
+    assert.deepStrictEqual(links, BINDINGS);
+    assert.deepStrictEqual([problems, warnings], [[], []]);
+  });
+
+  test("파일이 없으면 경고 없이 빈 값", async () => {
+    const { result, links, warnings } = await read(goodRoutes());
+    assert.deepStrictEqual(result, { networks: [SOCIAL] });
+    assert.deepStrictEqual([links, warnings], [{}, []]);
+  });
+
+  for (const [scenario, route, kind] of [
+    ["CORS 헤더가 없으면", json({ networks: BINDINGS }, {}), "cors-blocked"],
+    ["JSON이 아니면", { status: 200, headers: CORS, body: "nope" }, "bad-json"],
+    ["서버 오류면", json({}, CORS, 500), "http-status"],
+    ["http로 리디렉션되면", redirect("http://social.example/links.json"), "not-https"],
+    ["networks가 객체가 아니면", json({ networks: [] }), "bad-links"],
+  ]) {
+    test(`${scenario} 배포 오류가 아니라 경고이고 빈 값`, async () => {
+      const { result, links, problems, warnings } = await read(withLinks(route));
+      assert.deepStrictEqual(result, { networks: [SOCIAL] });
+      assert.deepStrictEqual([links, problems], [{}, []]);
+      assert.deepStrictEqual(warnings.map((w) => w.kind), [kind]);
+    });
+  }
+
+  test("키가 들어 있으면 INVALID이고 링크를 넘기지 않는다", async () => {
+    const secret = "sk-ant-api03-ABCDEFGHIJKLMNOPQRSTUVWX";
+    const { result, links, problems } = await read(withLinks(json({ networks: BINDINGS, key: secret })));
+    assert.deepStrictEqual(result, { state: "INVALID" });
+    assert.deepStrictEqual(links, {});
+    assert.ok(problems.some((p) => p.kind === "secret-in-public-file"));
+    assert.ok(!JSON.stringify(problems).includes(secret));
   });
 });

@@ -121,6 +121,7 @@ describe("다음 단계는 start가 있을 때만 시작한다", () => {
     assert.deepEqual(calls, [
       "https://desk.example/agent-manifest.json",
       "https://desk.example/desk.network.json",
+      "https://desk.example/links.json",
     ]);
   });
 
@@ -160,7 +161,7 @@ describe("R02는 원격 요청을 더하지 않는다", () => {
       const joined = await withRecordedFetch(deskFiles(definition), (fetchImpl) =>
         checkSiteNetworks("https://desk.example", { fetchImpl }),
       );
-      assert.equal(alone.calls.length, 2);
+      assert.equal(alone.calls.length, 3); // 매니페스트, 정의, links.json
       assert.deepEqual(joined.calls, alone.calls);
     });
   }

@@ -84,7 +84,7 @@ function isMcpUrl(url) {
 }
 
 // 에이전트의 tools 목록 항목 하나를 분류합니다.
-//   내부 이름          → references (links·link_slots에 선언한 심볼은 뒤에서 뺌)
+//   내부 이름          → references (links.json·links·link_slots의 심볼은 resolveSymbol이 먼저 처리)
 //   "/이름"            → peers (links.json으로 주소를 찾는 협력 네트워크 이름)
 //   http(s) 네트워크   → peers (경로의 마지막 조각이 공개 네트워크 이름, 규격 3.2)
 //   MCP 서버           → mcp (R02 입력 칸에는 없으므로 따로 돌려줌)
@@ -139,17 +139,19 @@ function classifyReference(entry, out) {
 // 정의 항목 하나가 에이전트인지 도구인지는 대회 검사기와 같은 기준으로 나눕니다 (schema.mjs isToolEntry).
 //   class(코드 도구)나 toolbox(툴박스 도구)가 있으면 도구, 그 밖의 객체는 instructions가 없어도 에이전트입니다.
 
-// links.json 심볼은 정의에도 선언합니다: links(이름 → 주소) 또는 link_slots (대회 검사기 network.references).
-// 주소 해석은 R02 범위 밖이므로 이름만 모읍니다.
-function linkSymbols(definition) {
-  const symbols = new Set();
-  if (!isPlainObject(definition)) return symbols;
-  const { links, link_slots: slots } = definition;
-  if (isPlainObject(links)) {
-    for (const [name, url] of Object.entries(links)) if (typeof url === "string") symbols.add(name);
-  }
-  if (isPlainObject(slots)) for (const name of Object.keys(slots)) symbols.add(name);
-  return symbols;
+// 협력 네트워크를 이름(심볼)으로 부르는 참조입니다. 주소는 게시자의 links.json이 먼저이고 정의의 links가 다음입니다
+// (대회 검사기 network.references). 주소 없이 link_slots에만 선언한 이름은 방문자가 나중에 잇는 자리입니다.
+// 이름이 에이전트·도구와 같으면 내부 참조이고, 이름 규칙에 어긋나면 남겨 판정 함수가 거절하게 합니다.
+const PEER_URL = /^https?:\/\//i;
+
+// 심볼이 아니면 false입니다. 심볼이면 전체 주소일 때만 그 주소를 분류해 옮기고, 아니면 아무것도 옮기지 않습니다.
+function resolveSymbol(entry, definition, links, declared, out) {
+  if (typeof entry !== "string" || declared.has(entry) || !NAME_PATTERN.test(entry)) return false;
+  const bindings = [links, definition.links].filter((map) => isPlainObject(map) && hasOwn(map, entry));
+  const url = bindings.map((map) => map[entry]).find((value) => typeof value === "string");
+  if (url === undefined) return isPlainObject(definition.link_slots) && hasOwn(definition.link_slots, entry);
+  if (PEER_URL.test(url)) classifyReference(url, out);
+  return true;
 }
 
 // 공개 목록 항목의 hocon 값으로 R01 definitions에서 정의를 찾습니다. 없으면 undefined입니다.
@@ -159,12 +161,12 @@ function lookupDefinition(network, definitions) {
   return definitions[hocon];
 }
 
-// 공개 목록의 네트워크 항목 하나와 R01의 definitions로 판정 함수 입력을 만듭니다.
+// 공개 목록의 네트워크 항목 하나와 R01의 definitions, links.json의 networks(없어도 됨)로 판정 함수 입력을 만듭니다.
 // 반환 { input, peerRefs, mcp }
 //   input      판정 함수에 그대로 넣을 명세 입력
 //   peerRefs   협력 네트워크 이름과 정의에 적힌 원래 참조 (R03 이름 조회용)
 //   mcp        MCP 서버 참조 (R02 입력 칸 밖, 뒤 작업용)
-export function toDefinitionInput(network, definitions) {
+export function toDefinitionInput(network, definitions, links) {
   const out = { references: [], peerRefs: [], mcp: [], localRefs: [] };
   const agents = [];
   const tools = [];
@@ -183,6 +185,10 @@ export function toDefinitionInput(network, definitions) {
     agents.push(malformed(isPlainObject(definition) ? definition.tools : definition));
   }
 
+  const declared = new Set(entries.filter(isPlainObject).map((entry) => entry.name));
+  const name = isPlainObject(network) ? network.name : undefined;
+  const bound = typeof name === "string" && isPlainObject(links) && hasOwn(links, name) ? links[name] : undefined;
+
   for (const entry of entries) {
     if (!isPlainObject(entry)) {
       agents.push(malformed(entry));
@@ -193,7 +199,9 @@ export function toDefinitionInput(network, definitions) {
 
     if (hasOwn(entry, "tools")) {
       if (Array.isArray(entry.tools)) {
-        for (const reference of entry.tools) classifyReference(reference, out);
+        for (const reference of entry.tools) {
+          if (!resolveSymbol(reference, definition, bound, declared, out)) classifyReference(reference, out);
+        }
       } else {
         out.references.push(malformed(entry.tools));
       }
@@ -202,19 +210,12 @@ export function toDefinitionInput(network, definitions) {
 
   if (out.localRefs.length > 0) resolved = false;
 
-  // 선언된 심볼은 내부 참조가 아니므로 references에서 뺍니다. 이름 규칙에 어긋나면 남겨 거절합니다.
-  const symbols = linkSymbols(definition);
-  const declared = new Set([...agents, ...tools]);
-  const references = out.references.filter(
-    (name) => declared.has(name) || !symbols.has(name) || !NAME_PATTERN.test(name),
-  );
-
   return {
     input: {
       front,
       agents,
       tools,
-      references,
+      references: out.references,
       peers: out.peerRefs.map(({ name }) => name),
       resolved,
       code,
@@ -227,12 +228,12 @@ export function toDefinitionInput(network, definitions) {
 // R01 결과 전체를 네트워크마다 변환합니다. R01이 배포 오류({ state: "INVALID" })면 빈 배열입니다.
 // 반환 [{ name, front_man, definition, input, peerRefs, mcp }]
 //   definition은 R01이 넘긴 정의 그대로(복사하지 않음)이며 스키마 검증에 씁니다.
-export function fromPublicList(result, definitions) {
+export function fromPublicList(result, definitions, links) {
   if (!isPlainObject(result) || !Array.isArray(result.networks)) return [];
   return result.networks.map((network) => ({
     name: isPlainObject(network) ? network.name : undefined,
     front_man: isPlainObject(network) ? network.front_man : undefined,
     definition: lookupDefinition(network, definitions),
-    ...toDefinitionInput(network, definitions),
+    ...toDefinitionInput(network, definitions, links),
   }));
 }
