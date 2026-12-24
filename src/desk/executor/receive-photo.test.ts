@@ -52,12 +52,13 @@ async function launch(t: TestContext, site: Site) {
 }
 
 type Change = (path: string, response: Response) => Promise<Response>;
-type Settings = { site?: Site; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
+type Settings = { site?: Site; both?: boolean; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
   inspect?: Change; same?: boolean; badScope?: boolean; noLocation?: boolean; unprepared?: boolean; noAgent?: boolean };
 
 async function scene(t: TestContext, options: Settings = {}) {
   const site = options.site ?? "SOCIAL";
   const local = await launch(t, site);
+  const frame = options.both && site === "SOCIAL" ? await launch(t, "VIDEO") : undefined;
   const { db } = local;
   const native = globalThis.fetch;
   const origin = siteOrigin(site);
@@ -68,8 +69,11 @@ async function scene(t: TestContext, options: Settings = {}) {
   const session = { site, origin, expires: Date.now() + 180_000, tab: "tab", session: "s", account: "a",
     space: 1, caseId: "case", person: "adult" };
   const url = origin + (site === "VIDEO" ? "/VIDEO/51" : "/PHOTO/17");
+  const frameSession = { ...session, site: "VIDEO" as const, origin: siteOrigin("VIDEO"), session: "frame" };
+  const context = (key: Site) => frame && key === "VIDEO" ? frameSession : session;
+  const server = (key: Site) => frame && key === "VIDEO" ? frame : local;
   const desk = startInvestigation({ ...session, type: "NCII", types: ["NCII"], region: "US", intimate: true,
-    subject: "SELF_ADULT", statement, addresses: options.noLocation ? [] : [url] }, () => session);
+    subject: "SELF_ADULT", statement, addresses: options.noLocation ? [] : [url] }, context);
   assert.ok("authorize" in desk);
   const config = localLimits();
   if (options.noAgent) config.limits.agent = config.maximum.agent = 0;
@@ -80,7 +84,8 @@ async function scene(t: TestContext, options: Settings = {}) {
   const q = createPublicLookup(desk, { config, propose: async ({ target }) => {
     counts.model++;
     return { action: "get_post_public", args: target };
-  }, photoScope: () => ({ ...session, ...local.scope, grant: options.badScope ? "different" : desk.access(site)?.grant.grant ?? "" }) });
+  }, photoScope: key => ({ ...context(key), ...server(key).scope,
+    grant: options.badScope ? "different" : desk.access(key)?.grant.grant ?? "" }) });
   t.after(() => { q.finish("STOP"); });
   const choice = options.noLocation ? { lookup: true, scope: "LIST", explore: true } as const :
     { lookup: true, scope: "TARGETS" } as const;
@@ -90,25 +95,26 @@ async function scene(t: TestContext, options: Settings = {}) {
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const target = new URL(url);
     const path = target.pathname;
-    if (target.origin !== origin || target.search || target.hash) { invalid.push("destination"); throw Error(); }
+    const peer = target.origin === origin ? local : target.origin === frameSession.origin ? frame : undefined;
+    if (!peer || target.search || target.hash) { invalid.push("destination"); throw Error(); }
     const picture = path.startsWith("/compare/");
     if (init.credentials !== "omit" || init.cache !== "no-store" || init.referrerPolicy !== "no-referrer" ||
         init.redirect !== (picture ? "error" : "manual")) invalid.push("policy");
     const headers = new Headers(init.headers);
     if (headers.has("cookie") || headers.has("x-demo-view") ||
-        headers.get("x-compare-scope") !== (picture ? local.scope.scope : null)) invalid.push("header");
+        headers.get("x-compare-scope") !== (picture ? peer.scope.scope : null)) invalid.push("header");
     headers.set("Origin", deskOrigin);
     const args = JSON.parse(String(init.body ?? "{}"));
     traffic.push({ path, args });
-    const raw = await native(local.origin + path, { ...init, headers });
+    const raw = await native(peer.origin + path, { ...init, headers });
     let reply = raw;
     if (path.endsWith(".network.json")) {
       const data = await raw.json();
-      data.tools[0].tools[0].url = origin + "/mcp";
+      data.tools[0].tools[0].url = target.origin + "/mcp";
       reply = Response.json(data);
     }
     Object.defineProperty(reply, "url", { value: url, configurable: true });
-    return options.inspect ? options.inspect(path, reply) : reply;
+    return options.inspect && peer === local ? options.inspect(path, reply) : reply;
   });
   let revision = 1;
   const device: DeviceModule = {
@@ -154,8 +160,47 @@ async function scene(t: TestContext, options: Settings = {}) {
   };
   const pictures = () => traffic.filter(event => event.path.startsWith("/compare/"));
   const match = (candidateRef: string, kind: "COPY" | "FACE_PAST" = "COPY") => q.match({ kind, candidateRef });
-  return { desk, db, session, q, counts, one, list, match, pictures, buffers, traffic, replace: () => revision++ };
+  return { desk, db, session, q, counts, one, list, match, pictures, buffers, traffic, replace: () => revision++,
+    expireScope: () => { local.scope.expiresAt = Date.now(); } };
 }
+
+test("a known local photo change discards the reply without stopping the other site", async t => {
+  for (const mode of ["ticket", "image", "material", "stream", "uncertain"]) await t.test(mode, async t => {
+    const { desk, q, match, counts, expireScope, replace } = await scene(t, { both: true, noLocation: true,
+      inspect: async (path, reply) => {
+        if (path === "/compare/ticket" && mode === "ticket") expireScope();
+        if (path !== "/compare/image") return reply;
+        if (mode === "material") replace();
+        if (mode === "image") expireScope();
+        if (mode === "stream") {
+          const reader = reply.body!.getReader();
+          t.mock.method(reply.body!, "getReader", () => {
+            expireScope();
+            return reader;
+          });
+        }
+        if (mode !== "uncertain") return reply;
+        const unavailable = new Response(null, { status: 503 });
+        Object.defineProperty(unavailable, "url", { value: reply.url });
+        return unavailable;
+      } });
+    assert.ok(q.approve("VIDEO", siteOrigin("VIDEO"), { lookup: true, scope: "LIST", explore: true }));
+    desk.request("COPY", copy);
+    await q.list("SOCIAL");
+    const ref = q.view().publicRefs[0];
+    assert.equal(await match(ref), undefined);
+    assert.deepEqual(desk.evidence(ref), hold);
+    assert.equal(counts.copy, 0);
+    if (mode === "uncertain") {
+      assert.equal((await q.list("VIDEO")).state, "STOP");
+      return;
+    }
+    assert.equal((await q.list("VIDEO")).state, "MATCH");
+    const next = q.view().publicRefs.find(id => desk.candidate(id)?.key[1] === "VIDEO")!;
+    assert.equal(await match(next), "MATCH");
+    assert.equal(counts.copy, 1);
+  });
+});
 
 for (const site of ["SOCIAL", "VIDEO"] as const) test(site + " exact location → ticket → image → K04 → recheck", async t => {
   const { desk, q, counts, one, match, pictures, traffic, buffers } = await scene(t, { site });

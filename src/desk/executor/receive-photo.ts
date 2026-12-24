@@ -108,7 +108,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       if (!sent) throw new PeerError("WITHDRAWN");
       const reply = await response;
       const expected = path === "ticket" ? "application/json" : "image/jpeg";
-      if (reply.url !== url || reply.redirected || reply.type === "opaqueredirect" || !ready()) {
+      if (reply.url !== url || reply.redirected || reply.type === "opaqueredirect") {
         void reply.body?.cancel().catch(() => {});
         throw new PeerError("ERROR");
       }
@@ -116,14 +116,24 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           reply.headers.get("cache-control") !== "no-store") {
         void reply.body?.cancel().catch(() => {});
         if (reply.status === 429) throw new PeerError("RATE_LIMIT");
-        if (reply.status === 409) desk.unavailable(row.candidate, version);
+        if (reply.status === 409 && ready()) desk.unavailable(row.candidate, version);
         if (reply.status === 409 || reply.status === 404) throw new PeerError("LOOKUP_FAILED");
         if (reply.status === 403) throw new PeerError("SITE_DENIED");
         throw new PeerError("ERROR");
       }
+      // The site responded normally, but the tab may no longer be allowed
+      // to receive these bytes. This is not an unknown transport outcome.
+      if (!ready()) {
+        void reply.body?.cancel().catch(() => {});
+        throw new PeerError("WITHDRAWN");
+      }
       const bytes = await readLimited(reply, path === "ticket" ? 1024 : imageCap[quality], timeout);
       ledger.transfer(0, bytes.length);
-      if (!ready() || (path === "image" && !allowedImage(bytes, quality))) {
+      if (!ready()) {
+        bytes.fill(0);
+        throw new PeerError("WITHDRAWN");
+      }
+      if (path === "image" && !allowedImage(bytes, quality)) {
         bytes.fill(0);
         throw new PeerError("ERROR");
       }
@@ -207,6 +217,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     return work.completed;
   } catch (error) {
     if (error instanceof PeerError && error.code === "MODEL_CHANGE") throw error;
+    if (error instanceof PeerError && error.code === "WITHDRAWN") return failure("HOLD");
     if (error instanceof Blocked && ready() && ledger.extension(error.reason.limit)) return "PAUSED";
     if (!life.aborted && error instanceof PeerError &&
         (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED" || error.code === "ERROR")) throw error;
