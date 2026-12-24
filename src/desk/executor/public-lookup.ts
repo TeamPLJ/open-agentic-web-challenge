@@ -208,6 +208,10 @@ export function createPublicLookup(desk: Desk, options: Options) {
       if (page) desk.receivePage(site, page, undefined);
       if (error instanceof Blocked) return error.reason;
       channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
+      if (page && error instanceof PeerError && error.code === "PAGE_REJECTED") {
+        channel.message = "The page is invalid or expired. The remaining posts on this site are unchecked.";
+        return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
+      }
       if (error instanceof PeerError && error.code === "RATE_LIMIT") {
         channel.blocked = "RATE_LIMIT";
         ledger.limit(site);

@@ -1,6 +1,7 @@
 import { exact, positive, record, validSite, versioned, key, type Site, type Versioned } from "./common.ts";
 
 export const pageTool = "list_public_posts";
+export const pageRejected = { code: -32602, message: "Invalid or expired page" } as const;
 export const pageLimit = 10;
 const token = "^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$";
 export const pageSchema = {

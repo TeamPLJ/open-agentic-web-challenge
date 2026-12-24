@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs'
-import { pageTool, pageSchema } from '../public-page.ts'
+import { pageTool, pageSchema, pageRejected } from '../public-page.ts'
 import { publicPage } from './public-pages.ts'
 import { exact, record, type Row, type Site } from '../common.ts'
 import { body, fail, json, type Req, type Res } from './http.ts'
@@ -78,7 +78,7 @@ async function mcp(req: Req, res: Res, { origin, desk, db }: Context, options: O
     if (tool) value = tool(db.rows())
     else {
       const page = publicPage(db, source ?? '', params.arguments)
-      if (!page) return error(id, -32602, 'Invalid or expired page')
+      if (!page) return error(id, pageRejected.code, pageRejected.message)
       value = page
     }
   } catch {

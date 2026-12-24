@@ -3,9 +3,9 @@ import type { LookupFailure } from "../../runtime/engine/next-action.ts";
 import { checkPublicNetworks } from "../../runtime/network/index.mjs";
 import { createPeerSession } from "../../runtime/peer/session.mjs";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
-import { pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
+import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
 
-export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | LookupFailure;
+export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "PAGE_REJECTED" | "WITHDRAWN" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
   constructor(code: PeerFailure, message = "Could not verify this site’s response. Further calls are on hold.") {
@@ -165,6 +165,12 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     const raw = await exchange(method, mcpUrl, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     if (id === undefined) return {};
     const reply: unknown = JSON.parse(raw);
+    // Only a rejection bound to this page call is conclusive. An arbitrary
+    // invalid-params error or a different request ID is still uncertain.
+    if (method === "tools/call" && params?.name === pageTool &&
+        exact(reply, ["jsonrpc", "id", "error"]) && reply.jsonrpc === "2.0" && reply.id === id &&
+        exact(reply.error, ["code", "message"]) && reply.error.code === pageRejected.code &&
+        reply.error.message === pageRejected.message) throw new PeerError("PAGE_REJECTED");
     if (!exact(reply, ["jsonrpc", "id", "result"]) || reply.jsonrpc !== "2.0" ||
         reply.id !== id || !record(reply.result)) throw invalid();
     return reply.result;

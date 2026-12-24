@@ -1349,6 +1349,48 @@ test("two public catalogs yield only current opaque references, including both 1
   assert.equal(reads.view().publicRefs.length, 6);
 });
 
+test("an expired page holds only its list and the other site's approved work continues", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { reads, desk, contexts, sent } = await open(t, { addresses: [] });
+  for (const site of ["VIDEO", "SOCIAL"] as const) {
+    contexts.get(site)!.expires = now + 180_000;
+    assert.ok(reads.approve(site, siteOrigin(site), explore));
+  }
+  const choose = async () => assert.fail("the model must not choose pages");
+  assert.equal((await reads.list("VIDEO", 2)).state, "MATCH");
+  now += 60_000;
+  assert.equal((await reads.step(choose)).state, "REPLAN");
+  assert.equal(desk.pageState("VIDEO"), "HOLD");
+  assert.equal((await reads.list("VIDEO")).state, "STOP");
+  assert.equal((await reads.step(choose)).state, "MATCH");
+  assert.equal(desk.pageState("SOCIAL"), "DONE");
+  assert.deepEqual(sent().map(call => call.site), ["VIDEO", "VIDEO", "SOCIAL"]);
+  assert.equal(reads.report().used.remote, 13);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.ok(reads.progress().unchecked.some(item => item.site === "VIDEO"));
+});
+
+test("an unverified page error still holds all calls", async t => {
+  for (const change of ["id", "code", "message", "extra", "status"]) await t.test(change, async t => {
+    const { reads, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (!c.body?.params?.arguments?.cursor) return r;
+      const error = { code: change === "code" ? -32603 : -32602,
+        message: change === "message" ? "Other failure" : "Invalid or expired page" };
+      const id = change === "id" ? "wrong" : c.body.id;
+      return received(r.url, { jsonrpc: "2.0", id, error, ...(change === "extra" ? { result: {} } : {}) },
+        change === "status" ? 503 : 200);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    await reads.list("VIDEO", 2);
+    assert.equal((await reads.list("VIDEO")).state, "HOLD");
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.equal(sent().length, 2);
+  });
+});
+
 test("the executor resumes pages after setup with no model call and charges once per page", async t => {
   const { reads, calls, sent } = await open(t, { config: settings(5, 9), addresses: [] });
   reads.approve("VIDEO", video, explore);
