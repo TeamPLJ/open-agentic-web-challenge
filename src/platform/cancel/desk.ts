@@ -12,8 +12,7 @@ export type Scope = {
   registration: string; requestId: string; receiptId: string
 }
 
-// A local test boundary only. D05 does not issue a cancellation authority.
-// Neither a notification nor a protection grant can be converted here.
+// P14 alone issues the live authority. D05 and notifications never enter this path.
 export type CancellationAuthority = {
   scope: Scope; purpose: 'CANCEL'; active: true; grant: string
 }
@@ -35,16 +34,43 @@ function sameScope(a: Scope, b: Scope): boolean {
     a.requestId === b.requestId && a.receiptId === b.receiptId
 }
 
+const livePrefix = 'CANCEL_'
+const unused = new WeakSet<CancellationAuthority>()
+
+function activeRegistration(scope: Scope, current: Lookup) {
+  return matchesReceipt(current, scope.site, scope.registration, scope.requestId, true) &&
+    'receiptId' in current && current.receiptId === scope.receiptId
+}
+
+// The tab keeps the original object for D12/R09. Only that object can issue a QC number, once.
+export function issueCancellationAuthority(
+  scope: Scope, current: Lookup, consented: boolean, pending: boolean,
+): CancellationAuthority | undefined {
+  try {
+    if (consented !== true || pending !== false || !hasData(scope, scopeKeys) ||
+        Reflect.ownKeys(scope).length !== scopeKeys.length) return
+    const saved = Object.freeze({ ...scope })
+    if (!sameScope(scope, saved) || !activeRegistration(saved, current)) return
+    const grant = livePrefix + crypto.randomUUID()
+    if (grant === saved.requestId || grant === saved.receiptId) return
+    const authority: CancellationAuthority = Object.freeze({ scope: saved, purpose: 'CANCEL', active: true, grant })
+    unused.add(authority)
+    return authority
+  } catch { return }
+}
+
 export function cancellationFromDesk(
   scope: Scope, current: Lookup, authority: CancellationAuthority | null,
   consented: boolean, pending: boolean, issue: () => unknown,
 ): Cancellation | Stop {
   try {
+    // Standalone callers supply their own identifiers. A copy of a live grant cannot be used here.
+    if (authority && hasData(authority, ['grant']) && typeof authority.grant === 'string' &&
+        authority.grant.startsWith(livePrefix) && !unused.delete(authority)) return stop()
     if (!authority || !hasData(authority, ['active', 'purpose', 'grant', 'scope']) ||
         authority.active !== true || authority.purpose !== 'CANCEL' ||
         !identifier(authority.grant) || !sameScope(scope, authority.scope) ||
-        !matchesReceipt(current, scope.site, scope.registration, scope.requestId, true) ||
-        !('receiptId' in current) || current.receiptId !== scope.receiptId) return stop()
+        !activeRegistration(scope, current)) return stop()
     const reserved = [scope.requestId, scope.receiptId, authority.grant]
     const result = prepareCancellation({ site: scope.site, purpose: 'CANCEL', registration: scope.registration,
       enabled: true, consented, pending }, issue)

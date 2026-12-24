@@ -1,4 +1,5 @@
 import { purposeUsage } from "../../executor/purpose-usage.ts";
+import { protectionPanel } from "./protection-panel.ts";
 import { restoreReports } from "./status-panel.ts";
 import { newCaseId } from "../../start/case-id.ts";
 import { decideRoute } from "../../start/decide-route.ts";
@@ -39,10 +40,18 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     let pending: OpenCapture | undefined;
     const restoreUsage = purposeUsage(true, () => true, 0);
     let restore: ReturnType<typeof restoreReports> | undefined;
+    const manage = element<HTMLButtonElement>("#manage-protection");
+    let protection: ReturnType<typeof protectionPanel> | undefined;
+    const generalUsage = purposeUsage(false, () => true, 12);
+    manage.onclick = () => {
+      if (restore || protection || manage.disabled) return;
+      protection = protectionPanel(element("#protection"), caseId ?? newCaseId(), sessions,
+        lookup?.usage ?? generalUsage, () => session.resetSignal(), runtime);
+    };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
     // R04 answers RESET only for a real change: a first key or the same values again keep them.
-    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); });
+    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); });
 
     function clearCapture() {
       reading?.abort();
@@ -58,6 +67,9 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       creation.value = "";
       updateDeclaration();
       clearCapture();
+      protection?.close();
+      protection = undefined;
+      manage.disabled = false;
       restore?.close();
       restore = undefined;
       lookup?.end();
@@ -76,6 +88,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     function open(resume: boolean) {
       form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
+      manage.disabled = route.route === "RESTORE";
       if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
@@ -207,6 +220,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         const explore = scope === "LIST" || data.has("explore-" + key);
         permissions.set(key, { lookup: true, scope: explore ? "LIST" : "TARGETS", explore });
       }
+      protection?.close();
+      protection = undefined;
       lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;

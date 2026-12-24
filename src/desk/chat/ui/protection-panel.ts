@@ -1,0 +1,174 @@
+import type { Site } from "../../../platform/common.ts";
+import { settleDirectRejection, settleStatusReply } from "../../../runtime/recover/settle-status-reply.ts";
+import type { CancelScope, CancelViewer } from "../../../runtime/read/cancel-reply.ts";
+import type { StatusReply } from "../../../runtime/recover/types.ts";
+import type { WriteOutcome } from "../../../runtime/outcome/judge-write-outcome.ts";
+import { siteOrigin } from "../../executor/public-lookup.ts";
+import type { purposeUsage } from "../../executor/purpose-usage.ts";
+import type { LoginMap } from "../../restore/status-channel.ts";
+import { protectionStatus, selectedRegistration } from "../../restore/protection-status.ts";
+import { cancelFlow } from "../../write/cancel-flow.ts";
+import { protectionPort } from "../../write/protection-channel.ts";
+import type { ResetSignal } from "../../write/send-write.ts";
+import type { Runtime } from "./lookup-panel.ts";
+
+const names = { SOCIAL: "Weave", VIDEO: "Frame" };
+type Rejection = { sequence: number; viewer: CancelViewer } & ({ outcome: WriteOutcome } | { reply: StatusReply });
+function note(text: string) {
+  const item = document.createElement("p");
+  item.textContent = text;
+  return item;
+}
+function button(label: string, click: () => void) {
+  const el = document.createElement("button");
+  el.type = "button";
+  el.textContent = label;
+  el.onclick = () => { if (el.isConnected && !el.disabled) click(); };
+  return el;
+}
+
+export function protectionPanel(root: HTMLElement, caseId: string, sessions: LoginMap, usage: ReturnType<typeof purposeUsage>,
+    resetSignal: () => ResetSignal, runtime?: Runtime) {
+  const peer = runtime?.drafts?.siteWindow;
+  const status = protectionStatus(usage);
+  let selection: AbortController | undefined;
+  let reserve: ReturnType<typeof protectionPort>["reserve"] | undefined;
+  let sequence = 0;
+  const flow = cancelFlow({ usage, resetSignal, remaining: 12, restored: false,
+    reserve: (...args) => reserve?.(...args) ?? Promise.resolve(undefined) });
+  const area = document.createElement("article");
+  area.setAttribute("aria-live", "polite");
+  const show = (message: string, ...controls: HTMLElement[]) => area.replaceChildren(note(message), ...controls);
+  function reset() {
+    selection?.abort();
+    selection = undefined;
+    reserve = undefined;
+    flow.withdraw();
+    show("Select a registration again. Previous permissions have ended.");
+  }
+  async function select(site: Site) {
+    reset();
+    const target = peer?.(site);
+    const login = sessions.get(site);
+    const origin = siteOrigin(site);
+    if (!peer || !target || target.closed || !login || login.origin !== origin || login.site !== site ||
+        !Number.isSafeInteger(login.expires) || Date.now() >= login.expires) {
+      const open = runtime?.openPeer;
+      return show("Sign in to the demo site as a viewer. Choose the site again after connecting.",
+        ...(open ? [button("Open " + names[site], () => open(site, origin))] : []));
+    }
+    const saved = { ...login };
+    const { account, session, space } = saved;
+    const resetAtStart = resetSignal();
+    selection = new AbortController();
+    const { signal } = selection;
+    const current = () => {
+      const live = sessions.get(site);
+      return !signal.aborted && !resetAtStart.fired() && peer(site) === target && !target.closed && !!live &&
+        live.account === account && live.session === session && live.space === space && live.tab === saved.tab &&
+        live.site === site && live.origin === origin && live.expires === saved.expires && Date.now() < saved.expires;
+    };
+    const expire = () => { if (!signal.aborted) reset(); };
+    const timer = setTimeout(expire, Math.min(2147483647, saved.expires - Date.now()));
+    signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
+    void resetAtStart.once.then(expire);
+    const port = protectionPort(peer, saved, site);
+    reserve = port.reserve;
+    show("Choose one registration in the " + names[site] + " window. Your list stays there.");
+    target.focus();
+    const selected = selectedRegistration(await port.read({ kind: "choose" }, signal), saved, site, caseId);
+    if (!current()) return expire();
+    if (!selected) return show("No registration shared. Nothing sent.");
+    const { reason } = selected;
+    const scope: CancelScope = selected.scope;
+    const { registration, protectionRequestId, protectionReceiptId } = scope;
+    const title = names[site] + " · " + registration;
+    const attempt = () => flow.attempts().find(e => e.attempt.requestId === scope.cancelRequestId &&
+      e.attempt.account === account && e.attempt.site === site && e.attempt.target === registration &&
+      e.protectionRequestId === protectionRequestId && e.protectionReceiptId === protectionReceiptId)?.attempt;
+    const checkButton = () => button("Check " + (scope.cancelRequestId && !rejection ? "cancellation" : "protection") +
+      " once", () => { void check().catch(expire); });
+    let rejection: Rejection | undefined;
+    function ask(message: string) {
+      const number = (!rejection && scope.cancelRequestId) || protectionRequestId;
+      show(title + " · " + message, note("Allow one status check for " + number + " on " + siteOrigin(site) + "?"), checkButton());
+    }
+    async function check() {
+      if (!current()) return expire();
+      flow.withdraw();
+      const qc = !!scope.cancelRequestId && !rejection;
+      const contextSequence = ++sequence;
+      show("Checking the selected number…");
+      const result = await status.check(scope, qc ? "CANCEL" : "PROTECT", port, signal, current, qc ? attempt() : undefined);
+      if (!current()) return expire();
+      if (!result) return ask("Result unconfirmed. Do not resend.");
+      if (result.kind === "blocked" || result.kind === "failed") {
+        if (result.kind === "failed" && result.retry) return ask("No confirmed result. You can check once more.");
+        return show(title + " · Check directly on the site. Do not resend.");
+      }
+      const known = attempt();
+      const base = { registration, account, protectionRequestId, protectionReceiptId,
+        scope, attempt: known, readOnly: !known, history: "UNKNOWN" as const };
+      if (result.kind === "cancellation") {
+        const { viewer, reply } = result;
+        const settled = settleStatusReply({ ...base, viewer, reply });
+        if (settled.history === "RESOLVED" && "receiptId" in reply)
+          return show(title + " · Cancellation confirmed. Receipt " + reply.receiptId);
+        if (!settled.rejection) return ask("Cancellation pending. Do not resend.");
+        rejection = { viewer, reply, sequence: ++sequence };
+        return ask("Cancellation was not processed. Check the original protection before a new request.");
+      }
+      const { context, tag } = result;
+      if (!context.receipt.enabled) return show(title + " · Protection is inactive. This does not confirm a cancellation request.");
+      if (context.pending) return show(title + " · Cancellation pending. Select this registration again to check the cancellation number.");
+      if (rejection) {
+        const viewer = rejection.viewer;
+        const input = { ...base, viewer, current: context, currentViewer: result.viewer,
+          cancelSequence: rejection.sequence, contextSequence };
+        const settled = "outcome" in rejection ? settleDirectRejection({ ...input, outcome: rejection.outcome })
+          : settleStatusReply({ ...input, reply: rejection.reply });
+        if (settled.holdCancel !== false) return expire();
+      }
+      if (!reason) return expire();
+      const original = { caseId, site, account, session, registration, requestId: protectionRequestId, receiptId: protectionReceiptId };
+      const consent = button("Consent to cancellation", () => {
+        const draft = flow.prepare({ scope: original, reason, context, tag, valid: current,
+          expiresAt: Math.min(Date.now() + 120000, saved.expires) }, true);
+        if (!draft) return expire();
+        const approve = button("Approve cancellation", async () => {
+          if (!current()) return expire();
+          show(title + " · Checking the reservation…", withdraw);
+          const sent = await flow.approve(draft);
+          if (!current()) return expire();
+          if (sent.state === "STOP") return show(title + " · Nothing sent. Check the registration again.");
+          scope.cancelRequestId = sent.requestId;
+          rejection = undefined;
+          const { outcome } = sent;
+          if ("response" in outcome) return show(title + " · Cancellation confirmed. Receipt " + outcome.response.receiptId);
+          if (outcome.state === "REJECTED") {
+            const viewer: CancelViewer = { caseId, account, session, site, registration, space, role: "VIEWER",
+              owner: account, epoch: scope.epoch };
+            rejection = { viewer, outcome, sequence: ++sequence };
+            return ask("Cancellation refused (" + outcome.code + "). Check protection again.");
+          }
+          ask("Cancellation result unknown. Do not resend.");
+        });
+        const withdraw = button("Withdraw cancellation consent", () => {
+          flow.withdraw();
+          if (!approve.isConnected) show("Consent ended. Check the site for any attempted request.");
+          else ask("Consent ended.");
+        });
+        show(title + " · " + reason + " · This ends protection and clears pending alerts for this registration only.",
+          note("Send to " + origin + " · " + JSON.stringify(draft.body)), approve, withdraw);
+      });
+      show(title + " · Protection is active. Cancellation ends this registration and its alerts only.", consent);
+    }
+    ask("No permission or approval yet.");
+  }
+  const sites = (["SOCIAL", "VIDEO"] as const).map(site => button("Choose on " + names[site] + " (" + siteOrigin(site) + ")",
+    () => { void select(site).catch(reset); }));
+  root.hidden = false;
+  root.replaceChildren(note("Manage demo protection. Connect to one fictional site to select your registration. No real report or cancellation."),
+    ...sites, area);
+  return { reset, close() { reset(); root.replaceChildren(); root.hidden = true; } };
+}
