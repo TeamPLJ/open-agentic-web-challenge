@@ -74,7 +74,9 @@ export function protectionStatus(usage: ReturnType<typeof purposeUsage>) {
     if (isLookupFailure(reply)) {
       const code = history === "NOT_FOUND" ? history : reply.code;
       histories.set(key, code);
-      return { kind: "failed", retry: code === "NOT_FOUND" ? !!attempt && !action.manualRecheck : !retry } as const;
+      const left = usage.statusState(site, requestId);
+      const canRetry = left.statusReads > 0 && (code === "NOT_FOUND" ? !!attempt && !left.rechecked : !left.retries);
+      return { kind: "failed", retry: canRetry } as const;
     }
     if (purpose === "PROTECT") {
       if (!tag || !isCancelContext(reply, scope, live)) return;

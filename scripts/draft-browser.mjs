@@ -253,6 +253,9 @@ async function forward(route) {
     assert.equal(JSON.parse(body.toString()).enabled, false);
     return route.fulfill({ status:412, json:{error:"CHANGED"} });
   }
+  if (cancellation && !notices && pathname.endsWith("/work/status") &&
+      JSON.parse(body.toString()).code === "AWAITING_CLOSE" && [2, 5].includes(statusReads.length))
+    body = Buffer.from(JSON.stringify({code: "LOOKUP_FAILED"}));
   if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
@@ -396,10 +399,18 @@ try {
       await page.getByText(/Cancellation result unknown/).waitFor();
       assert.equal(cancelSends.length, 1);
       await click("Check cancellation once");
+      await page.getByText(/You can check once more/).waitFor();
+      const coverage = await page.locator("#case-report").innerText();
+      assert.match(coverage, /Current coverage unconfirmed/);
+      assert.doesNotMatch(coverage, /Cancellation pending|Active at last check/);
+      await click("Check cancellation once");
       await page.getByText(/Waiting for cancellation delivery/).waitFor();
       await click("Check cancellation once");
       await page.getByText(/Waiting for cancellation delivery/).waitFor();
       await page.locator("#case-report").getByText("Cancellations: 1 sent, 0 confirmed, 0 rejected, 1 unknown").waitFor();
+      await click("Check cancellation once");
+      await page.getByText(/Check directly on the site/).waitFor();
+      assert.equal(await page.getByText("Check cancellation once").count(), 0);
       assert.equal(cancelSends.length, 1);
       alarmTime = Date.now() + 121000;
       peers.get(weave).inbox.runDueCancellations();
@@ -420,7 +431,7 @@ try {
       assert.equal(cancelSends.length, 2);
       assert.equal(new Set(cancelSends.map(x => x.requestId)).size, 2);
       assert.deepEqual(statusReads.map(x => x.id), [submissions[0].requestId,
-        cancelSends[0].requestId, cancelSends[0].requestId, ...cancelSends.map(x => x.requestId)]);
+        ...Array(4).fill(cancelSends[0].requestId), ...cancelSends.map(x => x.requestId)]);
       assert.deepEqual([lookups, reports, errors], [[], [], []]);
       console.log("PASS Separate approvals, unused reservation closure, fresh QP, lost QC reply and read-only recovery without resending.");
     }
@@ -474,13 +485,18 @@ async function runReferences(page, click) {
   await click("Approve PROTECT");
   await area.getByText(/Do not resend/).first().waitFor();
   assert.equal(statusReads.length, 0);
+  failManifest = true;
+  await click("Check original number");
+  await page.locator("#case-report").getByText(/Last check unsuccessful/).waitFor();
+  assert.equal(failManifest, false);
+  assert.equal(statusReads.length, 0);
   await click("Check original number");
   await area.getByText(/Demo receipt/).first().waitFor();
   assert.deepEqual(statusReads, [{path: "/local/80/work/status", id: submissions[0].requestId}]);
   const summary = page.locator("#case-report");
   await summary.getByText("Reports: 0 sent").waitFor();
   await summary.getByText("Protection requests: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
-  assert.doesNotMatch(await summary.innerText(), /Active at last check|1 submitted/);
+  assert.doesNotMatch(await summary.innerText(), /Active at last check|1 submitted|Last check unsuccessful/);
   await allow(hash);
   await click("Prepare HASH");
   await click("Approve HASH");
@@ -700,6 +716,7 @@ async function runReports(page, click, social, video) {
       // Let requests triggered by the redraw reach the route handler.
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       assert.deepEqual(errors, []);
+      assert.doesNotMatch(await panel.innerText(), /Investigation paused/);
       assert.deepEqual(lookups, ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
       assert.deepEqual(statusReads, []);
       assert.equal(reports.length, total);

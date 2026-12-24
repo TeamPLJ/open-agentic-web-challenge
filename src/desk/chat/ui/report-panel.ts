@@ -50,7 +50,7 @@ export function drawReport(report: ReportView, details?: CaseDetails): Node[] {
   if (details && !report.received.sends?.REPORT) sends.unshift("Reports: 0 sent");
   const coverage = details?.protections.map(p => (p.site === "VIDEO" ? "Frame" : "Weave") + " · " + p.registration + " · " + ({
     ACTIVE: "Active at last check", INACTIVE: "Inactive at last check",
-    CANCELLED: "Cancellation confirmed", PENDING: "Cancellation pending. Current coverage unconfirmed.",
+    CANCELLED: "Cancellation confirmed", PENDING: "Current coverage unconfirmed. Check protection on the site.",
   })[p.state]) ?? [];
   if (report.received.sends?.PROTECT?.confirmed)
     coverage.push("A protection receipt alone does not verify current coverage.");

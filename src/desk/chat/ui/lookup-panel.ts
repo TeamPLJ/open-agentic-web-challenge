@@ -133,7 +133,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       area.append(button("End investigation", stop));
     }
     warning.textContent = notes.join("\n");
-    summary?.progress(stats, report, viewing || !!message);
+    summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
