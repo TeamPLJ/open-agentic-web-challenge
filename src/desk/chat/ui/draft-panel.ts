@@ -8,7 +8,9 @@ import { reportChannel } from "../../drafting/report-channel.ts";
 import { reportFlow } from "../../write/report-flow.ts";
 import type { ReadLedger } from "../../executor/read-ledger.ts";
 import type { ResetSignal } from "../../write/send-write.ts";
-import { originalReport, describeDelivery } from "../../card/report-delivery.ts";
+import { reportRows } from "./status-panel.ts";
+import type { LoginMap } from "../../restore/status-channel.ts";
+import { originalReport } from "../../card/report-delivery.ts";
 import { element } from "./panel.ts";
 
 export type DraftRuntime = {
@@ -60,7 +62,7 @@ function button(text: string, action: () => void) {
 }
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
-  resetSignal: () => ResetSignal, runtime?: DraftRuntime) {
+  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
@@ -70,16 +72,18 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   const stopped = new Set<string>();
   function changed() { queueMicrotask(() => { if (!closed) draw(running); }); }
   const reports = reportFlow({ remaining: runtime?.reportLimit ?? 12, usage: ledger.purposes,
-    availableMs: ledger.availableMs, resetSignal, changed });
+    availableMs: ledger.remainingMs, resetSignal, changed });
+  const statuses = reportRows({sessions, peer: runtime?.siteWindow, usage:ledger.purposes, restored:false, changed});
   const book = draftBook(desk, {
-    occupied: target => reports.attempts().some(e => e.attempt.target === target),
+    occupied: reports.occupied,
     number: channel && (async (view, signal) => {
-      if (reports.attempts().some(({attempt}) => attempt.account === view.account &&
-          attempt.target === view.service + "/" + view.postId)) return;
+      if (reports.occupied(view.service + "/" + view.postId)) return;
+      const ms = ledger.remainingMs();
+      if (ms <= 0) return;
       const action = { site: view.site, purpose: "REPORT" as const, requestId: "",
-        expires: Date.now() + ledger.availableMs(), valid: () => !signal.aborted && !view.signal.aborted };
-      if (!ledger.purposes.prepare(action, "session") || !ledger.purposes.prepare(action, "number")) return;
-      return channel.number(view, signal);
+        expires: Date.now() + ms, valid: () => ledger.remainingMs() > 0 && !signal.aborted && !view.signal.aborted };
+      if (!ledger.purposes.prepare(action, "session")) return;
+      return channel.number(view, signal, () => ledger.purposes.prepare(action, "number"), ms);
     }),
     issue: runtime?.issue, suggest: runtime?.suggest,
     preview: async (where, signal) => {
@@ -107,15 +111,38 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   function showDeliveries() {
-    for (const row of reports.attempts()) {
+    const attempts = reports.attempts().filter(row => {
+      const { site, account } = row.attempt;
+      if (site !== "VIDEO" && site !== "SOCIAL") return false;
+      const login = sessions.get(site);
+      return !login || (account === login.account && login.space === row.space);
+    });
+    for (const row of attempts) {
       const { requestId, target } = row.attempt;
       const delivery = originalReport(row);
-      const state = !row.result ? "Sending…" : delivery ? describeDelivery(delivery) : "Inconsistent report record. Check on the site.";
+      const { site, caseId } = row.attempt;
+      if (site !== "VIDEO" && site !== "SOCIAL") continue;
+      const pair = { site, requestId } as const;
       const line = node("article");
       line.dataset.request = requestId;
-      line.append(node("strong", target + " · Demo report"), node("p", state), node("p", "Original number · " + requestId));
+      line.append(node("strong", target + " · Demo report"), node("p", "Original number · " + requestId));
+      if (!row.result) line.append(node("p", "Sending…"));
+      else if (!delivery) line.append(node("p", "Inconsistent report record. Check on the site."));
+      else {
+        statuses.draw(line, caseId, pair, row);
+        const latest = statuses.value(pair);
+        if (latest && reports.canRelease(row.attempt, latest.entry))
+          line.append(button("Review a new draft", () => {
+            if (statuses.value(pair) !== latest || !book.allowed(site)) return;
+            reports.release(row.attempt, latest.entry);
+            const ref = book.review().list.find(i => i.target === target)?.ref;
+            if (ref) book.discardNumber(ref, requestId);
+            void prepare(site, true);
+          }));
+      }
       area.append(line);
     }
+    statuses.save(area, attempts);
   }
 
   function draw(busy: boolean) {
@@ -137,7 +164,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         allow.disabled = running;
         area.append(allow);
       } else {
-        area.append(button("Withdraw " + names[site] + " preparation", () => { book.withdraw(site); draw(running); }));
+        area.append(button("Withdraw " + names[site] + " preparation", () => { statuses.stop(); book.withdraw(site); draw(running); }));
         const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site, true));
         again.disabled = checking.has(site) || busy;
         area.append(again);
@@ -169,7 +196,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
     const counts: Record<string, number> = {};
     for (const item of list) {
-      if (attempts.some(e => e.attempt.target === item.target)) continue;
+      if (reports.occupied(item.target)) continue;
       counts[item.outcome] = (counts[item.outcome] ?? 0) + 1;
     }
     area.append(node("p", "Ready: " + (counts?.READY ?? 0) + " · Waiting: " + (counts?.WAITING ?? 0) +
@@ -177,7 +204,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       " · Excluded: " + (counts?.EXCLUDED ?? 0)));
     for (const item of list) {
       const { site, ref, target, version } = item;
-      if (!book.allowed(site) || attempts.some(e => e.attempt.target === target)) continue;
+      if (!book.allowed(site) || reports.occupied(target)) continue;
       const box = node("article");
       box.dataset.target = target;
       box.append(node("strong", names[site] + " · " + target + " · v" + version),
@@ -214,7 +241,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             if (!active) return;
             const { once, binding, body, signal, grantRecord, expiresAt, preview } = active;
             if ("kind" in body || !preview.peer || preview.peer.closed || runtime?.siteWindow(site) !== preview.peer) return;
-            return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview };
+            return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview, space: preview.space };
           }
           void reports.submit(read, async signal => {
             const current = read();
@@ -281,8 +308,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     area.append(form);
   }
 
-  return { draw, close() {
+  return { draw, stop: statuses.stop, reset() {
+    statuses.stop();
+    book.withdraw("SOCIAL");
+    book.withdraw("VIDEO");
+  }, close() {
     closed = true;
+    statuses.close();
     book.close();
     area.replaceChildren();
     area.hidden = true;

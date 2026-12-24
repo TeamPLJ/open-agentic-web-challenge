@@ -1,3 +1,5 @@
+import { purposeUsage } from "../../executor/purpose-usage.ts";
+import { restoreReports } from "./status-panel.ts";
 import { newCaseId } from "../../start/case-id.ts";
 import { decideRoute } from "../../start/decide-route.ts";
 import { readCapture, type OpenCapture } from "../../capture/read-capture.ts";
@@ -34,10 +36,12 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     let desk: ReturnType<typeof startInvestigation> | undefined;
     let reading: AbortController | undefined;
     let pending: OpenCapture | undefined;
+    const restoreUsage = purposeUsage(true, () => true, 0);
+    let restore: ReturnType<typeof restoreReports> | undefined;
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
     for (const selector of ["#settings-form", "#key-form"]) {
-      element(selector).addEventListener("submit", () => lookup?.changeSettings());
+      element(selector).addEventListener("submit", () => { lookup?.changeSettings(); restore?.stop(); });
     }
 
     function clearCapture() {
@@ -54,6 +58,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       creation.value = "";
       updateDeclaration();
       clearCapture();
+      restore?.close();
+      restore = undefined;
       lookup?.end();
       lookup = undefined;
       desk = undefined;
@@ -70,6 +76,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     function open(resume: boolean) {
       form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
+      if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
         return;
@@ -200,7 +207,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         const explore = scope === "LIST" || data.has("explore-" + key);
         permissions.set(key, { lookup: true, scope: explore ? "LIST" : "TARGETS", explore });
       }
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), runtime);
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });

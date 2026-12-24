@@ -105,7 +105,7 @@ function prepareReport(x, port, current) {
     const view = checkView(await response.json(), site, false)
     const owner = demoAccounts.find(a => a.role === 'VIEWER' && a.alias === view.alias)
     const latest = post(view)?.reportTag
-    if (signal.aborted || !owner || owner.account !== account || !latest || (tag && latest !== tag) ||
+    if (!response.headers.get("ETag") || signal.aborted || !owner || owner.account !== account || !latest || (tag && latest !== tag) ||
         response.headers.get('X-Local-Account') !== account || response.headers.get('X-Local-Session') !== session ||
         !matches(view) || !matches(current())) throw Error()
     tag = latest
@@ -113,7 +113,15 @@ function prepareReport(x, port, current) {
   port.onmessage = async ({ data }) => {
     if (data === 'close') return close()
     try {
-      if (data?.id !== id || !ticket || Date.now() >= ticket.expiresAt) throw Error()
+      if (data?.id !== id) throw Error()
+      if (stage === 'prepared' && data.type === 'issue' && matches(current())) {
+        stage = 'busy'
+        ticket = await (await fetchLocal('report-number', {})).json()
+        if (!matches(current()) || signal.aborted) throw Error()
+        stage = 'issued'
+        return reply('number', ticket)
+      }
+      if (!ticket || Date.now() >= ticket.expiresAt) throw Error()
       // A neighbouring post can briefly suspend the viewer while /state reloads.
       // P08 still verifies this post's own tag after reading the complete body.
       if (!current()) {
@@ -143,10 +151,8 @@ function prepareReport(x, port, current) {
     epoch = view.epoch
     alias = view.alias
     await check()
-    ticket = await (await fetchLocal('report-number', {})).json()
-    if (!matches(current()) || signal.aborted) throw Error()
-    stage = 'issued'
-    reply('number', ticket)
+    stage = 'prepared'
+    reply('prepared', true)
   })().catch(fail)
 }
 

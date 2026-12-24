@@ -1,22 +1,20 @@
 import { randomUUID } from 'node:crypto'
-import { key, type Service, type Versioned } from '../common.ts'
+import { key, type Service } from '../common.ts'
 import type { Report } from '../draft/index.ts'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { services } from '../forms/index.ts'
-import type { Delivery } from './delivery.ts'
+import type { Delivery, ReportTarget } from './delivery.ts'
 import { REPORT_PREFIX } from './index.ts'
 
 // The demo has one static edition of the forms for each service. A tag covers
 // all supported reasons for that service. No reason is sent at number issue.
 const formRevision: Record<Service, number> = { VIDEO: 1, PROFILE: 1, PHOTO: 1 }
-type Target = Versioned & { formRevision: number; reportTag: string }
-type Login = { id: string; account: string; epoch: number; targets: Map<string, Target> }
+type Login = { id: string; account: string; epoch: number; targets: Map<string, ReportTarget> }
 export type Issued = {
   account: string
   loginId: string
   epoch: number
-  target: Target
-  expiresAt: number
+  reportTag: string
   state: Delivery
 }
 
@@ -62,7 +60,7 @@ export class ReportNumbers {
       return login
   }
 
-  current(target: Target) {
+  #current(target: ReportTarget) {
     return target.formRevision === formRevision[target.service] && this.#db.find(target)?.version === target.version
   }
 
@@ -70,15 +68,15 @@ export class ReportNumbers {
     const login = this.#login(session)
     if (!login || accounts[session.identity].role !== 'VIEWER') return null
     const target = [...login.targets.values()].find(t => t.reportTag === tag)
-    if (!target || !this.current(target)) return null
+    if (!target || !this.#current(target)) return null
     const requestId = REPORT_PREFIX + randomUUID()
     if (this.#issued.has(requestId)) return null
     const expiresAt = now + 120_000
     if (!Number.isSafeInteger(expiresAt) || now < 0) return null
     const alarm = { requestId, generation: 0, attempt: 0, dueAt: expiresAt }
     this.#issued.set(requestId, {
-      account: login.account, loginId: login.id, epoch: login.epoch, target, expiresAt,
-      state: { phase: 'ISSUED', alarm },
+      account: login.account, loginId: login.id, epoch: login.epoch, reportTag: tag,
+      state: { phase: 'ISSUED', target, alarm },
     })
     return { requestId, expiresAt }
   }
@@ -88,7 +86,7 @@ export class ReportNumbers {
     const issued = this.#issued.get(requestId)
     const login = this.#login(session)
     if (issued && login && login.id === issued.loginId && login.epoch === issued.epoch &&
-        login.account === issued.account && issued.target.reportTag === tag &&
+        login.account === issued.account && issued.reportTag === tag &&
         accounts[session.identity].role === 'VIEWER') return issued
   }
 
@@ -105,8 +103,7 @@ export class ReportNumbers {
     return this.#issued.values()
   }
 
-  matches(issued: Issued, body: Report) {
-    const { target } = issued
-    return services[body.formId] === target.service && body.postId === target.postId && this.current(target)
+  matches(target: ReportTarget, body: Report) {
+    return services[body.formId] === target.service && body.postId === target.postId && this.#current(target)
   }
 }

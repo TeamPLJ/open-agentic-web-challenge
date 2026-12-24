@@ -3,7 +3,7 @@
 // Pure: no storage writes, no console output. The remote call is injected through deps.
 
 import type { ReadDeps } from "./read-check.ts";
-import { checkStatusBeforeSend, createStatusTab, hasStatusShape, runStatusRead } from "./read-status.ts";
+import { checkStatusBeforeSend, hasStatusShape, runStatusRead } from "./read-status.ts";
 import type { StatusInput, StatusTab, StatusAllowed, StatusStopped } from "./read-status.ts";
 
 export type SessionScope = {
@@ -25,7 +25,7 @@ export type SessionInput = Omit<StatusInput, "grantRecord"> & {
   grantRecord: SessionGrantRecord | null;
   // Input copy of the session scope. Present only when the report uses automatic session checks.
   sessionScope?: SessionScope;
-  // Current time in seconds (test value).
+  // Use the same integer time unit as the session window.
   now?: number;
 };
 
@@ -64,7 +64,9 @@ function sessionAllowed(input: SessionInput, scope: SessionScope): boolean {
   // A window is consented for one request and its count is not spent on another.
   if (scope.requestId !== input.args.requestId) return false;
   if (scope.account !== input.account || scope.session !== input.session) return false;
-  if (typeof input.now !== "number") return false;
+  if (typeof input.now !== "number" ||
+      ![input.now, scope.remaining, scope.interval, scope.nextAt, scope.expires, input.now + scope.interval]
+        .every(Number.isSafeInteger)) return false;
   if (scope.remaining < 1) return false;
   if (!(scope.interval > 0)) return false;
   if (input.now < scope.nextAt) return false;
@@ -91,8 +93,10 @@ export async function runSessionCheckedStatusRead(
     return runStatusRead(input as StatusInput, deps, statusTab);
   }
   if (inputScope === undefined || grantScope === undefined) return { state: "STOP", calls: 0 };
-  if (typeof inputScope !== "object" || typeof grantScope !== "object") return { state: "STOP", calls: 0 };
-  if (!sameScope(inputScope, grantScope)) return { state: "STOP", calls: 0 };
+  if (!inputScope || !grantScope || !sessionTab.sessionScope ||
+      !sameScope(inputScope, grantScope) || !sameScope(inputScope, sessionTab.sessionScope)) {
+    return { state: "STOP", calls: 0 };
+  }
 
   const session = sessionTab;
   if (!sessionAllowed(input, session.sessionScope)) return { state: "STOP", calls: 0 };

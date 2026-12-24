@@ -304,3 +304,20 @@ test("different posts racing for the last unit cannot overdraw, and two units pe
     assert.equal(flow.remaining(), 0);
   }
 });
+
+test("only confirmed non-receipt releases this exact unresolved attempt for a newly approved number", async () => {
+  const { flow } = setup();
+  await flow.submit(draft().read, async () => async () => undefined);
+  const [{ attempt }] = flow.attempts();
+  const proof = { site: "VIDEO", requestId: "QV1", revision: 0, code: "REJECTED", rejectCode: "NOT_ACCEPTED_FINAL" } as const;
+  for (const wrong of [{ account: "U2" }, { caseId: "other" }, { site: "SOCIAL" }])
+    flow.release({ ...attempt, ...wrong }, proof);
+  flow.release(attempt, { ...proof, rejectCode: "NOT_FOUND" });
+  assert.equal(flow.occupied(attempt.target), true);
+  assert.deepEqual(await flow.submit(draft("51", "QV2").read, accepted), stopped);
+  flow.release(attempt, proof);
+  assert.equal(flow.occupied(attempt.target), false);
+  assert.deepEqual(await flow.submit(draft().read, accepted), stopped);
+  assert.equal((await flow.submit(draft("51", "QV2").read, accepted)).state, "SENT");
+  assert.equal(flow.attempts().length, 2);
+});

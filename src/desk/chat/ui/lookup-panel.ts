@@ -35,13 +35,13 @@ function button(label: string, act: () => void) {
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
 export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerChange: () => void,
-  resetSignal: () => import("../../write/send-write.ts").ResetSignal, runtime?: Runtime) {
+  resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
-  const reads = createPublicLookup(desk, { ledger, onPeerChange, photoScope: runtime?.photoScope,
+  const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
-  const forms = draftPanel(desk, reads, ledger, resetSignal, runtime?.drafts);
+  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts);
   let revision = 0;
   let ended = false;
   let message = "";
@@ -80,6 +80,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       line.textContent = source + " ";
       if (active) {
         line.append(button("Withdraw " + names[site] + " permission", () => {
+          forms.stop();
           reads.withdraw(site);
           message = "";
           if (running) rerun = true;
@@ -201,6 +202,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     revision++;
     rerun = false;
     waiting.clear();
+    forms.stop();
     reads.changeSettings();
     message = "Settings changed. Previous permissions have ended. Completed calls are still counted.";
     draw();

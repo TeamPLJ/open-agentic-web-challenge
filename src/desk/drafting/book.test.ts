@@ -983,3 +983,24 @@ test("a supplement cannot revive a discarded ready record, changed evidence, pos
   assert.equal(fresh.book.supplement(target, body, needInfo(target, "Q1", ["consent"])), undefined);
   assert.deepEqual(fresh.issued, []);
 });
+
+test("the ticket expiry redraw does not cancel a delivery already reserved, withdrawal still does", async t => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1000 });
+  let sent = false;
+  const { book, prepare, item, ref } = open(["PROFILE/1"], facts, {
+    occupied: () => sent,
+    async number() { return { requestId: "RQ_" + crypto.randomUUID(), expiresAt: 2000 }; },
+    changed: () => { book.review(); },
+  });
+  await prepare();
+  t.mock.timers.tick(950);
+  const ready = item("PROFILE/1");
+  const approved = book.approve(ref("PROFILE/1"), ready.draft!, ready.answerVersion!);
+  assert.ok(approved);
+  sent = true;
+  t.mock.timers.tick(100);
+  assert.equal(approved.signal.aborted, false);
+  assert.equal(book.review().list.length, 0);
+  book.withdraw("SOCIAL");
+  assert.equal(approved.signal.aborted, true);
+});

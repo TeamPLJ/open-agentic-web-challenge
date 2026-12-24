@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Library, type Session } from '../fixtures/catalog.ts'
 import { Inbox } from './store.ts'
+import { ReportNumbers } from './report-numbers.ts'
 import type { DeliveryAlarm, DeliveryOptions } from './delivery.ts'
 
 const guest = { identity: 'GUEST', epoch: 1 } as const
@@ -60,11 +61,13 @@ test('P10 does not close an issued report at 115s or 121s. Only a due alarm prov
   assert.equal(inbox.size, 0)
 })
 
-test('two misses never block first arrival before expiry, but exact expiry permanently rejects it', () => {
+test('two misses never block first arrival before expiry, but exact expiry permanently rejects it', t => {
   const { clock, inbox, issue } = fixture()
   const early = issue(), late = issue('52')
-  const restarted = new Inbox(new Library('VIDEO'))
-  for (let i = 0; i < 2; i++) assert.deepEqual(restarted.status({ identity: 'VIEWER', epoch: 2 }, early.requestId), absent)
+  // Simulate two reads missing the same owner's issuance record, then visibility recovering.
+  t.mock.method(ReportNumbers.prototype, 'get', () => undefined, { times: 2 })
+  for (let i = 0; i < 2; i++) assert.deepEqual(early.read(), absent)
+  assert.equal(early.read().code, 'AWAITING_CLOSE')
   clock.now = early.expiresAt - 1
   assert.equal(early.send()?.stored, 1)
   clock.now++
@@ -262,4 +265,36 @@ test('an unproven close never converts an overdue number into a confirmed failur
   inbox.runDelivery(alarms[0])
   assert.equal(a.read().code, 'NOT_ACCEPTED_FINAL')
   assert.equal(inbox.size, 0)
+})
+
+test('a missed wakeup is recoverable as the same attempt, including after the receive deadline', () => {
+  const attempts: number[] = []
+  const { clock, inbox, issue } = fixture({
+    deferFirst: true,
+    schedule() { throw Error('scheduler unavailable') },
+    beforeStore({ attempt }) { attempts.push(attempt); return undefined },
+  })
+  const a = issue()
+  assert.deepEqual(a.send(), { ...a.pair, code: 'RECEIVING' })
+  clock.now = a.expiresAt + 1
+  const [job] = inbox.deliveryAlarms()
+  assert.equal(job.attempt, 1)
+  assert.equal(inbox.runDelivery(job)?.stored, 1)
+  assert.equal(inbox.runDelivery(job), null)
+  assert.deepEqual(attempts, [1])
+})
+
+test('space termination during the final catalog read prevents a late commit', t => {
+  const { inbox, issue, db } = fixture({ deferFirst: true })
+  const a = issue()
+  a.send()
+  const [job] = inbox.deliveryAlarms()
+  const rows = db.rows()
+  t.mock.method(db, 'rows', () => {
+    inbox.dispose()
+    return rows
+  })
+  assert.equal(inbox.runDelivery(job), null)
+  assert.equal(inbox.size, 0)
+  assert.deepEqual(a.read(), absent)
 })

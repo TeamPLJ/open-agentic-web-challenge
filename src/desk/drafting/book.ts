@@ -382,7 +382,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (!before || !ports.number || pending.signal.aborted || r.preview !== preview) return;
     const ticket = await ports.number(preview, pending.signal);
     if (!ticket || pending.signal.aborted || preview !== r.preview || !current(r) ||
-        !/^RQ_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(ticket.requestId) ||
+        !/^RQ_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket.requestId) ||
         !Number.isSafeInteger(ticket.expiresAt) || Date.now() >= ticket.expiresAt) return;
     const { item, version } = before;
     evaluate({ ref, checked(now, answer) {

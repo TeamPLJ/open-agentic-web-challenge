@@ -15,6 +15,7 @@ const frame = "https://video.example";
 const lost = process.argv.includes("--lost");
 const delivery = lost || process.argv.includes("--report");
 const reports = [];
+const statusReads = [];
 const peers = new Map();
 const errors = [];
 const contexts = [];
@@ -97,6 +98,10 @@ async function forward(route) {
     assert.ok(headers["if-match"]);
     const payload = req.postDataJSON();
     if (pathname.endsWith("/report-number")) assert.deepEqual(payload, {});
+    else if (pathname.endsWith("/status") || pathname.endsWith("/restore-status")) {
+      assert.deepEqual(Object.keys(payload), ["requestId"]);
+      statusReads.push({ path: pathname, id: payload.requestId });
+    }
     else {
       assert.equal(pathname, "/local/80/work/report");
       assert.deepEqual(payload, { postId: "51", formId: "Y1", category: "NCII", requestId: payload.requestId });
@@ -281,13 +286,40 @@ try {
     assert.equal(reports.length, 0);
     await send.evaluate(button => { button.click(); button.click(); });
     await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
+    assert.equal(statusReads.length, 0);
+    const downloading = page.waitForEvent("download");
+    await click("Save case file");
+    const download = await downloading;
+    const chunks = [];
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+    const buffer = Buffer.concat(chunks);
+    const file = JSON.parse(buffer.toString());
+    assert.deepEqual(file, {version:1, caseId:file.caseId, requests:[{site:"VIDEO", requestId:reports[0].requestId}]});
+    await click("Allow one status check");
+    await page.waitForFunction(() => document.querySelector("[data-request]")?.textContent.includes("Receipt confirmed") &&
+      !document.querySelector("[data-request]")?.textContent.includes("Checking…"));
+    assert.deepEqual(statusReads, [{path:"/local/80/work/status", id:reports[0].requestId}]);
     await click("Withdraw Frame preparation");
     await click("Allow Frame preparation");
     assert.equal(await first.count(), 0);
     assert.equal(await field("VIDEO/51", "consent").count(), 0);
     assert.equal(reports.length, 1);
     assert.ok((await area.innerText()).includes(reports[0].requestId));
-    assert.equal(errors.length, 0);
+    await click("Check an existing request");
+    const upload = area.getByLabel("Open a case file");
+    const load = data => upload.setInputFiles({ name:"case-file.json", mimeType:"application/json", buffer:data });
+    await load(Buffer.from(JSON.stringify({...file, active:true})));
+    await area.getByText(/Invalid case file/).waitFor();
+    await load(buffer);
+    const consent = area.getByRole("button", {name:"Allow one status check"});
+    await consent.waitFor();
+    assert.equal(statusReads.length, 1);
+    await consent.click();
+    await area.getByText(/Receipt confirmed/).waitFor();
+    assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
+    assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
+    assert.equal(reports.length, 1);
+    assert.deepEqual(errors, []);
     console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
   } else await checkDrafts();
 

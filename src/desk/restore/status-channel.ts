@@ -8,7 +8,8 @@ export type StatusLogin = Omit<Context, "caseId" | "person">;
 export type LoginMap = ReadonlyMap<Site, StatusLogin>;
 
 // No private status tool on public MCP. Only consult the approved site's public definition.
-export async function verifySite(site: Site, signal: AbortSignal) {
+type Prepare = (stage: "manifest" | "definition") => boolean;
+async function verifySite(site: Site, signal: AbortSignal, prepare: Prepare) {
   const origin = siteOrigin(site);
   async function get(path: string) {
     const response = await fetch(origin + path, { signal, credentials: "omit", cache: "no-store",
@@ -16,23 +17,25 @@ export async function verifySite(site: Site, signal: AbortSignal) {
     if (!response.ok) throw Error();
     return response.json();
   }
+  if (!prepare("manifest")) throw Error();
   const manifest = await get("/agent-manifest.json");
   const hocon = site.toLowerCase() + ".network.json";
   const entry = manifest?.networks?.[0];
   if (!record(manifest) || hasKey(manifest, "llm_router") || !Array.isArray(manifest.networks) ||
       manifest.networks.length !== 1 || entry?.hocon !== hocon || entry.name !== site ||
       entry.front_man !== (site === "SOCIAL" ? "SocialAgent" : "VideoAgent")) throw Error();
+  if (!prepare("definition")) throw Error();
   const definition = await get("/" + hocon);
   if (hasKey(definition, "llm_config")) throw Error();
   validatedAgent(manifest.networks, hocon, definition, site, origin + "/mcp");
 }
 
 export async function statusChannel(peer: SiteWindow, login: StatusLogin, site: Site, restored: boolean,
-    signal: AbortSignal, verify: () => boolean) {
+    signal: AbortSignal, prepare: Prepare, verify: () => boolean) {
   const target = peer(site);
   if (!target || target.closed || !verify()) return;
   const alive = () => !signal.aborted && !target.closed && target === peer(site) && verify();
-  await verifySite(site, AbortSignal.any([signal, AbortSignal.timeout(6000)]));
+  await verifySite(site, AbortSignal.any([signal, AbortSignal.timeout(6000)]), prepare);
   if (!alive()) return;
   const id = crypto.randomUUID();
   const {port1: port, port2} = new MessageChannel();
