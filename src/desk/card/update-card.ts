@@ -117,6 +117,8 @@ function readAndApply(input: unknown): UpdateResult {
  *   that a restored request number is this account's before putting it in
  *   `attempts`.
  * - Pass the `entries` of this case only: an entry has no `caseId`.
+ * - Pass verified final STATUS results as stored entries only. Reports with
+ *   these entries require attempts to verify each original write purpose.
  * - To count what was sent, give a report `attempts` too: one record with its
  *   `purpose` for each write R09 made for this case and account, never for a STOP.
  * - The case file keeps no purpose and no result. Save reports only, so a restored
