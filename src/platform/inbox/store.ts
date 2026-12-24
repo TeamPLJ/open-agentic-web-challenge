@@ -239,7 +239,8 @@ export class Inbox {
     const id = key(account, requestId)
     const due = view.expiresAt
     const schedule = () => {
-      const timer = setTimeout(run, Math.max(0, due - this.#now())).unref()
+      const timer = setTimeout(run, Math.max(0, due - this.#now()))
+      timer.unref?.()
       this.#cancelTimers.set(id, { timer, due, run })
     }
     const run = () => {
@@ -337,7 +338,8 @@ export class Inbox {
       if (!owns(issued.state, alarm)) return
       if (this.#now() < alarm.dueAt) this.#schedule(issued)
       else this.runDelivery(alarm)
-    }, Math.max(0, alarm.dueAt - this.#now())).unref()
+    }, Math.max(0, alarm.dueAt - this.#now()))
+    timer.unref?.()
     this.#timers.set(alarm.requestId, timer)
   }
   #cancelTimer(requestId: string) {

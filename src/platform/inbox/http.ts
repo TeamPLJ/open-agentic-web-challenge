@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
-import { body, fail, json, type Req, type Res } from '../server/http.ts'
+import { body, fail, json, type Req, type Res } from '../server/json.ts'
 import { validRegistration, exact, record } from '../common.ts'
 import { readArgs, readCancelPair } from '../registry/index.ts'
 import { report, requestNumber } from '../draft/index.ts'
