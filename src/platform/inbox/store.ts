@@ -1,12 +1,12 @@
 import { solve as status, type Lookup } from '../status/index.ts'
 import { randomUUID } from 'node:crypto'
 import { exact, positive, type Site } from '../common.ts'
-import { report, type Report } from '../draft/index.ts'
+import { report, requestNumber, type Report } from '../draft/index.ts'
 import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
 import { required, services } from '../forms/index.ts'
 import { refused, type WriteResult, type Receipt } from '../receipts.ts'
-import { Registry } from '../registry/store.ts'
+import { Registry, type Purpose } from '../registry/store.ts'
 import { readArgs, type Action } from '../registry/index.ts'
 import { accept, checkReport, REPORT_PREFIX, sameReport } from './index.ts'
 import { ReportNumbers, type Issued } from './report-numbers.ts'
@@ -14,6 +14,10 @@ import { currentAlarm, fingerprint, owns, receive, retry, type DeliveryAlarm, ty
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
 type Archived = Omit<Entry, 'body' | 'history'> & { fingerprint: string }
+type ReferenceLogin = {
+  account: string; epoch: number
+  tags: Map<string, { purpose: Purpose; edition: number }>
+}
 export type IssuedResult = WriteResult | { code: 'RECEIVING'; site: Site; requestId: string; stored?: never }
 const key = (account: string, requestId: string) => JSON.stringify([account, requestId])
 
@@ -29,6 +33,7 @@ function readReport(input: unknown): Report | null {
 export class Inbox {
   readonly #db: Library
   #registry: Registry | null
+  readonly #referenceLogins = new WeakMap<Session, ReferenceLogin>()
   readonly #numbers: ReportNumbers
   readonly #entries = new Map<string, Entry | Archived>()
   readonly #options: DeliveryOptions
@@ -39,7 +44,7 @@ export class Inbox {
     this.#options = { ...options }
     this.#now = options.now ?? (() => Date.now())
     this.#db = db
-    this.#registry = new Registry(db.site)
+    this.#registry = new Registry(db.site, this.#now)
     this.#numbers = new ReportNumbers(db)
   }
   // Called when the site space ends, never on logout or tab close.
@@ -119,13 +124,51 @@ export class Inbox {
     }
     return next
   }
-  // Site-internal tool dispatch only. The selected tool and login come from the server.
-  submitReference(session: Session, action: Action, input: unknown) {
+  referenceContext(session: Session, purpose: Purpose) {
+    const { role, account } = accounts[session.identity]
+    if (role !== 'VIEWER') return null
+    const context = this.#registry?.context(account, purpose)
+    if (!context) return null
+    let login = this.#referenceLogins.get(session)
+    if (!login || login.epoch !== session.epoch || login.account !== account) {
+      login = { account, epoch: session.epoch, tags: new Map() }
+      this.#referenceLogins.set(session, login)
+    }
+    const { edition, view } = context
+    for (const [tag, prior] of login.tags)
+      if (prior.purpose === purpose && prior.edition === edition) return { tag, view }
+    const tag = '"' + randomUUID() + '"'
+    login.tags.set(tag, { purpose, edition })
+    return { tag, view }
+  }
+  // An authenticated past edition can only replay a receipt or seal a rejection.
+  referenceEdition(session: Session, purpose: Purpose, tag: string) {
+    const login = this.#referenceLogins.get(session)
+    const actor = accounts[session.identity]
+    if (!this.#registry || !login || actor.role !== 'VIEWER' || login.epoch !== session.epoch ||
+        login.account !== actor.account) return null
+    const issued = login.tags.get(tag)
+    return issued?.purpose === purpose ? issued.edition : null
+  }
+  replaceReference(account: string, purpose: Purpose, ref: string, version: number, reason: string, nextRef: string) {
+    return this.#registry?.replace(account, purpose, ref, version, reason, nextRef) ?? false
+  }
+  // The selected tool, login and (for HTTP) material edition come from the server.
+  submitReference(session: Session, action: Action, input: unknown, edition?: number) {
     const actor = accounts[session.identity]
     const args = readArgs(input)
-    if (!this.#registry || actor?.role !== 'VIEWER' || !args || args.kind !== action) return refused()
+    if (!this.#registry || actor?.role !== 'VIEWER') return refused()
+    if (!args || args.kind !== action) {
+      // Even an invalid HTTP body must not contradict an earlier receipt for this number.
+      if (edition !== undefined && input && typeof input === 'object') {
+        const id = Object.getOwnPropertyDescriptor(input, 'requestId')?.value
+        if (requestNumber(id) && (this.#entries.has(key(actor.account, id)) || this.#registry.has(actor.account, id)))
+          return refused('CONFLICT')
+      }
+      return refused()
+    }
     if (this.#entries.has(key(actor.account, args.requestId))) return refused('CONFLICT')
-    return this.#registry.submit(actor.account, args)
+    return this.#registry.submit(actor.account, args, edition)
   }
   reportContext(session: Session) {
     return this.#registry && this.#numbers.context(session)

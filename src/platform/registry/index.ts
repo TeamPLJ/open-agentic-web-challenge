@@ -20,13 +20,16 @@ function field(x: object, key: string): unknown {
 function registrationId(id: unknown): id is string {
   return typeof id === 'string' && /^Z[A-Z0-9]{1,32}$/.test(id)
 }
+export function validReference(kind: unknown, ref: string): kind is 'HASH' | 'PROTECT' {
+  return kind === 'HASH' && /^H[1-9][0-9]{0,5}$/.test(ref) ||
+    kind === 'PROTECT' && /^T[1-9][0-9]{0,5}$/.test(ref)
+}
 export function readArgs(x: unknown): Args | null {
   try {
     if (!isPlainRecord(x) || Reflect.ownKeys(x).length !== 3) return null
     const kind = field(x, 'kind'), ref = field(x, 'ref'), requestId = field(x, 'requestId')
     if (typeof ref !== 'string' || !requestNumber(requestId) || requestId.startsWith(REPORT_PREFIX)) return null
-    if (kind === 'HASH' && /^H[1-9][0-9]{0,5}$/.test(ref) ||
-        kind === 'PROTECT' && /^T[1-9][0-9]{0,5}$/.test(ref) ||
+    if (validReference(kind, ref) ||
         kind === 'CANCEL' && registrationId(ref)) return { kind, ref, requestId }
   } catch { return null }
   return null
