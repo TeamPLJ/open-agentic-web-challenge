@@ -599,3 +599,73 @@ test("a match arriving during minor guidance also needs new permission after an 
   assert.deepEqual((await prepare()).questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
   assert.equal(issued.length, 1);
 });
+
+test("clearing a corrected declaration after a category switch also blocks late arrivals", async () => {
+  const a = "PHOTO/17", b = "PHOTO/18";
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, {},
+    ["NCII", "SYNTHETIC"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", true);
+  assert.equal((await prepare()).list[0].reason, "SYNTHETIC");
+  book.edit(ref(a), "consent", null);
+  receiveLater();
+  assert.deepEqual((await prepare()).questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
+  assert.deepEqual(issued, ["17", "17"]);
+});
+
+test("late matches cannot use the original declaration when the first record was replaced", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, receiveLater, book, ref, issued, desk } = open([a, b], facts, {}, ["NCII"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", null);
+  desk.confirmPublication(desk.candidate(ref(a))!, { site: "SOCIAL", code: "MATCH", service: "PROFILE",
+    postId: "17", version: 2, alias: "acct17" });
+  await prepare();
+  receiveLater();
+  assert.deepEqual((await prepare()).questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
+  assert.deepEqual(issued, ["17"]);
+});
+
+test("age at creation still governs the material after a change of proposed reason", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, {},
+    ["NCII", "SYNTHETIC"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", true);
+  await prepare();
+  book.edit(ref(a), "ageAtCreation", "MINOR");
+  receiveLater();
+  assert.deepEqual((await prepare()).report?.counts, { UNAVAILABLE: 2 });
+  assert.deepEqual(issued, ["17"]);
+});
+
+test("explicit per-post scope is retained even when the value initially agrees", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  for (const granted of [true, false]) {
+    const { book, desk, prepare, ref, issued } = open([a, b], { ...facts, denied: !granted });
+    await prepare();
+    book.edit(ref(a), "consent", granted, false);
+    book.edit(ref(b), "consent", !granted);
+    await prepare();
+    const before = issued.length;
+    desk.confirmPublication(desk.candidate(ref(a))!, { site: "SOCIAL", code: "MATCH", service: "PROFILE",
+      postId: "17", version: 2, alias: "acct17" });
+    const view = await prepare();
+    assert.deepEqual(view.questions.map(q => [q.field, q.targets]), [["consent", [a]]]);
+    assert.equal(issued.length, before);
+  }
+});
+
+test("a group age correction clears initial permissions even if the first post had a local exception", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], facts, {}, ["NCII"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", true, false);
+  book.edit(ref(a), "ageAtCreation", "MINOR");
+  receiveLater();
+  assert.deepEqual((await prepare()).report?.counts, { UNAVAILABLE: 2 });
+  book.edit(ref(a), "ageAtCreation", "ADULT");
+  const out = await prepare();
+  assert.equal(out.list.every(i => i.outcome === "WAITING"), true);
+  assert.equal(issued.length, 1);
+});

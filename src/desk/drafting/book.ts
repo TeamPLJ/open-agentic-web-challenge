@@ -70,11 +70,24 @@ export function draftBook(desk: Desk, ports: Ports) {
   // No target, account or answer survives withdrawal. Keep only which initial fields
   // stopped being authoritative for a site when the user corrected their statement.
   const corrected = new Map<Site, Set<Field>>();
+  // Withdrawing an initial fact affects its declaration even if the draft category
+  // changes or all of its current posts are refreshed. Store field names, never values.
+  const suppressed = new Map<Site, Map<string, Field>>();
+  function declaration(s: Source, field: Field) {
+    return scope(s, s.eligible.type, field);
+  }
+  function suppress(s: Source, site: Site, field: Field) {
+    const fields = suppressed.get(site) ?? new Map<string, Field>();
+    fields.set(declaration(s, field), field);
+    suppressed.set(site, fields);
+  }
   // A post refresh drops the answers, but must not make the initial statement
   // authoritative again. A new statement revision has a different key.
   type Correction = { fields: Set<Field>; ownPermission?: boolean };
   const replaced = new Map<Site, Map<string, Correction>>();
   function changedFields(r: RecordState, fields: Set<Field>) {
+    // A narrower permission scope is itself a change, even when the answer agrees.
+    if (r.ownPermission) fields.add("consent");
     for (const field of ["ageAtCreation", "consent", "private", "change"] as const) {
       if (field in r.edits) fields.add(field);
     }
@@ -98,6 +111,8 @@ export function draftBook(desk: Desk, ports: Ports) {
     permission.life.abort();
     retire(permission.grant);
     const fields = corrected.get(site) ?? new Set<Field>();
+    for (const field of suppressed.get(site)?.values() ?? []) fields.add(field);
+    suppressed.delete(site);
     for (const previous of replaced.get(site)?.values() ?? []) {
       for (const field of previous.fields) fields.add(field);
     }
@@ -151,13 +166,18 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (excepted?.size && (!source.post.alias || excepted.has(source.post.alias))) r.edits.exception = true;
       // Late arrivals can use a confirmed group answer only while its source is still live.
       if (source.applicable && !r.edits.exception) {
+        for (const field of ["ageAtCreation", "private", "consent"] as const) {
+          if (suppressed.get(site)?.has(declaration(source, field))) r.edits[field] = null;
+        }
         const reason = assess(desk, source, r.edits).type;
         if (reason) {
           for (const field of ["ageAtCreation", "private", "consent", "description"] as const) {
             if (field === "consent" && r.ownPermission) continue;
             const category = field === "description" ? assess(desk, source, r.edits).type : reason;
             if (!category) continue;
-            const key = scope(source, category, field);
+            // Age is a local fact about this material, independent of F1 category.
+            // D11 common answers still require a matching reason.
+            const key = field === "ageAtCreation" ? declaration(source, field) : scope(source, category, field);
             const values = new Set<Answer | null>();
             for (const other of records.values()) {
               if (other.shared.get(field) !== key || other.edits.exception || !current(other)) continue;
@@ -216,13 +236,17 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (!group) r.ownPermission = true;
       if (r.ownPermission) group = false;
     }
-    const key = scope(before.source, reason, field);
+    const key = field === "ageAtCreation" ? declaration(before.source, field) : scope(before.source, reason, field);
     for (const item of records.values()) {
       const other = current(item);
       if (!other || item.edits.exception || other.source.excluded) continue;
-      if (item !== r && (!group || !before.source.applicable || !other.source.applicable ||
-          inspect(other.source, item).type !== reason || scope(other.source, reason, field) !== key)) continue;
       const currentStage = inspect(other.source, item);
+      if (item !== r) {
+        if (!group || !before.source.applicable || !other.source.applicable) continue;
+        if (field === "ageAtCreation") {
+          if (key !== declaration(other.source, field) || currentStage.type === "IMPERSONATION") continue;
+        } else if (currentStage.type !== reason || scope(other.source, reason, field) !== key) continue;
+      }
       if (item !== r && field === "consent" && (item.ownPermission ||
           (original.answers.consent === true) !== (currentStage.answers.consent === true))) continue;
       const prior = field === "private" ? currentStage.facts.private : currentStage.answers[field];
@@ -233,12 +257,17 @@ export function draftBook(desk: Desk, ports: Ports) {
       }
       invalidate(item);
       item.edits[field] = value;
+      if (group && (field === "ageAtCreation" || field === "private" || field === "consent")) {
+        suppress(other.source, item.site, field);
+      }
       if (group) item.shared.set(field, key);
       else item.shared.delete(field);
       if (field === "ageAtCreation" && value !== "ADULT") {
         item.edits.consent = null;
-        if (group && !item.ownPermission) item.shared.set("consent", scope(other.source, reason, "consent"));
-        else item.shared.delete("consent");
+        if (group) suppress(other.source, item.site, "consent");
+        if (group && !item.ownPermission) {
+          item.shared.set("consent", scope(other.source, reason, "consent"));
+        } else item.shared.delete("consent");
       }
       if (assess(desk, other.source, item.edits, item.preferred).type !== reason) {
         item.preferred = undefined;
@@ -479,7 +508,8 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (!s || !out.reason) continue;
       for (const field of out.questions) {
         const key = field === "consent" && records.get(out.ref)?.ownPermission
-          ? JSON.stringify([out.ref, field]) : scope(s, out.reason, field);
+          ? JSON.stringify([out.ref, field]) : field === "ageAtCreation"
+          ? declaration(s, field) : scope(s, out.reason, field);
         const q = questions.get(key) ?? { field, refs: [], targets: [] };
         q.refs.push(out.ref);
         q.targets.push(out.target);
@@ -510,6 +540,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       for (const site of permissions.keys()) withdraw(site);
       sequences.clear();
       recheckExceptions.clear();
+      suppressed.clear();
       corrected.clear();
       replaced.clear();
     } };
