@@ -1,6 +1,7 @@
 import { exact, positive, record, serviceAt, validSite } from "../../platform/common.ts";
 import { report, requestNumber } from "../../platform/draft/index.ts";
 import { required, services } from "../../platform/forms/index.ts";
+import { validMissing } from "../../platform/status/index.ts";
 import { mergeEntry, readReceipt, samePair, type Entry, type Pair } from "./entry.ts";
 import { updateCard } from "./update-card.ts";
 import type { ReportBody, Attempt, WriteResult } from "../write/send-write.ts";
@@ -34,6 +35,7 @@ export function closed(entry: Entry) {
 function reachable(stored: Entry | undefined, next: Entry) {
   if (!positive(next.revision) || !requestNumber(next.receiptId) ||
       (next.code === "PENDING") !== (next.revision % 2 === 1)) return false;
+  if (stored?.rejectCode === "NOT_ACCEPTED_FINAL") return false;
   if (!stored?.receiptId) return true;
   if (next.receiptId !== stored.receiptId || next.revision < stored.revision) return false;
   if (next.revision === stored.revision) return next.code === stored.code &&
@@ -72,7 +74,7 @@ export function reportReply(pair: Pair, previous: Delivery | undefined, raw: unk
   const next = readReceipt(raw);
   if (!next || !samePair(pair, next) || !reachable(stored, next)) return;
   if (next.code === "NEED_INFO") {
-    if (!next.missing || new Set(next.missing).size !== next.missing.length) return;
+    if (!next.missing || !validMissing(pair.site, next.service, next.missing)) return;
     if (body && (!report(body) || body.postId !== next.postId || services[body.formId] !== next.service ||
         body.requestId !== pair.requestId || !next.missing.every(k => required(body.formId, body.category).includes(k)))) return;
   }

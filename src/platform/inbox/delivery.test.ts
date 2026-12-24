@@ -298,3 +298,24 @@ test('space termination during the final catalog read prevents a late commit', t
   assert.equal(inbox.size, 0)
   assert.deepEqual(a.read(), absent)
 })
+
+test('a clock step back between intake and work leaves the same job scheduled', () => {
+  let now = 100000
+  const { issue, alarms, inbox } = fixture({ now: () => now-- })
+  const a = issue()
+  assert.deepEqual(a.send(), { ...a.pair, code: 'RECEIVING' })
+  assert.equal(alarms.length, 2)
+  now = 100100
+  inbox.runDelivery(alarms[1])
+  assert.equal(a.read().code, 'PENDING')
+})
+
+test('without proof of closure a conflicting target cannot get a definitive refusal', () => {
+  const { issue } = fixture({ canClose: () => false })
+  const a = issue(), b = issue()
+  a.send()
+  assert.equal(a.read().code, 'PENDING')
+  assert.equal(b.send(), null)
+  assert.equal(b.read().code, 'AWAITING_CLOSE')
+  assert.equal(b.send(), null)
+})

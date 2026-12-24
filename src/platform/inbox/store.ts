@@ -199,6 +199,11 @@ export class Inbox {
     this.#cancelTimer(requestId)
     if ('reply' in check) return check
     if ('code' in check) {
+      state.expired = true
+      if (!this.#canClose(issued, state.alarm)) {
+        if (issued.state === state) this.#schedule(issued)
+        return null
+      }
       issued.state = { phase: 'FINAL', rejection: { fingerprint: fingerprint(body), code: check.code } }
       return check
     }
@@ -209,7 +214,10 @@ export class Inbox {
       this.#schedule(issued)
       return pending
     }
-    return this.runDelivery(work.alarm) ?? pending
+    const alarm = work.alarm
+    const result = this.runDelivery(alarm)
+    if (issued.state === work && work.alarm === alarm) this.#schedule(issued)
+    return result ?? pending
   }
   // Site-internal alarm entry point. Old jobs carry no write authority.
   runDelivery(alarm: DeliveryAlarm): WriteResult | null {
