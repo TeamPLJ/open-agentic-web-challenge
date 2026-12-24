@@ -4,12 +4,13 @@ import { body, fail, json, type Req, type Res } from '../server/http.ts'
 import { exact, record } from '../common.ts'
 import { report, requestNumber } from '../draft/index.ts'
 import { REPORT_PREFIX, sameReport } from './index.ts'
+import type { DeliveryOptions } from './delivery.ts'
 import { Inbox } from './store.ts'
 
 // The local session route runs after createSite's host, origin and cookie checks.
 // A tag identifies a view of the account and catalog. It never substitutes for R09 approval.
-export function attachInbox(db: Library) {
-  const inbox = new Inbox(db)
+export function attachInbox(db: Library, options?: DeliveryOptions) {
+  const inbox = new Inbox(db, options)
   const views = new WeakMap<Session, { epoch: number; revision: number; tag: string }>()
   function tag(session: Session) {
     const last = views.get(session)
@@ -31,7 +32,7 @@ export function attachInbox(db: Library) {
   // previously accepted under that tag in this login. It can never reach submit.
   const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
   const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
-  return async (req: Req, res: Res, path: string, session: Session) => {
+  async function route(req: Req, res: Res, path: string, session: Session) {
     if (req.method === 'GET' && path === '/work/context') {
       const view = inbox.reportContext(session)
       if (!view || res.getHeader('X-Local-Account') !== accounts[session.identity].account) return fail(res, 403)
@@ -45,14 +46,17 @@ export function attachInbox(db: Library) {
       return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
     }
     // POST keeps the original number out of URLs. The lookup never writes to the inbox.
-    if (req.method === 'POST' && path === '/work/status') {
+    if (req.method === 'POST' && (path === '/work/status' || path === '/work/restore-status')) {
       if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
       const expected = req.headers['if-match']
       if (expected !== statusTag(session)) return changed(res)
       const data = await body(req)
       if (expected !== statusTag(session)) return changed(res)
       if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
-      return json(res, 200, inbox.status(session, data.requestId))
+      const result = path === '/work/restore-status'
+        ? inbox.restoreStatus(session, data.requestId)
+        : inbox.status(session, data.requestId)
+      return json(res, 200, result)
     }
     if (req.method === 'GET' && path === '/work/queue') {
       const queue = inbox.queue(session)
@@ -83,6 +87,7 @@ export function attachInbox(db: Library) {
     if (record(data) && typeof data.requestId === 'string' && data.requestId.startsWith(REPORT_PREFIX)) {
       const result = inbox.submitIssued(session, data, expected)
       if (!result) return changed(res)
+      if ('code' in result && result.code === 'RECEIVING') return json(res, 202, result)
       return json(res, 200, 'reply' in result ? result.reply : result)
     }
     const prior = delivered.get(session)
@@ -100,4 +105,5 @@ export function attachInbox(db: Library) {
     }
     return json(res, 200, 'reply' in result ? result.reply : result)
   }
+  return Object.assign(route, { inbox })
 }

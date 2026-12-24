@@ -3,20 +3,21 @@ import { key, type Service, type Versioned } from '../common.ts'
 import type { Report } from '../draft/index.ts'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { services } from '../forms/index.ts'
-import type { Refused } from '../receipts.ts'
+import type { Delivery } from './delivery.ts'
 import { REPORT_PREFIX } from './index.ts'
 
 // The demo has one static edition of the forms for each service. A tag covers
 // all supported reasons for that service. No reason is sent at number issue.
 const formRevision: Record<Service, number> = { VIDEO: 1, PROFILE: 1, PHOTO: 1 }
 type Target = Versioned & { formRevision: number; reportTag: string }
-type Login = { account: string; epoch: number; targets: Map<string, Target> }
-type Issued = {
-  login: Login
+type Login = { id: string; account: string; epoch: number; targets: Map<string, Target> }
+export type Issued = {
+  account: string
+  loginId: string
+  epoch: number
   target: Target
   expiresAt: number
-  expired?: boolean
-  rejected?: { body: Report; code: Refused }
+  state: Delivery
 }
 
 // One per Inbox (local space and site). Even sessions of the same account
@@ -38,7 +39,7 @@ export class ReportNumbers {
     if (role !== 'VIEWER') return { site, alias, role, posts, epoch, revision }
     let login = this.#login(session)
     if (!login) {
-      login = { account: actor.account, epoch, targets: new Map() }
+      login = { id: randomUUID(), account: actor.account, epoch, targets: new Map() }
       this.#views.set(session, login)
     }
     const targets = login.targets
@@ -61,34 +62,51 @@ export class ReportNumbers {
       return login
   }
 
-  #current(target: Target) {
+  current(target: Target) {
     return target.formRevision === formRevision[target.service] && this.#db.find(target)?.version === target.version
   }
 
-  issue(session: Session, tag: string) {
+  issue(session: Session, tag: string, now = Date.now()) {
     const login = this.#login(session)
     if (!login || accounts[session.identity].role !== 'VIEWER') return null
     const target = [...login.targets.values()].find(t => t.reportTag === tag)
-    if (!target || !this.#current(target)) return null
+    if (!target || !this.current(target)) return null
     const requestId = REPORT_PREFIX + randomUUID()
     if (this.#issued.has(requestId)) return null
-    const expiresAt = Date.now() + 120_000
-    this.#issued.set(requestId, { login, target, expiresAt })
+    const expiresAt = now + 120_000
+    if (!Number.isSafeInteger(expiresAt) || now < 0) return null
+    const alarm = { requestId, generation: 0, attempt: 0, dueAt: expiresAt }
+    this.#issued.set(requestId, {
+      account: login.account, loginId: login.id, epoch: login.epoch, target, expiresAt,
+      state: { phase: 'ISSUED', alarm },
+    })
     return { requestId, expiresAt }
   }
 
   // Authenticate before replay. Only a first delivery needs a live target and deadline.
   lookup(session: Session, tag: string, requestId: string) {
     const issued = this.#issued.get(requestId)
-    if (issued && issued.login === this.#login(session) && issued.target.reportTag === tag &&
+    const login = this.#login(session)
+    if (issued && login && login.id === issued.loginId && login.epoch === issued.epoch &&
+        login.account === issued.account && issued.target.reportTag === tag &&
         accounts[session.identity].role === 'VIEWER') return issued
   }
 
-  canReceive(issued: Issued, body: Report) {
-    // Once observed, expiry cannot be undone by a backwards clock adjustment.
-    if (Date.now() >= issued.expiresAt) issued.expired = true
+  // Internal scheduler and owner lookup. No session is needed after receipt.
+  get(requestId: string) {
+    return this.#issued.get(requestId)
+  }
+
+  clear() {
+    this.#issued.clear()
+  }
+
+  values() {
+    return this.#issued.values()
+  }
+
+  matches(issued: Issued, body: Report) {
     const { target } = issued
-    return !issued.expired && services[body.formId] === target.service &&
-      body.postId === target.postId && this.#current(target)
+    return services[body.formId] === target.service && body.postId === target.postId && this.current(target)
   }
 }

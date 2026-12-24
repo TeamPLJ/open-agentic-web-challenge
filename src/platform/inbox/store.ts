@@ -8,10 +8,13 @@ import { required, services } from '../forms/index.ts'
 import { refused, type WriteResult, type Receipt } from '../receipts.ts'
 import { Registry } from '../registry/store.ts'
 import { readArgs, type Action } from '../registry/index.ts'
-import { accept, REPORT_PREFIX, sameReport } from './index.ts'
-import { ReportNumbers } from './report-numbers.ts'
+import { accept, checkReport, REPORT_PREFIX, sameReport } from './index.ts'
+import { ReportNumbers, type Issued } from './report-numbers.ts'
+import { currentAlarm, fingerprint, owns, receive, retry, type DeliveryAlarm, type DeliveryOptions } from './delivery.ts'
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
+type Archived = Omit<Entry, 'body' | 'history'> & { fingerprint: string }
+type IssuedResult = WriteResult | { code: 'RECEIVING'; site: Site; requestId: string; stored?: never }
 const key = (account: string, requestId: string) => JSON.stringify([account, requestId])
 
 // Capture only JSON data fields before checking the reserved namespace or committing.
@@ -25,34 +28,63 @@ function readReport(input: unknown): Report | null {
 // One instance per local site. Request IDs are scoped to the authenticated account.
 export class Inbox {
   readonly #db: Library
-  readonly #registry: Registry
+  #registry: Registry | null
   readonly #numbers: ReportNumbers
-  readonly #entries = new Map<string, Entry>()
-  constructor(db: Library) {
+  readonly #entries = new Map<string, Entry | Archived>()
+  readonly #options: DeliveryOptions
+  readonly #now: () => number
+  readonly #running = new Set<string>()
+  readonly #timers = new Map<string, NodeJS.Timeout>()
+  constructor(db: Library, options: DeliveryOptions = {}) {
+    this.#options = { ...options }
+    this.#now = options.now ?? (() => Date.now())
     this.#db = db
     this.#registry = new Registry(db.site)
     this.#numbers = new ReportNumbers(db)
+  }
+  // Called when the site space ends, never on logout or tab close.
+  dispose() {
+    this.#registry = null
+    this.#entries.clear()
+    this.#numbers.clear()
+    for (const timer of this.#timers.values()) clearTimeout(timer)
+    this.#timers.clear()
   }
   get size() {
     return this.#entries.size
   }
   // Internal read for the site only. Never expose stored bodies or owners on the wire.
   original(owner: string, requestId: string) {
-    return structuredClone(this.#entries.get(key(owner, requestId)))
+    const entry = this.#entries.get(key(owner, requestId))
+    return entry && 'body' in entry ? structuredClone(entry) : undefined
   }
   status(session: Session, requestId: string): Lookup {
     const { role, account } = accounts[session.identity]
     if (role !== 'VIEWER') return { code: 'NOT_FOUND' }
-    if (this.#registry.has(account, requestId)) return this.#registry.status(account, requestId)
+    if (this.#registry?.has(account, requestId)) return this.#registry.status(account, requestId)
+    return this.#reportStatus(account, requestId)
+  }
+  restoreStatus(session: Session, requestId: string): Lookup {
+    const { role, account } = accounts[session.identity]
+    return role === 'VIEWER' ? this.#reportStatus(account, requestId) : { code: 'NOT_FOUND' }
+  }
+  #reportStatus(account: string, requestId: string): Lookup {
+    const site = this.#db.site
+    const base = { site, account, requestId, available: true, kind: 'REPORT' }
     const entry = this.#entries.get(key(account, requestId))
-    return status({
-      site: this.#db.site, account, requestId, available: true,
-      owner: entry?.owner, record: entry?.current,
-    })
+    if (entry) return status({ ...base, owner: entry.owner, record: entry.current })
+    const issued = this.#numbers.get(requestId)
+    if (!issued || issued.account !== account) return { code: 'NOT_FOUND' }
+    const { state, expiresAt } = issued
+    if (state.phase === 'ACCEPTED') return { code: 'LOOKUP_FAILED' }
+    const record = state.phase === 'ISSUED' ? { site, requestId, code: 'AWAITING_CLOSE', expiresAt } :
+      { site, requestId, code: state.phase === 'FINAL' ? 'NOT_ACCEPTED_FINAL' : 'RECEIVING' }
+    return status({ ...base, owner: issued.account, record })
   }
   queue(session: Session) {
     if (accounts[session.identity]?.role !== 'OPERATOR') return null
-    return Array.from(this.#entries.values(), ({ current, body }) => ({
+    const rows = [...this.#entries.values()].filter(row => 'body' in row)
+    return rows.map(({ current, body }) => ({
       receiptId: current.receiptId, revision: current.revision, code: current.code,
       service: services[body.formId], postId: body.postId, formId: body.formId, category: body.category,
       fields: required(body.formId, body.category),
@@ -68,14 +100,22 @@ export class Inbox {
     const matches = [...this.#entries.values()].filter(row => row.reply.receiptId === x.receiptId)
     if (matches.length !== 1 || matches[0].current.revision !== x.revision) return invalid
     const entry = matches[0]
+    if (!('body' in entry)) return invalid
     const next = moderate({
       authorized: true, record: entry.current, original: entry.body,
       service: services[entry.body.formId], postId: entry.body.postId,
       transition: x.transition, missing: x.missing,
     })
     if (next.code !== 'INVALID') {
-      entry.history.push(entry.current)
-      entry.current = structuredClone(next)
+      if (next.requestId.startsWith(REPORT_PREFIX) && next.code !== 'PENDING' && next.code !== 'NEED_INFO') {
+        const { site, owner, reply } = entry
+        this.#entries.set(key(owner, next.requestId), {
+          site, owner, reply, current: { ...next }, fingerprint: fingerprint(entry.body),
+        })
+      } else {
+        entry.history.push(entry.current)
+        entry.current = structuredClone(next)
+      }
     }
     return next
   }
@@ -83,34 +123,158 @@ export class Inbox {
   submitReference(session: Session, action: Action, input: unknown) {
     const actor = accounts[session.identity]
     const args = readArgs(input)
-    if (actor?.role !== 'VIEWER' || !args || args.kind !== action) return refused()
+    if (!this.#registry || actor?.role !== 'VIEWER' || !args || args.kind !== action) return refused()
     if (this.#entries.has(key(actor.account, args.requestId))) return refused('CONFLICT')
     return this.#registry.submit(actor.account, args)
   }
   reportContext(session: Session) {
-    return this.#numbers.context(session)
+    return this.#registry && this.#numbers.context(session)
   }
   issueReportNumber(session: Session, tag: string) {
-    return this.#numbers.issue(session, tag)
+    if (!this.#registry) return null
+    const number = this.#numbers.issue(session, tag, this.#now())
+    if (number) this.#schedule(this.#numbers.get(number.requestId)!)
+    return number
+  }
+  // The ledger, not a timer or a status read, owns the schedule.
+  deliveryAlarms(): DeliveryAlarm[] {
+    const alarms = []
+    for (const { state } of this.#numbers.values()) {
+      const alarm = currentAlarm(state)
+      if (alarm) alarms.push({ ...alarm })
+    }
+    return alarms
+  }
+  #schedule(issued: Issued) {
+    const alarm = currentAlarm(issued.state)
+    if (!alarm) return
+    if (this.#options.schedule) {
+      this.#options.schedule({ ...alarm })
+      return
+    }
+    const timer = setTimeout(() => {
+      this.#timers.delete(alarm.requestId)
+      if (!owns(issued.state, alarm)) return
+      if (this.#now() < alarm.dueAt) this.#schedule(issued)
+      else this.runDelivery(alarm)
+    }, Math.max(0, alarm.dueAt - this.#now())).unref()
+    this.#timers.set(alarm.requestId, timer)
+  }
+  #cancelTimer(requestId: string) {
+    clearTimeout(this.#timers.get(requestId))
+    this.#timers.delete(requestId)
   }
   // A failed precondition is not a definite rejection. Never fall back to a
   // legacy submission, even if the site lost the issuance record on restart.
-  submitIssued(session: Session, input: unknown, tag: string): WriteResult | null {
+  submitIssued(session: Session, input: unknown, tag: string): IssuedResult | null {
     const body = readReport(input)
     if (!body) return null
-    const issued = this.#numbers.lookup(session, tag, body.requestId)
+    const { requestId } = body
+    const issued = this.#numbers.lookup(session, tag, requestId)
     if (!issued) return null
-    const { login: { account }, target, rejected } = issued
-    const previous = this.#entries.get(key(account, body.requestId))
-    if (previous) return sameReport(previous.body, body)
-      ? { reply: { ...previous.reply }, stored: 0 } : refused('CONFLICT')
-    if (rejected) return refused(sameReport(rejected.body, body) ? rejected.code : 'CONFLICT')
-    if (!this.#numbers.canReceive(issued, body)) return null
-
-    // Synchronous P08 commit. A definite rejection must also prevent a delayed
-    // duplicate from being accepted after the pending target is released.
-    const result = this.#commit(account, body, target)
-    if ('code' in result) issued.rejected = { body, code: result.code }
+    const { account, target, state } = issued
+    const previous = this.#entries.get(key(account, requestId))
+    if (previous) {
+      const matches = 'body' in previous ? sameReport(previous.body, body) : previous.fingerprint === fingerprint(body)
+      return matches ? { reply: { ...previous.reply }, stored: 0 } : refused('CONFLICT')
+    }
+    const pending = { site: this.#db.site, requestId, code: 'RECEIVING' } as const
+    if (state.phase === 'RECEIVING') return sameReport(state.body, body) ? pending : refused('CONFLICT')
+    if (state.phase === 'FINAL' && state.rejection)
+      return refused(state.rejection.fingerprint === fingerprint(body) ? state.rejection.code : 'CONFLICT')
+    if (state.phase !== 'ISSUED' || state.expired) return null
+    const now = this.#now()
+    if (!Number.isSafeInteger(now) || now < 0) return null
+    if (now >= issued.expiresAt) {
+      this.runDelivery(state.alarm)
+      return null
+    }
+    if (!this.#numbers.matches(issued, body)) return null
+    const check = checkReport(this.#input(account, body), target)
+    this.#cancelTimer(requestId)
+    if ('code' in check) {
+      issued.state = { phase: 'FINAL', rejection: { fingerprint: fingerprint(body), code: check.code } }
+      return check
+    }
+    // Persist all four fields and occupy the target before the first attempt.
+    const work = receive(body, now)
+    issued.state = work
+    if (this.#options.deferFirst) {
+      this.#schedule(issued)
+      return pending
+    }
+    return this.runDelivery(work.alarm) ?? pending
+  }
+  // Site-internal alarm entry point. Old jobs carry no write authority.
+  runDelivery(alarm: DeliveryAlarm): WriteResult | null {
+    const { requestId } = alarm
+    const issued = this.#numbers.get(requestId)
+    const now = this.#now()
+    if (!issued || !owns(issued.state, alarm) || !Number.isSafeInteger(now) || now < alarm.dueAt ||
+        this.#running.has(requestId)) return null
+    this.#cancelTimer(requestId)
+    this.#running.add(requestId)
+    try {
+      return this.#run(issued, alarm)
+    } finally {
+      this.#running.delete(requestId)
+    }
+  }
+  #canClose(issued: Issued, alarm: DeliveryAlarm) {
+    try {
+      if (this.#options.canClose && !this.#options.canClose({ ...alarm })) return false
+    } catch {
+      return false
+    }
+    return this.#numbers.get(alarm.requestId) === issued && owns(issued.state, alarm) &&
+      !this.#entries.has(key(issued.account, alarm.requestId))
+  }
+  #run(issued: Issued, alarm: DeliveryAlarm): WriteResult | null {
+    const { state, account, target } = issued
+    const { requestId } = alarm
+    const id = key(account, requestId)
+    const previous = this.#entries.get(id)
+    if (previous) {
+      issued.state = { phase: 'ACCEPTED' }
+      return { reply: { ...previous.reply }, stored: 0 }
+    }
+    if (state.phase === 'ISSUED') {
+      state.expired = true
+      if (this.#canClose(issued, alarm)) issued.state = { phase: 'FINAL' }
+      return null
+    }
+    if (state.phase !== 'RECEIVING') return null
+    const { body } = state
+    let fault
+    try {
+      fault = this.#options.beforeStore?.({ ...alarm })
+    } catch {
+      fault = 'UNKNOWN'
+    }
+    if (!owns(issued.state, alarm) || this.#numbers.get(requestId) !== issued) return null
+    if (fault === 'UNKNOWN') {
+      state.alarm = null
+      return null
+    }
+    if (fault === 'TRANSIENT' && this.#numbers.matches(issued, body)) {
+      const next = retry(alarm, this.#now())
+      if (next) {
+        state.alarm = next
+        this.#schedule(issued)
+        return null
+      }
+    }
+    // A definite failure and the last save are serialized in this same turn.
+    const result = fault || !this.#numbers.matches(issued, body) ? refused() : this.#commit(account, body, target)
+    if ('reply' in result) {
+      issued.state = { phase: 'ACCEPTED' }
+      return result
+    }
+    if (!this.#canClose(issued, alarm)) {
+      state.alarm = null
+      return null
+    }
+    issued.state = { phase: 'FINAL', rejection: { fingerprint: fingerprint(body), code: result.code } }
     return result
   }
   submit(session: Session, input: unknown): WriteResult {
@@ -119,26 +283,32 @@ export class Inbox {
     if (actor?.role !== 'VIEWER' || !body || body.requestId.startsWith(REPORT_PREFIX)) return refused()
     return this.#commit(actor.account, body)
   }
-  #commit(account: string, body: Report, target?: Versioned): WriteResult {
+  #input(account: string, body: Report) {
     const site = this.#db.site
-    if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
-    const id = key(account, body.requestId)
-    const previous = this.#entries.get(id) ?? null
-    // No await or external callbacks between lookup and the single commit. The
-    // initial receipt and pending state live in the same record.
+    const previous = this.#entries.get(key(account, body.requestId)) ?? null
     const pendingTargets = []
     if (!previous) {
       for (const row of this.#entries.values()) {
-        if (row.owner === account && (row.current.code === 'PENDING' || row.current.code === 'NEED_INFO'))
+        if (row.owner === account && 'body' in row && (row.current.code === 'PENDING' || row.current.code === 'NEED_INFO'))
           pendingTargets.push({ site, account, service: services[row.body.formId], postId: row.body.postId })
       }
+      for (const { state, account: owner, target } of this.#numbers.values()) {
+        if (owner === account && state.phase === 'RECEIVING' && state.body.requestId !== body.requestId)
+          pendingTargets.push({ site, account, service: target.service, postId: target.postId })
+      }
     }
-    const result = accept({
-      verified: true, account, site, body, previous, pendingTargets, rows: previous ? [] : this.#db.rows(),
-    }, () => 'R' + randomUUID(), target)
+    return { verified: true, account, site, body, previous, pendingTargets, rows: previous ? [] : this.#db.rows() }
+  }
+  #commit(account: string, body: Report, target?: Versioned): WriteResult {
+    const site = this.#db.site
+    if (!this.#registry) return refused()
+    if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
+    const result = accept(this.#input(account, body), () => 'R' + randomUUID(), target)
     if (result.stored === 1) {
       const reply = { ...result.reply }
-      this.#entries.set(id, { site, owner: account, body: { ...body }, reply, current: { ...reply }, history: [] })
+      this.#entries.set(key(account, body.requestId), {
+        site, owner: account, body: { ...body }, reply, current: { ...reply }, history: [],
+      })
     }
     return result
   }
