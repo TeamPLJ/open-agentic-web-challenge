@@ -52,7 +52,6 @@ export function reportFlow(options: Options) {
   const remaining = () => limit - entries.length;
 
   function notify() {
-    // A render failure cannot roll back a send or replace its outcome.
     try { options.changed?.(); } catch { /* The next render reads the same ledger. */ }
   }
 
@@ -68,12 +67,14 @@ export function reportFlow(options: Options) {
     if (!validSite(site)) return stop();
     const { requestId } = body;
     const scope = { caseId, site, account, purpose, target, requestId };
-    const sameOwner = (other: Attempt) => other.site === site && other.account === account;
-    const blocked = () => entries.some(({ attempt, result }) => sameOwner(attempt) &&
-      (attempt.requestId === requestId || (attempt.target === target &&
-        (result?.state !== "SENT" || "response" in result.outcome))));
-    if (blocked() || [...preparing].some(other => sameOwner(other) &&
-        (other.requestId === requestId || other.target === target))) return stop();
+    // A direct rejection ends this attempt. A pending receipt still occupies the post.
+    function conflicts(other: Attempt, active: boolean) {
+      return other.site === site && other.account === account &&
+        (other.requestId === requestId || (active && other.target === target));
+    }
+    const blocked = () => entries.some(({ attempt, result }) =>
+      conflicts(attempt, result?.state !== "SENT" || "response" in result.outcome));
+    if (blocked() || [...preparing].some(other => conflicts(other, true))) return stop();
 
     const controller = new AbortController();
     const signal = AbortSignal.any([draft, controller.signal]);
@@ -85,7 +86,7 @@ export function reportFlow(options: Options) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let deadline = start + Math.min(2_147_483_647, Math.floor(options.availableMs()));
     function arm(until: number) {
-      const ms = Math.min(deadline, until) - Date.now();
+      const ms = until - Date.now();
       if (!(ms > 0)) return false;
       clearTimeout(timer);
       timer = setTimeout(abort, ms);
@@ -102,9 +103,9 @@ export function reportFlow(options: Options) {
     let recorded: Entry | undefined;
     preparing.add(scope);
     try {
-      if (!arm(expiresAt) || !options.usage.prepare(action, "session")) return stop();
+      if (!arm(Math.min(deadline, expiresAt)) || !options.usage.prepare(action, "session")) return stop();
       const send = await Promise.race([open(signal), interrupted.once.then(() => undefined)]);
-      if (!send || interrupted.fired()) return stop();
+      if (typeof send !== "function" || interrupted.fired()) return stop();
 
       const writing = sendWrite({
         restored: false, approval, body, grantRecord: first.grantRecord, postVersion: binding.version,
@@ -130,7 +131,7 @@ export function reportFlow(options: Options) {
           return { remaining: remaining() };
         }),
         // A same-turn response can beat the RESET promise even after fired() is true.
-        send: args => send(args as ReportBody).then(reply =>
+        send: args => "kind" in args ? Promise.resolve(null) : send(args).then(reply =>
           interrupted.fired() || Date.now() >= deadline ? null : reply),
         cancel: async () => abort(),
       });

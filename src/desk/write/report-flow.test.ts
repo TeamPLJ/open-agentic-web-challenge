@@ -260,6 +260,33 @@ test("synchronous throw, rejected promise and wrong number leave only a private 
   }
 });
 
+test("observers see the debit after the call starts and the R10 result when it settles", async () => {
+  const { options } = setup(2);
+  const events: string[] = [];
+  const flow = reportFlow({ ...options, changed() {
+    events.push(`${flow.remaining()} ${flow.attempts()[0].result?.state ?? "sending"}`);
+    throw new Error("render unavailable");
+  } });
+  const result = await flow.submit(draft().read, async () => () => {
+    events.push("send");
+    throw new Error("channel closed");
+  });
+  assert.equal(result.state, "UNRESOLVED");
+  assert.deepEqual(events, ["send", "1 sending", "1 UNRESOLVED"]);
+  assert.deepEqual(flow.attempts()[0].result, result);
+});
+
+test("a rejected number remains used; the same number for another account is independent", async () => {
+  const { flow } = setup(2);
+  const rejection = await flow.submit(draft().read, async () => async () => ({ code: "INVALID", stored: 0 }));
+  assert.ok(rejection.state === "SENT" && "state" in rejection.outcome && rejection.outcome.state === "REJECTED");
+  assert.deepEqual(await flow.submit(draft("52", "QV1").read, accepted), stopped);
+  const other = draft();
+  other.original.approval.binding.account = other.original.grantRecord.account = "U2";
+  assert.equal((await flow.submit(other.read, accepted)).state, "SENT");
+  assert.deepEqual(flow.attempts().map(({ attempt }) => attempt.account), ["U1", "U2"]);
+});
+
 test("different posts racing for the last unit cannot overdraw, and two units permit both", async () => {
   for (const units of [1, 2]) {
     const { flow, stages } = setup(units);
