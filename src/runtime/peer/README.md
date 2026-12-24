@@ -59,7 +59,7 @@ const { result, reason } = await lookupPeerNetworkWithReason(input, { request })
 
 요청의 init은 `{ redirect: "manual", credentials: "omit", referrerPolicy: "no-referrer" }`뿐입니다. 헤더를 더하지 않아 쿠키, HTTP 인증, 모델 제공자 키가 실리지 않고, 요청한 페이지 주소(Referer)도 보내지 않으며, 이 모듈은 키를 받지도 로그를 남기지도 않습니다.
 
-본문은 `JSON.parse`로만 읽고 어떤 내용도 실행하지 않습니다. 출력은 이슈 형식 그대로라 `definition`은 `hocon` 값이고, **읽은 정의 내용은 돌려주지 않습니다.** 내용이 필요한 뒤 작업(R02)에 어떻게 넘길지는 정하지 않았습니다.
+본문은 `JSON.parse`로만 읽고 어떤 내용도 실행하지 않습니다. 출력은 이슈 형식 그대로라 `definition`은 `hocon` 값이고, **읽은 정의 내용은 돌려주지 않습니다.** 내용을 검증해야 하는 호출자는 `options.request`에서 받은 본문을 잡아 R02(`checkPublicNetworks`)에 넘깁니다. 같은 파일을 다시 받지 않습니다 (`src/desk/executor/public-peer.ts`).
 
 진입점은 상태를 저장하지 않습니다. 승인 폐기와 재동의는 아래 `session.mjs`가 맡습니다.
 

@@ -38,7 +38,7 @@
 | `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·도구 목록의 서버 파일 경로(`/a/b.hocon`)·어디에 있든 `file:` 주소 값이 없으면 `true` |
 | `code` | `tools[]` 항목 중 하나라도 `class`가 있으면 `true` |
 
-`networks`는 입력에 넣지 않습니다. R03의 `network`, `definition`은 자리만 남겼습니다(`from-public-list.mjs` 머리말).
+`networks`는 입력에 넣지 않습니다. 상대 사이트 정의는 데스크가 R03이 받은 본문을 `checkPublicNetworks`에 넘겨 같은 검증을 거칩니다(`src/desk/executor/public-peer.ts`).
 
 ## links.json 심볼
 

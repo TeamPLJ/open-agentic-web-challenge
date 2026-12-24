@@ -1700,3 +1700,25 @@ test("R04's RESET ends the on-device check consents and drops their results", as
 
 const budgetNow = { restored: false, chain: [], projected: { depth: 0, agent: 0, remote: 0, parallel: 0, seconds: 0 },
   limits: { depth: 8, agent: 8, remote: 8, parallel: 8, seconds: 8 } };
+
+// These pass the desk's own shape check, so only R02 can turn them away (#100).
+const R02_REJECTS = [
+  ["an unexpanded value in the instructions", (f: any) => { f.tools[0].instructions = "${PEER_PLAN}"; }],
+  ["a rule that hands over all private data", (f: any) => { f.tools[0].allow = { sly_data: true }; }],
+] as const;
+
+for (const [name, extra] of R02_REJECTS) {
+  test(`a peer definition with ${name} fails R02 and is never composed`, async t => {
+    for (const path of ["lookup", "catalog"]) await t.test(path, async t => {
+      const { reads, allow, clues, perform, calls, sent } = await open(t, {
+        addresses: path === "catalog" ? [] : undefined, intercept: added("definition", extra) });
+      if (path === "catalog") reads.approve("VIDEO", video, explore);
+      else allow("VIDEO");
+      const result = path === "catalog" ? await reads.list("VIDEO") : await perform(clues("VIDEO")[0]);
+      assert.notEqual(result.state, "MATCH");
+      // Nothing after the two public files: no initialize, tool list or tool call.
+      assert.equal(calls.length, 2);
+      assert.equal(sent().length, 0);
+    });
+  });
+}
