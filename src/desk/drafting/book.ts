@@ -262,16 +262,17 @@ export function draftBook(desk: Desk, ports: Ports) {
         if (field === "ageAtCreation") {
           if (key !== declaration(other.source, field)) continue;
         } else if (scope(other.source, reason, field) !== key) continue;
+        // A later category choice never joins two separate confirmations.
+        // Only an unanswered item can join a new group at this point.
+        if ((field === "consent" || field === "private") && item.edits[field] != null &&
+            (!previous || item.shared.get(field) !== previous)) continue;
         if (currentStage.type !== reason) {
           if (unchanged) continue;
           // A different active form cannot continue relying on a retracted
           // declaration later. Do not copy a D11 answer between reasons.
           if (field !== "private" && field !== "ageAtCreation" && field !== "consent") continue;
           if (field === "consent" && item.ownPermission) continue;
-          // Invalidate the original statement or this group's old value, not the
-          // independent confirmation just supplied for a different reason.
-          if (field !== "ageAtCreation" && field in item.edits &&
-              (!previous || item.shared.get(field) !== previous)) continue;
+          if (field !== "ageAtCreation" && item.edits[field] === null) continue;
           const independent = currentStage.type === "IMPERSONATION" ||
             (currentStage.type === "SYNTHETIC" && other.source.post.service !== "PROFILE");
           if (!independent) invalidate(item);

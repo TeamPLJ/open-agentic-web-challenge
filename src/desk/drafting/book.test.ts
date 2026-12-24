@@ -768,3 +768,33 @@ test("clearing one shared confirmation after a category switch cancels both depe
     assert.deepEqual(item(other), kept);
   }
 });
+
+test("after categories converge, revocation follows the original confirmation across three posts", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18", c = "PROFILE/19";
+  for (const clear of [a, b, c]) for (const repeat of [false, true]) {
+    const { prepare, book, ref } = open([a, b, c], { ageAtCreation: "ADULT", change: "Face replaced" }, {},
+      ["NCII", "SYNTHETIC"]);
+    await prepare();
+    book.edit(ref(a), "consent", false);
+    await prepare();
+    book.choose(ref(b), "SYNTHETIC");
+    await prepare();
+    book.edit(ref(b), "consent", null);
+    assert.equal((await prepare()).questions.length, 2);
+    book.edit(ref(a), "consent", false); // a and c share one confirmation
+    book.edit(ref(b), "consent", false); // b has a separate confirmation
+    await prepare();
+    assert.ok(book.choose(ref(c), "SYNTHETIC"));
+    assert.ok(book.choose(ref(b), "NCII"));
+    if (repeat) {
+      book.edit(ref(b), "consent", false);
+      assert.ok(book.choose(ref(b), "SYNTHETIC"));
+    }
+    const ready = await prepare();
+    const approvals = ready.list.map(i => book.approve(i.ref, i.draft!, i.answerVersion!)!);
+    book.edit(ref(clear), "consent", null);
+    const expected = clear === b ? [false, true, false] : [true, false, true];
+    assert.deepEqual(approvals.map(x => x.signal.aborted), expected);
+    assert.deepEqual((await prepare()).list.map(i => i.outcome === "WAITING"), expected);
+  }
+});
