@@ -19,14 +19,17 @@ const reasons = {
   LOOKUP_FAILED: "lookup failed",
   WITHDRAWN: "site permission withdrawn", SESSION_LOST: "site session ended or changed",
   LIST_PENDING: "public list not checked", NO_SESSION: "no verified site session",
+  LIST_ONLY: "only the location is known, post details not checked",
 };
 
 /** D17 displays only the confirmed scope and outstanding work. Never render model text as a result. */
 export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" | "STOP") => void, offer?: Offer) {
   const area = element("#checks");
   const summary = document.createElement("p");
-  summary.textContent = "Public posts checked: " + report.investigated + ". Local checks performed: " +
-    report.performed.length + ". Not checked: " + report.skipped.length + ".";
+  const listed = report.unchecked.filter(item => item.reason === "LIST_ONLY").length;
+  summary.textContent = "Public posts checked: " + report.investigated +
+    (listed ? ". Locations awaiting review: " + listed : "") + ". Local checks performed: " +
+    report.performed.length + ". Local checks outstanding: " + report.skipped.length + ".";
   area.replaceChildren(summary);
   const matched = new Set(report.performed.filter(item => item.result === "MATCH").map(item => item.candidateRef));
   const recheck = report.performed.filter(item => item.finding?.recheck).length;
@@ -49,7 +52,7 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
       area.append(note);
     }
   }
-  if (report.investigated && report.representativeOnly) {
+  if (report.representativeOnly) {
     const frame = document.createElement("p");
     frame.textContent = "Frame image checks cover representative images only. Video footage remains unchecked.";
     area.append(frame);
@@ -86,7 +89,7 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
       "Remote calls so far: " + stats.used.remote + ". Agent calls: " + stats.used.agent +
       ". Active time: " + stats.used.seconds + " seconds. " + (site === "VIDEO" ? "Frame" : "Weave") +
       " setup completed: " + (completed.join(", ") || "none") + ". " +
-      (next === "on-device check" ? "Unfinished local checks: " : "Unfinished lookups: ") +
+      "Known unfinished tasks: " +
       remainingWork + ". Next step: " + next + ". " +
       "Continue allows up to " + change.amount + " more " + label + ". Your AI provider may charge extra.";
     area.append(detail);

@@ -45,7 +45,7 @@ function received(url: string, body: unknown, status = 200) {
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
-  markers?: string[];
+  markers?: string[]; impersonation?: boolean;
 } = {}) {
   const calls: Call[] = [];
   const contexts = new Map<Site, Context>();
@@ -84,7 +84,8 @@ async function open(t: TestContext, options: {
     };
     return options.intercept ? options.intercept(call, send) : send();
   });
-  const desk = startInvestigation({ ...owner, type: "NCII", types: ["NCII", "SYNTHETIC"], intimate: true,
+  const desk = startInvestigation({ ...owner, type: options.impersonation ? "IMPERSONATION" : "NCII",
+    types: options.impersonation ? ["IMPERSONATION"] : ["NCII", "SYNTHETIC"], intimate: true,
     subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
     captures: [
       ...(options.aliases ?? []).map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })),
@@ -1339,7 +1340,9 @@ test("two public catalogs yield only current opaque references, including both 1
   assert.equal(items.filter(row => row.key[3] === "17").length, 2);
   assert.equal(reads.report().used.remote, 17);
   assert.equal(reads.report().used.agent, 0);
-  assert.equal(reads.progress().state, "CHECKED");
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().unchecked.filter(item => item.reason === "LIST_ONLY").length, 13);
   assert.doesNotMatch(JSON.stringify(reads.view()), /cursor|PHOTO|PROFILE|ticket/);
   for (const { body } of sent()) {
     assert.equal(body!.params.name, "list_public_posts");
@@ -1347,6 +1350,25 @@ test("two public catalogs yield only current opaque references, including both 1
   }
   reads.withdraw("SOCIAL");
   assert.equal(reads.view().publicRefs.length, 6);
+});
+
+test("impersonation follows listed references through the verified peer before counting posts", async t => {
+  const { reads, sent } = await open(t, { addresses: [], impersonation: true, config: settings(12, 25) });
+  for (const site of ["SOCIAL", "VIDEO"] as const) reads.approve(site, siteOrigin(site), explore);
+  const choose = async () => assert.fail("no model-selected targets for an approved catalog");
+  await reads.step(choose);
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().state, "REPLAN");
+  for (let i = 0; i < 32; i++) {
+    const report = reads.progress();
+    if (report.state === "CONTINUE") await reads.resume(reads.continuation()!);
+    else if (report.state === "REPLAN") await reads.step(choose);
+    else break;
+  }
+  assert.equal(sent().filter(c => c.body!.params.name === "get_post_public").length, 13);
+  assert.equal(reads.progress().investigated, 13);
+  assert.equal(reads.progress().state, "CHECKED");
+  assert.equal(reads.report().used.remote, 25);
 });
 
 test("an expired page holds only its list and the other site's approved work continues", async t => {
@@ -1404,7 +1426,8 @@ test("the executor resumes pages after setup with no model call and charges once
   assert.equal((await reads.step(choose)).state, "MATCH");
   assert.equal(sent().length, 1);
   assert.deepEqual(sent()[0].body!.params.arguments, { cursor: null, limit: 10 });
-  assert.equal(reads.progress().investigated, 6);
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().unchecked.filter(item => item.reason === "LIST_ONLY").length, 6);
   assert.equal(reads.report().used.remote, 6);
   assert.equal(reads.continuation(), undefined);
 });

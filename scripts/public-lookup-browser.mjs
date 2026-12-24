@@ -145,7 +145,7 @@ try {
   await see("Used 6 of 6 remote calls");
   assert.equal(sent.length, 6);
   assert.ok(sent.every(item => item.origin === "https://video.example"));
-  assert.match(await checks.innerText(), /tools\/list.*Unfinished lookups: 1.*tools\/call.*2 more remote calls.*charge extra/);
+  assert.match(await checks.innerText(), /tools\/list.*Known unfinished tasks: 1.*tools\/call.*2 more remote calls.*charge extra/);
   await click("View current results");
   assert.equal(sent.length, 6);
   await click("Continue");
@@ -347,13 +347,33 @@ try {
   await intake.locator("[name=VIDEO]").check();
   assert.equal(sent.length, beforeList);
   await click("Review investigation");
-  await see("Public posts checked: 6");
+  await see("Locations awaiting review: 6");
+  await see("Public posts checked: 0");
+  await see("only the location is known");
   assert.equal(sent.length, beforeList + 6);
   assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
   assert.match(await checks.innerText(), /representative images only/);
   await click("Withdraw Frame permission");
   await see("Public posts checked: 0");
+  assert.doesNotMatch(await checks.innerText(), /Locations awaiting review/);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
+  await page.goto(origin);
+  await click("New case");
+  await intake.locator("[name=subject]").selectOption("SELF_ADULT");
+  await intake.locator("[name=region]").selectOption("US");
+  await intake.locator("[value=IMPERSONATION]").check();
+  await intake.locator("[name=intimate]").selectOption("no");
+  await intake.locator("[name=VIDEO]").check();
+  const beforeIdentity = sent.length;
+  await click("Review investigation");
+  await see("Known unfinished tasks: 6");
+  await see("Public posts checked: 0");
+  assert.equal(sent.length, beforeIdentity + 6);
+  await click("Continue");
+  await see("Public posts checked: 2");
+  await see("Locations awaiting review: 4");
+  assert.equal(sent.length, beforeIdentity + 8);
+  assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
   // Both ends must obtain the very same derivative from the existing
   // synthetic sources. Do not upload either the source or its digest.
   const manifest = JSON.parse(await readFile("dist/compare/manifest.json", "utf8"));

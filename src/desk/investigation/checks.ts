@@ -174,7 +174,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     } catch { return "UNKNOWN"; }
   }
 
-  function stage(ref: string, kind: Kind, budget: Budget): Reason | Job | (Ready & { row: Row }) {
+  function stage(ref: string, kind: Kind, budget: Budget): Reason | "PHOTO_BUDGET" | Job | (Ready & { row: Row }) {
     const row = current(ref);
     if (!row || !requested.has(kind)) return "CHANGED";
     const ready = inspect(kind, row);
@@ -185,8 +185,9 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const allowance = checkBudget({ ...budget, remoteStep: false });
     if (budget.restored !== false) return "LIMIT";
     if (!("allowed" in allowance)) {
-      return allowance.state === "OVER_BUDGET" && allowance.limit && budget.extendable?.includes(allowance.limit)
-        ? "BUDGET" : "LIMIT";
+      if (allowance.state !== "OVER_BUDGET" || !allowance.limit ||
+          !budget.extendable?.includes(allowance.limit)) return "LIMIT";
+      return ready.module.photos ? "PHOTO_BUDGET" : "BUDGET";
     }
     if (kind === "FACE_PAST") {
       const face = ready.permission.face!.get(row.key[1])!.grant;
@@ -263,10 +264,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       for (const kind of requested) {
         const id = { candidateRef: ref, version, kind };
         const state = stage(ref, kind, budget);
-        if (typeof state === "string") {
-          const paused = state === "BUDGET" ? jobs.get(kind)?.get(ref) : undefined;
-          skipped.push({ ...id, reason: state, ...(paused?.paused && paused.work ? { next: nextPhoto(paused.work) } : {}) });
-        }
+        if (state === "PHOTO_BUDGET") {
+          // Even before a job exists this is a remote photo operation. D17
+          // must check its scope and remaining calls before offering more time.
+          const work = jobs.get(kind)?.get(ref)?.work;
+          skipped.push({ ...id, reason: "BUDGET", next: work ? nextPhoto(work) : "photo permission" });
+        } else if (typeof state === "string") skipped.push({ ...id, reason: state });
         else if ("row" in state) {
           const work = jobs.get(kind)?.get(ref)?.work;
           skipped.push({ ...id, reason: "PENDING", ...(state.module.photos ? {

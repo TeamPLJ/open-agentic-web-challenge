@@ -25,7 +25,7 @@ export type PublicPost = {
 };
 export type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
-type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
+type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "LIST_ONLY" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
 type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
@@ -44,7 +44,7 @@ type Ticket = { generation: string; clueRef: string; order: number; candidate?: 
 type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = {
-  row: Row; post: PublicPost; authority: Authority; order: number;
+  row: Row; post: PublicPost; authority: Authority; order: number; listedOnly: boolean;
   confirmedBy: Set<string>; disposals: Set<() => void>;
 };
 
@@ -526,10 +526,11 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       const stored = candidates.get(candidate)!;
       stored.confirmedBy.add(checked.clueRef);
       if (plan.purpose === "LIST") return structuredClone(existing);
-      if (checked.order < stored.order) {
+      if (checked.order < stored.order && !stored.listedOnly) {
         publication.bio = stored.post.bio;
         publication.alias = stored.post.alias;
       }
+      stored.listedOnly = false;
       stored.order = Math.max(stored.order, checked.order);
       if (stored.post.bio !== publication.bio || stored.post.alias !== publication.alias ||
           stored.post.relation !== relation || stored.post.conflict !== conflict) {
@@ -540,7 +541,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     if (existing) remove(existing.candidate);
     const row = { key, candidate, version };
-    candidates.set(candidate, { row, authority: checked.authority, order: checked.order, confirmedBy: new Set([checked.clueRef]),
+    candidates.set(candidate, { row, authority: checked.authority, order: checked.order, listedOnly: plan.purpose === "LIST",
+      confirmedBy: new Set([checked.clueRef]),
       disposals: new Set(), post: publication });
     return structuredClone(row);
   }
@@ -690,11 +692,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         if (!authority.clues.has(ref) && entry.reason) unchecked.push({ site, reason: entry.reason });
       }
     }
+    // A page tells us where to look, not what the public post says.
+    const listed = list.filter(row => candidates.get(row.candidate)?.listedOnly);
+    for (const row of listed) unchecked.push({ site: row.key[1] as Site, reason: "LIST_ONLY" });
     for (const [site, reason] of gaps) unchecked.push({ site, reason });
     const state = result.state === "REPLAN" || unchecked.some(item => item.reason === "PENDING") ? "REPLAN" :
       result.state === "WAIT" ? "WAIT" : result.state === "CONTINUE" || unchecked.some(item => item.reason === "BUDGET")
         ? "CONTINUE" : !list.length || unchecked.length ? "HOLD" : result.state;
-    return { ...result, unchecked, state, types: [...record.eligible.types], investigated: list.length,
+    return { ...result, unchecked, state, types: [...record.eligible.types], investigated: list.length - listed.length,
       representativeOnly: list.some(row => row.key[1] === "VIDEO") };
   }
 
@@ -739,6 +744,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   return { authorize, publicScope, access, nextPage, releasePage, receivePage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     candidate: (ref: string) => structuredClone(current(ref)),
+    identityLookups: () => record.eligible.types.includes("IMPERSONATION")
+      ? rows().filter(row => candidates.get(row.candidate)?.listedOnly)
+        .map(row => ({ site: row.key[1] as Site, type: "IMPERSONATION" as const, candidateRef: row.candidate }))
+      : [],
     changedClue: (site: Site, ref: string) => live(site)?.outcomes.get(ref)?.reason === "CHANGED",
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,

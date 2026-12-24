@@ -53,7 +53,7 @@ async function launch(t: TestContext, site: Site) {
 
 type Change = (path: string, response: Response) => Promise<Response>;
 type Settings = { site?: Site; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
-  inspect?: Change; same?: boolean; badScope?: boolean; noLocation?: boolean; unprepared?: boolean };
+  inspect?: Change; same?: boolean; badScope?: boolean; noLocation?: boolean; unprepared?: boolean; noAgent?: boolean };
 
 async function scene(t: TestContext, options: Settings = {}) {
   const site = options.site ?? "SOCIAL";
@@ -72,6 +72,7 @@ async function scene(t: TestContext, options: Settings = {}) {
     subject: "SELF_ADULT", statement, addresses: options.noLocation ? [] : [url] }, () => session);
   assert.ok("authorize" in desk);
   const config = localLimits();
+  if (options.noAgent) config.limits.agent = config.maximum.agent = 0;
   config.limits.remote = options.limit ?? 40;
   config.maximum.remote = options.max ?? 48;
   config.add.remote = 1;
@@ -370,12 +371,58 @@ test("an unconfirmed image, redirect, invalid format or rate limit never reaches
   }
 });
 
+test("time runs out before the first photo check: resume only with a usable grant and enough remote calls", async t => {
+  for (const mode of ["no agent", "no calls", "bad scope"]) await t.test(mode, async t => {
+    let clock = 0;
+    t.mock.method(performance, "now", () => clock);
+    const { desk, q, pictures } = await scene(t, { seconds: 1, noLocation: true,
+      noAgent: mode === "no agent", badScope: mode === "bad scope",
+      limit: mode === "no calls" ? 6 : 40, max: mode === "no calls" ? 6 : 40,
+      inspect: async (path, reply) => {
+        if (path === "/mcp" && reply.status === 200 && (await reply.clone().json()).result?.structuredContent) clock = 1001;
+        return reply;
+      } });
+    desk.request("COPY", copy);
+    assert.equal((await q.list("SOCIAL")).state, "MATCH");
+    assert.equal(q.progress().skipped[0].reason, "BUDGET");
+    const offer = q.continuation();
+    if (mode === "no agent") {
+      assert.equal(offer?.next, "photo permission");
+      assert.equal(offer.change.limit, "seconds");
+      assert.equal(q.progress().state, "CONTINUE");
+      assert.equal(pictures().length, 0);
+      await q.resume(offer);
+      await q.step(async () => assert.fail("a photo check needs no planner call"));
+      assert.equal(q.progress().performed.length, 1);
+      assert.equal(q.report().used.agent, 0);
+      assert.equal(pictures().length, 2);
+    } else {
+      assert.equal(offer, undefined);
+      assert.equal(q.progress().state, "HOLD");
+      assert.equal(pictures().length, 0);
+    }
+  });
+});
+
+test("continuation counts a paused photo and every outstanding check, not only the next action", async t => {
+  const { desk, q } = await scene(t, { noLocation: true, limit: 16 });
+  desk.request("COPY", copy);
+  await q.list("SOCIAL");
+  for (let i = 0; i < 4; i++) await q.step(async () => assert.fail());
+  assert.equal(q.report().used.remote, 16);
+  assert.equal(q.progress().performed.length, 3);
+  assert.equal(q.progress().skipped.length, 4);
+  assert.equal(q.continuation()?.next, "photo");
+  assert.equal(q.continuation()?.remainingWork, 4);
+});
+
 test("a changed page-only candidate cannot vanish from a negative search summary", async t => {
   const { desk, db, q, counts } = await scene(t, { noLocation: true,
     match: async () => ({ verdict: "NO_MATCH", performed: ["pdq", "sscd"] }) });
   desk.request("COPY", copy);
   assert.equal((await q.list("SOCIAL")).state, "MATCH");
-  assert.equal(q.progress().investigated, 7);
+  assert.equal(q.view().publicRefs.length, 7);
+  assert.equal(q.progress().investigated, 0);
   assert.ok(db.moderate(operator, location, "REVISE"));
   for (let n = 0; q.progress().state === "REPLAN" && n < 10; n++) {
     await q.step(async () => assert.fail("no model-selected page or check"));

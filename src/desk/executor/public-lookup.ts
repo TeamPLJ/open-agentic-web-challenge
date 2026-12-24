@@ -151,12 +151,12 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return access.clues.some(item => item.clueRef === binding.ref && keyFor(item) === job.key);
   }
 
-  function pendingPage() {
-    for (const channel of channels.values()) {
+  function pendingPages() {
+    return [...channels.values()].filter(channel => {
       const { site, peer } = channel;
-      if (permitted(channel) && !channel.listing && desk.pageState(site) === "PENDING" &&
-          peer.supports(pageTool) && !ledger.obstacle(peer.delegate, peer.callsToResult(), 0)) return channel;
-    }
+      return permitted(channel) && !channel.listing && desk.pageState(site) === "PENDING" &&
+          peer.supports(pageTool) && !ledger.obstacle(peer.delegate, peer.callsToResult(), 0);
+    });
   }
 
   // The executor owns the page size and cursor. No planner input can enter this request.
@@ -266,12 +266,12 @@ export function createPublicLookup(desk: Desk, options: Options) {
       remaining: ledger.tab.quota.remaining };
   }
 
-  function possible(answer: unknown) {
+  function possible(answer: unknown, snapshot?: ReturnType<Desk["plannerView"]>) {
     if (!isPlainRecord(answer) || !validSite(answer.site) || !isHarmType(answer.type)) return;
     const { site, type } = answer;
     const channel = channels.get(site);
     if (!channel || !permitted(channel)) return;
-    const data = desk.plannerView(ledger.budget());
+    const data = snapshot ?? desk.plannerView(ledger.budget());
     if (!data.types.includes(type)) return;
     if (exact(answer, ["site", "type", "candidateRef"]) && typeof answer.candidateRef === "string") {
       if (!channel.peer.supports("get_post_public")) return;
@@ -505,8 +505,17 @@ export function createPublicLookup(desk: Desk, options: Options) {
         feasible(job.channel, job.choice ? 0 : 1);
     });
     const clues = routes().filter(({ channel }) => feasible(channel, 2));
-    for (const { channel } of [...pending, ...clues]) blocked.delete(channel);
-    return { pending, clues, blocked };
+    // An approved impersonation investigation needs the current account and
+    // bio even without a photo. Use the same bound candidate path as R05.
+    const listed = desk.identityLookups();
+    const snapshot = listed.length ? desk.plannerView(ledger.budget()) : undefined;
+    const details = listed.flatMap(answer => {
+      const selected = possible(answer, snapshot);
+      if (!selected || !feasible(selected.channel, 1)) return [];
+      return [{ answer, channel: selected.channel }];
+    });
+    for (const { channel } of [...pending, ...clues, ...details]) blocked.delete(channel);
+    return { pending, clues, details, blocked };
   }
 
   function photoAllowed(channel: Channel) {
@@ -536,16 +545,20 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   function continuation(): Offer | undefined {
     if (closed || unresolved() || ledger.budget().projected.parallel > 0) return;
-    const { pending, clues } = unfinished();
-    const checks = desk.progress(ledger.budget()).skipped.filter(check =>
-      !check.next && (check.reason === "PENDING" || check.reason === "BUDGET"));
+    const { pending, clues, details } = unfinished();
+    const outstanding = desk.progress(ledger.budget()).skipped.filter(check =>
+      check.reason === "PENDING" || check.reason === "BUDGET");
+    const checks = outstanding.filter(check => !check.next);
     const picture = pendingPhoto();
-    const page = !picture && !pending.length && !clues.length && pendingPage();
+    const pages = pendingPages();
+    const page = !picture && !pending.length && !clues.length && pages[0];
+    const detail = !picture && !pending.length && !clues.length && !page ? details[0] : undefined;
     const local = checks.length && !ledger.obstacle(undefined, 0, concluding ? 0 : 1)
       ? desk.candidate(checks[0].candidateRef) : undefined;
-    const localChoice = local && !pending.length && !clues.length && !page && !picture;
+    const localChoice = local && !pending.length && !clues.length && !page && !picture && !detail;
     const job = picture ? undefined : pending[0];
-    const channel = picture?.channel ?? job?.channel ?? clues[0]?.channel ?? (page || undefined) ?? (local && channels.get(local.key[1] as Site));
+    const channel = picture?.channel ?? job?.channel ?? clues[0]?.channel ?? (page || undefined) ??
+      detail?.channel ?? (local && channels.get(local.key[1] as Site));
     if (!channel) return;
     const next = picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
     const projection = localChoice ? ledger.project(undefined, false, !concluding) : ledger.project(channel.peer.delegate, true);
@@ -556,7 +569,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
         "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
     const change = ledger.extension(limit);
     if (!change || !(localChoice ? live(channel) : picture ? photoAllowed(channel) : permitted(channel))) return;
-    const remainingWork = localChoice ? checks.length : page || picture ? 1 : pending.length + clues.length;
+    // Each pending photo includes its own post refresh. Do not count that
+    // refresh twice if the same post also needs account details.
+    const refreshing = new Set(outstanding.filter(c => c.next).map(c => c.candidateRef));
+    const remainingWork = pending.length + clues.length + pages.length + outstanding.length +
+      details.filter(d => !refreshing.has(d.answer.candidateRef)).length;
     if (offer?.channel === channel && offer.job === job && offer.item.next === next &&
         offer.item.change.cap === change.cap && offer.item.change.limit === change.limit &&
         offer.item.change.used === change.used && offer.item.remainingWork === remainingWork) return offer.item;
@@ -594,11 +611,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
         report.performed.some(item => item.finding?.recheck);
       return { ...report, state: missing ? "HOLD" : "CHECKED" };
     }
-    const page = pendingPage();
+    const page = pendingPages()[0];
     if (page && "allowed" in ledger.judge(ledger.project(page.peer.delegate, true))) return { ...report, state: "REPLAN" };
-    const { pending, clues } = unfinished();
-    if (pending.length || clues.length) {
-      const source = pending[0]?.channel ?? clues[0].channel;
+    const { pending, clues, details } = unfinished();
+    if (pending.length || clues.length || details.length) {
+      const source = pending[0]?.channel ?? clues[0]?.channel ?? details[0].channel;
       const next = ledger.judge(ledger.project(source.peer.delegate, true));
       if ("allowed" in next && (pending[0]?.choice || "allowed" in ledger.judge(ledger.project(undefined, false, true)))) {
         return { ...report, state: "REPLAN" };
@@ -677,8 +694,12 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (queued) return plannedRun(queued.handle);
     const report = progress();
     if (report.state !== "REPLAN") return report;
-    const page = pendingPage();
-    if (page && !unfinished().clues.length && !report.skipped.some(item => item.reason === "PENDING" && !item.next)) return list(page.site);
+    const page = pendingPages()[0];
+    const { clues, details } = unfinished();
+    if (!clues.length && !report.skipped.some(item => item.reason === "PENDING" && !item.next)) {
+      if (page) return list(page.site);
+      if (details.length) return plannedRun(request(details[0].answer));
+    }
     const action = new AbortController();
     planning = action;
     // Pin the actual R05 allowlist before handing out the mutable, redacted
