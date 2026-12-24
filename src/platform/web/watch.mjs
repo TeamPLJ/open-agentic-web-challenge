@@ -10,7 +10,7 @@ function broadcast(data) {
   for (const port of clients) port.postMessage(data)
 }
 function begin() {
-  const active = new EventSource('/local/' + (location.port || '80') + '/events')
+  const active = new EventSource(location.protocol === 'https:' ? '/private/events' : '/local/' + (location.port || '80') + '/events')
   source = active
   active.onmessage = ({ data }) => {
     if (active !== source) return

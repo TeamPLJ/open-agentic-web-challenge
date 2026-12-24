@@ -1,13 +1,12 @@
-/**
- * Allowed post addresses. A host and a service are only valid together, so a
- * video path on the social host is not in this table. The hosts are virtual
- * (spec: 가상 호스트) until the sites are deployed. They must match the published
- * network definition (site-hosts.test.ts). D04, D12 and R09 all compare against this table.
- */
-export const ALLOWED = [
-  { host: "social.example", site: "SOCIAL", services: ["PROFILE", "PHOTO"] },
-  { host: "video.example", site: "VIDEO", services: ["VIDEO"] },
-] as const;
+import { sites } from "../../site-config.ts";
+
+// Full origins authorize browser requests. D12 and R09 keep the verified
+// hostname only after the caller has checked the origin and session.
+export const ALLOWED = [sites.SOCIAL, sites.VIDEO] as const;
+
+export function bindingHost(site: string, origin: string): string | undefined {
+  return ALLOWED.find(row => row.site === site && row.origin === origin)?.host;
+}
 
 type Entry = (typeof ALLOWED)[number];
 
@@ -46,10 +45,8 @@ export function checkAddress(url: unknown): AddressResult {
 
   if (parsed.protocol !== "https:") return invalid();
   if (parsed.username !== "" || parsed.password !== "") return invalid();
-  // The parser already drops the default :443, so any remaining port is another server.
-  if (parsed.port !== "") return invalid();
-
-  const entry = ALLOWED.find((item) => item.host === parsed.hostname);
+  // Includes the exact configured port, if present in the local HTTPS build.
+  const entry = ALLOWED.find((item) => item.origin === parsed.origin);
   if (!entry) return invalid();
 
   const [leadingEmpty, service, postId, ...extraSegments] = parsed.pathname.split("/");

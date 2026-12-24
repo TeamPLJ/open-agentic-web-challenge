@@ -1,6 +1,6 @@
 // Each local server mounts all signed-in paths below a port-specific cookie path.
 // The public manifest, network definitions and MCP never use this helper.
-export const localPath = (path) => '/local/' + (location.port || '80') + path
+export const localPath = (path) => (location.protocol === 'https:' ? '/private' : '/local/' + (location.port || '80')) + path
 
 async function openSession() {
   const response = await fetch(localPath('/session'), {

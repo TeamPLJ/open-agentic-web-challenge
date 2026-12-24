@@ -156,6 +156,9 @@ test("18: checkAddress neither reads nor writes anything external", (t) => {
   checkAddress("https://other.example/PROFILE/17");
 
   assert.equal(fetch.mock.callCount(), 0);
-  assert.deepStrictEqual(ts.preProcessFile(code, true, true).importedFiles, []);
+  assert.deepStrictEqual(ts.preProcessFile(code, true, true).importedFiles.map(f => f.fileName), ["../../site-config.ts"]);
+  const config = readFileSync(new URL("../../site-config.ts", import.meta.url), "utf8");
+  assert.deepStrictEqual(ts.preProcessFile(config, true, true).importedFiles, []);
+  assert.doesNotMatch(config, /\b(localStorage|sessionStorage|indexedDB|fetch|process|globalThis)\b/);
   assert.doesNotMatch(code, /\b(import|require)\s*\(|\b(localStorage|sessionStorage|indexedDB|fetch)\b/);
 });

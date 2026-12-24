@@ -1,3 +1,4 @@
+import { bindingHost } from "../address/check-address.ts";
 import { validSite, type Site } from "../../platform/common.ts";
 import { enrollmentFromDesk } from "../../platform/enroll/desk.ts";
 import { canProtect } from "../../platform/enroll/index.ts";
@@ -79,7 +80,8 @@ export function referenceFlow(input: Eligible, options: Ports) {
           !isExactText(caseId) || eligible.subject !== "SELF_ADULT" || eligible.region !== "US" ||
           !eligible.types.includes(reason) || reset.fired() || !writes.remaining() || !(available > 0)) return;
       const login = structuredClone(options.sessions.get(site));
-      if (!login || login.site !== site || login.origin !== siteOrigin(site) || !isExactText(login.tab) ||
+      const host = login && bindingHost(site, login.origin);
+      if (!host || !login || login.site !== site || login.origin !== siteOrigin(site) || !isExactText(login.tab) ||
           !isExactText(login.account) || !isExactText(login.session) || !Number.isSafeInteger(login.space) || login.space < 1 ||
           !Number.isSafeInteger(login.expires) || login.expires <= now) return;
       const { account, session, space } = login;
@@ -148,7 +150,7 @@ export function referenceFlow(input: Eligible, options: Ports) {
           : enrollmentFromDesk(selection, grant, site, proof.result, issue);
         if ("state" in body || !valid() || body.requestId.startsWith("RQ_") || used.has(body.requestId)) return;
         used.set(body.requestId, reason);
-        const binding = { caseId, site, reason, account, session, origin: new URL(login.origin).host,
+        const binding = { caseId, site, reason, account, session, origin: host,
           purpose, action: purpose === "HASH" ? "submit_hash" : "protect", grant: grant.grant,
           target: material.ref, version: material.version, answerVersion };
         const expiresAt = Math.min(Date.parse(material.expiresAt), Date.parse(proof.expiresAt), login.expires);

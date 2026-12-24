@@ -1,3 +1,4 @@
+import { bindingHost } from "../address/check-address.ts";
 import { positive, validAlias, versioned, type Site, type Versioned } from "../../platform/common.ts";
 import { checkDeskDraft } from "../../platform/draft/desk.ts";
 import { issueDraft, report, type Report } from "../../platform/draft/index.ts";
@@ -474,7 +475,9 @@ export function draftBook(desk: Desk, ports: Ports) {
         return held("NUMBER_UNAVAILABLE");
       }
       const { caseId, account, origin, session } = active.context;
-      const binding = { caseId, account, origin: new URL(origin).host, session, site: where.site,
+      const host = bindingHost(where.site, origin);
+      if (!host) { controller.abort(); return held("NUMBER_UNAVAILABLE"); }
+      const binding = { caseId, account, origin: host, session, site: where.site,
         grant: grant.grant, purpose: "REPORT", action: "report", target: s.target, version: r.version,
         reason: target.type, answerVersion: row.answerVersion };
       r.ready = { binding, body, controller, expiresAt: ticket.expiresAt, scope: scope(s, target.type, "description") };
@@ -649,7 +652,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         body.formId !== original.formId || body.category !== original.category ||
         s.target !== target || binding.site !== r.site || binding.version !== r.version ||
         binding.caseId !== context.caseId || binding.account !== context.account ||
-        binding.session !== context.session || binding.origin !== new URL(context.origin).host ||
+        binding.session !== context.session || binding.origin !== bindingHost(r.site, context.origin) ||
         binding.grant !== grant.grant || binding.answerVersion !== previous.answerVersion ||
         group !== scope(s, binding.reason, "description")) return;
     const stage = assess(desk, s, r.edits, r.preferred);
