@@ -135,7 +135,7 @@ async function forward(route) {
   assert.ok(peer, "Unexpected destination " + origin);
   assert.equal(search, "");
   const headers = await req.allHeaders();
-  const local = pathname.startsWith("/local/80/");
+  const local = pathname.startsWith("/private/");
   if (method === "POST" && pathname === "/mcp") {
     assert.equal(headers.origin, desk);
     const { method: rpc, params } = req.postDataJSON();
@@ -174,7 +174,7 @@ async function forward(route) {
       statusReads.push({ path: pathname, id: payload.requestId });
     }
     else {
-      assert.equal(pathname, "/local/80/work/report");
+      assert.equal(pathname, "/private/work/report");
       const expected = caseReport ? caseTargets[reports.length] : caseTargets[1];
       assert.ok(expected, "Unexpected extra report");
       assert.equal(origin, expected.origin);
@@ -185,7 +185,7 @@ async function forward(route) {
         return route.fulfill({status: 412, json: {error: "CHANGED"}});
     }
   } else if (method === "POST") {
-    assert.equal(pathname, "/local/80/session");
+    assert.equal(pathname, "/private/session");
     assert.equal(headers.origin, origin);
     assert.ok(!req.postData());
   } else {
@@ -195,7 +195,7 @@ async function forward(route) {
     assert.equal(new URL(req.frame().url()).origin, origin);
     if (references && pathname.includes("/work/")) {
       if (!(notices && /\/work\/notice-(claim|show|ack|withdraw)$/.test(pathname)) && (!cancellation || !/\/work\/(my-registrations|cancel(-context|-reservation)?)$/.test(pathname)))
-        assert.match(pathname, /^\/local\/80\/work\/(hash|protect|status)(-context)?$/);
+        assert.match(pathname, /^\/private\/work\/(hash|protect|status)(-context)?$/);
       requests.push(pathname);
     } else if (pathname.endsWith("/work/context")) {
       assert.equal(req.frame().url(), origin + "/#prepare");
@@ -205,18 +205,18 @@ async function forward(route) {
     } else if (delivery && pathname.includes("/work/")) {
       if (!caseReport) assert.equal(origin, frame);
     }
-    else assert.ok(["/local/80/session", "/local/80/state"].includes(pathname));
+    else assert.ok(["/private/session", "/private/state"].includes(pathname));
   }
 
-  // Virtual HTTPS has an empty location.port, so P01 mounts its cookie at /local/80/.
+  // The older HTTP fixture keeps its port-scoped cookie behind the HTTPS bridge.
   // Preserve the desk CORS origin and translate only same-site requests to loopback.
-  const outgoing = { host: "127.0.0.1:80" };
+  const outgoing = { host: "127.0.0.1" };
   for (const key of ["if-match", "content-type", "mcp-protocol-version", "origin", "cookie", "range"]) {
     if (headers[key]) outgoing[key] = headers[key];
   }
   if (outgoing.origin === origin) outgoing.origin = "http://127.0.0.1";
   const upstream = request({ hostname: "127.0.0.1", port: peer.server.address().port,
-    path: pathname, method, headers: outgoing });
+    path: local ? pathname.replace("/private/", "/local/80/") : pathname, method, headers: outgoing });
   const reply = once(upstream, "response");
   upstream.end(req.postDataBuffer() ?? undefined);
   const [res] = await reply;
@@ -230,11 +230,12 @@ async function forward(route) {
       returned[name] = Array.isArray(value) ? value[0] : value;
   }
   if (pathname.endsWith("/session")) {
+    returned["set-cookie"] = returned["set-cookie"]?.replace("Path=/local/80/", "Path=/private/; Secure");
     assert.ok(returned["x-local-stream"]);
     if (peer.stream) assert.equal(returned["x-local-stream"], peer.stream);
     peer.stream = returned["x-local-stream"];
   }
-  if (pathname === "/local/80/state") {
+  if (pathname === "/private/state") {
     const { epoch, role } = JSON.parse(body.toString());
     assert.equal(role, "VIEWER");
     assert.ok(Number.isSafeInteger(epoch) && epoch > 0);
@@ -492,7 +493,7 @@ async function runReferences(page, click) {
   assert.equal(statusReads.length, 0);
   await click("Check original number");
   await area.getByText(/Demo receipt/).first().waitFor();
-  assert.deepEqual(statusReads, [{path: "/local/80/work/status", id: submissions[0].requestId}]);
+  assert.deepEqual(statusReads, [{path: "/private/work/status", id: submissions[0].requestId}]);
   const summary = page.locator("#case-report");
   await summary.getByText("Reports: 0 sent").waitFor();
   await summary.getByText("Protection requests: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
@@ -665,7 +666,7 @@ async function runReports(page, click, social, video) {
       await click("Allow one status check");
       await page.waitForFunction(() => document.querySelector("[data-request]")?.textContent.includes("Receipt confirmed") &&
         !document.querySelector("[data-request]")?.textContent.includes("Checking…"));
-      assert.deepEqual(statusReads, [{path:"/local/80/work/status", id:reports[0].requestId}]);
+      assert.deepEqual(statusReads, [{path:"/private/work/status", id:reports[0].requestId}]);
       await page.locator("#case-report").getByText("Reports: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
       if (supplement) {
         await area.getByText(/No new answers needed/).waitFor();
@@ -701,7 +702,7 @@ async function runReports(page, click, social, video) {
       assert.equal(await area.getByText(/WAIT ·/).count(), supplement ? 0 : 1);
       assert.equal(await page.locator("#case-report").innerText(), "");
       assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
-      assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
+      assert.deepEqual(statusReads.at(-1), {path:"/private/work/restore-status", id:reports[0].requestId});
       assert.equal(reports.length, 1);
       assert.deepEqual(errors, []);
       console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
