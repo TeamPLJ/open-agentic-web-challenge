@@ -53,8 +53,10 @@ export async function statusChannel(peer: SiteWindow, login: StatusLogin, site: 
   const ready = await new Promise<boolean>(resolve => {
     waiting = () => resolve(false);
     port.onmessage = ({data}) => resolve(alive() && data?.id === id && data.type === "ready");
-    target.postMessage({id, type:"report-status", site, restored, account:login.account, session:login.session},
-      siteOrigin(site), [port2]);
+    try {
+      target.postMessage({id, type:"report-status", site, restored, account:login.account, session:login.session},
+        siteOrigin(site), [port2]);
+    } catch { close(); }
   });
   if (!ready || !alive()) { close(); return; }
   return (requestId: string) => new Promise<unknown>(resolve => {

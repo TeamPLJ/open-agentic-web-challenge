@@ -139,11 +139,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         const latest = statuses.value(pair);
         if (latest && reports.canRelease(row.attempt, latest.entry))
           line.append(button("Review a new draft", () => {
-            if (statuses.value(pair) !== latest || !book.allowed(site)) return;
+            if (closed || !line.isConnected || statuses.value(pair) !== latest) return;
             reports.release(row.attempt, latest.entry);
             const ref = book.review().list.find(i => i.target === target)?.ref;
             if (ref) book.discardNumber(ref, requestId);
-            void prepare(site, true);
+            if (book.allowed(site) && !running && !checking.has(site)) void prepare(site, true);
+            else draw(running);
           }));
       }
       deliveries.append(line);

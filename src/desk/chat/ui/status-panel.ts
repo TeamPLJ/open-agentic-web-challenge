@@ -7,7 +7,6 @@ import { saveCaseFile, type CaseRequest } from "../../restore/case-file.ts";
 import { CASE_FILE_COPY, downloadCaseFile, readCaseFile } from "../../restore/case-file-adapter.ts";
 import { statusChannel, type LoginMap } from "../../restore/status-channel.ts";
 import type { SiteWindow } from "../../drafting/preview.ts";
-import type { History } from "../../../runtime/recover/types.ts";
 
 function button(label: string, click: () => void) {
   const el = document.createElement("button");
@@ -40,6 +39,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   let mismatch = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let error = "";
+  let generation = 0;
   let disposed = false;
   function current() {
     const login = sessions.get(site);
@@ -50,7 +50,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   }
   const initial = delivery?.entry.code;
   const engine = reportStatus({
-    restored, current, usage, history: (!initial || initial === "UNKNOWN_OUTCOME" ? "UNKNOWN" : initial) as History,
+    restored, current, usage, history: !initial || initial === "UNKNOWN_OUTCOME" || initial === "REJECTED" ? "UNKNOWN" : initial,
     open: async (signal, prepare) => {
       const login = sessions.get(site);
       if (!peer || !login) return;
@@ -65,7 +65,10 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
       const live = current();
       if (!live) return false;
       if (raw && typeof raw === "object" && "code" in raw &&
-          (raw.code === "NOT_FOUND" || raw.code === "LOOKUP_FAILED")) return true;
+          (raw.code === "NOT_FOUND" || raw.code === "LOOKUP_FAILED")) {
+        mismatch = false;
+        return true;
+      }
       const next = reportReply(pair, delivery, raw, sent?.body);
       if (!next) { mismatch = true; return false; }
       mismatch = false;
@@ -78,8 +81,9 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   async function check(mode: "manual" | "auto" | "enable") {
     clearTimeout(timer);
     error = "";
+    const seq = ++generation;
     const ok = await engine.check(mode);
-    if (disposed) return;
+    if (disposed || generation !== seq) return;
     if (!ok) error = "Status not verified. Check your login, site window and remaining checks.";
     const state = engine.view();
     if (state.autoCheck && state.nextAt) {
@@ -88,13 +92,14 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     changed();
   }
   function stop() {
+    generation++;
     clearTimeout(timer);
     engine.stop();
   }
   function render(line: HTMLElement) {
     const state = engine.view();
     const entry = delivery?.entry;
-    if (delivery && (!owner || owner === sessions.get(site)?.account)) line.append(note(describeDelivery(delivery)));
+    if (delivery && !(delivery.progress && state.history === "NOT_FOUND") && (!owner || owner === sessions.get(site)?.account)) line.append(note(describeDelivery(delivery)));
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
     if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend. If the delivery window is open, wait until it ends before using your one recheck."));
@@ -121,7 +126,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     }
     line.append(note("Only this request number is sent to the signed-in demo site."),
       button(state.history === "NOT_FOUND" ? "Allow one recheck" : "Allow one status check", () => void check("manual")));
-    if (!restored && ["PENDING", "UNKNOWN"].includes(state.history))
+    if (!restored && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
       line.append(button("Allow up to 3 checks, 15 seconds apart", () => void check("enable")));
   }
   return { render, stop, value: () => delivery, dispose() { disposed = true; stop(); } };
