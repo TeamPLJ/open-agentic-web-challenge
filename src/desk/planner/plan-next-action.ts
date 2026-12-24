@@ -6,12 +6,12 @@ import type { Grant } from "../grants/issue-grant.ts";
 
 /** The page position comes from tab state only. It cannot replace an ACCOUNT, URL or PAST clue. */
 export function planPage(site: string, scope: string, grant: Grant, delegate: string,
-  cursor: string | null, limit: number, budget: BudgetInput) {
+  cursor: string | null, limit: number, budget: BudgetInput, allowed: readonly string[] = [delegate]) {
   const args = { cursor, limit };
   if (!pageRequest(args) || !grant.purposes.includes("PUBLIC") || grant.sites.length !== 1 ||
       !grant.sites.includes(site) || !budget.remoteStep || budget.restored || budget.chain.at(-1) !== delegate) return;
   const result = checkBudget(budget);
-  const decision = nextPublicPage(scope, grant.active, delegate, [delegate], budget.chain.slice(0, -1), "allowed" in result);
+  const decision = nextPublicPage(scope, grant.active, delegate, allowed, budget.chain.slice(0, -1), "allowed" in result);
   if ("action" in decision && decision.action === pageTool) return Object.freeze(args);
 }
 

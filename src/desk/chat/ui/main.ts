@@ -1,3 +1,4 @@
+import { pageNetwork } from "../../executor/desk-network.ts";
 import { connectRouter } from "../connect-router.ts";
 import { canCallDirectly } from "../provider-checks.ts";
 import { runAgent } from "../run-agent.ts";
@@ -14,11 +15,18 @@ import { settingsPanel } from "./settings-panel.ts";
 const configureModel = connectRouter({ defaultAvailable: false, direct: canCallDirectly });
 const session = createChatSession({ runAgent, configureModel });
 const investigation = investigationPanel(new Map());
-const draws = [chatPanel, errorPanel, settingsPanel, reportPanel, investigation, lifecycle].map((panel) => panel(session, redraw));
+const network = await pageNetwork(location).catch(() => null);
+const main = document.querySelector("main")!;
+if (network === null) {
+  main.textContent = "Desk configuration could not be verified. Reload to try again.";
+} else {
+  const draws = [chatPanel, errorPanel, settingsPanel, reportPanel, investigation, lifecycle]
+    .map(panel => panel(session, redraw, network));
 
-function redraw(): void {
-  const view = session.view();
-  for (const draw of draws) draw(view);
+  function redraw(): void {
+    const view = session.view();
+    for (const draw of draws) draw(view);
+  }
+  redraw();
 }
-
-redraw();
+main.inert = false;

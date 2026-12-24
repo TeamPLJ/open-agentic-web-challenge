@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { loadDeskNetwork } from "./desk-network.ts";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { test, type TestContext } from "node:test";
@@ -74,6 +76,13 @@ async function open(t: TestContext, options: {
   }
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const { origin, pathname } = new URL(url);
+    if (origin === "https://desk.example") {
+      assert.ok(pathname === "/agent-manifest.json" || pathname === "/desk.network.json");
+      const body = readFileSync(new URL("../../runtime/public/site/desk" + pathname, import.meta.url), "utf8");
+      const response = received(url, JSON.parse(body));
+      response.headers.set("access-control-allow-origin", "*");
+      return response;
+    }
     const peer = peers.get(origin);
     assert.ok(peer, "only the two test peers are reachable");
     const body = init.body && JSON.parse(String(init.body));
@@ -96,7 +105,7 @@ async function open(t: TestContext, options: {
       ...(options.aliases ?? []).map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })),
       ...(options.socialAliases ?? []).map(edited => ({ site: "SOCIAL", ocr: "review", edited, confirmed: true })),
     ] },
-  site => contexts.get(site));
+  site => contexts.get(site), await loadDeskNetwork("https://desk.example"));
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
   const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool,
@@ -110,6 +119,22 @@ async function open(t: TestContext, options: {
   const sent = () => calls.filter(call => call.phase === "tools/call");
   return { desk, reads: deskReads, calls, contexts, allow, clues, candidate, perform, sent };
 }
+
+test("DESK delegates PROFILE 17 and VIDEO 51 exactly once to the respective approved front", async t => {
+  const { allow, calls, clues, perform, sent } = await open(t, {
+    addresses: [social + "/PROFILE/17", video + "/VIDEO/51"],
+  });
+  assert.equal(calls.length, 0);
+  assert.ok(allow("SOCIAL"));
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  assert.ok(calls.every(call => call.site === "SOCIAL"));
+  assert.ok(allow("VIDEO"));
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.deepEqual(sent().map(call => [call.site, call.body!.params]), [
+    ["SOCIAL", { name: "get_post_public", arguments: { service: "PROFILE", postId: "17" } }],
+    ["VIDEO", { name: "get_post_public", arguments: { service: "VIDEO", postId: "51" } }],
+  ]);
+});
 
 test("R03 → R08 → D08 reads both real peers with two independent approvals, five setup calls each", async t => {
   const { reads, desk, allow, calls, clues, perform, sent } = await open(t);

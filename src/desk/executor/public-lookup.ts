@@ -78,6 +78,17 @@ export function createPublicLookup(desk: Desk, options: Options) {
   let concluding = false;
   let closed = false;
 
+  async function connect(channel: Channel) {
+    const { site, peer } = channel;
+    const connection = await peer.connect();
+    const access = live(channel);
+    if (!access) throw new PeerError("WITHDRAWN");
+    if (desk.network && !desk.network.accepts(site, access.context.origin, peer.delegate, connection.agent.name, connection.mcpUrl)) {
+      throw new PeerError("ERROR");
+    }
+    return connection;
+  }
+
   function live(channel: Channel) {
     if (closed || channel.signal.aborted || channels.get(channel.site) !== channel) return;
     const access = desk.access(channel.site);
@@ -192,7 +203,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     try {
       return await ledger.run(signal, async () => {
         if (!permitted(channel) || desk.pageState(site) !== "PENDING") return stop;
-        await peer.connect();
+        await connect(channel);
         const access = live(channel);
         if (!access || !permitted(channel) || access.scope !== "LIST") return stop;
         if (!peer.supports(pageTool)) throw new PeerError("UNSUPPORTED");
@@ -372,7 +383,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (job.plan) desk.failed(job.plan, code);
     job.plan = undefined;
     status(job, code);
-    const result = nextAction({ start: "Intake", agent: "Planner", instructions: "Choose another confirmed clue",
+    const result = nextAction({ start: "Intake", agent: "Planner", instructions: desk.network?.plannerInstructions ?? "Choose another confirmed clue",
       browser: true, budgetAllowed: true, message: "", ready: true, toolCode: code, allowed: [] });
     const alternatives = routes().filter(route => replanAfterFailure({ code, allowed: [route.item.site],
       tried: route.tried, remaining: ledger.tab.quota.remaining, selected: route.item.site }).state === "REPLAN");
@@ -439,7 +450,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       },
     };
     if (!job.choice) {
-      const connection = await peer.connect();
+      const connection = await connect(channel);
       if (!bound.ready()) return refuse(job);
       const name = job.plan.purpose === "ACCOUNT" ? "lookup_profile" : "get_post_public";
       if (!connection.available.includes(name)) return failure(job, "UNSUPPORTED");
