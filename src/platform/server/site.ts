@@ -88,7 +88,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     }
     const session = open(req, res)
     if (!session) return fail(res, 403)
-    if (get && path === '/work/context') {
+    if (get && (path === '/work/context' || path === '/work/status-context')) {
       res.setHeader('X-Local-Session', streams.get(session) + '.' + session.epoch)
       res.setHeader('X-Local-Account', accounts[session.identity].account)
     }

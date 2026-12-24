@@ -1,5 +1,5 @@
 import { validSite, type Site } from "../../platform/common.ts";
-import { createStatusTab, runStatusRead, type StatusTab, type StatusStopped } from "../../runtime/read/read-status.ts";
+import { createStatusTab, runStatusRead, statusRetries, type StatusStopped } from "../../runtime/read/read-status.ts";
 import { runSessionCheckedStatusRead, type SessionInput, type SessionTab } from "../../runtime/read/read-session.ts";
 import { runRestoredTab } from "../../runtime/read/read-restore.ts";
 import type { ReadDeps } from "../../runtime/read/read-check.ts";
@@ -7,22 +7,29 @@ import type { WritePorts } from "../write/send-write.ts";
 
 type Write = "REPORT" | "HASH" | "PROTECT" | "CANCEL";
 type Purpose = "STATUS" | Write;
-type Preparation = "session" | "definition" | "number" | "reservation";
+type Preparation = "manifest" | "session" | "definition" | "number" | "reservation";
 type Entry = { site: Site; purpose: Purpose; stage: Preparation | "status" | "submission"; expires: number };
 type Action = {
   site: Site; purpose: Purpose; expires: number; requestId: string;
   /** The trusted owner re-reads its current login, approval and exact scope. */
   valid: () => boolean;
+  restoreOnce?: boolean;
+  manualRecheck?: boolean;
 };
 const writes = ["REPORT", "HASH", "PROTECT", "CANCEL"];
 
-/** Accounting hooks for R11/R08 and R09. No new sending port, permissions
- * or restoration logic. The original R08 tab / R09 reserve owns the debit. */
+/** Accounting hooks for R11/R08 and R09. The original R08 tab / R09 reserve owns the debit. */
 export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean, statusReads: number) {
-  const status: StatusTab = createStatusTab(statusReads, []);
+  const status = createStatusTab(statusReads, []);
+  const rechecked = new Set<string>();
   const entries: Entry[] = [];
   const seen = new WeakMap<Action, Set<Preparation>>();
   const used = new WeakSet<Action>();
+
+  function statusState(site: Site, requestId: string) {
+    return { restored, statusReads: status.statusReads, spent: [...status.spent],
+      retries: statusRetries(status, site, requestId), rechecked: rechecked.has(JSON.stringify([site, requestId])) };
+  }
 
   function valid(action: Action) {
     try {
@@ -54,8 +61,12 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
         action.site !== input.site || !action.requestId || action.requestId !== input.args?.requestId ||
         input.action !== "report_status" || input.grantRecord?.purposes.length !== 1 ||
         input.grantRecord.requestIds.length !== 1 || input.grantRecord.sites.length !== 1) return stop;
+    const key = JSON.stringify([action.site, action.requestId]);
+    if (action.manualRecheck && (rechecked.has(key) || window)) return stop;
+    if (action.restoreOnce && (!restored || window || !seen.get(action)?.has("session") || input.statusReads !== 1)) return stop;
     const ports: ReadDeps = { callRemote: (name, args) => {
       used.add(action);
+      if (action.manualRecheck) rechecked.add(key);
       record(action, "status");
       return deps.callRemote(name, args);
     } };
@@ -63,7 +74,13 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
       if (restored || !window || !input.sessionScope || !input.grantRecord.sessionScope) return stop;
       return runSessionCheckedStatusRead(input, ports, status, window);
     }
-    return restored ? runRestoredTab(input, ports, status) : runStatusRead(input, ports, status);
+    if (!restored) return runStatusRead(input, ports, status);
+    if (!action.restoreOnce || status.statusReads !== 0) return runRestoredTab(input, ports, status);
+    // A selected pair with fresh consent funds this call only. R08 checks and
+    // spends synchronously. A STOP must not leave credit for a different pair.
+    status.statusReads = 1;
+    try { return runRestoredTab(input, ports, status); }
+    finally { status.statusReads = 0; }
   }
 
   /** R09 still checks the original tab/approval and consumes the approval
@@ -81,6 +98,6 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
     };
   }
 
-  return { prepare, readStatus, writeReserve,
+  return { prepare, statusState, readStatus, writeReserve,
     report: () => ({ statusReads: status.statusReads, entries: structuredClone(entries) }) };
 }

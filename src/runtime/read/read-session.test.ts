@@ -118,6 +118,36 @@ test("13: enabled differs between the input copy and the tab copy gives STOP wit
 
 // Time rules.
 
+test("matching input and grant cannot replace the tab's live automatic window", async () => {
+  for (const change of [{ remaining: 1 }, { nextAt: 16 }, { interval: 16 }, { expires: 61 }]) {
+    const input = sessionInput();
+    const status = createStatusTab(1, []);
+    const live = withScope(change);
+    const session = createSessionTab(live);
+    const remote = remoteStub();
+    const result = await runSessionCheckedStatusRead(input, remote, status, session);
+    assert.deepEqual(result, { state: "STOP", calls: 0 });
+    assert.equal(remote.calls.length, 0);
+    assert.deepEqual(session.sessionScope, live);
+    assert.deepEqual(status, createStatusTab(1, []));
+  }
+});
+
+test("invalid counters and unsafe times stop before either spend", async () => {
+  for (const change of [{ remaining: 1.5 }, { expires: Infinity }, { interval: Number.MAX_SAFE_INTEGER }]) {
+    const scope = withScope(change);
+    const input = sessionInput();
+    input.sessionScope = scope;
+    input.grantRecord.sessionScope = { ...scope };
+    const status = createStatusTab(1, []);
+    const session = createSessionTab(scope);
+    const result = await runSessionCheckedStatusRead(input, remoteStub(), status, session);
+    assert.equal(result.calls, 0);
+    assert.deepEqual(session.sessionScope, scope);
+    assert.deepEqual(status, createStatusTab(1, []));
+  }
+});
+
 test("now earlier than nextAt gives STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
   const input = sessionInput({ now: 14 });

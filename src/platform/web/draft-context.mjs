@@ -22,6 +22,13 @@ export function watchDrafts(current) {
   window.addEventListener('pagehide', () => invalidate())
   window.addEventListener('message', async event => {
     const x = event.data
+    if (x?.type === 'report-status' && deskOrigin && window.opener && event.source === window.opener &&
+        event.origin === deskOrigin && event.ports.length === 1 && x.site === site && typeof x.restored === 'boolean' &&
+        typeof x.id === 'string' && /^[a-f0-9-]{36}$/.test(x.id) && Object.keys(x).length === 6 &&
+        !seen.has(x.id) && seen.size < 1024) {
+      seen.add(x.id)
+      return checkReport(x, event.ports[0], current)
+    }
     if (!deskOrigin || !window.opener || event.source !== window.opener || event.origin !== deskOrigin ||
         event.ports.length !== 1 || !x || !['report-preview', 'report-number'].includes(x.type) || x.site !== site ||
         Object.keys(x).length !== (x.type === 'report-number' ? 8 : 6) || typeof x.id !== 'string' || !/^[a-f0-9-]{36}$/.test(x.id) ||
@@ -147,4 +154,49 @@ function prepareReport(x, port, current) {
     stage = 'prepared'
     reply('prepared', true)
   })().catch(fail)
+}
+
+// Read-only. A file can never select the general endpoint or turn this into a write.
+async function checkReport({id, site, account, session, restored}, port, current) {
+  const controller = new AbortController()
+  const signal = controller.signal
+  const timer = setTimeout(close, 12000)
+  function close() {
+    clearTimeout(timer)
+    controller.abort()
+    port.close()
+    window.removeEventListener('pagehide', close)
+  }
+  const fail = () => { port.postMessage({id, type: 'expired'}); close() }
+  const options = { cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal }
+  window.addEventListener('pagehide', close, { once: true })
+  port.onmessage = close
+  port.onmessageerror = close
+  try {
+    const response = await fetch(localPath('/work/status-context'), options)
+    const tag = response.headers.get('ETag')
+    const info = await response.json()
+    const owner = demoAccounts.find(a => a.alias === info.alias && a.role === 'VIEWER')
+    const valid = () => !signal.aborted && current()?.role === 'VIEWER' &&
+      current().epoch === info.epoch && current().alias === info.alias
+    if (!response.ok || !tag || !valid() || info.site !== site || info.role !== 'VIEWER' ||
+        !owner || owner.account !== account || response.headers.get('X-Local-Account') !== account ||
+        response.headers.get('X-Local-Session') !== session) throw Error()
+    port.onmessage = async ({data}) => {
+      port.onmessage = close
+      try {
+        if (!valid() || data?.id !== id || Object.keys(data).length !== 2 ||
+            typeof data.requestId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/.test(data.requestId)) throw Error()
+        const result = await fetch(localPath(restored ? '/work/restore-status' : '/work/status'), {
+          ...options, method: 'POST', headers: { 'Content-Type': 'application/json', 'If-Match': tag },
+          body: JSON.stringify({ requestId: data.requestId })
+        })
+        const value = await result.json()
+        if (!result.ok || !valid()) throw Error()
+        port.postMessage({ id, type: 'status', value })
+        close()
+      } catch { fail() }
+    }
+    port.postMessage({ id, type: 'ready' })
+  } catch { fail() }
 }
