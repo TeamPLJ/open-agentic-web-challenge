@@ -25,10 +25,10 @@ const reasons = { NCII: "Intimate images shared without permission", SYNTHETIC: 
   IMPERSONATION: "Impersonation" };
 
 export function referencePanel(root: HTMLElement, eligible: Eligible | undefined, sessions: LoginMap,
-    ledger: ReadLedger, resetSignal: () => ResetSignal, peer?: SiteWindow, device?: Device) {
+    ledger: ReadLedger, resetSignal: () => ResetSignal, peer?: SiteWindow, device?: Device, summary?: import("./live-case.ts").LiveCase) {
   if (!eligible) return { reset() {}, close() {} };
   const usage = ledger.purposes;
-  const flow = referenceFlow(eligible, { device, sessions, peer, resetSignal, availableMs: ledger.remainingMs,
+  const flow = referenceFlow(eligible, { changed: () => queueMicrotask(showResults), device, sessions, peer, resetSignal, availableMs: ledger.remainingMs,
     remaining: 12, usage, open: async (login, site, purpose, signal) =>
       peer && referenceChannel(peer, login, site, purpose, signal) });
   const history = node("div");
@@ -41,11 +41,16 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     history.replaceChildren();
     for (const sent of flow.attempts()) {
       const { requestId, site, account } = sent.attempt;
-      if (!sent.result || (site !== "SOCIAL" && site !== "VIDEO")) continue;
-      let delivery = deliveries.get(requestId);
+      if (site !== "SOCIAL" && site !== "VIDEO") continue;
+      summary?.bind(site);
+      summary?.book.observe(sent);
+      summary?.refresh();
+      if (!sent.result) continue;
+      const key = JSON.stringify([site, account, sent.space, requestId]);
+      let delivery = deliveries.get(key);
       if (!delivery) {
         delivery = referenceDelivery(sent, { sessions, usage, peer, changed: showResults });
-        deliveries.set(requestId, delivery);
+        deliveries.set(key, delivery);
       }
       const line = node("article");
       history.append(line);
@@ -55,6 +60,7 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
         continue;
       }
       const status = delivery.view();
+      if (status.entry) summary?.book.observe(sent, { entry: status.entry }, status.failed ? "FAILED" : undefined);
       line.append(node("strong", names[site] + " · " + sent.body.kind + " · " + requestId), node("p", status.message));
       if (status.canCheck) {
         const check = button("Check original number", async () => {

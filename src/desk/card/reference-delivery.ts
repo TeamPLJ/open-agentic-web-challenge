@@ -19,7 +19,7 @@ type Options = {
   usage: ReturnType<typeof purposeUsage>; sessions: LoginMap; peer?: SiteWindow; changed: () => void;
 };
 type Protection = { requestId: string; receiptId: string; registration: string; enabledAtReceipt?: boolean };
-type View = { message: string; canCheck: boolean; busy: boolean; entry?: Entry; protection?: Protection };
+type View = { failed?: boolean; message: string; canCheck: boolean; busy: boolean; entry?: Entry; protection?: Protection };
 
 // Check the wire shape before R10 projects a reply onto its allowed fields.
 // R10 separately binds the site and number to the actual call.
@@ -129,7 +129,7 @@ export function referenceDelivery(sent: Sent, { usage, sessions, peer, changed }
     const login = sessions.get(site);
     if (login && (login.account !== account || login.site !== site || (space !== undefined && login.space !== space)))
       return { busy, canCheck: false, message: "Switch to the original demo account and space. Do not resend." };
-    const result = { busy, entry: { ...entry }, ...(protection && { protection: { ...protection } }) };
+    const result = { busy, failed: history === "LOOKUP_FAILED" || history === "NOT_FOUND", entry: { ...entry }, ...(protection && { protection: { ...protection } }) };
     if (entry.receiptId) return { ...result, canCheck: false,
       message: "Demo receipt · " + entry.receiptId + (protection ? ". Current protection is unverified." : "") };
     if (entry.code === "REJECTED") return { ...result, canCheck: false, message: "Request rejected · " + entry.rejectCode };

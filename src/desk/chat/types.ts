@@ -30,6 +30,7 @@ export type ReportView = {
   sends: string[];
   /** Sent or tried, with no receipt number to show for it. */
   unconfirmed: Receipt[];
+  rejected: Receipt[];
 };
 
 export type ChatOutput =

@@ -12,12 +12,13 @@ const SEND_LABELS = { REPORT: "Reports", HASH: "Hash submissions", PROTECT: "Pro
 
 const COUNT_KEYS = ["sent", "confirmed", "rejected", "unknown"] as const satisfies readonly (keyof SendCounts)[];
 
-const hasCounts = (value: unknown) => isPlainRecord(value) && COUNT_KEYS.every((key) => Number.isInteger(value[key]));
+const hasCounts = (value: unknown) => isPlainRecord(value) && COUNT_KEYS.every((key) => Number.isSafeInteger(value[key]) && (value[key] as number) >= 0);
 
 /** Whether every value the screen reads is there. A report that is not is not shown in part. */
 function isReadable({ items, receipts, sends }: Report): boolean {
   return (
-    (sends === undefined || (isPlainRecord(sends) && Object.values(sends).every(hasCounts))) &&
+    (sends === undefined || (isPlainRecord(sends) && Object.values(sends).every(row =>
+      hasCounts(row) && row.sent === row.confirmed + row.rejected + row.unknown))) &&
     Array.isArray(items) &&
     Array.isArray(receipts) &&
     items.every((item) => hasStrings(item, ["target", "outcome", "reasonCode"]) && isOneOf(OUTCOMES, item.outcome)) &&
@@ -27,7 +28,7 @@ function isReadable({ items, receipts, sends }: Report): boolean {
 
 /** Only a receipt number says the site received it. */
 const isReceived = ({ code, receiptId }: Report["receipts"][number]) =>
-  code !== "UNKNOWN_OUTCOME" && typeof receiptId === "string" && receiptId !== "";
+  code !== "UNKNOWN_OUTCOME" && code !== "REJECTED" && typeof receiptId === "string" && receiptId !== "";
 
 function sendLines({ sends = {} }: Report): string[] {
   return PURPOSES.flatMap((purpose) => {
@@ -52,8 +53,19 @@ function divide(received: Report): ReportView {
     submitted: `${receipts.length} submitted`,
     receipts,
     sends: sendLines(received),
-    unconfirmed: received.receipts.filter((receipt) => !isReceived(receipt)),
+    rejected: received.receipts.filter(receipt => receipt.code === "REJECTED"),
+    unconfirmed: received.receipts.filter(receipt => receipt.code !== "REJECTED" && !isReceived(receipt)),
   };
+}
+
+// Shared by chat and the live, tab-owned report. No model or remote calls.
+export function reportView(report: unknown): ReportView | null {
+  try {
+    const output = handleChat({ public: true, report });
+    if (!("display" in output) || typeof output.display === "string") return null;
+    const received = structuredClone(output.display);
+    return isReadable(received) ? divide(received) : null;
+  } catch { return null; }
 }
 
 /** Takes D13's `{ report, deletionVerified }`, or its `{ state, code? }` when there is no report. */
@@ -63,12 +75,8 @@ export function showReport(store: ChatStore, input: unknown): void {
   try {
     const { report, state, code } = isPlainRecord(input) ? input : {};
     if (report === undefined && state !== undefined) return showState(store, { state, code });
-    const output = handleChat({ public: true, report });
-    if (!("display" in output) || typeof output.display === "string") return showState(store, { state: "STOP" });
-    // A copy: what is shown stays as it was received.
-    const received = structuredClone(output.display);
-    if (!isReadable(received)) return showState(store, { state: "STOP" });
-    store.view.report = divide(received);
+    store.view.report = reportView(report);
+    if (!store.view.report) showState(store, { state: "STOP" });
   } catch {
     showState(store, { state: "STOP" });
   }

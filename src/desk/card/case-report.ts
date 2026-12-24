@@ -15,8 +15,8 @@ type Phase = "AWAITING_CLOSE" | "RECEIVING";
 type Detail = { site: Site; requestId: string; purpose: Purpose; progress?: Phase; expiresAt?: number;
   check?: "FAILED" | "RECHECK"; target?: string };
 type Row = { detail: Detail; entry: Entry };
-type Protection = { site: Site; registration: string; requestId: string; receiptId: string; version: number;
-  state: "ACTIVE" | "INACTIVE" | "PENDING" | "CANCELLED" };
+type Protection = { site: Site; registration: string; requestId: string; receiptId: string } &
+  ({ version: number; state: "ACTIVE" | "INACTIVE" | "PENDING" } | { version?: number; state: "CANCELLED" });
 export type CaseDetails = {
   rows: Detail[];
   protections: Protection[];
@@ -112,16 +112,24 @@ export function caseReport(caseId: string, owner: (site: Site) => Owner | undefi
     return true;
   }
 
+  function markFailed({ attempt, space }: Sent) {
+    const { site, requestId, purpose } = attempt;
+    if (!validSite(site) || !positive(space) || !matches({ ...attempt, site, space })) return;
+    const row = rows.get(key(site, requestId));
+    if (row?.detail.purpose === purpose) row.detail.check = "FAILED";
+  }
+
   // Only a verified live QP or a confirmed QC can supply current effectiveness.
   function protection(scope: Observed, value: Protection) {
     if (!matches(scope) || scope.site !== value.site || !validRegistration(value.registration) ||
-        !requestNumber(value.requestId) || !requestNumber(value.receiptId) || !positive(value.version)) return;
+        !requestNumber(value.requestId) || !requestNumber(value.receiptId) || (value.state !== "CANCELLED" && !positive(value.version))) return;
     const id = key(value.site, value.registration);
     const prev = protections.get(id);
     if (prev && (prev.requestId !== value.requestId || prev.receiptId !== value.receiptId ||
-        prev.version > value.version || prev.state === "CANCELLED")) return;
-    const { site, registration, requestId, receiptId, version, state } = value;
-    protections.set(id, { site, registration, requestId, receiptId, version, state });
+        prev.state === "CANCELLED" || (value.state !== "CANCELLED" && prev.version > value.version))) return;
+    const { site, registration, requestId, receiptId, state } = value;
+    const identity = { site, registration, requestId, receiptId };
+    protections.set(id, state === "CANCELLED" ? { ...identity, state } : { ...identity, version: value.version, state });
   }
 
   function snapshot(): Snapshot | { state: "INVALID" | "HIDDEN" } {
@@ -134,7 +142,7 @@ export function caseReport(caseId: string, owner: (site: Site) => Owner | undefi
     return { ...output, details: structuredClone({ rows: all.map(row => row.detail),
       protections: [...protections.values()], reasons: [...reasons].map(([target, set]) => ({ target, reasons: [...set] })) }) };
   }
-  return { bind, review, observe, protection, snapshot, end() {
+  return { bind, review, observe, markFailed, protection, snapshot, end() {
     ended = true;
     owners.clear(); rows.clear(); protections.clear(); items.clear(); reasons.clear();
   } };

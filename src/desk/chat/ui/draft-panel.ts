@@ -1,3 +1,4 @@
+import type { LiveCase } from "./live-case.ts";
 import { draftBook, type Ports } from "../../drafting/book.ts";
 import type { Field } from "../../drafting/facts.ts";
 import { readPreview, type SiteWindow } from "../../drafting/preview.ts";
@@ -81,7 +82,7 @@ function answerControl(field: Field) {
 }
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
-  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime) {
+  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
@@ -97,7 +98,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     queueMicrotask(() => { if (!closed && deliveries.isConnected) showDeliveries(); });
   }
   const statuses = reportRows({ sessions, peer: runtime?.siteWindow, usage: ledger.purposes,
-    restored: false, changed: updateDeliveries });
+    restored: false, changed: updateDeliveries, summary });
   const book = draftBook(desk, {
     occupied: reports.occupied,
     number: channel && (async (view, signal) => {
@@ -144,7 +145,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const { site, account } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") return false;
       const login = sessions.get(site);
-      return !login || (account === login.account && login.space === row.space);
+      return !!login && login.expires > Date.now() && account === login.account && login.space === row.space;
     });
     for (const row of attempts) {
       const { requestId, target } = row.attempt;
@@ -152,6 +153,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const { site, caseId } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") continue;
       const pair = { site, requestId } as const;
+      if (!row.result) summary?.book.observe(row);
+      summary?.refresh();
       const line = node("article");
       line.dataset.request = requestId;
       line.append(node("strong", target + " · Demo report"), node("p", "Original number · " + requestId));
@@ -236,6 +239,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     running = busy;
     area.replaceChildren();
     const { list, questions } = book.review();
+    if (summary) {
+      for (const item of list) summary.bind(item.site);
+      summary.book.review(list);
+      summary.refresh();
+    }
     const attempts = reports.attempts();
     area.hidden = !list.length && !attempts.length;
     area.append(deliveries);
