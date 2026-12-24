@@ -14,7 +14,7 @@ import { Blocked, createReadLedger, localLimits, type Extension, type Limits, ty
 
 type Channel = {
   site: Site; grant: string; signal: AbortSignal; peer: Peer;
-  latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT"; message?: string;
+  latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT" | "MODEL_CHANGE"; message?: string;
 };
 type Status = "NEW" | "ACTIVE" | "PAUSED" | "CLOSED" | "ERROR" | LookupFailure | "MATCH" | "CHANGED";
 type Job = {
@@ -24,7 +24,11 @@ type Job = {
 };
 type Event = { site: Site; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
 type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
-type Options = { propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[] };
+type Options = {
+  propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
+  /** A peer's public file named a model setting. The owner of the settings passes it to R04. */
+  onPeerChange?: () => void;
+};
 const stop = { state: "STOP" } as const;
 const held = { state: "HOLD" } as const;
 const confirmed = (value: unknown): value is LookupFailure =>
@@ -345,6 +349,13 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   function failed(job: Job, error: unknown) {
     const { channel } = job;
+    // The try was made, whatever became of this job meanwhile.
+    if (error instanceof PeerError && error.code === "MODEL_CHANGE") {
+      channel.blocked = "MODEL_CHANGE";
+      channel.message = error.message;
+      options.onPeerChange?.();
+      return refuse(job);
+    }
     // 429, a site refusal and an unknown transport outcome belong to a
     // live channel, even if the post version changed in another response.
     const transport = job.sent && !(error instanceof Blocked) &&

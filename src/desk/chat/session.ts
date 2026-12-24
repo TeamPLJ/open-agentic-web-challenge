@@ -1,5 +1,5 @@
 import { clear, emptyView } from "./session/clear.ts";
-import { saveKey, saveSettings } from "./session/model.ts";
+import { notePeerChange, saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
 import { showReport } from "./session/show-report.ts";
 import { showState } from "./session/show-state.ts";
@@ -24,6 +24,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     send: (message) => send(store, message),
     showState: (result) => showState(store, result),
     saveSettings: (settings) => saveSettings(store, settings),
+    notePeerChange: () => notePeerChange(store),
     saveKey: (key) => saveKey(store, key),
     showReport: (input) => showReport(store, input),
     clear: () => clear(store),

@@ -14,7 +14,7 @@ export type RouterChecks = {
 };
 
 export function connectRouter({ defaultAvailable, direct }: RouterChecks): ConfigureModel {
-  return ({ settings, readKey, settingsChanged }) => {
+  return ({ settings, readKey, settingsChanged, peerChange }) => {
     const result = decideModelRoute({
       mode: settings.mode,
       defaultAvailable,
@@ -22,8 +22,7 @@ export function connectRouter({ defaultAvailable, direct }: RouterChecks): Confi
       keyReady: Boolean(readKey()),
       provider: settings.provider ?? "",
       model: settings.model ?? "",
-      // The desk takes no router or key settings from a peer site.
-      peerChange: false,
+      peerChange,
       settingsChanged,
     });
     // The route goes on to R05 as R04 decided it. No result of R04 holds the key.

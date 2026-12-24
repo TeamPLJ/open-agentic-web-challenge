@@ -23,6 +23,7 @@ R04의 판정은 `connect-router.ts`로 연결했어요. R05는 아직이라 `ui
 - `runAgent(input, { signal, modelRoute })`의 `modelRoute`는 R04가 `ready`로 답한 `route`·`provider`·`model`이에요(`provider`·`model`은 BYOK에만 있어요). 키는 없어요.
 - `runAgent(input, { signal })`의 `signal`은 설정·키 변경과 자료 지우기 때 바로 abort돼요. R05는 이 `signal`을 모델 호출에 넘겨야 해요.
 - 쓰기 전송은 `session.resetSignal()`을 `sendWrite`의 `reset` 포트에 넣어요. 설정·키를 바꾸거나 자료를 지우면 켜져요. **승인을 받을 때** 가져와서 그 승인과 함께 두어야 해요. 보낼 때 가져오면 변경 전 승인이 새 신호로 나가요. `cancel`과 `invalidate` 포트는 호출부가 채워요.
+- 상대 사이트의 `agent-manifest.json`에 `llm_router`가 있거나 네트워크 정의에 `llm_config`가 있으면 모델 설정 변경 시도로 봐요. 그 사이트의 호출을 멈추고 `session.notePeerChange()`가 R04에 `peerChange: true`를 넘겨 `STOP`해요. 상대의 값은 쓰지 않고 사용자의 설정과 키는 그대로예요. 설정을 다시 저장하면 사용자의 경로로 돌아가요.
 - 하위 에이전트는 `runtime/router/inherit-model-route.ts`로 호출자의 라우터 결과를 그대로 받아요.
 - BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요. 다섯 번째 인자 `address`의 `origin: "TYPED"`는 방문자가 설정 폼에 직접 입력한 주소에만 써요(지금 이 화면의 주소는 모두 폼에서 와요). 여섯 번째 인자 `signal`(선택)은 `fetch`에 그대로 넘어가요. `http://` 주소는 `localhost`, `127.0.0.1`, `[::1]`만 쓰고, 그 밖에는 키를 보내지 않고 `SETUP`이에요.
 
