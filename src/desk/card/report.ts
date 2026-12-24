@@ -1,7 +1,7 @@
 import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidate.ts";
 import { isPlainRecord } from "../eligibility/check-eligibility.ts";
 import { isFilled } from "../questions/share-answers.ts";
-import { invalid, isOneOf, isTarget, readEntries, readList, readName, readPair, samePair } from "./entry.ts";
+import { finalPurpose, invalid, isOneOf, isTarget, readEntries, readList, readName, readPair, samePair } from "./entry.ts";
 import type { Entry, Invalid, Pair } from "./entry.ts";
 
 export const OUTCOMES = ["HELD", "EXCLUDED", "READY", "WAITING", "UNAVAILABLE"] as const;
@@ -11,7 +11,7 @@ type Outcome = (typeof OUTCOMES)[number];
 type Item = { target: string; outcome: Outcome; reasonCode: string };
 
 /** A stored entry as the report lists it. An unknown outcome has no `receiptId`. */
-type Receipt = Pick<Entry, "site" | "requestId" | "code" | "receiptId">;
+type Receipt = Pick<Entry, "site" | "requestId" | "code" | "receiptId" | "rejectCode">;
 
 /** The writes that are counted apart. */
 export const PURPOSES = ["REPORT", "HASH", "PROTECT", "CANCEL"] as const;
@@ -76,7 +76,8 @@ function readAssessment(value: unknown, caseId: string): Item | undefined {
   return missing && missing.length > 0 ? toItem(target, "WAITING", "MISSING_FIELDS") : undefined;
 }
 
-function toReceipt({ site, requestId, code, receiptId }: Entry): Receipt {
+function toReceipt({ site, requestId, code, receiptId, rejectCode }: Entry): Receipt {
+  if (code === "REJECTED") return { site, requestId, code, rejectCode };
   return receiptId === undefined ? { site, requestId, code } : { site, requestId, code, receiptId };
 }
 
@@ -121,7 +122,11 @@ function countSends(attempts: Sent[], entries: Entry[]): ReportOutput["report"][
     if (!seen) sent.push(attempt);
     else if (seen.purpose !== attempt.purpose) return undefined;
   }
-  if (!entries.every((entry) => sent.some((attempt) => samePair(attempt, entry)))) return undefined;
+  for (const entry of entries) {
+    const attempt = sent.find((other) => samePair(other, entry));
+    const required = finalPurpose(entry.rejectCode);
+    if (!attempt || (required && attempt.purpose !== required)) return undefined;
+  }
   const sends: NonNullable<ReportOutput["report"]["sends"]> = {};
   for (const attempt of sent) {
     const counts = (sends[attempt.purpose] ??= { sent: 0, confirmed: 0, rejected: 0, unknown: 0 });
@@ -150,6 +155,7 @@ export function reportCase(
   for (const { outcome } of items) counts[outcome] = (counts[outcome] ?? 0) + 1;
   const report: ReportOutput["report"] = { counts, items, receipts: entries.map(toReceipt) };
   const { attempts } = input;
+  if (attempts === undefined && entries.some((entry) => finalPurpose(entry.rejectCode))) return invalid();
   if (attempts !== undefined) {
     const sent = readList(attempts, readSent);
     const sends = sent && countSends(sent, entries);

@@ -8,6 +8,21 @@ const RECEIPT_CODES = ["PENDING", "NEED_INFO", "RESOLVED", "DECLINED", "NO_ACTIO
 /** The codes a platform rejects a write with. */
 export const REJECT_CODES = ["IN_PROGRESS", "CONFLICT", "INVALID", "NOT_FOUND"] as const;
 
+/** Only a verified STATUS can close these writes without a receipt. */
+const FINAL_PURPOSES = {
+  NOT_ACCEPTED_FINAL: "REPORT",
+  CANCEL_NOT_PROCESSED_FINAL: "CANCEL",
+} as const;
+export type FinalStatusCode = keyof typeof FINAL_PURPOSES;
+
+function isFinalStatus(code: unknown): code is FinalStatusCode {
+  return typeof code === "string" && Object.hasOwn(FINAL_PURPOSES, code);
+}
+
+export function finalPurpose(code: Entry["rejectCode"]) {
+  return isFinalStatus(code) ? FINAL_PURPOSES[code] : undefined;
+}
+
 type EntryCode = (typeof RECEIPT_CODES)[number] | "UNKNOWN_OUTCOME" | "REJECTED";
 
 export type Invalid = { state: "INVALID" };
@@ -31,7 +46,7 @@ export type Entry = {
   postId?: string;
   missing?: string[];
   /** Why the platform rejected it. On a REJECTED entry only. */
-  rejectCode?: (typeof REJECT_CODES)[number] | "NOT_ACCEPTED_FINAL";
+  rejectCode?: (typeof REJECT_CODES)[number] | FinalStatusCode;
 };
 
 export type Pair = Pick<Entry, "site" | "requestId">;
@@ -108,7 +123,8 @@ function readEntry(value: unknown): Entry | undefined {
   const pair = readPair(fields);
   if (!pair || fields.receiptId !== undefined || fields.revision !== 0) return undefined;
   if (code === "UNKNOWN_OUTCOME") return { ...pair, code, revision: 0 };
-  return rejectCode === "NOT_ACCEPTED_FINAL" || isOneOf(REJECT_CODES, rejectCode) ? { ...pair, code, rejectCode, revision: 0 } : undefined;
+  if (!isOneOf(REJECT_CODES, rejectCode) && !isFinalStatus(rejectCode)) return undefined;
+  return { ...pair, code, rejectCode, revision: 0 };
 }
 
 export function samePair(left: Pair, right: Pair): boolean {
@@ -126,18 +142,22 @@ export function readEntries(value: unknown): Entry[] | undefined {
  * The entries with `next` put in: a new pair goes last, and a higher revision
  * replaces the whole entry. `undefined` if the pair's receipt number would change.
  * An unknown outcome also replaces a rejection, but not the other way round: a
- * rejection ends its own call only, and the number may still have one open.
+ * direct rejection ends its own call only. A verified final STATUS closes the number.
  */
 export function mergeEntry(entries: Entry[], next: Entry): Entry[] | undefined {
+  const final = finalPurpose(next.rejectCode);
+  if (final && (next.code !== "REJECTED" || next.revision !== 0 || next.receiptId !== undefined)) return undefined;
   const index = entries.findIndex((entry) => samePair(entry, next));
   const stored = entries[index];
   if (!stored) return [...entries, next];
   if (stored.receiptId !== undefined && next.receiptId !== undefined && next.receiptId !== stored.receiptId) {
     return undefined;
   }
-  if (stored.rejectCode === "NOT_ACCEPTED_FINAL")
+  const previous = finalPurpose(stored.rejectCode);
+  if (previous && final && previous !== final) return undefined;
+  if (previous)
     return next.revision === 0 && next.receiptId === undefined ? entries : undefined;
-  if (stored.code === "UNKNOWN_OUTCOME" && next.rejectCode === "NOT_ACCEPTED_FINAL")
+  if (stored.code === "UNKNOWN_OUTCOME" && final)
     return entries.with(index, next);
   const reopened = stored.code === "REJECTED" && next.code === "UNKNOWN_OUTCOME";
   return next.revision > stored.revision || reopened ? entries.with(index, next) : entries;
