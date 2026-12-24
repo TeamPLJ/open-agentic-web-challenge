@@ -42,6 +42,12 @@ export async function lookupPeerNetwork(input, options) {
  * @param {{ request?: typeof fetch }} [options]
  */
 export async function lookupPeerNetworkWithReason(input, options = {}) {
+  const outcome = await readPeerNetwork(input, options);
+  return "selection" in outcome ? { result: outcome.result } : outcome;
+}
+
+// 세션 내부에서만 본문을 R02에 전달합니다. 외부 조회 결과의 definition은 계속 경로입니다.
+export async function readPeerNetwork(input, options = {}) {
   if (!isInput(input)) return invalid("BAD_INPUT");
   const { networks, requested, consent, cookies, origin, approved } = input;
   if (new Set(networks.map(({ name }) => name)).size !== networks.length) {
@@ -54,17 +60,22 @@ export async function lookupPeerNetworkWithReason(input, options = {}) {
 
   const network = networks.find(({ name }) => name === requested);
   if (!network) return invalid("NAME_NOT_FOUND");
-  const address = checkDefinitionAddress(network.hocon, origin);
+  const row = { name: network.name, front_man: network.front_man, hocon: network.hocon };
+  const address = checkDefinitionAddress(row.hocon, origin);
   if (!address.url) return refusal(address.state, address.reason);
   if (input.redirect !== "") return stop("REDIRECT_REPORTED");
   try {
+    const url = address.url.href;
     const { redirected, response } = await requestWithoutRedirect(address.url, options.request ?? globalThis.fetch);
     if (redirected) return stop("REDIRECT_RESPONSE");
-    const refused = await checkDefinition(response);
-    if (refused) return refusal(refused.state, refused.reason);
+    const read = await checkDefinition(response);
+    if ("state" in read) return refusal(read.state, read.reason);
+    return {
+      result: { network: row.name, definition: row.hocon },
+      selection: { row, origin, url, body: read.body },
+    };
   } catch {
     // 연결·CORS 오류나 본문이 끊긴 경우. 브라우저는 원인을 구별해 주지 않습니다.
     return stop("DEFINITION_FETCH_FAILED");
   }
-  return { result: { network: network.name, definition: network.hocon } };
 }
