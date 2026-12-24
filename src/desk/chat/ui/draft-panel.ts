@@ -134,7 +134,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
   }
 
+  // Keep edits only while the same live receipt asks for the same missing fields.
+  type LocalAnswers = { edits: Record<string, string>; checked: Record<string, string | boolean> };
+  const supplements = new Map<string, LocalAnswers>();
   function showDeliveries() {
+    const active = new Set<string>();
     deliveries.replaceChildren();
     const attempts = reports.attempts().filter(row => {
       const { site, account } = row.attempt;
@@ -159,20 +163,28 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         if (latest?.entry.code === "NEED_INFO" && report(row.body)) {
           const entry = latest.entry;
           const body = row.body;
-          const local: Record<string, string | boolean> = {};
+          const baseline = book.supplement(target, body, entry);
+          const id = JSON.stringify([site, requestId, entry.receiptId, entry.revision, baseline?.questions]);
+          const prior: LocalAnswers = supplements.get(id) ?? { edits: {}, checked: {} };
+          const { edits, checked: local } = prior;
           const panel = node("section");
           line.append(panel);
           function renderSupplement() {
             panel.replaceChildren();
             if (closed || statuses.value(pair)?.entry !== entry) return;
             const prepared = book.supplement(target, body, entry, local);
-            if (!prepared) {
+            if (!baseline || !prepared) {
+              supplements.delete(id);
               panel.append(node("p", "Check the request directly on the site. The original details could not be verified."));
               return;
             }
+            active.add(id);
+            supplements.set(id, prior);
             panel.append(node("p", "Supplement requested. Preparation stays on this device. No reply or new report is sent."));
             if (!prepared.questions.length) {
-              panel.append(node("p", "The requested details are already available. No new answers needed."));
+              panel.append(node("p", Object.keys(local).length ?
+                "Details prepared on this device. Complete the follow-up directly on the demo site." :
+                "The requested details are already available. No new answers needed."));
               return;
             }
             const form = node("form");
@@ -181,6 +193,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             const controls = fields.map(field => {
               const label = node("label", prompts[field]);
               const control = answerControl(field);
+              control.value = edits[field] ?? "";
+              control.oninput = () => { edits[field] = control.value; };
               label.append(control);
               form.append(label);
               return control;
@@ -192,6 +206,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
               fields.forEach((field, i) => {
                 const value = controls[i].value.trim();
                 if (value) local[field] = field === "consent" ? value === "yes" : value;
+                delete edits[field];
                 controls[i].value = "";
               });
               renderSupplement();
@@ -212,6 +227,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       }
       deliveries.append(line);
     }
+    for (const key of supplements.keys()) if (!active.has(key)) supplements.delete(key);
     statuses.save(deliveries, attempts);
   }
 
@@ -367,11 +383,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   return { draw, stop: statuses.stop, reset() {
+    supplements.clear();
     statuses.stop();
     book.withdraw("SOCIAL");
     book.withdraw("VIDEO");
   }, close() {
     closed = true;
+    supplements.clear();
     statuses.close();
     book.close();
     area.replaceChildren();
