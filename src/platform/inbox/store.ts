@@ -1,6 +1,6 @@
 import { solve as status, type Lookup } from '../status/index.ts'
 import { randomUUID } from 'node:crypto'
-import { exact, positive, type Site, type Versioned } from '../common.ts'
+import { exact, positive, type Site } from '../common.ts'
 import { report, type Report } from '../draft/index.ts'
 import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
@@ -14,7 +14,7 @@ import { currentAlarm, fingerprint, owns, receive, retry, type DeliveryAlarm, ty
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
 type Archived = Omit<Entry, 'body' | 'history'> & { fingerprint: string }
-type IssuedResult = WriteResult | { code: 'RECEIVING'; site: Site; requestId: string; stored?: never }
+export type IssuedResult = WriteResult | { code: 'RECEIVING'; site: Site; requestId: string; stored?: never }
 const key = (account: string, requestId: string) => JSON.stringify([account, requestId])
 
 // Capture only JSON data fields before checking the reserved namespace or committing.
@@ -75,9 +75,9 @@ export class Inbox {
     if (entry) return status({ ...base, owner: entry.owner, record: entry.current })
     const issued = this.#numbers.get(requestId)
     if (!issued || issued.account !== account) return { code: 'NOT_FOUND' }
-    const { state, expiresAt } = issued
+    const { state } = issued
     if (state.phase === 'ACCEPTED') return { code: 'LOOKUP_FAILED' }
-    const record = state.phase === 'ISSUED' ? { site, requestId, code: 'AWAITING_CLOSE', expiresAt } :
+    const record = state.phase === 'ISSUED' ? { site, requestId, code: 'AWAITING_CLOSE', expiresAt: state.alarm.dueAt } :
       { site, requestId, code: state.phase === 'FINAL' ? 'NOT_ACCEPTED_FINAL' : 'RECEIVING' }
     return status({ ...base, owner: issued.account, record })
   }
@@ -149,7 +149,11 @@ export class Inbox {
     const alarm = currentAlarm(issued.state)
     if (!alarm) return
     if (this.#options.schedule) {
-      this.#options.schedule({ ...alarm })
+      try {
+        this.#options.schedule({ ...alarm })
+      } catch {
+        // The next scheduler scan can recover this same attempt from deliveryAlarms().
+      }
       return
     }
     const timer = setTimeout(() => {
@@ -172,7 +176,7 @@ export class Inbox {
     const { requestId } = body
     const issued = this.#numbers.lookup(session, tag, requestId)
     if (!issued) return null
-    const { account, target, state } = issued
+    const { account, state } = issued
     const previous = this.#entries.get(key(account, requestId))
     if (previous) {
       const matches = 'body' in previous ? sameReport(previous.body, body) : previous.fingerprint === fingerprint(body)
@@ -185,19 +189,21 @@ export class Inbox {
     if (state.phase !== 'ISSUED' || state.expired) return null
     const now = this.#now()
     if (!Number.isSafeInteger(now) || now < 0) return null
-    if (now >= issued.expiresAt) {
+    if (now >= state.alarm.dueAt) {
       this.runDelivery(state.alarm)
       return null
     }
-    if (!this.#numbers.matches(issued, body)) return null
+    const { target } = state
+    if (!this.#numbers.matches(target, body)) return null
     const check = checkReport(this.#input(account, body), target)
     this.#cancelTimer(requestId)
+    if ('reply' in check) return check
     if ('code' in check) {
       issued.state = { phase: 'FINAL', rejection: { fingerprint: fingerprint(body), code: check.code } }
       return check
     }
     // Persist all four fields and occupy the target before the first attempt.
-    const work = receive(body, now)
+    const work = receive(body, target, now)
     issued.state = work
     if (this.#options.deferFirst) {
       this.#schedule(issued)
@@ -216,6 +222,10 @@ export class Inbox {
     this.#running.add(requestId)
     try {
       return this.#run(issued, alarm)
+    } catch {
+      // A store exception cannot prove either absence or a transient pre-write failure.
+      if (issued.state.phase === 'RECEIVING' && owns(issued.state, alarm)) issued.state.alarm = null
+      return null
     } finally {
       this.#running.delete(requestId)
     }
@@ -230,7 +240,7 @@ export class Inbox {
       !this.#entries.has(key(issued.account, alarm.requestId))
   }
   #run(issued: Issued, alarm: DeliveryAlarm): WriteResult | null {
-    const { state, account, target } = issued
+    const { state, account } = issued
     const { requestId } = alarm
     const id = key(account, requestId)
     const previous = this.#entries.get(id)
@@ -245,18 +255,14 @@ export class Inbox {
     }
     if (state.phase !== 'RECEIVING') return null
     const { body } = state
-    let fault
-    try {
-      fault = this.#options.beforeStore?.({ ...alarm })
-    } catch {
-      fault = 'UNKNOWN'
-    }
+    const fault = this.#options.beforeStore?.({ ...alarm })
     if (!owns(issued.state, alarm) || this.#numbers.get(requestId) !== issued) return null
     if (fault === 'UNKNOWN') {
       state.alarm = null
       return null
     }
-    if (fault === 'TRANSIENT' && this.#numbers.matches(issued, body)) {
+    const current = this.#numbers.matches(state.target, body)
+    if (fault === 'TRANSIENT' && current) {
       const next = retry(alarm, this.#now())
       if (next) {
         state.alarm = next
@@ -265,7 +271,7 @@ export class Inbox {
       }
     }
     // A definite failure and the last save are serialized in this same turn.
-    const result = fault || !this.#numbers.matches(issued, body) ? refused() : this.#commit(account, body, target)
+    const result = fault || !current ? refused() : this.#commit(account, body, { issued, alarm })
     if ('reply' in result) {
       issued.state = { phase: 'ACCEPTED' }
       return result
@@ -292,19 +298,23 @@ export class Inbox {
         if (row.owner === account && 'body' in row && (row.current.code === 'PENDING' || row.current.code === 'NEED_INFO'))
           pendingTargets.push({ site, account, service: services[row.body.formId], postId: row.body.postId })
       }
-      for (const { state, account: owner, target } of this.#numbers.values()) {
+      for (const { state, account: owner } of this.#numbers.values()) {
         if (owner === account && state.phase === 'RECEIVING' && state.body.requestId !== body.requestId)
-          pendingTargets.push({ site, account, service: target.service, postId: target.postId })
+          pendingTargets.push({ site, account, service: state.target.service, postId: state.target.postId })
       }
     }
     return { verified: true, account, site, body, previous, pendingTargets, rows: previous ? [] : this.#db.rows() }
   }
-  #commit(account: string, body: Report, target?: Versioned): WriteResult {
+  #commit(account: string, body: Report, work?: { issued: Issued; alarm: DeliveryAlarm }): WriteResult {
     const site = this.#db.site
     if (!this.#registry) return refused()
     if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
+    const target = work?.issued.state.phase === 'RECEIVING' ? work.issued.state.target : undefined
     const result = accept(this.#input(account, body), () => 'R' + randomUUID(), target)
     if (result.stored === 1) {
+      // Re-read ownership at the write boundary. Disposal invalidates even a running alarm.
+      if (!this.#registry || (work && (this.#numbers.get(body.requestId) !== work.issued ||
+          !owns(work.issued.state, work.alarm)))) return refused()
       const reply = { ...result.reply }
       this.#entries.set(key(account, body.requestId), {
         site, owner: account, body: { ...body }, reply, current: { ...reply }, history: [],

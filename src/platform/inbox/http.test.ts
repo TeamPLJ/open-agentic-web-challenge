@@ -582,3 +582,28 @@ test('B05 restore-status authenticates like STATUS and never returns P15 records
   assert.equal((await send(path, key, h)).status, 403)
   assert.equal(inbox.size, 1)
 })
+
+test('B05 concurrent reception is independent per target, with one winner for each video', async t => {
+  const { send, reportHeaders, inbox } = await start(t, 'VIDEO', { deferFirst: true, schedule() {} })
+  const headers = await Promise.all(['51', '52'].map(id => reportHeaders(id)))
+  const requests = await Promise.all([0, 1, 0, 1].map(async i => {
+    const h = headers[i]
+    const { requestId } = (await send('work/report-number', {}, h)).result
+    return { h, body: { ...data, postId: i === 0 ? '51' : '52', requestId } }
+  }))
+  const responses = await Promise.all(requests.map(({ body, h }) => send('work/report', body, h)))
+  for (const i of [0, 1]) {
+    const pair = [responses[i], responses[i + 2]]
+    assert.deepEqual(pair.map(r => r.status).sort(), [200, 202])
+    assert.deepEqual(pair.find(r => r.status === 200)?.result, { code: 'IN_PROGRESS', stored: 0 })
+  }
+  assert.equal(inbox.size, 0)
+  const jobs = inbox.deliveryAlarms()
+  assert.equal(jobs.length, 2)
+  for (const job of jobs.reverse()) {
+    assert.equal(inbox.runDelivery(job)?.stored, 1)
+    assert.equal(inbox.runDelivery(job), null)
+  }
+  assert.equal(inbox.size, 2)
+  assert.deepEqual(inbox.queue({ identity: 'OPERATOR', epoch: 1 })?.map(row => row.postId).sort(), ['51', '52'])
+})

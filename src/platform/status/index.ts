@@ -31,7 +31,8 @@ export function solve(x: unknown): Lookup {
   const { site, requestId } = x
   const { receiptId, revision, code } = r
   // Only the site's report ledger can supply a receipt-free status.
-  if (x.kind === 'REPORT' && !('currentRegistration' in x)) {
+  if (x.kind === 'REPORT') {
+    if ('currentRegistration' in x || 'registration' in r || 'enabled' in r) return absent
     if (code === 'AWAITING_CLOSE' && exact(r, ['site', 'requestId', 'code', 'expiresAt']) && positive(r.expiresAt))
       return { site, requestId, code, expiresAt: r.expiresAt }
     if ((code === 'RECEIVING' || code === 'NOT_ACCEPTED_FINAL') && exact(r, ['site', 'requestId', 'code']))
