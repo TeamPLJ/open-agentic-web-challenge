@@ -10,6 +10,7 @@ import { startInvestigation, type Consent, type Context } from "../../investigat
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
 import { Device } from "../../investigation/device.ts";
+import { onEveryReset } from "../../write/reset-signal.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
@@ -49,9 +50,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
-    for (const selector of ["#settings-form", "#key-form"]) {
-      element(selector).addEventListener("submit", () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); });
-    }
+    // R04 answers RESET only for a real change: a first key or the same values again keep them.
+    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); });
 
     function clearCapture() {
       reading?.abort();

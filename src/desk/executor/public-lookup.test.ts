@@ -11,6 +11,8 @@ import { Device, type DeviceModule } from "../investigation/device.ts";
 import { createPublicLookup, siteOrigin } from "./public-lookup.ts";
 import { connectRouter } from "../chat/connect-router.ts";
 import { createChatSession } from "../chat/session.ts";
+import { draftBook } from "../drafting/book.ts";
+import { onEveryReset } from "../write/reset-signal.ts";
 import { localLimits, type Limits } from "./read-ledger.ts";
 import type { Propose } from "./bound-read.ts";
 
@@ -1614,3 +1616,87 @@ for (const [name, phase, extra, reads] of MODEL_CHANGES) {
     assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
   });
 }
+
+/** A real session over R04, with the tab's delegations discarded on its reset signal. */
+async function resetting(reads: { changeSettings(): void }) {
+  const session = createChatSession({ configureModel: connectRouter({ defaultAvailable: false, direct: true }),
+    runAgent: async () => ({ reply: "ok" }) });
+  const own = { mode: "BYOK", provider: "https://model.example/v1", model: "demo" };
+  await session.saveSettings(own);
+  await session.saveKey("sk-first");
+  onEveryReset(() => session.resetSignal(), () => reads.changeSettings());
+  return { session, own, settled: () => new Promise<void>(resolve => setImmediate(resolve)) };
+}
+
+test("R04's RESET ends the lookup and report permissions: the next request makes no call", async t => {
+  const { reads, desk, allow, calls, clues, perform } = await open(t);
+  const { session, own, settled } = await resetting(reads);
+  const book = draftBook(desk, { async preview() { return undefined; }, async refresh() { return false; },
+    issue() { return "Q1"; } });
+  for (let round = 0; round < 2; round++) {
+    allow("VIDEO");
+    assert.equal(book.allow("VIDEO"), true);
+    const [first, second] = clues("VIDEO");
+    assert.equal((await perform(first)).state, "MATCH");
+    const before = calls.length;
+    await session.saveSettings({ ...own, model: "demo-" + round });
+    await settled();
+    assert.equal(desk.access("VIDEO"), undefined);
+    assert.equal(book.allowed("VIDEO"), false);
+    assert.equal((await perform(second)).state, "STOP");
+    assert.equal(calls.length, before);
+    // The new settings have to be set up again before the next change can be one.
+    await session.saveSettings({ ...own, model: "demo-" + round });
+    await session.saveKey("sk-first");
+  }
+});
+
+test("saving the same settings and key again keeps the permission", async t => {
+  const { reads, desk, allow, clues, perform } = await open(t);
+  const { session, own, settled } = await resetting(reads);
+  allow("VIDEO");
+  await session.saveSettings({ ...own });
+  await session.saveKey("sk-first");
+  await settled();
+  assert.ok(desk.access("VIDEO"));
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+});
+
+test("R04's RESET ends the on-device check consents and drops their results", async t => {
+  const compared: string[] = [];
+  t.mock.method(Device.prototype, "installed", (kind: string) => kind === "COPY" ? {
+    current: (scope: any) => ({ scope, revision: 1, expiresAt: Date.now() + 30_000,
+      evaluation: { ready: true, modelVersion: "m1", module: "HASH" },
+      reference: { allowed: true, consented: true, released: true, module: "HASH", ready: true,
+        modelVersion: "m1", installed: "m1", source: "COPY", ref: "H1", purpose: "HASH" } }),
+    compare: async () => {
+      compared.push(kind);
+      return { verdict: "MATCH", basis: "sscd", performed: ["pdq", "sscd"] };
+    },
+    destroy() {},
+  } : undefined);
+  const { reads, desk, allow, clues, perform } = await open(t);
+  const { session, own, settled } = await resetting(reads);
+  allow("VIDEO");
+  const read = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in read && read.rows);
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  const proposal = { kind: "COPY", candidateRef: read.rows[0].candidate };
+  await reads.match(proposal);
+  assert.deepEqual(compared, ["COPY"]);
+
+  await session.saveSettings({ ...own, model: "other" });
+  await settled();
+  // The post is read again under a new permission; the earlier consent does not come back with it.
+  allow("VIDEO");
+  const again = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in again && again.rows);
+  await reads.match({ kind: "COPY", candidateRef: again.rows[0].candidate });
+  assert.deepEqual(compared, ["COPY"]);
+  const progress = desk.progress(budgetNow);
+  assert.deepEqual(progress.performed, []);
+  assert.deepEqual(progress.skipped.map(item => item.reason), ["NO_CONSENT"]);
+});
+
+const budgetNow = { restored: false, chain: [], projected: { depth: 0, agent: 0, remote: 0, parallel: 0, seconds: 0 },
+  limits: { depth: 8, agent: 8, remote: 8, parallel: 8, seconds: 8 } };
