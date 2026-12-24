@@ -23,9 +23,14 @@ const settings = /<section id="model-settings"[\s\S]*?<\/section>/.exec(page)?.[
 for (const [name, said] of [
   ["where the key goes", /Your key is sent only to the provider you select\./],
   ["that a provider may block browser calls", /Some providers \(for example, Anthropic\) need direct browser access to be allowed, and your organization's settings may block it\./],
-  ["that the default route is a real one", /The default model route also uses real tools and the network\./],
+  ["that the model route is a real one", /The model route also uses real tools and the network\./],
 ] as const) {
   test(`the settings say ${name}`, () => {
     assert.match(settings, said);
   });
 }
+
+test("the settings offer only the visitor's own model, with no default route to pick", () => {
+  assert.doesNotMatch(settings, /<select\b|value="DEFAULT"|Default model/);
+  assert.match(settings, /<input id="model-provider"[\s\S]*<p id="provider-note" role="status"/);
+});
