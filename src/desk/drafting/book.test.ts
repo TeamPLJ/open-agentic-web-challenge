@@ -509,3 +509,93 @@ test("a cleared initial declaration stays cleared across withdrawal and renewed 
   assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
   assert.equal(issued.length, 1);
 });
+
+test("a new version cannot restore a cleared declaration even without a live neighbour", async () => {
+  const id = "PROFILE/17";
+  const { book, prepare, ref, desk, issued } = open([id], { ...facts, material: undefined });
+  await prepare();
+  book.edit(ref(id), "consent", null);
+  const row = desk.candidate(ref(id))!;
+  desk.confirmPublication(row, { site: "SOCIAL", code: "MATCH", service: "PROFILE", postId: "17",
+    version: 2, alias: "acct17", displayName: "Public Name" });
+  const current = await prepare();
+  assert.equal(current.list[0].version, 2);
+  assert.deepEqual(current.questions.map(q => q.field), ["consent"]);
+  assert.equal(issued.length, 1);
+});
+
+test("switching to an independent reason retains corrections for late posts in the original scope", async () => {
+  const a = "PHOTO/17", b = "PHOTO/18";
+  const { prepare, receiveLater, book, ref, item } = open([a,b], { ...facts, change: "Face replaced" }, {},
+    ["NCII", "SYNTHETIC"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", true);
+  await prepare();
+  assert.equal(item(a).draft?.category, "SYNTHETIC");
+  receiveLater();
+  await prepare();
+  assert.deepEqual(item(b).reasons, ["SYNTHETIC"]);
+  assert.equal(item(b).draft?.category, "SYNTHETIC");
+});
+
+test("late matches never revive a withdrawn publication answer after an age correction", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], facts, {}, ["NCII"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", null);
+  book.edit(ref(a), "ageAtCreation", "MINOR");
+  book.edit(ref(a), "ageAtCreation", "ADULT");
+  receiveLater();
+  const out = await prepare();
+  assert.deepEqual(out.questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
+  assert.equal(issued.length, 1);
+});
+
+test("an unchanged side of a resolved description conflict prepares without a number retry", async () => {
+  const a = "VIDEO/51", b = "VIDEO/52";
+  const { prepare, ref, book, issued } = open([a, b], facts);
+  await prepare();
+  for (const id of [a, b]) {
+    book.edit(ref(id), "medium", "IMAGE");
+    book.edit(ref(id), "timeRange", "00:12");
+    book.edit(ref(id), "description", id === a ? "First" : "Second", false);
+  }
+  assert.ok((await prepare()).list.every(i => i.reasonCode === "CONFLICT"));
+  assert.equal(issued.length, 0);
+  book.edit(ref(a), "description", "First");
+  assert.deepEqual((await prepare()).report?.counts, { READY: 2 });
+  assert.deepEqual(issued, ["51", "52"]);
+});
+
+test("a post-specific permission cannot be overwritten by a sibling after refresh", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, ref, book, desk, item, issued } = open([a, b], { ageAtCreation: "ADULT" });
+  await prepare();
+  book.edit(ref(a), "consent", false);
+  book.edit(ref(a), "consent", true, false);
+  await prepare();
+  assert.equal(item(a).reasonCode, "PUBLICATION_ALLOWED");
+  const neighbour = item(b);
+  const approval = book.approve(neighbour.ref, neighbour.draft!, neighbour.answerVersion!)!;
+  desk.confirmPublication(desk.candidate(ref(a))!, { site: "SOCIAL", code: "MATCH", service: "PROFILE",
+    postId: "17", version: 2, alias: "acct17" });
+  const current = await prepare();
+  assert.deepEqual(current.questions.map(q => [q.field, q.targets]), [["consent", [a]]]);
+  book.edit(ref(a), "consent", true);
+  await prepare();
+  assert.equal(approval.signal.aborted, false);
+  assert.deepEqual(issued, ["18"]);
+});
+
+test("a match arriving during minor guidance also needs new permission after an age correction", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], facts, {}, ["NCII"], 36, [b]);
+  await prepare();
+  book.edit(ref(a), "consent", null);
+  book.edit(ref(a), "ageAtCreation", "MINOR");
+  receiveLater();
+  assert.deepEqual((await prepare()).report?.counts, { UNAVAILABLE: 2 });
+  book.edit(ref(a), "ageAtCreation", "ADULT");
+  assert.deepEqual((await prepare()).questions.map(q => [q.field, q.targets]), [["consent", [a, b]]]);
+  assert.equal(issued.length, 1);
+});

@@ -29,7 +29,7 @@ type Item = ReportOutput["report"]["items"][number];
 type Ready = { body: Report; binding: Binding; controller: AbortController };
 type RecordState = {
   site: Site; ref: string; version: number; edits: Edits; preferred?: HarmType;
-  shared: Map<Field, string>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
+  ownPermission?: boolean; shared: Map<Field, string>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
   pending?: AbortController; observed?: AbortController;
 };
 type Work = {
@@ -70,6 +70,15 @@ export function draftBook(desk: Desk, ports: Ports) {
   // No target, account or answer survives withdrawal. Keep only which initial fields
   // stopped being authoritative for a site when the user corrected their statement.
   const corrected = new Map<Site, Set<Field>>();
+  // A post refresh drops the answers, but must not make the initial statement
+  // authoritative again. A new statement revision has a different key.
+  type Correction = { fields: Set<Field>; ownPermission?: boolean };
+  const replaced = new Map<Site, Map<string, Correction>>();
+  function changedFields(r: RecordState, fields: Set<Field>) {
+    for (const field of ["ageAtCreation", "consent", "private", "change"] as const) {
+      if (field in r.edits) fields.add(field);
+    }
+  }
   let closed = false;
 
   function forget(r: RecordState) {
@@ -89,11 +98,13 @@ export function draftBook(desk: Desk, ports: Ports) {
     permission.life.abort();
     retire(permission.grant);
     const fields = corrected.get(site) ?? new Set<Field>();
+    for (const previous of replaced.get(site)?.values() ?? []) {
+      for (const field of previous.fields) fields.add(field);
+    }
+    replaced.delete(site);
     for (const r of records.values()) {
       if (r.site !== site) continue;
-      for (const field of ["ageAtCreation", "consent", "private", "change"] as const) {
-        if (field in r.edits) fields.add(field);
-      }
+      changedFields(r, fields);
       forget(r);
     }
     if (fields.size) corrected.set(site, fields);
@@ -131,7 +142,11 @@ export function draftBook(desk: Desk, ports: Ports) {
     let r = records.get(ref);
     if (!r) {
       r = { ref, site, version, shared: new Map(), clock: sequences.get(source.target) ?? 0, edits: {} };
+      const key = JSON.stringify([source.target, source.facts, source.revision]);
       for (const field of corrected.get(site) ?? []) r.edits[field] = null;
+      const previous = replaced.get(site)?.get(key);
+      r.ownPermission = previous?.ownPermission;
+      for (const field of previous?.fields ?? []) r.edits[field] = null;
       const excepted = exceptions.get(site);
       if (excepted?.size && (!source.post.alias || excepted.has(source.post.alias))) r.edits.exception = true;
       // Late arrivals can use a confirmed group answer only while its source is still live.
@@ -139,7 +154,10 @@ export function draftBook(desk: Desk, ports: Ports) {
         const reason = assess(desk, source, r.edits).type;
         if (reason) {
           for (const field of ["ageAtCreation", "private", "consent", "description"] as const) {
-            const key = scope(source, reason, field);
+            if (field === "consent" && r.ownPermission) continue;
+            const category = field === "description" ? assess(desk, source, r.edits).type : reason;
+            if (!category) continue;
+            const key = scope(source, category, field);
             const values = new Set<Answer | null>();
             for (const other of records.values()) {
               if (other.shared.get(field) !== key || other.edits.exception || !current(other)) continue;
@@ -147,16 +165,28 @@ export function draftBook(desk: Desk, ports: Ports) {
               if (value !== undefined) values.add(value);
             }
             if (values.size !== 1) continue;
-            if (field === "consent" && source.post.service === "PROFILE" &&
+            const value = [...values][0];
+            // A cleared answer suppresses the initial declaration. It carries no permission.
+            if (field === "consent" && value !== null && source.post.service === "PROFILE" &&
                 assess(desk, source, r.edits).answers.ageAtCreation !== "ADULT") continue;
-            r.edits[field] = [...values][0];
+            r.edits[field] = value;
             r.shared.set(field, key);
           }
         }
       }
       records.set(ref, r);
       const owned = r;
-      desk.onDiscard(ref, version, () => forget(owned));
+      desk.onDiscard(ref, version, () => {
+        if (records.get(ref) !== owned) return;
+        const fields = new Set<Field>();
+        changedFields(owned, fields);
+        if (fields.size) {
+          const posts = replaced.get(site) ?? new Map<string, Correction>();
+          posts.set(key, { fields, ownPermission: owned.ownPermission });
+          replaced.set(site, posts);
+        }
+        forget(owned);
+      });
     }
     return r;
   }
@@ -182,29 +212,38 @@ export function draftBook(desk: Desk, ports: Ports) {
     const original = inspect(before.source, r);
     const reason = original.type;
     if (!reason) return;
+    if (field === "consent") {
+      if (!group) r.ownPermission = true;
+      if (r.ownPermission) group = false;
+    }
     const key = scope(before.source, reason, field);
     for (const item of records.values()) {
       const other = current(item);
       if (!other || item.edits.exception || other.source.excluded) continue;
       if (item !== r && (!group || !before.source.applicable || !other.source.applicable ||
           inspect(other.source, item).type !== reason || scope(other.source, reason, field) !== key)) continue;
-      if (item !== r && field === "consent" &&
-          (original.answers.consent === true) !== (inspect(other.source, item).answers.consent === true)) continue;
       const currentStage = inspect(other.source, item);
+      if (item !== r && field === "consent" && (item.ownPermission ||
+          (original.answers.consent === true) !== (currentStage.answers.consent === true))) continue;
       const prior = field === "private" ? currentStage.facts.private : currentStage.answers[field];
-      if (value !== null && prior === value) continue;
+      if (value !== null && prior === value) {
+        if (group && item.edits[field] === value) item.shared.set(field, key);
+        else if (!group) item.shared.delete(field);
+        continue;
+      }
       invalidate(item);
       item.edits[field] = value;
       if (group) item.shared.set(field, key);
       else item.shared.delete(field);
       if (field === "ageAtCreation" && value !== "ADULT") {
         item.edits.consent = null;
-        item.shared.delete("consent");
+        if (group && !item.ownPermission) item.shared.set("consent", scope(other.source, reason, "consent"));
+        else item.shared.delete("consent");
       }
       if (assess(desk, other.source, item.edits, item.preferred).type !== reason) {
         item.preferred = undefined;
         delete item.edits.description;
-        item.shared.clear();
+        item.shared.delete("description");
       }
     }
   }
@@ -237,7 +276,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     invalidate(r);
     r.preferred = type;
     delete r.edits.description;
-    r.shared.clear();
+    r.shared.delete("description");
     return true;
   }
 
@@ -389,7 +428,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       }
       const sharedField = s.post.service === "VIDEO" ? "description" : "consent";
       if (stage.type && conflicts.has(scope(s, stage.type, sharedField)) && !stage.hold && !stage.guide) {
-        if (r.ready) invalidate(r);
+        if (r.preview || r.ready) invalidate(r);
         out.reasonCode = "CONFLICT";
         out.questions = [sharedField];
       } else if (stage.hold) {
@@ -429,7 +468,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         const row = "targets" in shared && shared.targets.find(item => item.target === w.source.target);
         if (row) publish(w, row, out, w.record.ref === issueRef);
         else {
-          if (w.record.ready) invalidate(w.record);
+          if (w.record.preview || w.record.ready) invalidate(w.record);
           out.reasonCode = "CONFLICT";
         }
       }
@@ -439,7 +478,8 @@ export function draftBook(desk: Desk, ports: Ports) {
       const s = desk.formSource(out.ref);
       if (!s || !out.reason) continue;
       for (const field of out.questions) {
-        const key = scope(s, out.reason, field);
+        const key = field === "consent" && records.get(out.ref)?.ownPermission
+          ? JSON.stringify([out.ref, field]) : scope(s, out.reason, field);
         const q = questions.get(key) ?? { field, refs: [], targets: [] };
         q.refs.push(out.ref);
         q.targets.push(out.target);
@@ -471,6 +511,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       sequences.clear();
       recheckExceptions.clear();
       corrected.clear();
+      replaced.clear();
     } };
 }
 
