@@ -850,7 +850,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
+  return { eligibility: () => closed ? undefined : structuredClone(record.eligible),
+    authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),
     candidate: (ref: string) => structuredClone(current(ref)),

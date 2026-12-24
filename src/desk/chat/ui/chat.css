@@ -20,3 +20,9 @@ input, select { box-sizing: border-box; display: block; width: 100%; font: inher
 #drafts article p { margin: .4rem 0; }
 #drafts summary { cursor: pointer; margin-top: .6rem; }
 #drafts [aria-invalid="true"] { border: 2px solid #a40000; }
+#references { overflow-wrap: anywhere; margin-block: 1.4rem; }
+#references h3, #references p { margin: .45rem 0; }
+#references fieldset { border: 1px solid #a9bcc8; border-radius: .55rem; padding: .65rem 1rem 1rem; }
+#references legend { font-weight: 650; padding: 0 .4rem; }
+#references article { background: #eff6f5; border-left: 3px solid #297669; padding: .6rem .9rem; margin-block: .7rem; }
+#references code { white-space: pre-wrap; display: block; }

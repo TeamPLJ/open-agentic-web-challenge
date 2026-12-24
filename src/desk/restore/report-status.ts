@@ -1,15 +1,20 @@
-import { validSite, type Site } from "../../platform/common.ts";
+import { exact, validSite, type Site } from "../../platform/common.ts";
 import { requestNumber } from "../../platform/draft/index.ts";
+import { REPORT_PREFIX } from "../../platform/inbox/index.ts";
+import type { Reply } from "../../platform/registry/index.ts";
 import { createSessionTab, type SessionTab } from "../../runtime/read/read-session.ts";
 import { isReportReply } from "../../runtime/read/report-reply.ts";
 import { planStatusCheck } from "../../runtime/recover/plan-status-check.ts";
 import { settleStatusReply } from "../../runtime/recover/settle-status-reply.ts";
-import type { History } from "../../runtime/recover/types.ts";
+import type { History, StatusReply } from "../../runtime/recover/types.ts";
+import { isPlainRecord } from "../eligibility/check-eligibility.ts";
 import type { purposeUsage } from "../executor/purpose-usage.ts";
 import { issueGrant } from "../grants/issue-grant.ts";
 
 type Original = { caseId: string; site: Site; account: string; session: string; space: number; requestId: string };
+type Reference = "HASH" | "PROTECT";
 type Options = {
+  reference?: Reference;
   usage: ReturnType<typeof purposeUsage>;
   restored: boolean;
   current: () => Original | undefined;
@@ -18,6 +23,26 @@ type Options = {
   changed?: () => void;
   history: History;
 };
+
+// P15 keeps revision 1 even when P10 returns a different enabled value.
+// Only the direct submission can attest to enabled at the time of receipt.
+export function isReferenceReceipt(purpose: Reference, raw: unknown): raw is Reply {
+  const keys = ["site", "requestId", "receiptId", "code", "revision"];
+  if (purpose === "PROTECT") keys.push("registration", "enabled");
+  if (!exact(raw, keys) || !validSite(raw.site) || !requestNumber(raw.requestId) ||
+      raw.requestId.startsWith(REPORT_PREFIX) || !requestNumber(raw.receiptId) ||
+      raw.code !== "RESOLVED" || raw.revision !== 1) return false;
+  if (purpose === "HASH") return raw.site === "SOCIAL";
+  return purpose === "PROTECT" && typeof raw.registration === "string" &&
+    /^Z[A-Z0-9]{1,32}$/.test(raw.registration) && typeof raw.enabled === "boolean";
+}
+
+function isStatusReply(purpose: Reference | undefined, raw: unknown, site: Site, id: string): raw is StatusReply {
+  if (purpose === undefined) return isReportReply(raw, site, id);
+  if (!isPlainRecord(raw)) return false;
+  if (raw.code === "NOT_FOUND" || raw.code === "LOOKUP_FAILED") return exact(raw, ["code"]);
+  return isReferenceReceipt(purpose, raw) && raw.site === site && raw.requestId === id;
+}
 
 const interval = 15_000;
 const lifetime = 60_000;
@@ -37,10 +62,11 @@ function same(a: Original, b?: Original) {
 // Retain no receipt, file contents, login or authority here.
 const restrictions = new WeakMap<Options["usage"], Map<string, History>>();
 
-/** One engine per selected report number. The UI owns the timer (UTC milliseconds)
+/** One engine per selected number. The UI owns the report timer (UTC milliseconds)
  * and invokes manual/enable only from a fresh user decision. */
 export function reportStatus(opts: Options) {
-  const { usage, restored } = opts;
+  const { usage, restored, reference } = opts;
+  const report = reference === undefined;
   const limits = restrictions.get(usage) ?? new Map<string, History>();
   if (restored) restrictions.set(usage, limits);
   const key = (v: Original) => JSON.stringify([v.site, v.requestId]);
@@ -115,6 +141,9 @@ export function reportStatus(opts: Options) {
     refresh(original);
     if (!original || (mode !== "manual" && (restored || manualOnly(history)))) return false;
     const { caseId, site, account, session, requestId } = original;
+    if (!report && (restored || mode !== "manual" || requestId.startsWith(REPORT_PREFIX) ||
+        (reference !== "PROTECT" && !(reference === "HASH" && site === "SOCIAL")) ||
+        !["UNKNOWN", "NOT_FOUND", "LOOKUP_FAILED"].includes(history))) return false;
     const state = usage.statusState(site, requestId);
     const retry = history === "LOOKUP_FAILED";
     const manualRecheck = history === "NOT_FOUND";
@@ -155,7 +184,7 @@ export function reportStatus(opts: Options) {
       const { retries, spent } = usage.statusState(site, requestId);
       const plan = planStatusCheck({ ...attempt, attempt, requests: [{ site, requestId }], history, newGrant: grantRecord,
         login: true, fresh: true, sameTab: true, session, sessionScope, now, spent, retry, retries,
-        report: true, manualRecheck, manualFollowup: history === "NEED_INFO" || history === "AWAITING_CLOSE" });
+        report, manualRecheck, manualFollowup: history === "NEED_INFO" || history === "AWAITING_CLOSE" });
       if ("state" in plan) return false;
 
       const read = usage.readStatus(action, { ...plan, retry, restored, remaining: 0, caseId, session, account,
@@ -169,12 +198,12 @@ export function reportStatus(opts: Options) {
       const result = await Promise.race([read, cancelled]);
       if (!result || !("reply" in result) || !valid()) return false;
       const reply = result.reply;
-      if (!isReportReply(reply, site, requestId)) return false;
+      if (!isStatusReply(reference, reply, site, requestId)) return false;
       answered = true;
       // D13 verifies the live receipt and revision. Publish both decisions
       // together, with no await or render between them.
       if (opts.accept(structuredClone(reply)) !== true || running !== task) return false;
-      const next = settleStatusReply({ attempt, history, reply, report: true });
+      const next = settleStatusReply({ attempt, history, reply, report });
       history = next.history;
       if (restored) {
         if (history === "NOT_FOUND" || history === "LOOKUP_FAILED") limits.set(key(original), history);
