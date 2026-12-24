@@ -16,6 +16,11 @@ export const labels = {
 function summary(result, site, requestId) {
   if (result.code === 'NOT_FOUND') return 'No report found. Check the site, account and original request ID.'
   const { code, revision, receiptId, service, postId, missing } = result
+  if (code === 'CANCEL_NOT_PROCESSED_FINAL') {
+    if (result.site !== site || result.requestId !== requestId || requestId.startsWith('RQ_') ||
+        typeof result.registration !== 'string' || !result.registration || Object.keys(result).length !== 4) throw Error()
+    return 'Cancellation was not processed. Check the current protection before requesting again.'
+  }
   if (['AWAITING_CLOSE', 'RECEIVING', 'NOT_ACCEPTED_FINAL'].includes(code)) {
     if (result.site !== site || result.requestId !== requestId || receiptId !== undefined || revision !== undefined ||
         Object.keys(result).length !== (code === 'AWAITING_CLOSE' ? 4 : 3)) throw Error()

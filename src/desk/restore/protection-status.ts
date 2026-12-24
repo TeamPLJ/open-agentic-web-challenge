@@ -82,7 +82,8 @@ export function protectionStatus(usage: ReturnType<typeof purposeUsage>) {
       return { kind: "protection", context: reply, viewer: live, tag } as const;
     }
     if (!isCancelReply(reply, scope, live)) return;
-    histories.delete(key);
+    if (reply.code === "AWAITING_CLOSE") histories.set(key, reply.code);
+    else histories.delete(key);
     return { kind: "cancellation", reply, viewer: live } as const;
   }
   return { check };

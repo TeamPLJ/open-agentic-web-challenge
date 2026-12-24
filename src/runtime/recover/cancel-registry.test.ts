@@ -23,6 +23,8 @@ test("an expired unused reservation needs QC final then fresh QP; a received one
   now = reservation.view.expiresAt;
   const before = registry.cancelContext(account, "QP1", checked)!.view;
   assert.equal(before.pending, true);
+  assert.equal(registry.status(account, "QC1").code, "AWAITING_CLOSE");
+  assert.equal(registry.expireCancel(account, "QC1"), true);
   const reply = registry.status(account, "QC1");
   assert.ok(isCancelReply(reply, scope, viewer));
   assert.equal(reply.code, "CANCEL_NOT_PROCESSED_FINAL");
@@ -41,6 +43,7 @@ test("an expired unused reservation needs QC final then fresh QP; a received one
   const second = registry.reserveCancel(account, pair, after.version)!;
   registry.receiveCancel(account, { kind: "CANCEL", ...pair }, second.generation, () => "UNKNOWN");
   now = second.view.expiresAt + 1;
+  assert.equal(registry.expireCancel(account, "QC2"), false);
   const latest = registry.cancelContext(account, "QP1", checked)!.view;
   assert.equal(latest.pending, true);
   const changed = { ...viewer, version: latest.version };

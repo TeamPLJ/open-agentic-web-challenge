@@ -153,3 +153,23 @@ test("generic status transport cannot surface private cancellation-only response
     assert.equal(result.statusReads, 0);
   }
 });
+
+test("a reserved QC waits through a delayed alarm without using a NOT_FOUND recheck", async () => {
+  const tab = createStatusTab(3, []);
+  const wait = { site: "VIDEO", requestId: "QC1", code: "AWAITING_CLOSE", expiresAt: 120000 };
+  for (const bad of [{...wait, expiresAt: 0}, {...wait, receiptId: "R"}, {...wait, requestId: "QP1"}])
+    assert.equal(isCancelReply(bad, scope, live), false);
+  for (const t of [115, 121, 125]) {
+    const plan = lookup("CANCEL", "G" + t, true);
+    const read = await runStatusRead(input({ ...plan, history: t === 115 ? "UNKNOWN" : "AWAITING_CLOSE" }),
+      { callRemote: async () => t === 125 ? final : wait }, tab);
+    assert.ok("reply" in read && isCancelReply(read.reply, scope, live));
+    const result = settleStatusReply({ scope, readOnly: true, history: "UNKNOWN", registration: "Z1",
+      viewer: live, account: "U1", protectionRequestId: "QP1", protectionReceiptId: "RP1", reply: read.reply });
+    assert.equal(result.history, t === 125 ? final.code : wait.code);
+    assert.equal(result.autoCheck, false);
+    assert.equal(result.holdCancel, true);
+  }
+  assert.equal(tab.statusReads, 0);
+  assert.deepEqual(Object.keys(tab.rechecked ?? {}), []);
+});

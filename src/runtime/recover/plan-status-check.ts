@@ -118,8 +118,10 @@ function retriesAfter(input: PlanInput): number | undefined {
       return input.cancel?.purpose === "PROTECT" && !input.retry ? input.retries : undefined;
     case "RECEIVING":
       return input.report === true && !input.retry ? input.retries : undefined;
-    case "NEED_INFO":
     case "AWAITING_CLOSE":
+      if (input.cancel?.purpose === "CANCEL") return input.retry ? undefined : input.retries;
+      // REPORT follows the same one-shot conditions as NEED_INFO.
+    case "NEED_INFO":
       return input.report === true && input.manualFollowup === true &&
         meetsManualRecheckConditions({ ...input, manualRecheck: true }) ? input.retries : undefined;
     case "UNKNOWN":

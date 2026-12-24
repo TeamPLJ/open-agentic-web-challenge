@@ -72,6 +72,7 @@ test('Z1 blocks only its own events until final refusal and fresh QP, minus the 
   assert.equal(z2[0].ack(), true)
   assert.ok(db.moderate(mod, { ...photo, version: 1 }, 'DELETE'))
   advance(120000)
+  inbox.runDueCancellations()
   assert.equal(inbox.notice(right, view(right), a), null)
   assert.equal(inbox.status(right, 'QC').code, 'CANCEL_NOT_PROCESSED_FINAL')
   const released = claim(right)

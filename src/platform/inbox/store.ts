@@ -42,7 +42,7 @@ export class Inbox {
   #registry: Registry | null
   readonly #referenceLogins = new WeakMap<Session, ReferenceLogin>()
   readonly #cancelLogins = new WeakMap<Session, CancelLogin>()
-  readonly #cancelTimers = new Map<string, NodeJS.Timeout>()
+  readonly #cancelTimers = new Map<string, { timer: NodeJS.Timeout; due: number; run: () => void }>()
   readonly #numbers: ReportNumbers
   readonly #entries = new Map<string, Entry | Archived>()
   readonly #options: InboxOptions
@@ -65,7 +65,7 @@ export class Inbox {
     this.#numbers.clear()
     for (const timer of this.#timers.values()) clearTimeout(timer)
     this.#timers.clear()
-    for (const timer of this.#cancelTimers.values()) clearTimeout(timer)
+    for (const { timer } of this.#cancelTimers.values()) clearTimeout(timer)
     this.#cancelTimers.clear()
   }
   get size() {
@@ -237,16 +237,27 @@ export class Inbox {
     login.tags.set(reservation, { ref, requestId, generation })
     // Separate from report delivery. This wake-up can only seal an unused number.
     const id = key(account, requestId)
-    const timer = setTimeout(() => {
-      this.#cancelTimers.delete(id)
+    const due = view.expiresAt
+    const schedule = () => {
+      const timer = setTimeout(run, Math.max(0, due - this.#now())).unref()
+      this.#cancelTimers.set(id, { timer, due, run })
+    }
+    const run = () => {
+      if (this.#cancelTimers.get(id)?.run !== run) return
+      this.#stopCancelTimer(account, requestId)
+      if (this.#now() < due) return schedule()
       if (this.#registry?.expireCancel(account, requestId)) changed?.(account)
-    }, Math.max(0, view.expiresAt - this.#now())).unref()
-    this.#cancelTimers.set(id, timer)
+    }
+    schedule()
     return { tag: reservation, view }
+  }
+  // Only a scheduled job can seal an unused reservation.
+  runDueCancellations() {
+    for (const { due, run } of [...this.#cancelTimers.values()]) if (this.#now() >= due) run()
   }
   #stopCancelTimer(account: string, requestId: string) {
     const id = key(account, requestId)
-    clearTimeout(this.#cancelTimers.get(id))
+    clearTimeout(this.#cancelTimers.get(id)?.timer)
     this.#cancelTimers.delete(id)
   }
   releaseCancel(session: Session, input: unknown, tag: string) {
