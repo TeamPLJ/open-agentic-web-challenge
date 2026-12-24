@@ -1,8 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { positive, type Site } from '../common.ts'
 import { refused, type Refused } from '../receipts.ts'
-import { solve as lookup } from '../status/index.ts'
-import { decide, readArgs, validReference, type Args, type Current, type Reply } from './index.ts'
+import { solve as lookup, type Lookup } from '../status/index.ts'
+import { decide, readArgs, readCancelPair, validReference, type Args, type CancelPair, type Current, type Reply } from './index.ts'
 
 export type Purpose = 'HASH' | 'PROTECT'
 const lifetime = 10 * 60_000
@@ -18,8 +18,18 @@ type Material = {
   site: Site; owner: string; kind: Purpose; ref: string; reason: string; target: string
   version: number; expiresAt: number
 }
-type Entry = { fingerprint: string } & ({ reply: Reply } | { code: Refused })
-type Registration = Current & { generation: number; target?: string }
+type Reservation = {
+  registration: string; generation: number; expiresAt: number
+  phase: 'RESERVED' | 'RECEIVING' | 'FINAL' | 'RELEASED'
+  previousCancel?: string
+}
+type Entry = Reservation | ({ fingerprint: string } & ({ reply: Reply } | { code: Refused }))
+type Registration = Current & {
+  generation: number; target?: string; reason?: string; requestId: string; receiptId: string
+  pending: boolean; cancelRequestId?: string
+}
+export type CancelCheck = () => 'UNKNOWN' | 'REJECT' | undefined
+const reservationLifetime = 120_000
 const key = (account: string, id: string) => JSON.stringify([account, id])
 const fingerprint = ({ kind, ref, requestId }: Args) =>
   createHash('sha256').update(JSON.stringify([kind, ref, requestId])).digest('hex')
@@ -86,8 +96,139 @@ export class Registry {
   has(account: string, requestId: string) {
     return this.#history.has(key(account, requestId))
   }
-  status(account: string, requestId: string) {
+  // RESERVED is the only state that proves no work was received. The same ledger
+  // key excludes every other write, including after a release or a final refusal.
+  expireCancel(account: string, requestId: string) {
     const item = this.#history.get(key(account, requestId))
+    if (!item || !('phase' in item) || item.phase !== 'RESERVED') return false
+    const now = this.#now()
+    if (!validTime(now) || now < item.expiresAt) return false
+    const state = this.#states.get(item.registration)
+    if (!state || state.owner !== account || !state.pending || state.cancelRequestId !== requestId ||
+        state.generation !== item.generation) return false
+    item.phase = 'FINAL'
+    delete item.previousCancel
+    state.generation++
+    return true
+  }
+
+  registrations(account: string) {
+    const rows = []
+    for (const state of this.#states.values()) {
+      if (state.owner !== account) continue
+      const { registration, requestId, receiptId, enabled, reason, cancelRequestId } = state
+      if (cancelRequestId) this.expireCancel(account, cancelRequestId)
+      rows.push({ registration, requestId, receiptId, enabled, pending: state.pending,
+        ...(enabled && reason && { reason }), ...(cancelRequestId && { cancelRequestId }) })
+    }
+    return { site: this.#site, account, rows }
+  }
+
+  cancelContext(account: string, requestId: string, checked: ReadonlySet<string>) {
+    const receipt = this.status(account, requestId)
+    if (!('enabled' in receipt) || receipt.code !== 'RESOLVED') return null
+    const state = this.#states.get(receipt.registration)
+    if (!state || state.owner !== account || state.requestId !== requestId || state.receiptId !== receipt.receiptId)
+      return null
+    // A normal QP lookup never clears the hold. Require a QC final read in
+    // this login followed by this separate, live QP check for the exact pair.
+    const qc = state.cancelRequestId
+    let resumed = false
+    if (state.pending && qc) {
+      this.expireCancel(account, qc)
+      const item = this.#history.get(key(account, qc))
+      if (receipt.enabled && checked.has(qc) && item && 'phase' in item && item.phase === 'FINAL' &&
+          item.registration === state.registration && item.generation + 1 === state.generation) {
+        state.pending = false
+        state.generation++
+        resumed = true
+      }
+    }
+    return { resumed, view: { receipt, version: state.generation, pending: state.pending } }
+  }
+
+  reserveCancel(account: string, pair: CancelPair, version: number) {
+    const args = readCancelPair(pair)
+    const now = this.#now()
+    if (!args || !validTime(now)) return null
+    const { ref, requestId } = args
+    const state = this.#states.get(ref)
+    if (!state || state.owner !== account || !state.enabled || state.pending || state.generation !== version ||
+        requestId === ref || requestId === state.receiptId || this.has(account, requestId)) return null
+    const expiresAt = now + reservationLifetime
+    const previousCancel = state.cancelRequestId
+    state.pending = true
+    state.cancelRequestId = requestId
+    state.generation++
+    this.#history.set(key(account, requestId), {
+      phase: 'RESERVED', registration: ref, generation: state.generation, expiresAt, previousCancel,
+    })
+    return { generation: state.generation, view: { requestId, registration: ref, expiresAt } }
+  }
+
+  #reservation(account: string, { ref, requestId }: CancelPair, generation: number) {
+    this.expireCancel(account, requestId)
+    const item = this.#history.get(key(account, requestId))
+    const state = this.#states.get(ref)
+    const now = this.#now()
+    if (!item || !('phase' in item) || item.phase !== 'RESERVED' || item.registration !== ref ||
+        item.generation !== generation || !validTime(now) || now < item.expiresAt - reservationLifetime ||
+        now >= item.expiresAt || !state || state.owner !== account || state.cancelRequestId !== requestId ||
+        !state.enabled || !state.pending || state.generation !== generation) return null
+    return { item, state }
+  }
+
+  releaseCancel(account: string, pair: CancelPair, generation: number) {
+    const args = readCancelPair(pair)
+    const reserved = args && this.#reservation(account, args, generation)
+    if (!reserved) return false
+    const { item, state } = reserved
+    item.phase = 'RELEASED'
+    state.pending = false
+    // A pre-send STOP must not conceal the preceding completed attempt.
+    state.cancelRequestId = item.previousCancel
+    delete item.previousCancel
+    state.generation++
+    return true
+  }
+
+  receiveCancel(account: string, input: Args, generation: number, beforeStore?: CancelCheck) {
+    const args = readArgs(input)
+    if (!args || args.kind !== 'CANCEL') return null
+    const previous = this.#history.get(key(account, args.requestId))
+    if (previous && 'reply' in previous && previous.fingerprint === fingerprint(args))
+      return { reply: { ...previous.reply }, stored: 0 as const }
+    const reserved = this.#reservation(account, args, generation)
+    if (!reserved) return null
+    // There is no retry job. An exception after this point keeps the hold
+    // indefinitely. Neither a late timer nor a release may erase reception.
+    const { item, state } = reserved
+    item.phase = 'RECEIVING'
+    delete item.previousCancel
+    const fault = beforeStore?.()
+    if (fault === 'UNKNOWN' || !state.pending || !state.enabled || state.generation !== generation ||
+        state.cancelRequestId !== args.requestId || this.#history.get(key(account, args.requestId)) !== item)
+      return null
+    const result = fault === 'REJECT' ? refused() : this.#commit(account, args, undefined, item)
+    if ('code' in result) {
+      item.phase = 'FINAL'
+      state.generation++
+    }
+    return result
+  }
+
+  status(account: string, requestId: string): Lookup {
+    this.expireCancel(account, requestId)
+    const item = this.#history.get(key(account, requestId))
+    if (item && 'phase' in item && item.phase === 'FINAL') {
+      const { registration } = item
+      const currentRegistration = this.#states.get(registration)
+      if (!currentRegistration || currentRegistration.generation <= item.generation) return { code: 'LOOKUP_FAILED' }
+      const site = this.#site
+      return lookup({ site, account, requestId, available: true, owner: account, kind: 'CANCEL',
+        record: { site, requestId, registration, code: 'CANCEL_NOT_PROCESSED_FINAL' },
+        currentRegistration, generation: currentRegistration.generation })
+    }
     if (!item || !('reply' in item)) return { code: 'NOT_FOUND' } as const
     const record = item.reply
     const current = 'registration' in record ? { currentRegistration: this.#states.get(record.registration) } : {}
@@ -99,13 +240,17 @@ export class Registry {
   submit(account: string, input: Args, edition?: number) {
     const args = readArgs(input)
     if (!args) return refused()
+    return this.#commit(account, args, edition)
+  }
+
+  #commit(account: string, args: Args, edition?: number, received?: Reservation) {
     const site = this.#site, { kind, ref, requestId } = args
-    const now = this.#now()
     const id = key(account, requestId)
     const digest = fingerprint(args)
     const previous = this.#history.get(id)
     // Replay is independent of material expiry, replacement and later cancellation.
-    if (previous) {
+    if (previous && previous !== received) {
+      if ('phase' in previous) return refused('CONFLICT')
       if (previous.fingerprint !== digest) return refused('CONFLICT')
       if ('code' in previous) return refused(previous.code)
       return { reply: { ...previous.reply }, stored: 0 as const }
@@ -117,7 +262,9 @@ export class Registry {
     }
     const row = this.#materials.find(r => r.owner === account && r.ref === ref && r.kind === kind)
     const target = kind === 'CANCEL' ? this.#states.get(ref) : undefined
+    if (target?.owner === account && target.pending && !received) return refused('IN_PROGRESS')
     if (kind !== 'CANCEL') {
+      const now = this.#now()
       if (edition !== undefined && this.#editions.get(key(account, kind)) !== edition) return reject()
       if (!row) return reject('NOT_FOUND')
       // Legacy P15 tool calls can start the first demo edition without HTTP preparation.
@@ -139,7 +286,10 @@ export class Registry {
       const number = currentRegistration.registration
       if (kind === 'PROTECT' && this.#states.has(number)) return reject('CONFLICT')
       const generation = (target?.generation ?? 0) + 1
-      this.#states.set(number, { ...currentRegistration, generation, ...(row && { target: row.target }) })
+      const original = target
+        ? { requestId: target.requestId, receiptId: target.receiptId, cancelRequestId: requestId }
+        : { requestId, receiptId: reply.receiptId, target: row!.target, reason: row!.reason }
+      this.#states.set(number, { ...currentRegistration, generation, pending: false, ...original })
     }
     this.#history.set(id, { fingerprint: digest, reply: { ...reply } })
     return { reply, stored }

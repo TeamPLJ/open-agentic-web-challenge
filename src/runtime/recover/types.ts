@@ -3,6 +3,8 @@
 import type { Position, Site } from "../../platform/common.ts";
 import type { Candidate } from "../../platform/notice/index.ts";
 import type { Lookup } from "../../platform/status/index.ts";
+import type { CancelContext, CancelRead, CancelScope, CancelViewer } from "../read/cancel-reply.ts";
+import type { RejectionCode } from "../outcome/judge-write-outcome.ts";
 
 export type NoticePosition = Position & { site: Site };
 
@@ -21,6 +23,8 @@ export type History =
   | "NOT_FOUND"
   | "NEED_INFO"
   | "RESOLVED"
+  | "REJECTED" // direct R10 refusal only
+  | "CANCEL_NOT_PROCESSED_FINAL"
   | "DECLINED"
   | "NO_ACTION";
 
@@ -43,6 +47,8 @@ export type SessionScope = Attempt & {
 // The STATUS grant issued for this lookup.
 export type StatusGrant = {
   caseId: string;
+  account?: string;
+  session?: string;
   sites: string[];
   grant: string;
   active: boolean;
@@ -52,6 +58,10 @@ export type StatusGrant = {
 };
 
 export type PlanInput = RequestRef & {
+  cancel?: CancelRead;
+  // Site selections are never added to the tab's list of actual sends.
+  readOnlyRequests?: RequestRef[];
+  rechecked?: boolean;
   caseId: string;
   requests: RequestRef[];
   newGrant: StatusGrant;
@@ -65,7 +75,7 @@ export type PlanInput = RequestRef & {
   manualRecheck?: boolean;
   report?: boolean;
   manualFollowup?: boolean;
-  attempt?: Attempt;
+  attempt?: Attempt & { purpose?: string; target?: string };
   sessionScope?: SessionScope;
   session?: string;
   account?: string;
@@ -74,6 +84,8 @@ export type PlanInput = RequestRef & {
 
 // The one status request handed to R08.
 export type StatusCheck = {
+  cancel?: CancelRead;
+  manualRecheck?: boolean;
   site: string;
   action: "report_status";
   args: { requestId: string };
@@ -87,6 +99,8 @@ export type PlanResult = StatusCheck | PlanStopped;
 // The P10 report_status reply. NOT_FOUND and LOOKUP_FAILED carry a code only.
 export type StatusReply = {
   code: string;
+  receiptId?: string;
+  revision?: number;
   site?: string;
   requestId?: string;
   expiresAt?: number;
@@ -95,7 +109,7 @@ export type StatusReply = {
 };
 
 export type SettleInput = {
-  attempt: Attempt;
+  attempt?: Attempt & { purpose?: string; target?: string }; // absent only for a read-only site selection
   history: History;
   report?: boolean;
   reply: StatusReply;
@@ -105,11 +119,24 @@ export type SettleInput = {
   consented?: boolean; // consent to receive this registration's notices
   account?: string; // the account that read `current`
   protectionRequestId?: string; // number of the enrolment request, as the tab kept it
-  current?: Lookup; // P10 lookup of the enrolment request
+  protectionReceiptId?: string;
+  scope?: CancelScope;
+  readOnly?: boolean;
+  viewer?: CancelViewer; // at the QC result
+  currentViewer?: CancelViewer; // live at reflection of the QP context
+  // Monotone tab event numbers. The new QP read must start after the rejection.
+  cancelSequence?: number;
+  contextSequence?: number;
+  current?: CancelContext | Lookup; // legacy bare receipts never release a hold
   existingPosts?: NoticePosition[]; // confirmed to still exist, within the allowed lookup
 };
 
+export type CancelRejection =
+  | { source: "DIRECT"; code: RejectionCode }
+  | { source: "STATUS"; code: "DECLINED" | "CANCEL_NOT_PROCESSED_FINAL" };
+
 export type SettleResult = {
+  rejection?: CancelRejection;
   history: History;
   autoCheck: boolean;
   holdSubmit: boolean;

@@ -176,3 +176,102 @@ test('P09 transitions release only their original unresolved target once', () =>
     assert.deepEqual(inbox.submit(guest, next), busy)
   }
 })
+
+for (const fault of ['UNKNOWN', 'REJECT'] as const) {
+  test('B07 received cancellation survives expiry and release with ' + fault + ' storage result', () => {
+    let now = 1000, received = 0
+    const inbox = new Inbox(new Library('SOCIAL'), {
+      now: () => now,
+      beforeCancelStore() { received++; return fault },
+    })
+    const first = inbox.submitReference(viewer, 'PROTECT', { kind: 'PROTECT', ref: 'T1', requestId: 'QP' })
+    assert.ok('reply' in first && 'registration' in first.reply)
+    const pair = { ref: first.reply.registration, requestId: 'QC' }
+    const cancel = { kind: 'CANCEL', ...pair }
+    const next = { ...pair, requestId: 'QC2' }
+    const context = inbox.cancelContext(viewer, 'QP')!
+    const reserved = inbox.reserveCancel(viewer, pair, context.tag)!
+    const other = { ...viewer }
+    assert.equal(inbox.submitReference(other, 'CANCEL', cancel, reserved.tag), null)
+    const result = inbox.submitReference(viewer, 'CANCEL', cancel, reserved.tag)
+    assert.deepEqual(result, fault === 'UNKNOWN' ? null : { code: 'INVALID', stored: 0 })
+    assert.equal(inbox.releaseCancel(viewer, pair, reserved.tag), false)
+    assert.deepEqual(inbox.submitReference(other, 'CANCEL', { kind: 'CANCEL', ...next }), busy)
+    now += 1_000_000
+    assert.equal(inbox.submitReference(viewer, 'CANCEL', cancel, reserved.tag), null)
+    assert.equal(received, 1)
+    assert.deepEqual(inbox.deliveryAlarms(), [])
+    assert.deepEqual(inbox.status(viewer, 'QP'), first.reply)
+    const held = inbox.cancelContext(other, 'QP')!
+    assert.equal(held.view.pending, true)
+    assert.equal(inbox.reserveCancel(other, next, held.tag), null)
+    assert.equal(inbox.myRegistrations(viewer)?.rows[0].pending, true)
+    if (fault === 'UNKNOWN') {
+      for (let i = 0; i < 2; i++) {
+        assert.deepEqual(inbox.status(viewer, 'QC'), { code: 'NOT_FOUND' })
+        assert.equal(inbox.cancelContext(viewer, 'QP')?.view.pending, true)
+      }
+    } else {
+      // The direct refusal belongs to the sending login. No invented status read.
+      const active = inbox.cancelContext(viewer, 'QP')!
+      assert.equal(active.view.pending, false)
+      assert.ok(active.view.version > held.view.version)
+      assert.equal(inbox.status(other, 'QC').code, 'CANCEL_NOT_PROCESSED_FINAL')
+      const retry = inbox.reserveCancel(viewer, next, active.tag)!
+      assert.equal(inbox.cancelContext(other, 'QP')?.view.pending, true)
+      assert.equal(inbox.releaseCancel(viewer, next, retry.tag), true)
+      assert.equal(inbox.myRegistrations(viewer)?.rows[0].cancelRequestId, 'QC')
+    }
+    inbox.dispose()
+  })
+}
+
+test('B07 duplicate bodies consume the reservation once and preserve the original receipt', () => {
+  const inbox = new Inbox(new Library('VIDEO'))
+  const original = inbox.submitReference(viewer, 'PROTECT', { kind: 'PROTECT', ref: 'T1', requestId: 'QP' })
+  assert.ok('reply' in original && 'registration' in original.reply)
+  const pair = { ref: original.reply.registration, requestId: 'QC' }
+  const view = inbox.cancelContext(viewer, 'QP')!
+  const reservation = inbox.reserveCancel(viewer, pair, view.tag)!
+  const send = () => inbox.submitReference(viewer, 'CANCEL', { kind: 'CANCEL', ...pair }, reservation.tag)
+  const first = send()
+  assert.ok(first && first.stored === 1)
+  const expected = { ...first.reply }
+  first.reply.receiptId = 'modified'
+  assert.deepEqual(send(), { reply: expected, stored: 0 })
+  assert.deepEqual(inbox.status(viewer, 'QC'), expected)
+  assert.deepEqual(inbox.status(viewer, 'QP'), { ...original.reply, enabled: false })
+  assert.equal(inbox.releaseCancel(viewer, pair, reservation.tag), false)
+  inbox.dispose()
+})
+
+test('B07 the local deadline seals an unused number after logout without clearing the registration hold', t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_800_000_000_000 })
+  const inbox = new Inbox(new Library('VIDEO'))
+  const actor = { ...viewer }
+  const first = inbox.submitReference(actor, 'PROTECT', { kind: 'PROTECT', ref: 'T1', requestId: 'QP' })
+  assert.ok('reply' in first && 'registration' in first.reply)
+  const pair = { ref: first.reply.registration, requestId: 'QC' }
+  const tag = inbox.cancelContext(actor, 'QP')!.tag
+  const signals: string[] = []
+  let reads = 0
+  const poisoned = { ...pair, get ref() { reads++; return pair.ref } }
+  assert.equal(inbox.reserveCancel(actor, poisoned, tag), null)
+  const reservation = inbox.reserveCancel(actor, pair, tag, account => signals.push(account))!
+  assert.equal(inbox.releaseCancel(actor, poisoned, reservation.tag), false)
+  assert.equal(reads, 0)
+  actor.epoch++
+  t.mock.timers.tick(119_999)
+  assert.equal(signals.length, 0)
+  t.mock.timers.tick(1)
+  assert.deepEqual(signals, ['U1'])
+  assert.equal(inbox.myRegistrations(actor)?.rows[0].pending, true)
+  assert.equal(inbox.cancelContext(actor, 'QP')?.view.pending, true)
+  assert.equal(inbox.status(actor, 'QC').code, 'CANCEL_NOT_PROCESSED_FINAL')
+  const current = inbox.cancelContext(actor, 'QP')!
+  assert.equal(current.view.pending, false)
+  assert.ok(inbox.reserveCancel(actor, { ...pair, requestId: 'QC2' }, current.tag, a => signals.push(a)))
+  inbox.dispose()
+  t.mock.timers.tick(120_000)
+  assert.deepEqual(signals, ['U1'])
+})

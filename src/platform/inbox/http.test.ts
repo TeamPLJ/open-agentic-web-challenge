@@ -790,3 +790,187 @@ test('B06 two sessions share a single active target across renewal, but sites an
   assert.deepEqual((await restarted.send('work/status', key, await restarted.context('work/status-context'))).result,
     { code: 'NOT_FOUND' })
 })
+
+const cancelPaths = {
+  list: 'work/my-registrations', context: 'work/cancel-context', reserve: 'work/cancel-reservation',
+  release: 'work/cancel-release', cancel: 'work/cancel',
+}
+const tagged = (cookie: string, view: { headers: { etag?: string } }) => {
+  assert.ok(view.headers.etag)
+  return { cookie, 'if-match': view.headers.etag }
+}
+
+test('B07 a new login selects one protection, races a second tab and recovers a lost reply by QC only', async t => {
+  const { send, context, db, inbox } = await start(t, 'SOCIAL')
+  const p = cancelPaths
+  const original = await context('work/protect-context')
+  const a = (await send('work/protect', protectBody, original)).result
+  const b = (await send('work/protect', { ...protectBody, ref: 'T2', requestId: 'QP2' }, original)).result
+  const hash = (await send('work/hash', hashBody, await context('work/hash-context'))).result
+  const login = async () => {
+    const cookie = (await send('session', {})).headers['set-cookie'][0].split(';')[0]
+    return tagged(cookie, await send('work/status-context', undefined, { cookie }))
+  }
+  const [left, right] = await Promise.all([login(), login()])
+  const list = await send(p.list, undefined, left)
+  const rowA = { requestId: a.requestId, receiptId: a.receiptId, registration: a.registration,
+    reason: 'SYNTHETIC', enabled: true, pending: false }
+  const rowB = { requestId: b.requestId, receiptId: b.receiptId, registration: b.registration,
+    reason: 'IMPERSONATION', enabled: true, pending: false }
+  assert.deepEqual(list.result, { site: 'SOCIAL', account: 'U1', rows: [rowA, rowB] })
+  assert.equal(list.headers['cache-control'], 'no-store')
+  assert.equal(list.headers['x-local-account'], 'U1')
+  assert.ok(list.headers['x-local-session'])
+  const qp = { requestId: a.requestId }
+  const views = await Promise.all([left, right].map(h => send(p.context, qp, h)))
+  assert.deepEqual(views[0].result, { receipt: a, version: 1, pending: false })
+  assert.equal(views[0].headers['x-registration-version'], '1')
+  assert.equal(views[0].headers['x-local-session'], list.headers['x-local-session'])
+  assert.notEqual(views[0].headers.etag, views[1].headers.etag)
+  assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
+    { service: 'PROFILE', postId: '17', version: 2 }, 'REVISE'))
+  assert.equal((await send(p.context, qp, left)).headers.etag, views[0].headers.etag)
+  const headers = [left, right].map(({ cookie }, i) => tagged(cookie, views[i]))
+  const pairs = ['QC1', 'QC2'].map(requestId => ({ ref: a.registration, requestId }))
+  const attempts = await Promise.all(headers.map((h, i) => send(p.reserve, pairs[i], h)))
+  assert.deepEqual(attempts.map(r => r.status).sort(), [200, 412])
+  const winner = attempts.findIndex(r => r.status === 200)
+  const pair = pairs[winner]
+  const other = [left, right][1 - winner]
+  const reserved = tagged(headers[winner].cookie, attempts[winner])
+  const body = { kind: 'CANCEL', ...pair }
+  assert.notEqual(reserved['if-match'], headers[winner]['if-match'])
+  assert.deepEqual((await send(p.list, undefined, other)).result.rows,
+    [{ ...rowA, pending: true, cancelRequestId: pair.requestId }, rowB])
+  const held = await send(p.context, qp, other)
+  assert.equal(held.result.pending, true)
+  assert.equal((await send(p.reserve, pairs[1 - winner], tagged(other.cookie, held))).status, 412)
+  assert.equal((await send(p.cancel, body, { ...reserved, cookie: other.cookie })).status, 412)
+  assert.equal((await send(p.cancel, { ...body, ref: b.registration }, reserved)).status, 412)
+  assert.equal((await send(p.cancel, { ...body, requestId: 'wrong' }, reserved)).status, 412)
+  assert.equal((await send(p.cancel, { ...body, approved: true }, reserved)).status, 400)
+  assert.equal((await send(p.cancel, body, reserved)).status, 200)
+  assert.equal((await send(p.release, pair, reserved)).status, 412)
+  const fresh = await login()
+  const qc = { requestId: pair.requestId }
+  const closed = (await send('work/status', qc, fresh)).result
+  assert.deepEqual(closed, { site: 'SOCIAL', ...qc, code: 'RESOLVED', revision: 1, enabled: false,
+    registration: a.registration, receiptId: closed.receiptId })
+  assert.ok(closed.receiptId)
+  assert.deepEqual((await send(p.cancel, body, reserved)).result, closed)
+  assert.equal((await send(p.context, qc, fresh)).status, 404)
+  assert.deepEqual((await send('work/protect', protectBody, original)).result, a)
+  const inactive = await send(p.context, qp, fresh)
+  assert.deepEqual(inactive.result.receipt, { ...a, enabled: false })
+  assert.ok(inactive.result.version > held.result.version)
+  assert.equal((await send(p.reserve, pairs[1 - winner], tagged(fresh.cookie, inactive))).status, 412)
+  assert.deepEqual((await send(p.list, undefined, fresh)).result.rows, [
+    { ...qp, receiptId: a.receiptId, registration: a.registration, enabled: false, pending: false,
+      cancelRequestId: pair.requestId }, rowB,
+  ])
+  for (const receipt of [b, hash])
+    assert.deepEqual((await send('work/status', { requestId: receipt.requestId }, fresh)).result, receipt)
+  assert.deepEqual(inbox.deliveryAlarms(), [])
+  assert.equal(inbox.size, 0)
+  inbox.dispose()
+  assert.deepEqual((await send('work/status', qc, fresh)).result, { code: 'NOT_FOUND' })
+  assert.equal((await send(p.list, undefined, fresh)).status, 403)
+  const restarted = await start(t, 'SOCIAL')
+  assert.deepEqual((await restarted.send(p.list, undefined, await restarted.context())).result.rows, [])
+})
+
+test('B07 STOP releases only its unused reservation and seals that number against late submission', async t => {
+  const { send, context } = await start(t)
+  const p = cancelPaths
+  const a = (await send('work/protect', protectBody, await context('work/protect-context'))).result
+  const h = await context('work/status-context')
+  const { cookie } = h
+  const qp = { requestId: a.requestId }
+  const pair = { requestId: 'QC1', ref: a.registration }
+  const action = { kind: 'CANCEL', ...pair }
+  assert.equal((await send(p.list)).status, 403)
+  assert.equal((await send(p.context, qp, { cookie })).status, 412)
+  assert.equal((await send(p.context, { ...qp, account: 'U1' }, h)).status, 400)
+  assert.equal((await send(p.context, qp, await context())).status, 412)
+  const view = tagged(cookie, await send(p.context, qp, h))
+  for (const invalid of [action, { ...pair, ref: 'REG-A' }, { ...pair, ref: 'Z3f2a-01' },
+    { ...pair, requestId: 'RQ_1' }, { ...pair, approval: true }])
+    assert.equal((await send(p.reserve, invalid, view)).status, 400)
+  for (const requestId of [a.requestId, a.receiptId, a.registration])
+    assert.equal((await send(p.reserve, { ...pair, requestId }, view)).status, 412)
+  assert.equal((await send(p.cancel, action, view)).status, 412)
+  const reserve = tagged(cookie, await send(p.reserve, pair, view))
+  assert.equal((await send(p.release, action, reserve)).status, 400)
+  assert.equal((await send(p.release, { ...pair, requestId: 'QC2' }, reserve)).status, 412)
+  const delayed = await send(p.cancel, action, reserve, async () => {
+    assert.equal((await send(p.release, pair, reserve)).status, 204)
+  })
+  assert.equal(delayed.status, 412)
+  assert.equal((await send(p.release, pair, reserve)).status, 412)
+  const after = await send(p.context, qp, h)
+  assert.deepEqual(after.result, { receipt: a, version: 3, pending: false })
+  assert.notEqual(after.headers.etag, view['if-match'])
+  assert.equal((await send(p.reserve, pair, tagged(cookie, after))).status, 412)
+  assert.equal((await send(p.reserve, { ...pair, requestId: 'QC2' }, view)).status, 412)
+  assert.equal((await send(p.reserve, { ...pair, requestId: 'QC2' }, tagged(cookie, after))).status, 200)
+})
+
+test('B07 only the owner can read a sealed QC, then a fresh same-login QP check can resume', async t => {
+  let now = 1_800_000_000_000
+  const { send, context, inbox } = await start(t, 'VIDEO', { now: () => now })
+  const p = cancelPaths
+  const a = (await send('work/protect', protectBody, await context('work/protect-context'))).result
+  const h = await context('work/status-context')
+  const { cookie } = h
+  const qp = { requestId: a.requestId }
+  const qc = { requestId: 'QC1' }
+  const pair = { ...qc, ref: a.registration }
+  const action = { kind: 'CANCEL', ...pair }
+  const initial = tagged(cookie, await send(p.context, qp, h))
+  const issue = await send(p.reserve, pair, initial)
+  const reserved = tagged(cookie, issue)
+  assert.deepEqual(issue.result, { ...qc, registration: a.registration, expiresAt: now + 120_000 })
+  const report = { ...data, ...qc }
+  assert.deepEqual((await send('work/report', report, await context())).result, collision)
+  assert.deepEqual((await send('work/protect', { ...protectBody, ...qc }, await context('work/protect-context'))).result,
+    collision)
+  now += 119_999
+  assert.deepEqual((await send('work/status', qc, h)).result, { code: 'NOT_FOUND' })
+  assert.equal((await send(p.cancel, action, reserved, async () => { now++ })).status, 412)
+  assert.equal((await send(p.release, pair, reserved)).status, 412)
+  assert.equal((await send(p.context, qp, h)).result.pending, true)
+  assert.deepEqual((await send('work/restore-status', qc, h)).result, { code: 'NOT_FOUND' })
+  const final = { ...qc, site: 'VIDEO', registration: a.registration, code: 'CANCEL_NOT_PROCESSED_FINAL' }
+  assert.deepEqual((await send('work/status', qc, h)).result, final)
+  assert.deepEqual((await send('work/status', qp, h)).result, a)
+  assert.equal((await send(p.list, undefined, h)).result.rows[0].pending, true)
+  await send('role', { identity: 'GUEST', epoch: 1 }, h)
+  const guest = await context('work/status-context')
+  assert.deepEqual((await send(p.list, undefined, guest)).result, { site: 'VIDEO', account: 'U2', rows: [] })
+  assert.deepEqual((await send('work/status', qc, guest)).result, { code: 'NOT_FOUND' })
+  assert.equal((await send(p.context, qp, guest)).status, 404)
+  await send('role', { identity: 'VIEWER', epoch: 2 }, guest)
+  const fresh = await context('work/status-context')
+  assert.equal((await send(p.context, qp, h)).status, 412)
+  const held = await send(p.context, qp, fresh)
+  assert.equal(held.result.pending, true)
+  assert.equal((await send(p.list, undefined, fresh)).result.rows[0].cancelRequestId, qc.requestId)
+  const next = { ...pair, requestId: 'QC2' }
+  assert.equal((await send(p.reserve, next, tagged(cookie, held))).status, 412)
+  assert.deepEqual((await send('work/status', qc, fresh)).result, final)
+  const active = await send(p.context, qp, fresh)
+  assert.deepEqual(active.result, { receipt: a, pending: false, version: held.result.version + 1 })
+  assert.equal((await send(p.reserve, next, tagged(cookie, held))).status, 412)
+  assert.equal((await send(p.reserve, pair, tagged(cookie, active))).status, 412)
+  const second = tagged(cookie, await send(p.reserve, next, tagged(cookie, active)))
+  assert.deepEqual((await send('work/status', qc, fresh)).result, final)
+  assert.equal((await send(p.context, qp, fresh)).result.pending, true)
+  const changed = await send(p.cancel, { ...action, ...next }, second, async () => {
+    await send('role', { identity: 'OPERATOR', epoch: 3 }, fresh)
+  })
+  assert.equal(changed.status, 412)
+  assert.equal((await send(p.list, undefined, fresh)).status, 403)
+  assert.equal((await send(p.cancel, { ...action, ...next }, second)).status, 403)
+  assert.deepEqual(inbox.deliveryAlarms(), [])
+  inbox.dispose()
+})

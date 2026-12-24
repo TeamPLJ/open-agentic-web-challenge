@@ -1,5 +1,5 @@
 import { isPlainRecord } from '../../desk/eligibility/check-eligibility.ts'
-import { positive, validSite, type Site } from '../common.ts'
+import { validRegistration, positive, validSite, type Site } from '../common.ts'
 import { identifier, requestNumber } from '../draft/index.ts'
 
 export type Cancellation = { kind: 'CANCEL'; ref: string; requestId: string }
@@ -14,11 +14,6 @@ export function stop(): Stop {
 function field(record: object, name: string): unknown {
   const d = Object.getOwnPropertyDescriptor(record, name)
   return d && Object.hasOwn(d, 'value') ? d.value : undefined
-}
-
-// Same registration format as P13's local fixtures.
-function validRegistration(value: unknown): value is string {
-  return typeof value === 'string' && /^Z[A-Z0-9]{1,32}$/.test(value)
 }
 
 // P10 and P15 receipts have exactly these seven public fields. Owner data stays on the site.
