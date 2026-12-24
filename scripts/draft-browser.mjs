@@ -24,7 +24,13 @@ const withdraw = process.argv.includes("--withdraw");
 const closed = withdraw || process.argv.includes("--closed");
 let alarmTime;
 const supplement = process.argv.includes("--supplement");
-const delivery = references || supplement || closed || lost || process.argv.includes("--report");
+const caseReport = process.argv.includes("--case-report");
+const delivery = caseReport || references || supplement || closed || lost || process.argv.includes("--report");
+const caseTargets = [
+  { origin: weave, postId: "17", formId: "F1" },
+  { origin: frame, postId: "51", formId: "Y1" },
+  { origin: frame, postId: "52", formId: "Y1" },
+];
 const reports = [];
 const statusReads = [];
 const peers = new Map();
@@ -68,6 +74,10 @@ const fixture = `
   globalThis.openSite = origin => { windows.set(origin, window.open(origin + "/#prepare", "_blank")); };
   globalThis.bindSite = ({site, origin, session}) => {
     sessions.set(site, { site, origin, session, tab: "T", space: 1, account: "U1", expires: Date.now() + 120000 });
+  };
+  globalThis.changeOwner = account => {
+    sessions.get("VIDEO").account = account;
+    window.dispatchEvent(new Event("focus"));
   };
   globalThis.numbers = () => issued.map(({target, signal}) => [target, signal.aborted]);
   ${references ? referenceDevice : ""}
@@ -165,7 +175,10 @@ async function forward(route) {
     }
     else {
       assert.equal(pathname, "/local/80/work/report");
-      assert.deepEqual(payload, { postId: "51", formId: "Y1", category: "NCII", requestId: payload.requestId });
+      const expected = caseReport ? caseTargets[reports.length] : caseTargets[1];
+      assert.ok(expected, "Unexpected extra report");
+      assert.equal(origin, expected.origin);
+      assert.deepEqual(payload, { postId: expected.postId, formId: expected.formId, category: "NCII", requestId: payload.requestId });
       assert.match(payload.requestId, /^RQ_/);
       reports.push(payload);
       if (closed && reports.length === 1)
@@ -189,7 +202,9 @@ async function forward(route) {
       contexts.push(origin);
     } else if (pathname.includes("/preview/")) {
       assert.equal(new URL(req.frame().url()).hash, "#post/PROFILE/17");
-    } else if (delivery && pathname.includes("/work/")) assert.equal(origin, frame);
+    } else if (delivery && pathname.includes("/work/")) {
+      if (!caseReport) assert.equal(origin, frame);
+    }
     else assert.ok(["/local/80/session", "/local/80/state"].includes(pathname));
   }
 
@@ -238,6 +253,9 @@ async function forward(route) {
     assert.equal(JSON.parse(body.toString()).enabled, false);
     return route.fulfill({ status:412, json:{error:"CHANGED"} });
   }
+  if (cancellation && !notices && pathname.endsWith("/work/status") &&
+      JSON.parse(body.toString()).code === "AWAITING_CLOSE" && [2, 5].includes(statusReads.length))
+    body = Buffer.from(JSON.stringify({code: "LOOKUP_FAILED"}));
   if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
@@ -381,9 +399,18 @@ try {
       await page.getByText(/Cancellation result unknown/).waitFor();
       assert.equal(cancelSends.length, 1);
       await click("Check cancellation once");
+      await page.getByText(/You can check once more/).waitFor();
+      const coverage = await page.locator("#case-report").innerText();
+      assert.match(coverage, /Current coverage unconfirmed/);
+      assert.doesNotMatch(coverage, /Cancellation pending|Active at last check/);
+      await click("Check cancellation once");
       await page.getByText(/Waiting for cancellation delivery/).waitFor();
       await click("Check cancellation once");
       await page.getByText(/Waiting for cancellation delivery/).waitFor();
+      await page.locator("#case-report").getByText("Cancellations: 1 sent, 0 confirmed, 0 rejected, 1 unknown").waitFor();
+      await click("Check cancellation once");
+      await page.getByText(/Check directly on the site/).waitFor();
+      assert.equal(await page.getByText("Check cancellation once").count(), 0);
       assert.equal(cancelSends.length, 1);
       alarmTime = Date.now() + 121000;
       peers.get(weave).inbox.runDueCancellations();
@@ -398,11 +425,13 @@ try {
       assert.equal(cancelSends.length, 2);
       await reopen();
       await click("Check cancellation once");
-      await page.getByText(/Cancellation confirmed/).waitFor();
+      await page.locator("#protection").getByText(/Cancellation confirmed/).waitFor();
+      await page.locator("#case-report").getByText(/Cancellation confirmed/).waitFor();
+      assert.doesNotMatch(await page.locator("#case-report").innerText(), /Cancellations: [1-9]/);
       assert.equal(cancelSends.length, 2);
       assert.equal(new Set(cancelSends.map(x => x.requestId)).size, 2);
       assert.deepEqual(statusReads.map(x => x.id), [submissions[0].requestId,
-        cancelSends[0].requestId, cancelSends[0].requestId, ...cancelSends.map(x => x.requestId)]);
+        ...Array(4).fill(cancelSends[0].requestId), ...cancelSends.map(x => x.requestId)]);
       assert.deepEqual([lookups, reports, errors], [[], [], []]);
       console.log("PASS Separate approvals, unused reservation closure, fresh QP, lost QC reply and read-only recovery without resending.");
     }
@@ -456,9 +485,18 @@ async function runReferences(page, click) {
   await click("Approve PROTECT");
   await area.getByText(/Do not resend/).first().waitFor();
   assert.equal(statusReads.length, 0);
+  failManifest = true;
+  await click("Check original number");
+  await page.locator("#case-report").getByText(/Last check unsuccessful/).waitFor();
+  assert.equal(failManifest, false);
+  assert.equal(statusReads.length, 0);
   await click("Check original number");
   await area.getByText(/Demo receipt/).first().waitFor();
   assert.deepEqual(statusReads, [{path: "/local/80/work/status", id: submissions[0].requestId}]);
+  const summary = page.locator("#case-report");
+  await summary.getByText("Reports: 0 sent").waitFor();
+  await summary.getByText("Protection requests: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
+  assert.doesNotMatch(await summary.innerText(), /Active at last check|1 submitted|Last check unsuccessful/);
   await allow(hash);
   await click("Prepare HASH");
   await click("Approve HASH");
@@ -505,12 +543,18 @@ async function runReports(page, click, social, video) {
   await form.locator("[name=intimate]").selectOption("yes");
   await form.locator("[name=addresses]").fill([weave + "/PROFILE/17", frame + "/VIDEO/51?t=12",
     frame + "/VIDEO/52"].join("\n"));
+  if (caseReport) {
+    await form.locator("details").evaluate(details => { details.open = true; });
+    await form.locator("[name=creationStatement]").selectOption("ADULT");
+    await form.locator("[name=denial]").check();
+  }
   for (const site of ["SOCIAL", "VIDEO"]) await form.locator("[name=" + site + "]").check();
   await click("Review investigation");
   await page.locator("#checks").getByText(/Public posts checked: 3/).first().waitFor();
   assert.deepEqual(lookups.sort(), ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
 
   await click("Allow Weave preparation");
+  if (caseReport) return checkCaseReport();
   await field("PROFILE/17", "ageAtCreation").selectOption("MINOR");
   assert.equal(await area.locator("form [name]").count(), 1);
   await check();
@@ -592,6 +636,8 @@ async function runReports(page, click, social, video) {
       assert.equal(inbox.original("U1", reports[0].requestId), undefined);
       await send.click();
       await area.getByText(/Receipt confirmed/).waitFor();
+      await page.locator("#case-report").getByText("Reports: 2 sent, 1 confirmed, 1 rejected, 0 unknown").waitFor();
+      assert.doesNotMatch(await page.locator("#case-report").innerText(), /Awaiting confirmation/);
       assert.equal(reports.length, 2);
       assert.notEqual(reports[0].requestId, reports[1].requestId);
       assert.equal(inbox.original("U1", reports[1].requestId).current.code, "PENDING");
@@ -620,6 +666,7 @@ async function runReports(page, click, social, video) {
       await page.waitForFunction(() => document.querySelector("[data-request]")?.textContent.includes("Receipt confirmed") &&
         !document.querySelector("[data-request]")?.textContent.includes("Checking…"));
       assert.deepEqual(statusReads, [{path:"/local/80/work/status", id:reports[0].requestId}]);
+      await page.locator("#case-report").getByText("Reports: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
       if (supplement) {
         await area.getByText(/No new answers needed/).waitFor();
         assert.equal(await area.locator("[data-request] form").count(), 0);
@@ -652,6 +699,7 @@ async function runReports(page, click, social, video) {
       await consent.click();
       await area.getByText(/Receipt confirmed/).waitFor();
       assert.equal(await area.getByText(/WAIT ·/).count(), supplement ? 0 : 1);
+      assert.equal(await page.locator("#case-report").innerText(), "");
       assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
       assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
       assert.equal(reports.length, 1);
@@ -659,6 +707,63 @@ async function runReports(page, click, social, video) {
       console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
     }
   } else await checkDrafts();
+
+  async function checkCaseReport() {
+    const approve = box => box.getByRole("button", { name: "Approve and send demo report", exact: true });
+    const panel = page.locator("#case-report");
+    async function verify(total) {
+      await panel.filter({ hasText: `Reports: ${total} sent, ${total} confirmed, 0 rejected, 0 unknown` }).waitFor();
+      // Let requests triggered by the redraw reach the route handler.
+      await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.deepEqual(errors, []);
+      assert.doesNotMatch(await panel.innerText(), /Investigation paused/);
+      assert.deepEqual(lookups, ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
+      assert.deepEqual(statusReads, []);
+      assert.equal(reports.length, total);
+      assert.equal(peers.get(weave).inbox.size, 1);
+      assert.equal(peers.get(frame).inbox.size, total - 1);
+      for (const [index, body] of reports.entries()) {
+        const { inbox } = peers.get(caseTargets[index].origin);
+        const record = inbox.original("U1", body.requestId);
+        assert.deepEqual(record?.body, body);
+        assert.equal(record.current.code, "PENDING");
+      }
+    }
+
+    await profile.getByText(/Form F1 · NCII/).waitFor();
+    await click("Allow Frame preparation");
+    for (const id of ["51", "52"]) {
+      await field("VIDEO/" + id, "medium").selectOption("IMAGE");
+      await field("VIDEO/" + id, "description").fill("Private image in clip " + id);
+    }
+    await field("VIDEO/51", "timeRange").fill("00:12");
+    await check();
+    await first.getByText(/Form Y1 · NCII/).waitFor();
+    assert.equal(await approve(second).count(), 0);
+    assert.equal(reports.length, 0);
+    await approve(profile).click();
+    await area.locator("[data-request]").filter({ hasText: "PROFILE/17" }).getByText(/Receipt confirmed/).waitFor();
+    assert.equal(reports.length, 1);
+    await approve(first).click();
+    await verify(2);
+    assert.equal(await approve(second).count(), 0);
+    assert.equal(await area.locator("form [name]").count(), 1);
+    assert.equal(await field("VIDEO/52", "timeRange").inputValue(), "");
+    await field("VIDEO/52", "timeRange").fill("00:35");
+    await check();
+    await second.getByText(/Form Y1 · NCII/).waitFor();
+    await verify(2);
+    await approve(second).click();
+    await verify(3);
+    assert.doesNotMatch(await panel.innerText(), /Private image in clip|00:35|submitted/);
+    await page.evaluate(() => globalThis.changeOwner("U2"));
+    assert.doesNotMatch(await panel.innerText(), /RQ_|VIDEO\/51|Reports: 3/);
+    await page.evaluate(() => globalThis.changeOwner("U1"));
+    await verify(3);
+    await click("New case");
+    assert.equal(await panel.innerText(), "");
+    console.log("PASS C6 in one tab: 3 public lookups, 0 status reads, 2 then 3 confirmed reports, no resends.");
+  }
 
   async function checkDrafts() {
     assert.match(await first.innerText(), /Form Y1 · NCII · Request B05-1/);

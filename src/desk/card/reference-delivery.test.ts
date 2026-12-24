@@ -183,7 +183,9 @@ test("only a manual check opens STATUS, sends one pinned number and spends once 
     account: "U1", session: "S1", restored: false }]);
   assert.deepEqual(options.usage.report().entries.map(e => e.stage), ["session", "manifest", "definition", "status"]);
   assert.equal(delivery.view().entry?.code, "UNKNOWN_OUTCOME");
+  assert.equal(delivery.view().failed, true);
   assert.ok(await delivery.check());
+  assert.equal(delivery.view().failed, false);
   assert.deepEqual(delivery.view().entry, hash);
   assert.match(delivery.view().message, /Demo receipt/);
   assert.equal(await delivery.check(), false);

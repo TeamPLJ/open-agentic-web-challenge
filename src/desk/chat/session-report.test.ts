@@ -73,6 +73,39 @@ test("an unknown outcome or an entry with no receipt number is not counted as su
   assert.deepStrictEqual(report.unconfirmed, [UNKNOWN, bare, numbered]);
 });
 
+test("a final refusal is separate from both an unknown outcome and a later review refusal", () => {
+  const rejected = { site: "VIDEO", requestId: "Q2", code: "REJECTED", rejectCode: "NOT_ACCEPTED_FINAL" };
+  const reviewed = { ...RECEIPT, code: "DECLINED" };
+  const report = shown(output([], [reviewed, rejected, UNKNOWN]));
+  assert.deepEqual(report.rejected, [rejected]);
+  assert.deepEqual(report.unconfirmed, [UNKNOWN]);
+  assert.deepEqual(report.receipts, [reviewed]);
+});
+
+test("no investigation or report is required for protection and cancellation", () => {
+  const sends = {
+    PROTECT: { sent: 1, confirmed: 1, rejected: 0, unknown: 0 },
+    CANCEL: { sent: 1, confirmed: 0, rejected: 1, unknown: 0 },
+  };
+  const { session, calls } = open();
+  const input = { ...output([], [RECEIPT, { ...UNKNOWN, code: "REJECTED", rejectCode: "CANCEL_NOT_PROCESSED_FINAL" }]).report, sends };
+  for (let i = 0; i < 3; i++) session.showReport({ report: input });
+  const view = session.view().report!;
+  assert.equal(view.investigated, 0);
+  assert.equal(view.rejected.length, 1);
+  assert.deepEqual(view.unconfirmed, []);
+  assert.deepEqual(calls, []);
+});
+
+test("counts cannot be negative or inconsistent with total attempts", () => {
+  for (const row of [{ sent: 0, confirmed: 1, rejected: 0, unknown: -1 },
+    { sent: 1, confirmed: 1, rejected: 1, unknown: 0 }]) {
+    const { session } = open();
+    session.showReport({ report: { ...output().report, sends: { REPORT: row } } });
+    assert.equal(session.view().report, null);
+  }
+});
+
 test("showing a report calls neither R04 nor R05", () => {
   const { session, calls } = open();
   session.showReport(output([HELD]));

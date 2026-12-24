@@ -1,3 +1,4 @@
+import type { LiveCase } from "./live-case.ts";
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
 import type { Desk, Propose } from "../../executor/bound-read.ts";
 import { createReadLedger, localLimits, type Limits } from "../../executor/read-ledger.ts";
@@ -37,15 +38,17 @@ function button(label: string, act: () => void) {
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
 export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerChange: () => void,
-  resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime) {
+  resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime, summary?: LiveCase) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
-  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts);
+  summary?.track(ledger.purposes);
+  for (const site of permissions.keys()) summary?.bind(site);
+  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary);
   const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
-    runtime?.drafts?.siteWindow, runtime?.references);
+    runtime?.drafts?.siteWindow, runtime?.references, summary);
   let revision = 0;
   let ended = false;
   let message = "";
@@ -56,7 +59,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   function approve(site: Site, choice: Consent) {
     const accepted = reads.approve(site, siteOrigin(site), choice);
-    if (accepted) waiting.delete(site);
+    if (accepted) { summary?.bind(site); waiting.delete(site); }
     else waiting.add(site);
     return accepted;
   }
@@ -65,6 +68,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function stop() {
     if (ended) return;
     const final = reads.finish("STOP");
+    summary?.progress(reads.report(), final, true);
     end();
     showChecks(final, () => {});
   }
@@ -129,6 +133,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       area.append(button("End investigation", stop));
     }
     warning.textContent = notes.join("\n");
+    summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {

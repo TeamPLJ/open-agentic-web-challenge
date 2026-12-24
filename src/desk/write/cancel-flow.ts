@@ -22,10 +22,12 @@ type Options = {
   resetSignal: () => ResetSignal;
   remaining: number;
   restored: boolean;
+  changed?: (row: Entry) => void;
   reserve(body: CancelBody, tag: string, signal: AbortSignal): Promise<Reservation | undefined>;
 };
 type Input = {
   scope: Scope;
+  space?: number;
   reason: string;
   context: { receipt: Lookup; version: number; pending: boolean };
   tag: string;
@@ -34,6 +36,8 @@ type Input = {
 };
 export type Draft = { binding: Binding; body: CancelBody; tag: string; expiresAt: number };
 type Entry = {
+  space?: number;
+  version?: number;
   attempt: Attempt;
   body: CancelBody;
   protectionRequestId: string;
@@ -99,6 +103,7 @@ export function cancelFlow(options: Options) {
           reset.fired() || !positive(context.version) || context.pending !== false || valid() !== true) return;
       const authority = issueCancellationAuthority(scope, context.receipt, consented, context.pending);
       if (!authority) return;
+      const space = input.space;
       const { caseId, site, account, session, registration, requestId, receiptId } = authority.scope;
       const origin = ALLOWED.find(entry => entry.site === site)?.host;
       if (!origin) return;
@@ -162,7 +167,10 @@ export function cancelFlow(options: Options) {
             reserve: options.usage.writeReserve(action, ({ attempt }) => {
               if (!ready()) return null;
               entry = { attempt: { ...attempt }, body: { ...body }, protectionRequestId: requestId, protectionReceiptId: receiptId };
+              if (space !== undefined) Object.assign(entry, { space, version: saved.version });
               entries.push(entry);
+              const pinned = entry;
+              queueMicrotask(() => options.changed?.(structuredClone(pinned)));
               return { remaining: remaining() };
             }),
             send: async args => {
@@ -171,7 +179,10 @@ export function cancelFlow(options: Options) {
               return current() ? directReply(authority.scope, entry.attempt, raw) : null;
             },
           });
-          if (entry && result.state !== "STOP") entry.result = structuredClone(result);
+          if (entry && result.state !== "STOP") {
+            entry.result = structuredClone(result);
+            options.changed?.(structuredClone(entry));
+          }
           return result;
         } catch (error) {
           if (entry) throw error;

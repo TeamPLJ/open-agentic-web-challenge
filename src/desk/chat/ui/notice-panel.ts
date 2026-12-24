@@ -20,7 +20,7 @@ function button(label: string, act: () => void) {
   return node;
 }
 
-export function noticePanel(root: HTMLElement, status: Status) {
+export function noticePanel(root: HTMLElement, status: Status, summary?: import("./live-case.ts").LiveCase) {
   const seen = new Set<string>();
   const active = new Map<string, Subscription>();
   let revoked: string[] = [];
@@ -86,12 +86,15 @@ export function noticePanel(root: HTMLElement, status: Status) {
         message.textContent = "Checking " + authority.requestId + "…";
         void receive().catch(() => {
           message.textContent = "Alerts unconfirmed. Use a fresh check when the site is available.";
-        }).finally(() => { if (current()) check.disabled = false; else stop(); });
+        }).finally(() => { summary?.refresh(); if (current()) check.disabled = false; else stop(); });
       });
       async function receive() {
         const view = await status.check(scope, "PROTECT", port, task.signal, current);
         if (!current() || view?.kind !== "protection") throw Error();
         const { tag, context } = view;
+        summary?.book.protection(scope, { site, registration: ref, requestId: scope.protectionRequestId,
+          receiptId: scope.protectionReceiptId, version: context.version,
+          state: context.pending ? "PENDING" : context.receipt.enabled ? "ACTIVE" : "INACTIVE" });
         if (!context.receipt.enabled) {
           stop();
           return;

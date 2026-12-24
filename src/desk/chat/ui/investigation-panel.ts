@@ -1,3 +1,4 @@
+import { liveCase, type LiveCase } from "./live-case.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
 import { protectionPanel } from "./protection-panel.ts";
 import { restoreReports } from "./status-panel.ts";
@@ -35,6 +36,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     creation.addEventListener("change", updateDeclaration);
     const device = new Device();
     let caseId: string | undefined;
+    let report: LiveCase | undefined;
     let desk: ReturnType<typeof startInvestigation> | undefined;
     let reading: AbortController | undefined;
     let pending: OpenCapture | undefined;
@@ -42,11 +44,12 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     let restore: ReturnType<typeof restoreReports> | undefined;
     const manage = element<HTMLButtonElement>("#manage-protection");
     let protection: ReturnType<typeof protectionPanel> | undefined;
-    const generalUsage = purposeUsage(false, () => true, 12);
     manage.onclick = () => {
       if (restore || protection || manage.disabled) return;
-      protection = protectionPanel(element("#protection"), caseId ?? newCaseId(), sessions,
-        lookup?.usage ?? generalUsage, () => session.resetSignal(), runtime);
+      caseId ??= newCaseId();
+      report ??= liveCase(caseId, sessions);
+      protection = protectionPanel(element("#protection"), caseId, sessions,
+        lookup?.usage ?? purposeUsage(false, () => true, 12), () => session.resetSignal(), runtime, report);
     };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
@@ -75,6 +78,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       lookup?.end();
       lookup = undefined;
       desk = undefined;
+      report?.close();
+      report = undefined;
       caseId = undefined;
       form.hidden = true;
       status.textContent = "";
@@ -222,7 +227,8 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       }
       protection?.close();
       protection = undefined;
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime);
+      report ??= liveCase(caseId, sessions);
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
@@ -236,6 +242,6 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       void lookup.advance();
     });
 
-    return () => {};
+    return () => report?.refresh();
   };
 }

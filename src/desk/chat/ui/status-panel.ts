@@ -23,6 +23,7 @@ function note(text: string) {
 }
 
 type Options = {
+  summary?: import("./live-case.ts").LiveCase;
   sessions: LoginMap;
   peer?: SiteWindow;
   usage: ReturnType<typeof purposeUsage>;
@@ -37,6 +38,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   let delivery = sent && originalReport(sent);
   const pinned = sent?.attempt.account;
   let owner = pinned;
+  let verifiedSpace = sent?.space;
   let mismatch = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let error = "";
@@ -46,7 +48,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     const login = sessions.get(site);
     if (disposed || !login || login.site !== site || login.origin !== siteOrigin(site) ||
         !Number.isSafeInteger(login.expires) || login.expires <= Date.now() ||
-        (sent && sent.space !== login.space) || (owner && login.account !== owner) || !peer || !peer(site) || peer(site)?.closed) return;
+        (verifiedSpace !== undefined && verifiedSpace !== login.space) || (owner && login.account !== owner) || !peer || !peer(site) || peer(site)?.closed) return;
     return { caseId, site, requestId, session: login.session, account: login.account, space: login.space };
   }
   const initial = delivery?.entry.code;
@@ -74,6 +76,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
       if (!next) { mismatch = true; return false; }
       mismatch = false;
       owner = live.account;
+      verifiedSpace = live.space;
       delivery = next;
       return true;
     },
@@ -100,6 +103,16 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   function render(line: HTMLElement) {
     const state = engine.view();
     const entry = delivery?.entry;
+    const login = sessions.get(site);
+    if (delivery && (!login || owner !== login.account || verifiedSpace !== login.space || login.expires <= Date.now())) {
+      line.append(note("This result cannot be verified in the current account or space."));
+      return;
+    }
+    if (delivery && sent) {
+      options.summary?.book.observe(sent, delivery, mismatch ? "RECHECK" :
+        error || state.history === "LOOKUP_FAILED" || state.history === "NOT_FOUND" ? "FAILED" : undefined);
+      options.summary?.refresh();
+    }
     if (delivery && !(delivery.progress && state.history === "NOT_FOUND") && (!owner || owner === sessions.get(site)?.account)) {
       line.append(note(describeDelivery(delivery)));
       const step = decideFollowup({ site, requestId, target: sent?.attempt.target, entry });
@@ -189,7 +202,7 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
     }
   }
   area.hidden = false;
-  area.replaceChildren(note("Read-only recovery. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records."), input, output);
+  area.replaceChildren(note("Read-only recovery. Previous investigation and submission totals are unavailable. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records."), input, output);
   input.onchange = async () => {
     const seq = ++generation;
     const picked = input.files?.[0];

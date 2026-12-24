@@ -1,3 +1,5 @@
+import { readReceipt, type Entry } from "../../card/entry.ts";
+import { updateCard } from "../../card/update-card.ts";
 import type { Site } from "../../../platform/common.ts";
 import { settleDirectRejection, settleStatusReply } from "../../../runtime/recover/settle-status-reply.ts";
 import type { CancelScope, CancelViewer } from "../../../runtime/read/cancel-reply.ts";
@@ -29,15 +31,29 @@ function button(label: string, click: () => void) {
 }
 
 export function protectionPanel(root: HTMLElement, caseId: string, sessions: LoginMap, usage: ReturnType<typeof purposeUsage>,
-    resetSignal: () => ResetSignal, runtime?: Runtime) {
+    resetSignal: () => ResetSignal, runtime?: Runtime, summary?: import("./live-case.ts").LiveCase) {
+  summary?.track(usage);
   const peer = runtime?.drafts?.siteWindow;
   const status = protectionStatus(usage);
   const alerts = document.createElement("div");
-  const notices = noticePanel(alerts, status);
+  const notices = noticePanel(alerts, status, summary);
   let selection: AbortController | undefined;
   let reserve: ReturnType<typeof protectionPort>["reserve"] | undefined;
   let sequence = 0;
   const flow = cancelFlow({ usage, resetSignal, remaining: 12, restored: false,
+    changed(row) {
+      if (!summary || !row.space || !row.version) return;
+      const { site, requestId, target, account } = row.attempt;
+      if (site !== "SOCIAL" && site !== "VIDEO") return;
+      const card = row.result && updateCard({ caseId, accountVerified: true, attempts: [row.attempt],
+        sites: [site], entries: [], waiting: [], ...row.result.outcome });
+      const entry = card && "entries" in card ? card.entries[0] : undefined;
+      summary.book.observe(row, entry && { entry });
+      summary.book.protection({ caseId, account, site, space: row.space }, {
+        site, registration: target, requestId: row.protectionRequestId, receiptId: row.protectionReceiptId,
+        version: row.version, state: entry?.code === "RESOLVED" ? "CANCELLED" : "PENDING" });
+      summary.refresh();
+    },
     reserve: (...args) => reserve?.(...args) ?? Promise.resolve(undefined) });
   const area = document.createElement("article");
   area.setAttribute("aria-live", "polite");
@@ -98,6 +114,12 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const { reason } = selected;
     const scope: CancelScope = selected.scope;
     const { registration, protectionRequestId, protectionReceiptId } = scope;
+    summary?.bind(site);
+    function coverage(state: "PENDING" | "INACTIVE" | "ACTIVE", version: number) {
+      summary?.book.protection(scope, { site, registration, requestId: protectionRequestId,
+        receiptId: protectionReceiptId, state, version });
+      summary?.refresh();
+    }
     const title = names[site] + " · " + registration;
     const attempt = () => flow.attempts().find(e => e.attempt.requestId === scope.cancelRequestId &&
       e.attempt.account === account && e.attempt.site === site && e.attempt.target === registration &&
@@ -120,6 +142,11 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       show("Checking the selected number…");
       const result = await status.check(scope, qc ? "CANCEL" : "PROTECT", port, signal, current, qc ? attempt() : undefined);
       if (!current()) return expire();
+      summary?.refresh();
+      if (!result || result.kind === "failed") {
+        const known = qc && attempt();
+        if (known) summary?.book.markFailed({ attempt: known, space });
+      }
       if (!result) return ask("Result unconfirmed. Do not resend.");
       if (result.kind === "blocked" || result.kind === "failed") {
         if (result.kind === "failed" && result.retry) return ask("No confirmed result. You can check once more.");
@@ -131,7 +158,17 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (result.kind === "cancellation") {
         const { viewer, reply } = result;
         const settled = settleStatusReply({ ...base, viewer, reply });
+        if (known) {
+          const pending: Entry = { site, requestId: known.requestId, code: "UNKNOWN_OUTCOME", revision: 0 };
+          const entry = settled.history === "CANCEL_NOT_PROCESSED_FINAL" ?
+            { ...pending, code: "REJECTED" as const, rejectCode: settled.history } : readReceipt(reply);
+          if (entry) summary?.book.observe({ attempt: known, space }, { entry });
+          else if (settled.history === "AWAITING_CLOSE" && reply.code === "AWAITING_CLOSE")
+            summary?.book.observe({ attempt: known, space }, { entry: pending, progress: reply.code, expiresAt: reply.expiresAt });
+        }
         if (settled.history === "RESOLVED" && "receiptId" in reply) {
+          summary?.book.protection(scope, { site, registration, requestId: protectionRequestId,
+            receiptId: protectionReceiptId, state: "CANCELLED" });
           notices.end(scope);
           return show(title + " · Cancellation confirmed. Receipt " + reply.receiptId);
         }
@@ -143,6 +180,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         return ask("Cancellation was not processed. Check the original protection before a new request.");
       }
       const { context, tag } = result;
+      coverage(context.pending ? "PENDING" : context.receipt.enabled ? "ACTIVE" : "INACTIVE", context.version);
       if (!context.receipt.enabled) return show(title + " · Protection is inactive. This does not confirm a cancellation request.");
       if (context.pending) return show(title + " · Cancellation pending. Select this registration again to check the cancellation number.");
       if (rejection) {
@@ -156,7 +194,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (!reason) return expire();
       const original = { caseId, site, account, session, registration, requestId: protectionRequestId, receiptId: protectionReceiptId };
       const consent = button("Consent to cancellation", () => {
-        const draft = flow.prepare({ scope: original, reason, context, tag, valid: current,
+        const draft = flow.prepare({ scope: original, space, reason, context, tag, valid: current,
           expiresAt: Math.min(Date.now() + 120000, saved.expires) }, true);
         if (!draft) return expire();
         const approve = button("Approve cancellation", async () => {
