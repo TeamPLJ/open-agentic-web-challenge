@@ -305,7 +305,8 @@ try {
       site => ({ ...owner, site, tab: "T", account: "A", space: 1, session: "S", expires, origin }));
       const config = localLimits();
       if (scenario === "limited") config.limits.remote = 6;
-      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), {
+      let peerChanges = 0;
+      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), () => peerChanges++, {
         config,
         async choose({ clues, checks }) {
           const first = clues.find(c => c.clue === "ACCOUNT") ?? clues[0];
@@ -322,8 +323,9 @@ try {
       await panel.advance();
       const summary = document.querySelector("#checks").textContent;
       panel.end();
-      return { checked, summary };
+      return { checked, summary, peerChanges };
     }, setup);
+    assert.equal(result.peerChanges, 0);
     mixed.push([setup, result.checked, sent.length - count, result.summary.includes("Used 6 of 6 remote calls")]);
   }
   assert.deepEqual(mixed, [["empty", 1, 7, false], ["changed", 2, 7, false], ["limited", 1, 6, true]]);
