@@ -12,7 +12,8 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
-const delivery = process.argv.includes("--report");
+const lost = process.argv.includes("--lost");
+const delivery = lost || process.argv.includes("--report");
 const reports = [];
 const peers = new Map();
 const errors = [];
@@ -157,6 +158,7 @@ async function forward(route) {
     assert.equal(returned["x-local-session"], peer.session);
     assert.ok(returned.etag);
   }
+  if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
 
@@ -278,11 +280,15 @@ try {
     const send = first.getByRole("button", { name: "Approve and send demo report" });
     assert.equal(reports.length, 0);
     await send.evaluate(button => { button.click(); button.click(); });
-    await area.getByText(/Receipt confirmed/).waitFor();
+    await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
+    await click("Withdraw Frame preparation");
+    await click("Allow Frame preparation");
+    assert.equal(await first.count(), 0);
+    assert.equal(await field("VIDEO/51", "consent").count(), 0);
     assert.equal(reports.length, 1);
     assert.ok((await area.innerText()).includes(reports[0].requestId));
     assert.equal(errors.length, 0);
-    console.log("PASS Frame 51 approved twice, sent once, receipt confirmed. 52 on hold.");
+    console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
   } else await checkDrafts();
 
   async function checkDrafts() {

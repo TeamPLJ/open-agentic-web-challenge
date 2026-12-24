@@ -27,6 +27,7 @@ export type Ports = {
   issue?: (where: Location, signal: AbortSignal) => string;
   number?: (preview: Preview, signal: AbortSignal) => Promise<Ticket | undefined>;
   suggest?: (where: Location, reasons: HarmType[]) => HarmType | undefined;
+  occupied?: (target: string) => boolean;
   changed?: () => void;
 };
 type Item = ReportOutput["report"]["items"][number];
@@ -391,7 +392,7 @@ export function draftBook(desk: Desk, ports: Ports) {
   async function prepare(ref: string, retry = false) {
     const first = desk.formSource(ref);
     const where = first && location(first);
-    if (!first || !where || !permissions.has(where.site) || recheckExceptions.has(where.site)) return;
+    if (!first || ports.occupied?.(first.target) || !where || !permissions.has(where.site) || recheckExceptions.has(where.site)) return;
     const r = register(first, where.site);
     if (!current(r) || r.pending) return;
     if (validPreview(first, r, r.preview)) {
@@ -499,7 +500,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     const values = new Map<string, Answer>();
     for (const record of records.values()) {
       const s = current(record)?.source;
-      if (!s || !s.applicable || s.excluded || record.edits.exception) continue;
+      if (!s || ports.occupied?.(s.target) || !s.applicable || s.excluded || record.edits.exception) continue;
       const stage = inspect(s, record);
       if (!stage.type || stage.guide || stage.hold) continue;
       const field = s.post.service === "VIDEO" ? "description" : "consent";
@@ -513,7 +514,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     for (const ref of desk.formRefs()) {
       const s = desk.formSource(ref);
       const where = s && location(s);
-      if (!s || !where || closed) continue;
+      if (!s || !where || closed || ports.occupied?.(s.target)) continue;
       caseId = s.eligible.caseId;
       const out: Display = { ref, site: where.site, version: where.version, target: s.target,
         outcome: "HELD", reasonCode: "DRAFT_NOT_READY", questions: [], reasons: [], editable: [] };
