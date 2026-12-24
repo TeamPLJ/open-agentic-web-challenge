@@ -1,3 +1,4 @@
+import { purposeUsage } from "../../executor/purpose-usage.ts";
 import { restoreReports } from "./status-panel.ts";
 import { newCaseId } from "../../start/case-id.ts";
 import { decideRoute } from "../../start/decide-route.ts";
@@ -35,6 +36,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     let desk: ReturnType<typeof startInvestigation> | undefined;
     let reading: AbortController | undefined;
     let pending: OpenCapture | undefined;
+    const restoreUsage = purposeUsage(true, () => true, 0);
     let restore: ReturnType<typeof restoreReports> | undefined;
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
@@ -74,7 +76,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     function open(resume: boolean) {
       form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
-      if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, runtime?.drafts?.siteWindow);
+      if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
         return;

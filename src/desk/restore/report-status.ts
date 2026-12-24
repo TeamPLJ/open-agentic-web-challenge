@@ -13,7 +13,7 @@ type Options = {
   usage: ReturnType<typeof purposeUsage>;
   restored: boolean;
   current: () => Original | undefined;
-  open: (signal: AbortSignal) => Promise<((id: string) => Promise<unknown>) | undefined>;
+  open: (signal: AbortSignal, prepare: (stage: "manifest" | "definition") => boolean) => Promise<((id: string) => Promise<unknown>) | undefined>;
   accept: (raw: unknown) => boolean;
   changed?: () => void;
   history: History;
@@ -33,10 +33,17 @@ function same(a: Original, b?: Original) {
   return sameNumber(a, b) && a.session === b?.session;
 }
 
+// A new file selection cannot reset a failure or fund a second recheck.
+// Retain no receipt, file contents, login or authority here.
+const restrictions = new WeakMap<Options["usage"], Map<string, History>>();
+
 /** One engine per selected report number. The UI owns the timer (UTC milliseconds)
  * and invokes manual/enable only from a fresh user decision. */
 export function reportStatus(opts: Options) {
   const { usage, restored } = opts;
+  const limits = restrictions.get(usage) ?? new Map<string, History>();
+  if (restored) restrictions.set(usage, limits);
+  const key = (v: Original) => JSON.stringify([v.site, v.requestId]);
   let history = opts.history;
   let holdSubmit = !closed(history);
   let running: AbortController | undefined;
@@ -75,10 +82,18 @@ export function reportStatus(opts: Options) {
     return (history === "NOT_FOUND" && state.rechecked) || (history === "LOOKUP_FAILED" && state.retries > 0);
   }
 
+  function recall() {
+    if (!restored || selected) return;
+    const live = current();
+    if (live) history = limits.get(key(live)) ?? opts.history;
+  }
+
   function view() {
+    recall();
     if (auto) refresh(current());
     const scope = auto?.tab.sessionScope;
-    const directCheck = !running && !!selected && exhausted(selected);
+    const subject = selected ?? current();
+    const directCheck = !running && !!subject && exhausted(subject);
     return { history, busy: !!running, holdSubmit, directCheck, autoCheck: !!scope,
       ...(scope && { nextAt: scope.nextAt, expires: scope.expires, remaining: scope.remaining }) };
   }
@@ -93,6 +108,7 @@ export function reportStatus(opts: Options) {
   }
 
   async function check(mode: "manual" | "enable" | "auto"): Promise<boolean> {
+    recall();
     if (running || closed(history) || history === "CHECKING" ||
         (mode !== "manual" && mode !== "enable" && mode !== "auto")) return false;
     const original = current();
@@ -130,7 +146,7 @@ export function reportStatus(opts: Options) {
       changed();
       if (!usage.prepare(action, "session")) return false;
       // Only a checked site window with a live login and verified definition returns a port.
-      const send = await Promise.race([opts.open(signal), cancelled]);
+      const send = await Promise.race([opts.open(signal, stage => usage.prepare(action, stage)), cancelled]);
       if (typeof send !== "function" || !valid() || (window && window !== auto?.tab)) return false;
       const now = Date.now();
       const sessionScope = window && { ...window.sessionScope };
@@ -160,6 +176,10 @@ export function reportStatus(opts: Options) {
       if (opts.accept(structuredClone(reply)) !== true || running !== task) return false;
       const next = settleStatusReply({ attempt, history, reply, report: true });
       history = next.history;
+      if (restored) {
+        if (history === "NOT_FOUND" || history === "LOOKUP_FAILED") limits.set(key(original), history);
+        else limits.delete(key(original));
+      }
       holdSubmit = next.holdSubmit;
       if (!next.autoCheck || exhausted(original)) auto = undefined;
       accepted = true;

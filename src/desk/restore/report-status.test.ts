@@ -334,3 +334,15 @@ test("restoration cannot reuse the same grant or leave a credit after a lost res
   assert.equal(f.usage.report().statusReads, 0);
   assert.deepEqual(f.usage.statusState("VIDEO", "QV1").spent, ["G1"]);
 });
+
+test("reopening a file in this tab cannot reset NOT_FOUND or LOOKUP_FAILED limits", async () => {
+  for (const result of [absent, failed]) {
+    const usage = purposeUsage(true, () => true, 0);
+    for (let i = 0; i < 3; i++) {
+      const row = fixture([result], { restored: true, usage });
+      assert.equal(row.view().directCheck, i === 2);
+      assert.equal(await row.check("manual"), i < 2);
+      assert.equal(row.sent.length, i < 2 ? 1 : 0);
+    }
+  }
+});

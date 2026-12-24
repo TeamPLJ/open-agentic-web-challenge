@@ -1,3 +1,4 @@
+import type { Entry as CardEntry } from "../card/entry.ts";
 import { validSite } from "../../platform/common.ts";
 import { approveDraft } from "../approval/approve-draft.ts";
 import { resetOnAbort } from "./reset-signal.ts";
@@ -12,9 +13,9 @@ type Options = {
   resetSignal: () => ResetSignal;
   changed?: () => void;
 };
-type Read = () => { approval: Approval; grantRecord: GrantRecord; signal: AbortSignal; expiresAt: number } | undefined;
+type Read = () => { approval: Approval; grantRecord: GrantRecord; signal: AbortSignal; expiresAt: number; space?: number } | undefined;
 type Open = (signal: AbortSignal) => Promise<((body: ReportBody) => Promise<unknown>) | undefined>;
-type Entry = { attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
+type Entry = { space?: number; attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
 
 function stop(): WriteResult {
   return { state: "STOP", attempted: false, calls: 0 };
@@ -37,7 +38,7 @@ function snapshot(read: Read) {
   const grantScope = JSON.stringify([grantRecord.sites, grantRecord.purposes,
     "account" in grantRecord && grantRecord.account, "session" in grantRecord && grantRecord.session]);
   return { approval: { once: checked.once, binding: checked.binding, body: checked.body },
-    grantRecord, grantScope, signal, expiresAt };
+    grantRecord, grantScope, signal, expiresAt, space: value.space };
 }
 
 function sameFields<T extends object>(a: T, b: T) {
@@ -48,8 +49,11 @@ function sameFields<T extends object>(a: T, b: T) {
 export function reportFlow(options: Options) {
   const limit = Number.isSafeInteger(options.remaining) && options.remaining > 0 ? options.remaining : 0;
   const released = new Set<string>();
-  function canRelease(id: string) {
-    return !released.has(id) && entries.some(e => e.attempt.requestId === id && e.result?.state === "UNRESOLVED");
+  const key = (attempt: Attempt) => JSON.stringify([attempt.caseId, attempt.site, attempt.account, attempt.requestId]);
+  function canRelease(a: Attempt, status: CardEntry) {
+    return status.site === a.site && status.requestId === a.requestId && status.code === "REJECTED" &&
+      status.rejectCode === "NOT_ACCEPTED_FINAL" && status.revision === 0 && !status.receiptId &&
+      !released.has(key(a)) && entries.some(e => key(e.attempt) === key(a) && e.result?.state === "UNRESOLVED");
   }
   const preparing = new Set<Attempt>();
   let entries: Entry[] = [];
@@ -65,7 +69,7 @@ export function reportFlow(options: Options) {
     const start = Date.now();
     const first = snapshot(read);
     if (!first) return stop();
-    const { approval, expiresAt, signal: draft, grantScope } = first;
+    const { approval, expiresAt, signal: draft, grantScope, space } = first;
     const { binding, body } = approval;
     const { caseId, site, account, purpose, target } = binding;
     if (!validSite(site)) return stop();
@@ -77,7 +81,7 @@ export function reportFlow(options: Options) {
         (other.requestId === requestId || (active && other.target === target));
     }
     const blocked = () => entries.some(({ attempt, result }) =>
-      conflicts(attempt, !released.has(attempt.requestId) && (result?.state !== "SENT" || "response" in result.outcome)));
+      conflicts(attempt, !released.has(key(attempt)) && (result?.state !== "SENT" || "response" in result.outcome)));
     if (blocked() || [...preparing].some(other => conflicts(other, true))) return stop();
 
     const controller = new AbortController();
@@ -98,7 +102,7 @@ export function reportFlow(options: Options) {
     }
     function current() {
       const now = snapshot(read);
-      if (!now || now.signal !== draft || now.expiresAt !== expiresAt || now.grantScope !== grantScope ||
+      if (!now || now.space !== space || now.signal !== draft || now.expiresAt !== expiresAt || now.grantScope !== grantScope ||
           !sameFields(binding, now.approval.binding) || !sameFields(body, now.approval.body) ||
           interrupted.fired() || Date.now() >= deadline || !remaining() || blocked()) return;
       return now;
@@ -121,7 +125,7 @@ export function reportFlow(options: Options) {
           return {
             restored: false, grantRecord: live?.grantRecord ?? null, current: live?.approval.binding ?? binding,
             postVersion: live?.approval.binding.version ?? binding.version, remaining: remaining(),
-            unresolved: entries.filter(e => !released.has(e.attempt.requestId) && e.result?.state !== "SENT").map(e => e.attempt),
+            unresolved: entries.filter(e => !released.has(key(e.attempt)) && e.result?.state !== "SENT").map(e => e.attempt),
           };
         },
         reserve: options.usage.writeReserve(action, ({ attempt }) => {
@@ -129,7 +133,7 @@ export function reportFlow(options: Options) {
           if (!current() || Date.now() >= expiresAt || !arm(deadline)) return null;
           // An approval includes its number. Appending once consumes it even if read()
           // rebuilds the approval, and debits exactly one unit via entries.length.
-          const entry = { attempt: { ...attempt }, body: { ...body } };
+          const entry = { ...(first.space !== undefined && { space: first.space }), attempt: { ...attempt }, body: { ...body } };
           entries = [...entries, entry];
           recorded = entry;
           return { remaining: remaining() };
@@ -157,7 +161,7 @@ export function reportFlow(options: Options) {
   }
 
   return { submit, canRelease,
-    release(id: string) { if (canRelease(id)) released.add(id); },
-    occupied: (target: string) => entries.some(e => e.attempt.target === target && !released.has(e.attempt.requestId)),
+    release(a: Attempt, status: CardEntry) { if (canRelease(a, status)) released.add(key(a)); },
+    occupied: (target: string) => entries.some(e => e.attempt.target === target && !released.has(key(e.attempt))),
     attempts: () => structuredClone(entries), remaining };
 }

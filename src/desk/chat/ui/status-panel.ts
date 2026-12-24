@@ -1,7 +1,7 @@
 import { validSite } from "../../../platform/common.ts";
-import { reportReply, describeDelivery, originalReport, closed, type Delivery, type SentReport } from "../../card/report-delivery.ts";
+import { reportReply, describeDelivery, originalReport, closed, type SentReport } from "../../card/report-delivery.ts";
 import { siteOrigin } from "../../executor/public-lookup.ts";
-import { purposeUsage } from "../../executor/purpose-usage.ts";
+import type { purposeUsage } from "../../executor/purpose-usage.ts";
 import { reportStatus } from "../../restore/report-status.ts";
 import { saveCaseFile, type CaseRequest } from "../../restore/case-file.ts";
 import { CASE_FILE_COPY, downloadCaseFile, readCaseFile } from "../../restore/case-file-adapter.ts";
@@ -45,18 +45,18 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     const login = sessions.get(site);
     if (disposed || !login || login.site !== site || login.origin !== siteOrigin(site) ||
         !Number.isSafeInteger(login.expires) || login.expires <= Date.now() ||
-        (owner && login.account !== owner) || !peer || !peer(site) || peer(site)?.closed) return;
+        (sent && sent.space !== login.space) || (owner && login.account !== owner) || !peer || !peer(site) || peer(site)?.closed) return;
     return { caseId, site, requestId, session: login.session, account: login.account, space: login.space };
   }
   const initial = delivery?.entry.code;
   const engine = reportStatus({
     restored, current, usage, history: (!initial || initial === "UNKNOWN_OUTCOME" ? "UNKNOWN" : initial) as History,
-    open: async signal => {
+    open: async (signal, prepare) => {
       const login = sessions.get(site);
       if (!peer || !login) return;
       const start = current();
       if (!start) return;
-      return statusChannel(peer, login, site, restored, signal, () => {
+      return statusChannel(peer, login, site, restored, signal, prepare, () => {
         const live = current();
         return !!live && live.account === start.account && live.space === start.space && live.session === start.session;
       });
@@ -97,7 +97,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (delivery && (!owner || owner === sessions.get(site)?.account)) line.append(note(describeDelivery(delivery)));
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
-    if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend."));
+    if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend. If the delivery window is open, wait until it ends before using your one recheck."));
     if (state.history === "LOOKUP_FAILED") line.append(note("The site could not check this number."));
     if (state.directCheck) {
       line.append(note("Check this original number directly on the site. No further attempts here."));
@@ -152,13 +152,12 @@ export function reportRows(options: Options) {
     close() { for (const row of rows.values()) row.dispose(); rows.clear(); } };
 }
 
-export function restoreReports(area: HTMLElement, sessions: LoginMap, peer?: SiteWindow) {
+export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Options["usage"], peer?: SiteWindow) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";
   input.setAttribute("aria-label", "Open a case file");
   const output = document.createElement("div");
-  const usage = purposeUsage(true, () => true, 0);
   let generation = 0;
   let file: { caseId: string; requests: CaseRequest[] } | undefined;
   let ended = false;
@@ -181,12 +180,13 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, peer?: Sit
     const picked = input.files?.[0];
     input.value = "";
     if (!picked || ended) return;
-    const restored = await readCaseFile(picked);
+    const restored = await readCaseFile(picked).catch(() => ({ state: "INVALID" as const }));
     if (ended || seq !== generation) return;
     if (!("requests" in restored)) {
       output.prepend(note("Invalid case file. No requests were imported."));
       return;
     }
+    input.disabled = true;
     rows.close();
     file = restored;
     draw();

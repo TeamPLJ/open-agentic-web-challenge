@@ -7,7 +7,7 @@ import type { WritePorts } from "../write/send-write.ts";
 
 type Write = "REPORT" | "HASH" | "PROTECT" | "CANCEL";
 type Purpose = "STATUS" | Write;
-type Preparation = "session" | "definition" | "number" | "reservation";
+type Preparation = "manifest" | "session" | "definition" | "number" | "reservation";
 type Entry = { site: Site; purpose: Purpose; stage: Preparation | "status" | "submission"; expires: number };
 type Action = {
   site: Site; purpose: Purpose; expires: number; requestId: string;

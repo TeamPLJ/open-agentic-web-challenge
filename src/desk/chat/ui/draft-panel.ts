@@ -111,7 +111,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   function showDeliveries() {
-    const attempts = reports.attempts();
+    const attempts = reports.attempts().filter(row => {
+      const { site, account } = row.attempt;
+      if (site !== "VIDEO" && site !== "SOCIAL") return false;
+      const login = sessions.get(site);
+      return !login || (account === login.account && login.space === row.space);
+    });
     for (const row of attempts) {
       const { requestId, target } = row.attempt;
       const delivery = originalReport(row);
@@ -126,9 +131,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       else {
         statuses.draw(line, caseId, pair, row);
         const latest = statuses.value(pair);
-        if (latest?.entry.rejectCode === "NOT_ACCEPTED_FINAL" && reports.canRelease(requestId))
+        if (latest && reports.canRelease(row.attempt, latest.entry))
           line.append(button("Review a new draft", () => {
-            reports.release(requestId);
+            if (statuses.value(pair) !== latest || !book.allowed(site)) return;
+            reports.release(row.attempt, latest.entry);
             const ref = book.review().list.find(i => i.target === target)?.ref;
             if (ref) book.discardNumber(ref, requestId);
             void prepare(site, true);
@@ -235,7 +241,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             if (!active) return;
             const { once, binding, body, signal, grantRecord, expiresAt, preview } = active;
             if ("kind" in body || !preview.peer || preview.peer.closed || runtime?.siteWindow(site) !== preview.peer) return;
-            return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview };
+            return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview, space: preview.space };
           }
           void reports.submit(read, async signal => {
             const current = read();

@@ -5,7 +5,7 @@ import { mergeEntry, readReceipt, samePair, type Entry, type Pair } from "./entr
 import { updateCard } from "./update-card.ts";
 import type { ReportBody, Attempt, WriteResult } from "../write/send-write.ts";
 
-export type SentReport = { attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
+export type SentReport = { space?: number; attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
 export type Delivery = { entry: Entry; progress?: "RECEIVING" | "AWAITING_CLOSE"; expiresAt?: number };
 
 // Reuse the attempt on the tab. A corrupt record cannot be repaired from a response.
