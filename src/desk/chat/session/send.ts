@@ -1,6 +1,7 @@
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import { handleChat } from "../handle-chat.ts";
 import type { ChatStore } from "../types.ts";
+import { modelCaller } from "./call-model.ts";
 import { showCallFailure, showState } from "./show-state.ts";
 
 /** Puts a stop up and says the message was not taken. */
@@ -27,7 +28,8 @@ export async function send(store: ChatStore, message: string): Promise<boolean> 
   try {
     // A copy: what R05 does to it does not reach the next call.
     const modelRoute = store.route && { ...store.route };
-    const result = await store.deps.runAgent(output, { signal: call.signal, ...(modelRoute && { modelRoute }) });
+    const result = await store.deps.runAgent(output, { signal: call.signal,
+      callModel: modelCaller(store, call), ...(modelRoute && { modelRoute }) });
     if (dropped()) return false;
     if (!isPlainRecord(result)) return refuse(store, { state: "STOP" });
     const { reply, state, code } = result;

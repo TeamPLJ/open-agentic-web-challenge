@@ -1,3 +1,4 @@
+import type { ModelCallResult, ModelMessage } from "../../runtime/router/call-byok-model.ts";
 /** Names shared by the chat contract, the session and the screen (D17). */
 
 import type { ReportOutput } from "../card/report.ts";
@@ -52,8 +53,11 @@ export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
  */
 export type RunAgent = (
   input: { agent: "Intake"; message: string },
-  options: { signal: AbortSignal; modelRoute?: CallerRoute },
+  options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel },
 ) => Promise<unknown>;
+
+/** The one way to ask the model for a message. It holds the route and the key itself. */
+export type CallModel = (messages: readonly ModelMessage[]) => Promise<ModelCallResult>;
 
 export type ModelRoute = { route: string; ready: boolean; state?: string; provider?: string; model?: string };
 
