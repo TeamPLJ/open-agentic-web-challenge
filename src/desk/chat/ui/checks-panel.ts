@@ -31,6 +31,12 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     (listed ? ". Locations awaiting review: " + listed : "") + ". Local checks performed: " +
     report.performed.length + ". Local checks outstanding: " + report.skipped.length + ".";
   area.replaceChildren(summary);
+  for (const site of report.emptyLists) {
+    const note = document.createElement("p");
+    note.textContent = "No related posts were found in the public list checked on " +
+      (site === "SOCIAL" ? "Weave" : "Frame") + ".";
+    area.append(note);
+  }
   const matched = new Set(report.performed.filter(item => item.result === "MATCH").map(item => item.candidateRef));
   const recheck = report.performed.filter(item => item.finding?.recheck).length;
   const partial = report.performed.filter(item => item.finding?.missing === "SSCD").length +

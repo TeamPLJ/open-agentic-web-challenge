@@ -17,11 +17,13 @@ const server = spawn(process.execPath, ["scripts/desk.ts", "4398"], { stdio: ["i
 const peers = new Map();
 const servers = [];
 let browser;
+let frameDb;
 try {
   await Promise.race([once(server.stdout, "data"), once(server, "exit").then(() => { throw Error("No desk"); })]);
   for (const site of ["SOCIAL", "VIDEO"]) {
     const address = "https://" + site.toLowerCase() + ".example";
     const ctx = { site, origin: address, desk: origin, db: new Library(site) };
+    if (site === "VIDEO") frameDb = ctx.db;
     const mcp = site === "SOCIAL" ? socialMcp : videoMcp;
     const local = createServer(async (req, res) => {
       if (!await mcp(req, res, req.url, ctx)) res.writeHead(404).end();
@@ -330,13 +332,16 @@ try {
   }
   assert.deepEqual(mixed, [["empty", 1, 7, false], ["changed", 2, 7, false], ["limited", 1, 6, true]]);
   setup = "list";
-  await page.goto(origin);
-  await click("New case");
   const intake = page.locator("#intake");
-  await intake.locator("[name=subject]").selectOption("SELF_ADULT");
-  await intake.locator("[name=region]").selectOption("US");
-  await intake.locator("[value=NCII]").check();
-  await intake.locator("[name=intimate]").selectOption("unknown");
+  async function startList() {
+    await page.goto(origin);
+    await click("New case");
+    await intake.locator("[name=subject]").selectOption("SELF_ADULT");
+    await intake.locator("[name=region]").selectOption("US");
+    await intake.locator("[value=NCII]").check();
+    await intake.locator("[name=intimate]").selectOption("unknown");
+  }
+  await startList();
   const beforeList = sent.length;
   await intake.locator("[name=addresses]").fill("https://video.example/VIDEO/51");
   assert.ok(await intake.locator("[name=explore-VIDEO]").isDisabled());
@@ -352,6 +357,7 @@ try {
   await see("Locations awaiting review: 6");
   await see("Public posts checked: 0");
   await see("only the location is known");
+  assert.doesNotMatch(await checks.innerText(), /No related posts/);
   assert.equal(sent.length, beforeList + 6);
   assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
   assert.match(await checks.innerText(), /representative images only/);
@@ -376,6 +382,16 @@ try {
   await see("Locations awaiting review: 4");
   assert.equal(sent.length, beforeIdentity + 8);
   assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+  // A verified empty page is different from zero inspected locations.
+  for (const row of frameDb.rows()) assert.ok(frameDb.moderate({ identity: "OPERATOR", epoch: 3 }, row, "PRIVATE"));
+  assert.equal(frameDb.rows().length, 0);
+  await startList();
+  await intake.locator("[name=VIDEO]").check();
+  await click("Review investigation");
+  await see("No related posts were found in the public list checked on Frame.");
+  await click("Withdraw Frame permission");
+  await see("Public posts checked: 0");
+  assert.doesNotMatch(await checks.innerText(), /No related posts/);
   // Both ends must obtain the very same derivative from the existing
   // synthetic sources. Do not upload either the source or its digest.
   const manifest = JSON.parse(await readFile("dist/compare/manifest.json", "utf8"));

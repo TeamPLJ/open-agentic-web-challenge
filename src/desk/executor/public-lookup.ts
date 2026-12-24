@@ -192,10 +192,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
         await peer.connect();
         const access = live(channel);
         if (!access || !permitted(channel) || access.scope !== "LIST") return stop;
-        if (!peer.supports(pageTool)) {
-          channel.message = "Public page lookup is unavailable.";
-          return held;
-        }
+        if (!peer.supports(pageTool)) throw new PeerError("UNSUPPORTED");
         const { context, grant } = access;
         page = desk.nextPage(site, size, ledger.preview("list", site, peer.delegate));
         if (!page) return stop;
@@ -220,11 +217,13 @@ export function createPublicLookup(desk: Desk, options: Options) {
         }
         const reply = await sent;
         if (!live(channel)) return stop;
-        const rows = desk.receivePage(site, original, current() ? reply : undefined);
-        if (rows === "UNKNOWN") {
-          if (exact(reply, ["code"]) && reply.code === "LOOKUP_FAILED") throw new PeerError("LOOKUP_FAILED");
-          throw new PeerError("ERROR");
+        const valid = current();
+        if (valid && exact(reply, ["code"]) &&
+            (reply.code === "LOOKUP_FAILED" || reply.code === "DENIED" || reply.code === "UNSUPPORTED")) {
+          throw new PeerError(reply.code);
         }
+        const rows = desk.receivePage(site, original, valid ? reply : undefined);
+        if (rows === "UNKNOWN") throw new PeerError("ERROR");
         if (!rows) return held;
         return { state: "MATCH", rows } as const;
       });
@@ -235,13 +234,18 @@ export function createPublicLookup(desk: Desk, options: Options) {
         if (page) desk.releasePage(site, page);
         return error.reason;
       }
+      // Replan after ledger.run releases the active slot, never during WAIT.
+      const code = error instanceof PeerError ? error.code : undefined;
+      if (code === "SITE_DENIED" || code === "UNSUPPORTED" || code === "DENIED" || code === "LOOKUP_FAILED") {
+        if (code === "SITE_DENIED") channel.blocked = "DENIED";
+        desk.holdPage(site, page, code === "SITE_DENIED" ? "DENIED" : code);
+        channel.message = "The public list could not be checked. Some posts remain unchecked.";
+        return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
+      }
       if (page) desk.receivePage(site, page, undefined);
       channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
-      // Replan after ledger.run releases the active slot, never during WAIT.
-      if (page && error instanceof PeerError && (error.code === "PAGE_REJECTED" || error.code === "LOOKUP_FAILED")) {
-        channel.message = error.code === "PAGE_REJECTED"
-          ? "The page is invalid or expired. The remaining posts on this site are unchecked."
-          : "The public list lookup failed. Some posts remain unchecked.";
+      if (page && code === "PAGE_REJECTED") {
+        channel.message = "The page is invalid or expired. The remaining posts on this site are unchecked.";
         return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
       }
       if (error instanceof PeerError && error.code === "RATE_LIMIT") {
@@ -249,8 +253,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
         ledger.limit(site);
         return { state: "RATE_LIMIT" } as const;
       }
-      if (error instanceof PeerError && error.code === "SITE_DENIED") channel.blocked = "DENIED";
-      else channel.uncertain = true;
+      channel.uncertain = true;
       return held;
     } finally {
       channel.listing = false;

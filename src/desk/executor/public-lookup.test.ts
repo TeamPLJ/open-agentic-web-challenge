@@ -1453,22 +1453,51 @@ test("withdrawal while the page is in flight cannot populate a new grant", async
   assert.equal(reads.report().used.remote, 6);
 });
 
-test("a confirmed lookup failure holds its list without blocking another site", async t => {
-  const { reads, desk, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
-    const r = await send();
-    if (c.site !== "VIDEO" || c.phase !== "tools/call") return r;
-    const data = await r.json();
-    data.result = { isError: true, structuredContent: { code: "LOOKUP_FAILED" } };
-    return received(r.url, data);
-  } });
-  reads.approve("VIDEO", video, explore);
-  reads.approve("SOCIAL", social, explore);
-  assert.equal((await reads.list("VIDEO")).state, "REPLAN");
-  assert.equal(desk.pageState("VIDEO"), "HOLD");
-  assert.equal((await reads.list("SOCIAL")).state, "MATCH");
-  assert.equal(sent().length, 2);
-  assert.equal(reads.progress().state, "HOLD");
-});
+for (const mode of ["LOOKUP_FAILED", "DENIED", "UNSUPPORTED", "403", "missing"]) {
+  test(`a confirmed list failure (${mode}) holds its list without blocking another site`, async t => {
+    const { reads, desk, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (c.site !== "VIDEO" || c.phase !== (mode === "missing" ? "tools/list" : "tools/call")) return r;
+      if (mode === "403") return received(r.url, {}, 403);
+      const data = await r.json();
+      if (mode === "missing") {
+        data.result.tools = data.result.tools.filter((tool: { name: string }) => tool.name !== "list_public_posts");
+      } else {
+        data.result = { isError: mode === "LOOKUP_FAILED", structuredContent: { code: mode } };
+      }
+      return received(r.url, data);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    const choose = async () => assert.fail("list requests do not need a planner");
+    assert.equal((await reads.step(choose)).state, "REPLAN");
+    assert.equal(desk.pageState("VIDEO"), "HOLD");
+    assert.deepEqual(reads.progress().emptyLists, []);
+    assert.equal(reads.progress().unchecked.find(item => item.site === "VIDEO")?.reason,
+      mode === "missing" ? "UNSUPPORTED" : mode === "403" ? "DENIED" : mode);
+    assert.equal((await reads.step(choose)).state, "MATCH");
+    assert.equal(sent().length, mode === "missing" ? 1 : 2);
+    assert.equal(reads.progress().state, "HOLD");
+  });
+}
+
+for (const value of [{ code: "DENIED", extra: true }, { code: "EMPTY" }]) {
+  test(`a malformed list reply (${value.code}) cannot authorize further calls`, async t => {
+    const { reads, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (c.site !== "VIDEO" || c.phase !== "tools/call") return r;
+      const data = await r.json();
+      data.result = { isError: false, structuredContent: value };
+      return received(r.url, data);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    assert.equal((await reads.list("VIDEO")).state, "HOLD");
+    assert.equal(reads.progress().state, "HOLD");
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.equal(sent().length, 1);
+  });
+}
 
 test("an unsent page can resume at the same cursor when time expires before dispatch", async t => {
   let clock = 0;

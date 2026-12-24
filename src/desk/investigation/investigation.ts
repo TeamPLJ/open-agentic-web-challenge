@@ -31,7 +31,8 @@ type Facts = { relation?: { order: number; value: string }; conflict?: { order: 
 type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
 type Authority = {
   listing?: {
-    cursor: string | null; seen: Set<string>; limit?: number; done: boolean; failed: boolean;
+    cursor: string | null; seen: Set<string>; limit?: number; done: boolean; empty?: boolean;
+    failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED";
     active?: { request: PageRequest; order: number; ref: string };
   };
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
@@ -202,7 +203,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
     sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
       history: new Map(), outcomes: new Map(), listing: choice.scope === "LIST"
-        ? { cursor: null, seen: new Set(), done: false, failed: false } : undefined });
+        ? { cursor: null, seen: new Set(), done: false } : undefined });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
   }
 
@@ -231,7 +232,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const page = list?.active;
     if (!authority || !list || !page || page.request !== request) return;
     list.active = undefined;
-    list.failed = true;
+    list.failed = "UNKNOWN";
     if (!validPage(body, site, request) || (body.nextCursor && list.seen.has(body.nextCursor))) return "UNKNOWN" as const;
     if (body.nextCursor && list.seen.size >= 128) return;
     const result: Row[] = [];
@@ -246,8 +247,16 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     list.cursor = body.nextCursor;
     if (list.cursor) list.seen.add(list.cursor);
     list.done = list.cursor === null;
-    list.failed = false;
+    list.failed = undefined;
+    list.empty = body.code === "EMPTY";
     return result;
+  }
+
+  function holdPage(site: Site, request: PageRequest | undefined, reason: "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED") {
+    const list = live(site)?.listing;
+    if (!list || list.done || list.active?.request !== request) return;
+    list.active = undefined;
+    list.failed = reason;
   }
 
   function pageState(site: Site) {
@@ -671,6 +680,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     checks.refreshFace();
     const list = rows();
     const result = checks.progress(list, budget);
+    const emptyLists: Site[] = [];
     const unchecked: { site: Site; reason: Outcome | Gap | "PENDING" | "BUDGET" | "LIMIT" }[] = [];
     const projected = { ...budget.projected, remote: budget.projected?.remote + 1 };
     const next = checkBudget({ ...budget, projected, remoteStep: true });
@@ -680,8 +690,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     for (const site of sources.keys()) {
       const authority = live(site);
       if (!authority) continue;
+      if (authority.listing?.empty) emptyLists.push(site);
       if (authority.listing && !authority.listing.done) {
-        unchecked.push({ site, reason: authority.listing.failed ? "UNKNOWN" : "LIST_PENDING" });
+        unchecked.push({ site, reason: authority.listing.failed ?? "LIST_PENDING" });
       }
       for (const ref of authority.clues.keys()) {
         const outcome = authority.outcomes.get(ref);
@@ -699,7 +710,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const state = result.state === "REPLAN" || unchecked.some(item => item.reason === "PENDING") ? "REPLAN" :
       result.state === "WAIT" ? "WAIT" : result.state === "CONTINUE" || unchecked.some(item => item.reason === "BUDGET")
         ? "CONTINUE" : !list.length || unchecked.length ? "HOLD" : result.state;
-    return { ...result, unchecked, state, types: [...record.eligible.types], investigated: list.length - listed.length,
+    return { ...result, emptyLists, unchecked, state, types: [...record.eligible.types], investigated: list.length - listed.length,
       representativeOnly: list.some(row => row.key[1] === "VIDEO") };
   }
 
@@ -741,7 +752,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, access, nextPage, releasePage, receivePage, pageState, confirmPublication, reviseStatement,
+  return { authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     candidate: (ref: string) => structuredClone(current(ref)),
     identityLookups: () => record.eligible.types.includes("IMPERSONATION")
