@@ -1,3 +1,5 @@
+import { standalone } from "../../site-config.ts";
+import type { DeskNetwork } from "../executor/desk-network.ts";
 import { checkBudget } from "../../runtime/engine/check-budget.ts";
 import { nextAction } from "../../runtime/engine/next-action.ts";
 import { ALLOWED } from "../address/check-address.ts";
@@ -91,13 +93,14 @@ function mergeFacts(history: History | undefined, post: PublicPost, order: numbe
 
 /** 'read' and 'receive' are desk/executor interfaces. Only plan, match proposals and a redacted
  * view may cross the Planner boundary. No public tool is called by this module. */
-export function startInvestigation(input: unknown, read: (site: Site) => Context | undefined) {
+export function startInvestigation(input: unknown, read: (site: Site) => Context | undefined, network?: DeskNetwork) {
   const intake = bindIntake(input);
   if ("state" in intake) return intake;
-  return investigation(intake, read);
+  if (network ? !network.delegate(network.start, "Planner") : !standalone) return invalid;
+  return investigation(intake, read, network);
 }
 
-function investigation(record: Intake, read: (site: Site) => Context | undefined) {
+function investigation(record: Intake, read: (site: Site) => Context | undefined, network?: DeskNetwork) {
   const caseId = record.eligible.caseId;
   const sources = new Map<Site, Authority>();
   // Only the site and reason survive loss of access, never the target, reference or account.
@@ -193,7 +196,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!clues.size && choice.scope !== "LIST") return [];
     let ctx: Context | undefined;
     try { ctx = read(site); } catch { /* no verified session */ }
-    if (!validContext(ctx, site, record)) {
+    if (!validContext(ctx, site, record) || (network && !network.allowedPeers(site, ctx.origin).length)) {
       gaps.set(site, "NO_SESSION");
       return [];
     }
@@ -213,7 +216,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const list = source?.listing;
     if (!source || !list || list.active || list.failed || list.done ||
         (list.limit !== undefined && list.limit !== limit)) return;
-    const request = planPage(site, source.scope, source.grant, source.context.origin + "/" + site, list.cursor, limit, budget);
+    const request = planPage(site, source.scope, source.grant, source.context.origin + "/" + site, list.cursor, limit, budget,
+      network?.allowedPeers(site, source.context.origin));
     if (!request) return;
     list.limit = limit;
     list.active = { request, order: ++order, ref: crypto.randomUUID() };
@@ -300,8 +304,9 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!("allowed" in allowance)) return { ...allowance, calls: 0 as const };
     const { grant, context } = authority;
     const delegate = context.origin + "/" + site;
-    const decision = nextAction({ start: "Intake", agent: "Planner", instructions: "Choose one confirmed clue",
-      message: "", ready: true, browser: true, allowed: [delegate], budgetAllowed: allowance.allowed,
+    const decision = nextAction({ start: "Intake", agent: "Planner", instructions: network?.plannerInstructions ?? "Choose one confirmed clue",
+      message: "", ready: true, browser: true, allowed: network?.allowedPeers(site, context.origin) ?? [delegate],
+      budgetAllowed: allowance.allowed,
       // R06 includes the proposed last hop. R05 compares it with the already active path.
       publicRefs: candidate ? rows().map(row => row.candidate) : [],
       modelAnswer: { delegate, clue, candidateRef: candidate?.candidate },
@@ -472,6 +477,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       if (!batch) rejectClue(checked, reason, location, hidden);
       return undefined;
     };
+    if (network && !network.delegate("Planner", "Normalizer")) return reject("UNKNOWN");
     if (post?.site !== plan.site || !isSiteService(post.site, post.service) || !isPostId(post.postId) ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
           plan.purpose === "PUBLIC" && (post.service !== plan.service || post.postId !== plan.postId))) return reject("UNKNOWN");
@@ -641,6 +647,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   // Only for the in-tab form controller. Never part of plannerView, a tool or a restored case.
   function formSource(ref: string) {
+    if (network && !network.delegate("Planner", "Drafter")) return;
     const row = current(ref);
     const statement = record.statement;
     if (!row || candidates.get(ref)?.listedOnly) return;
@@ -765,10 +772,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     const { candidateRef, kind } = proposal;
     if (!isExactText(candidateRef) || (kind !== "COPY" && kind !== "FACE_PAST")) return Promise.resolve(undefined);
-    const decision = nextAction({ start: "Intake", agent: "Planner", instructions: "Check a public candidate",
-      message: "", ready: true, browser: true, budgetAllowed: true, allowed: ["Planner"],
-      publicRefs: rows().map(row => row.candidate), modelAnswer: { delegate: "Planner", candidateRef } });
-    if (!("candidateRef" in decision) || decision.candidateRef !== candidateRef) return Promise.resolve(undefined);
+    const publicRefs = rows().map(row => row.candidate);
+    if (network) {
+      if (!network.delegate(network.start, "Planner", { publicRefs, candidateRef })) return Promise.resolve(undefined);
+    } else {
+      const decision = nextAction({ start: "Intake", agent: "Intake", instructions: "Check a public candidate",
+        message: "", ready: true, browser: true, budgetAllowed: true, allowed: ["Planner"],
+        publicRefs, modelAnswer: { delegate: "Planner", candidateRef } });
+      if (!("candidateRef" in decision) || decision.candidateRef !== candidateRef) return Promise.resolve(undefined);
+    }
     return checks.run(candidateRef, kind, budget, receivePhoto);
   }
 
@@ -850,7 +862,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { eligibility: () => closed ? undefined : structuredClone(record.eligible),
+  return { network, eligibility: () => closed ? undefined : structuredClone(record.eligible),
     authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),

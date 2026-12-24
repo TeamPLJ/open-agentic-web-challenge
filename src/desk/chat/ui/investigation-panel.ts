@@ -16,7 +16,7 @@ import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
 export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>, runtime?: Runtime): Panel {
-  return (session, redraw) => {
+  return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
     const options = element("#lookup-options");
@@ -207,7 +207,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
         addresses: addresses.value.split(/\r?\n/), captures }, key => {
           const session = sessions.get(key);
           return session && { ...session, ...owner };
-        });
+        }, network);
       if ("state" in desk) {
         status.textContent = desk.state === "GUIDANCE" ? "This route is for adults in the US acting for themselves. No lookup started."
           : "Check your answers. No lookup started.";
