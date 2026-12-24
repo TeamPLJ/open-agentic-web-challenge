@@ -39,7 +39,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const area = element("#site-access");
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
-  const reads = createPublicLookup(desk, { ledger, onPeerChange, photoScope: runtime?.photoScope,
+  const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts);
   let revision = 0;
