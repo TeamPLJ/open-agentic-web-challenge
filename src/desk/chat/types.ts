@@ -68,6 +68,8 @@ export type ConfigureModel = (input: {
   readKey: () => string | undefined;
   /** Whether provider, model or key differ from what was last set up. */
   settingsChanged: boolean;
+  /** Whether a peer site just tried to change the router or the key. */
+  peerChange: boolean;
 }) => ModelRoute | Promise<ModelRoute>;
 
 export type ChatDependencies = { runAgent: RunAgent; configureModel: ConfigureModel };
@@ -127,5 +129,7 @@ export type ChatSession = {
   clear(): void;
   /** The write path's RESET signal for the connection in use now. */
   resetSignal(): ResetSignal;
+  /** A peer site tried to change the router or the key. R04 decides; nothing of the peer's is taken. */
+  notePeerChange(): Promise<void>;
   view(): ChatView;
 };
