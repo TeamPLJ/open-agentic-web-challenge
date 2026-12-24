@@ -72,7 +72,12 @@ function setup(t: TestContext, options: Options = {}) {
     current: grant => proofs.get(grant),
     destroy: grant => { proofs.delete(grant); },
   };
-  const reset = new AbortController();
+  let reset = new AbortController();
+  /** A RESET as the app sees it: the connection in use ends and the next one has its own signal (#109). */
+  function reconnect() {
+    reset.abort();
+    reset = new AbortController();
+  }
   const usage = purposeUsage(false, () => true, 0);
   const calls: Call[] = [];
   let issued = 0;
@@ -145,7 +150,7 @@ function setup(t: TestContext, options: Options = {}) {
     assert.deepEqual(result.attempt, { site: call.site, caseId: "C6", account: "U1", purpose: kind, target: ref, requestId });
     assert.deepEqual(flow.attempts().find(e => e.attempt.requestId === requestId)?.result, result);
   }
-  return { flow, sessions, inbox, reset, proofs, scopes, prepare, counts, accepted, calls, usage };
+  return { flow, sessions, inbox, reset, reconnect, proofs, scopes, prepare, counts, accepted, calls, usage };
 }
 
 const rows: [Choice, string][] = [
@@ -389,6 +394,32 @@ test("connection RESET before reserve retires both approvals and destroys both p
   assert.equal(proofs.size, 0);
   counts(2);
 });
+
+for (const choice of [hash, protect]) {
+  const { purpose } = choice;
+  for (const when of ["a later click", "in flight"] as const) {
+    test(`${purpose} approval from before a RESET is never sent on the new connection: ${when}`, async t => {
+      const { flow, prepare, reconnect, counts, accepted } = setup(t);
+      const draft = await prepare(choice);
+      let result: WriteResult;
+      if (when === "in flight") {
+        const pending = flow[purpose].approve(draft);
+        reconnect();
+        result = await pending;
+      } else {
+        reconnect();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        result = await flow[purpose].approve(draft);
+      }
+      assert.deepEqual(result, stopped);
+      counts(1);
+      // A new approval over the new connection goes through once.
+      const next = await prepare(choice);
+      accepted(next, await flow[purpose].approve(next));
+      counts(2, purpose);
+    });
+  }
+}
 
 test("site edition changed after reserve returns the explicit zero-storage refusal", async t => {
   let changed = false;
