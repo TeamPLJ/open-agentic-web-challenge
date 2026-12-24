@@ -151,3 +151,13 @@ test("elapsed time includes overlapping active work once and excludes the wait f
   assert.equal(ledger.extend(addition), false);
   assert.equal(ledger.report().limits.seconds, 31);
 });
+
+test("a positive timeout floor must not permit preparation or writes after the executor deadline", () => {
+  const config = localLimits();
+  const ledger = createReadLedger(config);
+  assert.ok(ledger.remainingMs() > 0);
+  ledger.deadline();
+  assert.equal(ledger.remainingMs(), 0);
+  config.limits.seconds = 0;
+  assert.equal(createReadLedger(config).remainingMs(), 0);
+});

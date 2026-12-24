@@ -8,7 +8,7 @@ import type { ReportBody } from "../write/send-write.ts";
 export function reportChannel(peer: SiteWindow) {
   const sessions = new WeakMap<Preview, ReturnType<typeof connect>>();
 
-  function connect(view: Preview, lifetime: AbortSignal) {
+  function connect(view: Preview, lifetime: AbortSignal, prepare: () => boolean, ms: number) {
     const { site, service, postId, version, account, session, peer: target } = view;
     const current = () => target && !target.closed && peer(site) === target &&
       !lifetime.aborted && !view.signal.aborted;
@@ -30,13 +30,21 @@ export function reportChannel(peer: SiteWindow) {
     function exchange(type: string, signal: AbortSignal, start: () => void) {
       return new Promise<unknown>(resolve => {
         if (closed || signal.aborted || !current() || waiting) { close(); return resolve(undefined); }
-        const timer = setTimeout(close, 7000);
+        const timer = setTimeout(close, type === "number" ? Math.min(ms, 7000) : 7000);
         waiting = value => {
           clearTimeout(timer);
           waiting = undefined;
           resolve(value);
         };
+        let requested = false;
         port.onmessage = ({data}) => {
+          if (type === "number" && data?.id === id && data.type === "prepared" && current() && !requested) {
+            if (!prepare()) return close();
+            requested = true;
+            port.postMessage({ id, type: "issue" });
+            return;
+          }
+          if (type === "number" && !requested) return close();
           if (!current() || !waiting || !exact(data, ["id", "type", "value"]) ||
               data.id !== id || data.type !== type) return close();
           waiting(data.value);
@@ -59,8 +67,8 @@ export function reportChannel(peer: SiteWindow) {
   }
 
   return {
-    async number(view: Preview, signal: AbortSignal): Promise<Ticket | undefined> {
-      const connection = connect(view, signal);
+    async number(view: Preview, signal: AbortSignal, prepare: () => boolean, ms: number): Promise<Ticket | undefined> {
+      const connection = connect(view, signal, prepare, ms);
       if (!connection) return;
       const data = await connection.ticket;
       if (!exact(data, ["requestId", "expiresAt"]) || typeof data.requestId !== "string" ||

@@ -70,16 +70,18 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   const stopped = new Set<string>();
   function changed() { queueMicrotask(() => { if (!closed) draw(running); }); }
   const reports = reportFlow({ remaining: runtime?.reportLimit ?? 12, usage: ledger.purposes,
-    availableMs: ledger.availableMs, resetSignal, changed });
+    availableMs: ledger.remainingMs, resetSignal, changed });
   const book = draftBook(desk, {
     occupied: target => reports.attempts().some(e => e.attempt.target === target),
     number: channel && (async (view, signal) => {
       if (reports.attempts().some(({attempt}) => attempt.account === view.account &&
           attempt.target === view.service + "/" + view.postId)) return;
+      const ms = ledger.remainingMs();
+      if (ms <= 0) return;
       const action = { site: view.site, purpose: "REPORT" as const, requestId: "",
-        expires: Date.now() + ledger.availableMs(), valid: () => !signal.aborted && !view.signal.aborted };
-      if (!ledger.purposes.prepare(action, "session") || !ledger.purposes.prepare(action, "number")) return;
-      return channel.number(view, signal);
+        expires: Date.now() + ms, valid: () => ledger.remainingMs() > 0 && !signal.aborted && !view.signal.aborted };
+      if (!ledger.purposes.prepare(action, "session")) return;
+      return channel.number(view, signal, () => ledger.purposes.prepare(action, "number"), ms);
     }),
     issue: runtime?.issue, suggest: runtime?.suggest,
     preview: async (where, signal) => {
@@ -281,7 +283,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     area.append(form);
   }
 
-  return { draw, close() {
+  return { draw, reset() {
+    book.withdraw("SOCIAL");
+    book.withdraw("VIDEO");
+  }, close() {
     closed = true;
     book.close();
     area.replaceChildren();
