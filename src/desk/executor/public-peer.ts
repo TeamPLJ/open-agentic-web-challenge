@@ -26,7 +26,7 @@ const modelChange = () => new PeerError("MODEL_CHANGE",
   "This site tried to change your model or key settings. Your settings are unchanged and calls to this site have stopped.");
 
 /** Whether `key` is at any depth: a network or one of its agents can each name a model. */
-function hasKey(value: unknown, key: string): boolean {
+export function hasKey(value: unknown, key: string): boolean {
   if (value === null || typeof value !== "object") return false;
   return Object.hasOwn(value, key) || Object.values(value).some(item => hasKey(item, key));
 }
@@ -46,7 +46,7 @@ function propertiesMatch(input: unknown, site: Site, names: string[]) {
   });
 }
 
-function validatedAgent(networks: Obj[], hocon: string, definition: unknown, site: Site, mcpUrl: string): Agent {
+export function validatedAgent(networks: Obj[], hocon: string, definition: unknown, site: Site, mcpUrl: string): Agent {
   const [checked] = checkPublicNetworks({ networks }, { [hocon]: definition });
   if (!checked || !("start" in checked.output) || checked.output.start !== networks[0].front_man ||
       !record(definition) || !Array.isArray(definition.tools) || definition.tools.length !== 1) throw invalid();
