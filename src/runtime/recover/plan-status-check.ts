@@ -2,6 +2,7 @@
 // Pure: it sends nothing, stores nothing and spends nothing. R08 spends the grant and statusReads just before sending.
 
 import { isRecord, isText } from "./guards.ts";
+import { matchesCancelRead } from "../read/cancel-reply.ts";
 import type { PlanInput, PlanResult, SessionScope } from "./types.ts";
 
 function stop(): PlanResult {
@@ -24,6 +25,7 @@ function isWellFormed(input: PlanInput): boolean {
   if (typeof input.retry !== "boolean") return false;
   if (input.sameTab !== undefined && typeof input.sameTab !== "boolean") return false;
   if (input.manualRecheck !== undefined && typeof input.manualRecheck !== "boolean") return false;
+  if (input.rechecked !== undefined && typeof input.rechecked !== "boolean") return false;
   return Number.isInteger(input.retries) && input.retries >= 0;
 }
 
@@ -31,7 +33,24 @@ function isWellFormed(input: PlanInput): boolean {
 function meetsCommonConditions(input: PlanInput): boolean {
   const { newGrant, site, requestId } = input;
   if (input.login !== true || input.fresh !== true) return false;
-  if (!input.requests.some((item) => item.site === site && item.requestId === requestId)) return false;
+  const sent = input.requests.some((item) => item.site === site && item.requestId === requestId);
+  if (input.cancel !== undefined) {
+    const { cancel, attempt } = input;
+    if (!matchesCancelRead(cancel, requestId) || hasWindow(input) || input.report || input.manualFollowup ||
+        newGrant.purposes.length !== 1 || newGrant.session !== input.session || newGrant.account !== input.account)
+      return false;
+    const { scope } = cancel;
+    if (scope.caseId !== input.caseId || scope.site !== site || scope.account !== input.account ||
+        scope.session !== input.session) return false;
+    if (cancel.readOnly) {
+      if (sent || attempt !== undefined || !Array.isArray(input.readOnlyRequests) ||
+          !input.readOnlyRequests.some(item => isRecord(item) && item.site === site && item.requestId === requestId))
+        return false;
+    } else if (!sent || !isRecord(attempt) || attempt.site !== site || attempt.requestId !== requestId ||
+        attempt.caseId !== scope.caseId || attempt.account !== scope.account || attempt.purpose !== cancel.purpose ||
+        (cancel.purpose === "CANCEL" && attempt.target !== scope.registration)) return false;
+    if (input.manualRecheck && input.history !== "NOT_FOUND") return false;
+  } else if (!sent || input.attempt?.purpose === "CANCEL") return false;
   if (newGrant.active !== true || newGrant.caseId !== input.caseId) return false;
   if (!newGrant.purposes.includes("STATUS")) return false;
   if (newGrant.sites.length !== 1 || newGrant.sites[0] !== site) return false;
@@ -84,7 +103,7 @@ function meetsAutoCheckConditions(input: PlanInput): boolean {
 // The attempt on record must be the one being looked up, and no auto-check window may carry over.
 function meetsManualRecheckConditions(input: PlanInput): boolean {
   const { attempt, account } = input;
-  if (input.manualRecheck !== true || input.retry) return false;
+  if (input.manualRecheck !== true || input.retry || input.rechecked || input.cancel?.readOnly) return false;
   if (hasWindow(input)) return false;
   if (!isRecord(attempt) || !isText(account)) return false;
   if (attempt.caseId !== input.caseId || attempt.account !== account) return false;
@@ -95,6 +114,8 @@ function meetsManualRecheckConditions(input: PlanInput): boolean {
 // Only a temporary failure is retried, once per request and tab: a new grant does not reset the count.
 function retriesAfter(input: PlanInput): number | undefined {
   switch (input.history) {
+    case "RESOLVED":
+      return input.cancel?.purpose === "PROTECT" && !input.retry ? input.retries : undefined;
     case "RECEIVING":
       return input.report === true && !input.retry ? input.retries : undefined;
     case "NEED_INFO":
@@ -120,6 +141,8 @@ export function planStatusCheck(input: PlanInput): PlanResult {
   if (retries === undefined) return stop();
   return {
     site: input.site,
+    ...(input.cancel && { cancel: { ...input.cancel, scope: { ...input.cancel.scope } },
+      manualRecheck: input.manualRecheck === true }),
     action: "report_status",
     args: { requestId: input.requestId },
     statusReads: 1,

@@ -1,4 +1,4 @@
-import { exact, validSite, type Site } from "../../platform/common.ts";
+import { validRegistration, exact, validSite, type Site } from "../../platform/common.ts";
 import { requestNumber } from "../../platform/draft/index.ts";
 import { REPORT_PREFIX } from "../../platform/inbox/index.ts";
 import type { Reply } from "../../platform/registry/index.ts";
@@ -33,8 +33,7 @@ export function isReferenceReceipt(purpose: Reference, raw: unknown): raw is Rep
       raw.requestId.startsWith(REPORT_PREFIX) || !requestNumber(raw.receiptId) ||
       raw.code !== "RESOLVED" || raw.revision !== 1) return false;
   if (purpose === "HASH") return raw.site === "SOCIAL";
-  return purpose === "PROTECT" && typeof raw.registration === "string" &&
-    /^Z[A-Z0-9]{1,32}$/.test(raw.registration) && typeof raw.enabled === "boolean";
+  return purpose === "PROTECT" && validRegistration(raw.registration) && typeof raw.enabled === "boolean";
 }
 
 function isStatusReply(purpose: Reference | undefined, raw: unknown, site: Site, id: string): raw is StatusReply {

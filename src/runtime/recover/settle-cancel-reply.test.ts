@@ -1,12 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { solve } from "../../platform/status/index.ts";
-import { settleStatusReply } from "./settle-status-reply.ts";
+import { judgeWriteOutcome } from "../outcome/judge-write-outcome.ts";
+import { settleDirectRejection, settleStatusReply } from "./settle-status-reply.ts";
 
 // QP1 enrolled registration Z1 on VIDEO. QC1 asks to cancel it. A fresh copy on every call.
+const login = { caseId: "C6", account: "U1", site: "VIDEO", session: "S1", epoch: 4, space: 1, registration: "Z1" };
+const scope = { ...login, protectionRequestId: "QP1", protectionReceiptId: "RP1", cancelRequestId: "QC1" };
+const viewer = { ...login, role: "VIEWER", owner: "U1", version: 7 };
+
 function cancelInput(overrides: Record<string, unknown> = {}): any {
   return {
-    attempt: { caseId: "C6", account: "U1", site: "VIDEO", requestId: "QC1" },
+    attempt: { caseId: "C6", account: "U1", site: "VIDEO", requestId: "QC1", purpose: "CANCEL", target: "Z1" },
+    scope: { ...scope }, viewer: { ...viewer }, currentViewer: { ...viewer },
+    cancelSequence: 2, contextSequence: 3, protectionReceiptId: "RP1",
     history: "UNKNOWN",
     reply: reply("PENDING"),
     registration: "Z1",
@@ -40,10 +47,10 @@ function success(overrides: Record<string, unknown> = {}) {
 
 // The P10 lookup of the enrolment request, as noticeFromDesk and cancellationFromDesk take it.
 function current(overrides: Record<string, unknown> = {}) {
-  return {
+  return { version: 7, pending: false, receipt: {
     site: "VIDEO", requestId: "QP1", receiptId: "RP1", revision: 1, code: "RESOLVED",
     registration: "Z1", enabled: true, ...overrides,
-  };
+  } };
 }
 
 const allHeld = [held("51"), held("52"), held("53")];
@@ -114,7 +121,7 @@ const declined = (overrides: Record<string, unknown> = {}) => cancelInput({ repl
 
 test("a final decline delivers each still-present post once", () => {
   assert.deepStrictEqual(settleStatusReply(declined()), {
-    history: "DECLINED", autoCheck: false, holdSubmit: false, holdCancel: false,
+    history: "DECLINED", rejection: { source: "STATUS", code: "DECLINED" }, autoCheck: false, holdSubmit: false, holdCancel: false,
     held: [], deliver: [candidate("51"), candidate("53")],
   });
 });
@@ -153,6 +160,22 @@ test("a notification P13 would not accept is not delivered", () => {
 // Each entry breaks exactly one condition for verifying the registration or the posts.
 const unverified: Array<[string, Record<string, unknown>]> = [
   ["no current lookup", { current: undefined }],
+  ["a legacy bare receipt", { current: current().receipt }],
+  ["a replaced original receipt", { current: current({ receiptId: "RP2" }) }],
+  ["no original receipt number", { protectionReceiptId: undefined }],
+  ["another original receipt number", { protectionReceiptId: "RP2" }],
+  ["the old registration generation", { current: { ...current(), version: 1 } }],
+  ["a newer registration generation", { currentViewer: { ...viewer, version: 8 } }],
+  ["a different generation between reads", { viewer: { ...viewer, epoch: 3 } }],
+  ["pending", { current: { ...current(), pending: true } }],
+  ["missing pending", { current: { version: 7, receipt: current().receipt } }],
+  ["a changed owner", { currentViewer: { ...viewer, owner: "U2" } }],
+  ["a changed session", { currentViewer: { ...viewer, session: "S2" } }],
+  ["a changed role", { currentViewer: { ...viewer, role: "ADMIN" } }],
+  ["a changed space", { currentViewer: { ...viewer, space: 2 } }],
+  ["no current viewer", { currentViewer: undefined }],
+  ["an earlier QP lookup", { contextSequence: 1 }],
+  ["no evidence of lookup order", { cancelSequence: undefined }],
   ["a failed lookup", { current: { code: "LOOKUP_FAILED" } }],
   ["a disabled registration", { current: current({ enabled: false }) }],
   ["another registration", { current: current({ registration: "Z2" }) }],
@@ -251,14 +274,14 @@ for (const held of [undefined, null, "51", { 0: "51" }]) {
 const socialZ1 = { noticeFor: "Z1", notice: { site: "SOCIAL", service: "PROFILE", postId: "17" } };
 const mixed = [held("51"), held("61", "Z2"), socialZ1];
 
-// Withdrawn consent needs no verified attempt: the registration, and the site when readable, tell the notices apart.
+// A pinned site still distinguishes another site’s Z1 when the attempt is unreadable.
 const brokenAttempts: Array<[string, unknown, unknown[]]> = [
-  ["no attempt", undefined, [held("61", "Z2")]],
-  ["a null attempt", null, [held("61", "Z2")]],
+  ["no attempt", undefined, [held("61", "Z2"), socialZ1]],
+  ["a null attempt", null, [held("61", "Z2"), socialZ1]],
   [
     "an attempt with an unknown site",
     { caseId: "C6", account: "U1", site: "AUDIO", requestId: "QC1" },
-    [held("61", "Z2")],
+    [held("61", "Z2"), socialZ1],
   ],
   ["an attempt with a site but no account", { site: "VIDEO" }, [held("61", "Z2"), socialZ1]],
 ];
@@ -280,12 +303,106 @@ test("the replies the P10 lookup returns are accepted as they are", () => {
     solve({
       site: "VIDEO", available: true, account: "U1", owner: "U1", requestId,
       record: {
-        site: "VIDEO", requestId, receiptId: "RC1", code: "RESOLVED", revision: 1, registration: "Z1", enabled,
+        site: "VIDEO", requestId, receiptId: "RP1", code: "RESOLVED", revision: 1, registration: "Z1", enabled,
       },
       currentRegistration: { owner: "U1", site: "VIDEO", registration: "Z1", enabled },
     });
   const success = settleStatusReply(cancelInput({ reply: found("QC1", false) }));
   assert.equal(success.holdCancel, false);
-  const refused = settleStatusReply(cancelInput({ reply: reply("DECLINED"), current: found("QP1", true) }));
+  const refused = settleStatusReply(cancelInput({ reply: reply("DECLINED"), current: { ...current(), receipt: found("QP1", true) } }));
   assert.deepStrictEqual(refused.deliver, [candidate("51"), candidate("53")]);
+});
+
+const final = { site: "VIDEO", requestId: "QC1", registration: "Z1", code: "CANCEL_NOT_PROCESSED_FINAL" };
+
+test("a sealed QC from P10 needs its own subsequent QP read before release", () => {
+  const reply = solve({ site: "VIDEO", requestId: "QC1", available: true, account: "U1", owner: "U1",
+    kind: "CANCEL", record: final, generation: 7,
+    currentRegistration: { site: "VIDEO", owner: "U1", registration: "Z1", generation: 7 } });
+  assert.deepEqual(reply, final);
+  const first = settleStatusReply(cancelInput({ reply, current: undefined }));
+  assert.equal(first.history, final.code);
+  assert.deepEqual(first.rejection, { source: "STATUS", code: final.code });
+  assert.equal(first.holdSubmit, false);
+  assert.equal(first.holdCancel, true);
+  const next = settleStatusReply(cancelInput({ reply, history: first.history }));
+  assert.equal(next.holdCancel, false);
+  assert.deepEqual(next.deliver, [candidate("51"), candidate("53")]);
+  assert.deepEqual(settleStatusReply(cancelInput({ reply, held: next.held })).deliver, []);
+});
+
+test("a receipt-free cancellation cannot settle a report, a QP, another QC or an old login", () => {
+  const { attempt } = cancelInput();
+  const report = { ...attempt, purpose: "REPORT" };
+  assert.equal(settleStatusReply({ attempt: report, report: true, history: "UNKNOWN", reply: final }).history, "UNKNOWN");
+  for (const overrides of [
+    { scope: undefined }, { viewer: undefined }, { viewer: { ...viewer, epoch: undefined } },
+    { viewer: { ...viewer, owner: "U2" } }, { viewer: { ...viewer, space: 2 } },
+    { viewer: { ...viewer, session: "S2" } }, { report: true }, { attempt: report },
+    { attempt: { ...attempt, purpose: "PROTECT" } }, { attempt: { ...attempt, target: "Z2" } },
+    { reply: { ...final, requestId: "QP1" } }, { reply: { ...final, registration: "Z2" } },
+    { reply: { ...final, receiptId: "RC1" } }, { reply: { ...final, code: "NOT_ACCEPTED_FINAL" } },
+    { reply: { ...final, code: "DECLINED" } }, { reply: { ...final, code: "NO_ACTION" } },
+    { reply: { site: "VIDEO", requestId: "QC1", code: "DECLINED" } },
+    { reply: { ...reply("DECLINED"), revision: 0 } }, { reply: { ...reply("DECLINED"), stored: 0 } },
+  ]) {
+    const result = settleStatusReply(cancelInput({ reply: final, ...overrides }));
+    assert.equal(result.history, "UNKNOWN", JSON.stringify(overrides));
+    assert.equal(result.holdCancel, true);
+    assert.deepEqual(result.held, allHeld);
+  }
+});
+
+test("R10 stored=0 is a direct rejection, never a lookup NOT_FOUND or a timeout", () => {
+  const { reply: _, ...base } = cancelInput();
+  const judge = (response: unknown) => judgeWriteOutcome({ attempt: base.attempt,
+    site: "VIDEO", requestId: "QC1", attempted: true, response });
+  for (const code of ["NOT_FOUND", "IN_PROGRESS", "CONFLICT", "INVALID"]) {
+    const outcome = judge({ code, stored: 0 });
+    const result = settleDirectRejection({ ...base, outcome });
+    assert.equal(result.history, "REJECTED");
+    assert.deepEqual(result.rejection, { source: "DIRECT", code });
+    assert.equal(result.holdCancel, false);
+    assert.deepEqual(result.deliver, [candidate("51"), candidate("53")]);
+    for (const [_, overrides] of unverified) {
+      const blocked = settleDirectRejection({ ...base, outcome, ...overrides });
+      assert.deepEqual(blocked.deliver, []);
+      assert.deepEqual(blocked.held, allHeld);
+    }
+  }
+  for (const outcome of [judge(null), judge({ code: "NOT_FOUND" }), judge({ code: "INVALID", stored: 1 }),
+    { code: "NOT_FOUND", stored: 0 }, { ...judge({ code: "INVALID", stored: 0 }),
+      requests: [{ site: "VIDEO", requestId: "QC2" }] }]) {
+    assert.equal(settleDirectRejection({ ...base, outcome }).holdCancel, true);
+  }
+});
+
+test("two misses and a QP observation never close QC; only the late QC receipt does", () => {
+  for (const enabled of [true, false]) {
+    const reply = { code: "NOT_FOUND" };
+    const first = settleStatusReply(cancelInput({ reply, current: current({ enabled }) }));
+    const second = settleStatusReply(cancelInput({ reply, history: first.history, current: current({ enabled }) }));
+    assert.equal(second.history, "NOT_FOUND");
+    assert.equal(second.holdCancel, true);
+    assert.deepEqual(second.held, allHeld);
+    const closed = settleStatusReply(cancelInput({ reply: success({ receiptId: "RP1" }), history: second.history }));
+    assert.equal(closed.history, "RESOLVED");
+    assert.deepEqual(closed.held, []);
+    const late = settleStatusReply(declined({ history: closed.history }));
+    assert.equal(late.history, "RESOLVED");
+    assert.deepEqual(late.deliver, []);
+  }
+});
+
+test("bare cancellation inputs cannot close or release, even with a well-shaped receipt", () => {
+  for (const answer of [success(), reply("DECLINED"), final, { code: "NOT_FOUND", stored: 0 }]) {
+    const weak = cancelInput({ reply: answer, scope: undefined, viewer: undefined, current: current().receipt,
+      attempt: { caseId: "C6", account: "U1", site: "VIDEO", requestId: "QC1" } });
+    assert.equal(settleStatusReply(weak).holdCancel, true);
+    assert.deepEqual(settleStatusReply(weak).held, allHeld);
+  }
+  assert.deepEqual(settleStatusReply(declined({ existingPosts: [null] })).held, allHeld);
+  assert.deepEqual(settleStatusReply(cancelInput({
+    attempt: undefined, scope: undefined, consented: false, held: mixed,
+  })).held, mixed);
 });

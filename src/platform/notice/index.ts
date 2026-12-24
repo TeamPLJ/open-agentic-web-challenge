@@ -1,5 +1,5 @@
 import { isPlainRecord } from '../../desk/eligibility/check-eligibility.ts'
-import { serviceAt, validId, validSite, type Position, type Site } from '../common.ts'
+import { validRegistration, serviceAt, validId, validSite, type Position, type Site } from '../common.ts'
 
 export type Candidate = Position & { state: 'CANDIDATE'; clue: 'URL'; site: Site; write: false }
 export type NoticeResult = Candidate | { state: 'STOP' }
@@ -18,7 +18,7 @@ export function solve(input: unknown): NoticeResult {
         field(input, 'cancelling') !== false) return stop
     const site = field(input, 'site')
     const registration = field(input, 'registration')
-    if (!validSite(site) || typeof registration !== 'string' || !/^Z[A-Z0-9]{1,32}$/.test(registration) ||
+    if (!validSite(site) || !validRegistration(registration) ||
         field(input, 'noticeFor') !== registration) return stop
 
     const notice = field(input, 'notice')

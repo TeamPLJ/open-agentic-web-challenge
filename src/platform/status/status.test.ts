@@ -74,3 +74,25 @@ test('B05 receipt-free replies require an owned REPORT record and an exact valid
     assert.deepEqual(solve({ ...args, available: false }), { code: 'LOOKUP_FAILED' })
   }
 })
+
+test('B07 final non-processing requires a matching CANCEL ledger, registration, owner and generation', () => {
+  const qc = { site: 'SOCIAL', requestId: 'QC', registration: 'Z1', code: 'CANCEL_NOT_PROCESSED_FINAL' }
+  const currentRegistration = { ...live, enabled: true, generation: 3 }
+  const read = { ...input, kind: 'CANCEL', requestId: 'QC', record: qc, currentRegistration, generation: 3 }
+  assert.deepEqual(solve(read), qc)
+  for (const patch of [
+    { kind: undefined }, { kind: 'REPORT' }, { account: 'U2' }, { owner: 'U2' }, { site: 'VIDEO' },
+    { requestId: 'QC2' }, { generation: 2 }, { currentRegistration: null },
+    { currentRegistration: { ...currentRegistration, registration: 'Z2' } },
+    { currentRegistration: { ...currentRegistration, owner: 'U2' } },
+    { record: { ...qc, receiptId: 'R1' } }, { record: { ...qc, code: 'NOT_ACCEPTED_FINAL' } },
+    { requestId: 'RQ_X', record: { ...qc, requestId: 'RQ_X' } },
+  ]) assert.deepEqual(solve({ ...read, ...patch }), { code: 'NOT_FOUND' })
+  for (const registration of ['REG-A', 'Z3f2a-01', 'Z', 'Z' + 'A'.repeat(33)]) {
+    const invalid = { ...currentRegistration, registration }
+    assert.deepEqual(solve({ ...read, record: { ...qc, registration }, currentRegistration: invalid }),
+      { code: 'NOT_FOUND' })
+    assert.deepEqual(solve({ ...input, record: { ...record, registration }, currentRegistration: invalid }),
+      { code: 'NOT_FOUND' })
+  }
+})

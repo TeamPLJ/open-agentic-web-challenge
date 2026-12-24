@@ -1,4 +1,5 @@
-import { exact, positive, record, serviceAt, validId, validSite, type Site } from '../common.ts'
+import { exact, positive, record, serviceAt, validId, validRegistration, validSite, type Site } from '../common.ts'
+import { REPORT_PREFIX } from '../inbox/index.ts'
 import { identifier, requestNumber } from '../draft/index.ts'
 import { required } from '../forms/index.ts'
 import type { Status } from '../moderation/index.ts'
@@ -11,7 +12,10 @@ export type DeliveryStatus = { site: Site; requestId: string } & (
   | { code: 'AWAITING_CLOSE'; expiresAt: number }
   | { code: 'RECEIVING' | 'NOT_ACCEPTED_FINAL' }
 )
-export type Lookup = Status | Registration | DeliveryStatus | { code: 'NOT_FOUND' | 'LOOKUP_FAILED' }
+export type CancelFinal = {
+  site: Site; requestId: string; registration: string; code: 'CANCEL_NOT_PROCESSED_FINAL'
+}
+export type Lookup = Status | Registration | DeliveryStatus | CancelFinal | { code: 'NOT_FOUND' | 'LOOKUP_FAILED' }
 
 export function validMissing(site: Site, service: unknown, missing: unknown[]) {
   return serviceAt(site, service) && missing.length > 0 && new Set(missing).size === missing.length &&
@@ -35,7 +39,15 @@ export function solve(x: unknown): Lookup {
       !requestNumber(x.requestId) || r.requestId !== x.requestId) return absent
   const { site, requestId } = x
   const { receiptId, revision, code } = r
-  // Only the site's report ledger can supply a receipt-free status.
+  // A sealed number has no receipt. Check its registration in the current owner's ledger.
+  if (code === 'CANCEL_NOT_PROCESSED_FINAL') {
+    const live = x.currentRegistration
+    if (x.kind !== 'CANCEL' || requestId.startsWith(REPORT_PREFIX) ||
+        !exact(r, ['site', 'requestId', 'registration', 'code']) || !validRegistration(r.registration) ||
+        !record(live) || live.site !== site || live.owner !== x.account || live.registration !== r.registration ||
+        !positive(live.generation) || live.generation !== x.generation) return absent
+    return { site, requestId, registration: r.registration, code }
+  }
   if (x.kind === 'REPORT') {
     if ('currentRegistration' in x || 'registration' in r || 'enabled' in r) return absent
     if (code === 'AWAITING_CLOSE' && exact(r, ['site', 'requestId', 'code', 'expiresAt']) && positive(r.expiresAt))
@@ -47,7 +59,7 @@ export function solve(x: unknown): Lookup {
   const base = { site, requestId, receiptId, revision }
   if ('registration' in r || 'enabled' in r || 'currentRegistration' in x) {
     const { registration, enabled } = r
-    if (code !== 'RESOLVED' || !requestNumber(registration) || typeof enabled !== 'boolean') return absent
+    if (code !== 'RESOLVED' || !validRegistration(registration) || typeof enabled !== 'boolean') return absent
     const live = x.currentRegistration
     // A cancellation receipt cannot be reactivated. An active receipt alone cannot prove current coverage.
     if (live == null) return enabled ? failed : { ...base, code, registration, enabled }

@@ -1,5 +1,5 @@
 import { isPlainRecord } from '../../desk/eligibility/check-eligibility.ts'
-import { validSite, type Site } from '../common.ts'
+import { validRegistration, validSite, type Site } from '../common.ts'
 import { identifier, requestNumber } from '../draft/index.ts'
 import { canProtect } from '../enroll/index.ts'
 import { REPORT_PREFIX } from '../inbox/index.ts'
@@ -7,6 +7,7 @@ import { refused } from '../receipts.ts'
 
 export type Action = 'HASH' | 'PROTECT' | 'CANCEL'
 export type Args = { kind: Action; ref: string; requestId: string }
+export type CancelPair = Pick<Args, 'ref' | 'requestId'>
 type Receipt = { site: Site; requestId: string; receiptId: string; code: 'RESOLVED'; revision: 1 }
 export type Reply = Receipt | (Receipt & { registration: string; enabled: boolean })
 export type Current = { site: Site; registration: string; owner: string; enabled: boolean }
@@ -17,12 +18,18 @@ function field(x: object, key: string): unknown {
   const d = Object.getOwnPropertyDescriptor(x, key)
   return d && Object.hasOwn(d, 'value') ? d.value : undefined
 }
-function registrationId(id: unknown): id is string {
-  return typeof id === 'string' && /^Z[A-Z0-9]{1,32}$/.test(id)
-}
 export function validReference(kind: unknown, ref: string): kind is 'HASH' | 'PROTECT' {
   return kind === 'HASH' && /^H[1-9][0-9]{0,5}$/.test(ref) ||
     kind === 'PROTECT' && /^T[1-9][0-9]{0,5}$/.test(ref)
+}
+export function readCancelPair(x: unknown): CancelPair | null {
+  try {
+    if (!isPlainRecord(x) || Reflect.ownKeys(x).length !== 2) return null
+    const ref = field(x, 'ref'), requestId = field(x, 'requestId')
+    if (validRegistration(ref) && requestNumber(requestId) && !requestId.startsWith(REPORT_PREFIX))
+      return { ref, requestId }
+  } catch { return null }
+  return null
 }
 export function readArgs(x: unknown): Args | null {
   try {
@@ -30,7 +37,7 @@ export function readArgs(x: unknown): Args | null {
     const kind = field(x, 'kind'), ref = field(x, 'ref'), requestId = field(x, 'requestId')
     if (typeof ref !== 'string' || !requestNumber(requestId) || requestId.startsWith(REPORT_PREFIX)) return null
     if (validReference(kind, ref) ||
-        kind === 'CANCEL' && registrationId(ref)) return { kind, ref, requestId }
+        kind === 'CANCEL' && validRegistration(ref)) return { kind, ref, requestId }
   } catch { return null }
   return null
 }
@@ -51,7 +58,7 @@ function replay(previous: unknown, site: Site, owner: string, args: Args): Decis
     return { reply, stored: 0 }
   }
   const registration = field(raw, 'registration'), enabled = kind === 'PROTECT'
-  if (!registrationId(registration) || field(raw, 'enabled') !== enabled ||
+  if (!validRegistration(registration) || field(raw, 'enabled') !== enabled ||
       (kind === 'CANCEL' && registration !== ref)) return refused('CONFLICT')
   return { reply: { ...reply, registration, enabled }, stored: 0 }
 }
@@ -75,7 +82,7 @@ export function decide(x: unknown, receiptNumber: () => unknown, newRegistration
     if (kind === 'PROTECT' && registered === true) return refused('IN_PROGRESS')
     if (kind === 'PROTECT' && registered !== false || kind === 'CANCEL' && registered !== true) return refused()
     const registration = kind === 'PROTECT' ? newRegistration() : ref
-    if (kind !== 'HASH' && !registrationId(registration)) return refused()
+    if (kind !== 'HASH' && !validRegistration(registration)) return refused()
     const receiptId = receiptNumber()
     if (!requestNumber(receiptId)) return refused()
     const reply: Receipt = { site, requestId, receiptId, code: 'RESOLVED', revision: 1 }

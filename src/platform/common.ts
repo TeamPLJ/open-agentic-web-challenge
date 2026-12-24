@@ -20,6 +20,9 @@ export function positive(x: unknown): x is number {
 export function validSite(x: unknown): x is Site {
   return x === 'SOCIAL' || x === 'VIDEO'
 }
+export function validRegistration(value: unknown): value is string {
+  return typeof value === 'string' && /^Z[A-Z0-9]{1,32}$/.test(value)
+}
 export function serviceAt(site: unknown, service: unknown): service is Service {
   return site === 'SOCIAL'
     ? service === 'PROFILE' || service === 'PHOTO'

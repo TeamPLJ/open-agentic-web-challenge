@@ -6,8 +6,8 @@ import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
 import { required, services } from '../forms/index.ts'
 import { refused, type WriteResult, type Receipt } from '../receipts.ts'
-import { Registry, type Purpose } from '../registry/store.ts'
-import { readArgs, type Action } from '../registry/index.ts'
+import { Registry, type CancelCheck, type Purpose } from '../registry/store.ts'
+import { readArgs, readCancelPair, type Action } from '../registry/index.ts'
 import { accept, checkReport, REPORT_PREFIX, sameReport } from './index.ts'
 import { ReportNumbers, type Issued } from './report-numbers.ts'
 import { currentAlarm, fingerprint, owns, receive, retry, type DeliveryAlarm, type DeliveryOptions } from './delivery.ts'
@@ -18,6 +18,12 @@ type ReferenceLogin = {
   account: string; epoch: number
   tags: Map<string, { purpose: Purpose; edition: number }>
 }
+type CancelTag = { ref: string; generation: number; requestId?: string }
+type CancelLogin = {
+  account: string; epoch: number; tags: Map<string, CancelTag>; checked: Set<string>
+}
+// Site-internal fault injection only. Cancellation never enters report retry jobs.
+export type InboxOptions = DeliveryOptions & { beforeCancelStore?: CancelCheck }
 export type IssuedResult = WriteResult | { code: 'RECEIVING'; site: Site; requestId: string; stored?: never }
 const key = (account: string, requestId: string) => JSON.stringify([account, requestId])
 
@@ -34,13 +40,15 @@ export class Inbox {
   readonly #db: Library
   #registry: Registry | null
   readonly #referenceLogins = new WeakMap<Session, ReferenceLogin>()
+  readonly #cancelLogins = new WeakMap<Session, CancelLogin>()
+  readonly #cancelTimers = new Map<string, NodeJS.Timeout>()
   readonly #numbers: ReportNumbers
   readonly #entries = new Map<string, Entry | Archived>()
-  readonly #options: DeliveryOptions
+  readonly #options: InboxOptions
   readonly #now: () => number
   readonly #running = new Set<string>()
   readonly #timers = new Map<string, NodeJS.Timeout>()
-  constructor(db: Library, options: DeliveryOptions = {}) {
+  constructor(db: Library, options: InboxOptions = {}) {
     this.#options = { ...options }
     this.#now = options.now ?? (() => Date.now())
     this.#db = db
@@ -54,6 +62,8 @@ export class Inbox {
     this.#numbers.clear()
     for (const timer of this.#timers.values()) clearTimeout(timer)
     this.#timers.clear()
+    for (const timer of this.#cancelTimers.values()) clearTimeout(timer)
+    this.#cancelTimers.clear()
   }
   get size() {
     return this.#entries.size
@@ -66,7 +76,11 @@ export class Inbox {
   status(session: Session, requestId: string): Lookup {
     const { role, account } = accounts[session.identity]
     if (role !== 'VIEWER') return { code: 'NOT_FOUND' }
-    if (this.#registry?.has(account, requestId)) return this.#registry.status(account, requestId)
+    if (this.#registry?.has(account, requestId)) {
+      const result = this.#registry.status(account, requestId)
+      if (result.code === 'CANCEL_NOT_PROCESSED_FINAL') this.#cancelLogin(session)?.checked.add(requestId)
+      return result
+    }
     return this.#reportStatus(account, requestId)
   }
   restoreStatus(session: Session, requestId: string): Lookup {
@@ -153,10 +167,98 @@ export class Inbox {
   replaceReference(account: string, purpose: Purpose, ref: string, version: number, reason: string, nextRef: string) {
     return this.#registry?.replace(account, purpose, ref, version, reason, nextRef) ?? false
   }
+  #cancelLogin(session: Session) {
+    const { role, account } = accounts[session.identity]
+    if (role !== 'VIEWER' || !this.#registry) return null
+    let login = this.#cancelLogins.get(session)
+    if (!login || login.epoch !== session.epoch || login.account !== account) {
+      login = { epoch: session.epoch, account, tags: new Map(), checked: new Set() }
+      this.#cancelLogins.set(session, login)
+    }
+    return login
+  }
+  myRegistrations(session: Session) {
+    const login = this.#cancelLogin(session)
+    return login && this.#registry?.registrations(login.account)
+  }
+  cancelContext(session: Session, requestId: string) {
+    const login = this.#cancelLogin(session)
+    if (!login) return null
+    const context = this.#registry?.cancelContext(login.account, requestId, login.checked)
+    if (!context) return null
+    const { receipt, version } = context.view
+    const ref = receipt.registration
+    for (const [tag, old] of login.tags) {
+      if (old.requestId || old.ref !== ref) continue
+      if (old.generation === version) return { tag, ...context }
+      login.tags.delete(tag)
+    }
+    const tag = '"' + randomUUID() + '"'
+    login.tags.set(tag, { ref, generation: version })
+    return { tag, ...context }
+  }
+  hasCancelTag(session: Session, tag: string, reserved: boolean) {
+    const scope = this.#cancelLogin(session)?.tags.get(tag)
+    return !!scope && (scope.requestId !== undefined) === reserved
+  }
+  reserveCancel(session: Session, input: unknown, tag: string, changed?: (account: string) => void) {
+    const pair = readCancelPair(input)
+    const login = this.#cancelLogin(session)
+    const scope = login?.tags.get(tag)
+    if (!pair || !login || !scope || scope.requestId || scope.ref !== pair.ref ||
+        this.#entries.has(key(login.account, pair.requestId))) return null
+    const { account } = login
+    const result = this.#registry?.reserveCancel(account, pair, scope.generation)
+    if (!result) return null
+    const { generation, view } = result
+    const { requestId, registration: ref } = view
+    const reservation = '"' + randomUUID() + '"'
+    login.tags.delete(tag)
+    login.tags.set(reservation, { ref, requestId, generation })
+    // Separate from report delivery. This wake-up can only seal an unused number.
+    const id = key(account, requestId)
+    const timer = setTimeout(() => {
+      this.#cancelTimers.delete(id)
+      if (this.#registry?.expireCancel(account, requestId)) changed?.(account)
+    }, Math.max(0, view.expiresAt - this.#now())).unref()
+    this.#cancelTimers.set(id, timer)
+    return { tag: reservation, view }
+  }
+  #stopCancelTimer(account: string, requestId: string) {
+    const id = key(account, requestId)
+    clearTimeout(this.#cancelTimers.get(id))
+    this.#cancelTimers.delete(id)
+  }
+  releaseCancel(session: Session, input: unknown, tag: string) {
+    const pair = readCancelPair(input)
+    const login = this.#cancelLogin(session)
+    const scope = login?.tags.get(tag)
+    if (!pair || !login || !scope || scope.ref !== pair.ref || !scope.requestId || scope.requestId !== pair.requestId ||
+        !this.#registry?.releaseCancel(login.account, pair, scope.generation)) return false
+    login.tags.delete(tag)
+    this.#stopCancelTimer(login.account, pair.requestId)
+    return true
+  }
   // The selected tool, login and (for HTTP) material edition come from the server.
-  submitReference(session: Session, action: Action, input: unknown, edition?: number) {
+  submitReference(session: Session, action: 'CANCEL', input: unknown, tag: string): ReturnType<Registry['receiveCancel']>
+  submitReference(session: Session, action: Action, input: unknown, edition?: number): ReturnType<Registry['submit']>
+  submitReference(session: Session, action: Action, input: unknown, edition?: number | string) {
     const actor = accounts[session.identity]
     const args = readArgs(input)
+    if (typeof edition === 'string') {
+      const scope = this.#cancelLogin(session)?.tags.get(edition)
+      if (!this.#registry || !scope || !args || action !== 'CANCEL' || args.kind !== action ||
+          scope.ref !== args.ref || scope.requestId !== args.requestId) return null
+      const result = this.#registry.receiveCancel(actor.account, args, scope.generation, () => {
+        const fault = this.#options.beforeCancelStore?.()
+        return this.#cancelLogin(session)?.tags.get(edition) === scope ? fault : 'UNKNOWN'
+      })
+      if (result) {
+        this.#stopCancelTimer(actor.account, args.requestId)
+        if ('code' in result) this.#cancelLogin(session)?.checked.add(args.requestId)
+      }
+      return result
+    }
     if (!this.#registry || actor?.role !== 'VIEWER') return refused()
     if (!args || args.kind !== action) {
       // Even an invalid HTTP body must not contradict an earlier receipt for this number.

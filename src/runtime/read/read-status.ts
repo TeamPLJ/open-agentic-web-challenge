@@ -2,8 +2,14 @@
 // Pure: no storage writes, no console output. The remote call is injected through deps.
 
 import type { ReadDeps } from "./read-check.ts";
+import { isCancelContext, isCancelReply, isLookupFailure, matchesCancelRead, matchesViewer,
+  type CancelRead, type CancelViewer } from "./cancel-reply.ts";
 
 export type StatusInput = {
+  // The trusted port selects cancel-context for PROTECT. Only args are sent.
+  cancel?: CancelRead;
+  viewer?: () => CancelViewer | undefined;
+  manualRecheck?: boolean;
   restored: boolean;
   action: string;
   args: Record<string, unknown>;
@@ -38,7 +44,9 @@ export type StatusInput = {
 
 // Status-read state held by the tab. Shared by concurrent calls so the check and the spend stay in one step.
 // One per tab: `retries` counts the extra reads of each request and never goes down.
-export type StatusTab = { statusReads: number; spent: string[]; retries: Record<string, number> };
+export type StatusTab = {
+  statusReads: number; spent: string[]; retries: Record<string, number>; rechecked?: Record<string, true>;
+};
 
 export type StatusAllowed = {
   args: Record<string, unknown>;
@@ -106,6 +114,10 @@ function sameKeys(args: Record<string, unknown>, allowed: string[]): boolean {
   return keys.length === allowed.length && allowed.every((key) => keys.includes(key));
 }
 
+function viewer(input: StatusInput) {
+  try { return input.viewer?.(); } catch { return undefined; }
+}
+
 // Pre-send check for report_status. Anything not explicitly allowed here is refused (fail closed).
 // remaining is deliberately not checked: status reads spend statusReads only.
 export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boolean {
@@ -125,6 +137,21 @@ export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boole
   const requestId = input.args.requestId;
   if (typeof requestId !== "string" || !Array.isArray(grant.requestIds) || !grant.requestIds.includes(requestId)) {
     return false;
+  }
+
+  if (input.cancel !== undefined) {
+    const { cancel } = input;
+    if (!matchesCancelRead(cancel, requestId) || input.restored || !grant.grant.trim() ||
+        grant.sites.length !== 1 || grant.purposes.length !== 1 || grant.requestIds.length !== 1 ||
+        grant.account !== input.account || grant.session !== input.session ||
+        ("sessionScope" in input && input.sessionScope !== undefined) ||
+        ("sessionScope" in grant && grant.sessionScope !== undefined) || input.spent.includes(grant.grant)) return false;
+    const { scope } = cancel;
+    if (scope.account !== input.account || scope.session !== input.session || scope.caseId !== input.caseId ||
+        scope.site !== input.site || !matchesViewer(scope, viewer(input))) return false;
+    if (input.manualRecheck !== undefined && typeof input.manualRecheck !== "boolean") return false;
+    if (input.manualRecheck && (cancel.readOnly || input.retry || tab.rechecked?.[requestKey(input.site, requestId)]))
+      return false;
   }
 
   if (tab.spent.includes(grant.grant)) return false;
@@ -148,12 +175,23 @@ export async function runStatusRead(input: StatusInput, deps: ReadDeps, tab: Sta
   current.statusReads -= 1;
   current.spent.push(input.grantRecord!.grant);
   const requestId = input.args.requestId as string;
+  const cancel = input.cancel && { ...input.cancel, scope: { ...input.cancel.scope } };
+  if (cancel && input.manualRecheck) (current.rechecked ??= {})[requestKey(input.site, requestId)] = true;
   // The highest of what the tab has, what the plan says and this very read: the count only goes up.
   const retries = Math.max(statusRetries(current, input.site, requestId), input.retries ?? 0, input.retry ? 1 : 0);
   if (retries > 0) current.retries[requestKey(input.site, requestId)] = retries;
-  const reply = await deps.callRemote(input.action, input.args);
+  const args = cancel ? { requestId } : input.args;
+  let reply = await deps.callRemote(input.action, args);
+  if (cancel) {
+    // A discarded response costs the same as an accepted one. No retry is sent here.
+    const live = viewer(input);
+    if (!matchesViewer(cancel.scope, live) || (cancel.purpose === "CANCEL"
+      ? !isCancelReply(reply, cancel.scope, live)
+      : !isLookupFailure(reply) && !isCancelContext(reply, cancel.scope, live))) reply = undefined;
+  } else if (isRecord(reply) && (reply.code === "CANCEL_NOT_PROCESSED_FINAL" ||
+      ("receipt" in reply && "pending" in reply && "version" in reply))) reply = undefined;
   return {
-    args: input.args,
+    args,
     reply,
     calls: 1,
     remaining: input.remaining,

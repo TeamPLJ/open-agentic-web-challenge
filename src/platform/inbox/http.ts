@@ -2,14 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
 import { exact, record } from '../common.ts'
+import { readArgs, readCancelPair } from '../registry/index.ts'
 import { report, requestNumber } from '../draft/index.ts'
 import { REPORT_PREFIX, sameReport } from './index.ts'
-import type { DeliveryOptions } from './delivery.ts'
-import { Inbox } from './store.ts'
+import { Inbox, type InboxOptions } from './store.ts'
 
 // The local session route runs after createSite's host, origin and cookie checks.
 // A tag identifies a view of the account and catalog. It never substitutes for R09 approval.
-export function attachInbox(db: Library, options?: DeliveryOptions) {
+export function attachInbox(db: Library, options?: InboxOptions) {
   const inbox = new Inbox(db, options)
   const views = new WeakMap<Session, { epoch: number; revision: number; tag: string }>()
   function tag(session: Session) {
@@ -70,18 +70,69 @@ export function attachInbox(db: Library, options?: DeliveryOptions) {
       res.setHeader('ETag', statusTag(session))
       return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
     }
-    // POST keeps the original number out of URLs. The lookup never writes to the inbox.
-    if (req.method === 'POST' && (path === '/work/status' || path === '/work/restore-status')) {
-      if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
+    if (req.method === 'GET' && path === '/work/my-registrations') {
+      const view = inbox.myRegistrations(session)
+      if (!view || res.getHeader('X-Local-Account') !== view.account || !res.getHeader('X-Local-Session'))
+        return fail(res, 403)
+      return json(res, 200, view)
+    }
+    // POST keeps the original number out of URLs. A fresh login tag is
+    // required even when checking an already resolved protection.
+    if (req.method === 'POST' && (path === '/work/status' || path === '/work/restore-status' ||
+        path === '/work/cancel-context')) {
+      const { role, account } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
       const expected = req.headers['if-match']
       if (expected !== statusTag(session)) return changed(res)
       const data = await body(req)
-      if (expected !== statusTag(session)) return changed(res)
+      if (expected !== statusTag(session) || accounts[session.identity].account !== account) return changed(res)
       if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
+      if (path === '/work/cancel-context') {
+        const context = inbox.cancelContext(session, data.requestId)
+        if (!context) return fail(res, 404)
+        if (context.resumed) changedRegistration?.(account)
+        res.setHeader('X-Registration-Version', context.view.version)
+        res.setHeader('ETag', context.tag)
+        return json(res, 200, context.view)
+      }
       const result = path === '/work/restore-status'
         ? inbox.restoreStatus(session, data.requestId)
         : inbox.status(session, data.requestId)
       return json(res, 200, result)
+    }
+    if (req.method === 'POST' && (path === '/work/cancel-reservation' || path === '/work/cancel-release' ||
+        path === '/work/cancel')) {
+      const { role, account } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
+      const expected = req.headers['if-match']
+      const reserve = path === '/work/cancel-reservation'
+      if (!expected || !inbox.hasCancelTag(session, expected, !reserve)) return changed(res)
+      const origin = req.headers.origin
+      const data = await body(req)
+      if (req.headers.origin !== origin || req.headers['if-match'] !== expected ||
+          !inbox.hasCancelTag(session, expected, !reserve)) return changed(res)
+      if (path === '/work/cancel') {
+        const args = readArgs(data)
+        if (args?.kind !== 'CANCEL') return fail(res)
+        const result = inbox.submitReference(session, 'CANCEL', args, expected)
+        if (!result) return changed(res)
+        if (result.stored === 1 || 'code' in result) changedRegistration?.(account)
+        return json(res, 200, 'reply' in result ? result.reply : result)
+      }
+      const pair = readCancelPair(data)
+      if (!pair) return fail(res)
+      if (reserve) {
+        const reserved = inbox.reserveCancel(session, pair, expected, changedRegistration)
+        if (!reserved) return changed(res)
+        changedRegistration?.(account)
+        res.setHeader('ETag', reserved.tag)
+        return json(res, 200, reserved.view)
+      }
+      if (!inbox.releaseCancel(session, pair, expected)) return changed(res)
+      changedRegistration?.(account)
+      res.writeHead(204)
+      res.end()
+      return
     }
     if (req.method === 'GET' && path === '/work/queue') {
       const queue = inbox.queue(session)

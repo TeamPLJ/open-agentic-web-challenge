@@ -88,8 +88,9 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     }
     const session = open(req, res)
     if (!session) return fail(res, 403)
-    if (get && (path === '/work/context' || path === '/work/status-context' ||
-        path === '/work/hash-context' || path === '/work/protect-context')) {
+    if ((get && (path === '/work/context' || path === '/work/status-context' ||
+        path === '/work/hash-context' || path === '/work/protect-context' || path === '/work/my-registrations')) ||
+        (req.method === 'POST' && path === '/work/cancel-context')) {
       res.setHeader('X-Local-Session', streams.get(session) + '.' + session.epoch)
       res.setHeader('X-Local-Account', accounts[session.identity].account)
     }
