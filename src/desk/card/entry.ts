@@ -31,7 +31,7 @@ export type Entry = {
   postId?: string;
   missing?: string[];
   /** Why the platform rejected it. On a REJECTED entry only. */
-  rejectCode?: (typeof REJECT_CODES)[number];
+  rejectCode?: (typeof REJECT_CODES)[number] | "NOT_ACCEPTED_FINAL";
 };
 
 export type Pair = Pick<Entry, "site" | "requestId">;
@@ -108,7 +108,7 @@ function readEntry(value: unknown): Entry | undefined {
   const pair = readPair(fields);
   if (!pair || fields.receiptId !== undefined || fields.revision !== 0) return undefined;
   if (code === "UNKNOWN_OUTCOME") return { ...pair, code, revision: 0 };
-  return isOneOf(REJECT_CODES, rejectCode) ? { ...pair, code, rejectCode, revision: 0 } : undefined;
+  return rejectCode === "NOT_ACCEPTED_FINAL" || isOneOf(REJECT_CODES, rejectCode) ? { ...pair, code, rejectCode, revision: 0 } : undefined;
 }
 
 export function samePair(left: Pair, right: Pair): boolean {
@@ -135,6 +135,10 @@ export function mergeEntry(entries: Entry[], next: Entry): Entry[] | undefined {
   if (stored.receiptId !== undefined && next.receiptId !== undefined && next.receiptId !== stored.receiptId) {
     return undefined;
   }
+  if (stored.rejectCode === "NOT_ACCEPTED_FINAL")
+    return next.revision === 0 && next.receiptId === undefined ? entries : undefined;
+  if (stored.code === "UNKNOWN_OUTCOME" && next.rejectCode === "NOT_ACCEPTED_FINAL")
+    return entries.with(index, next);
   const reopened = stored.code === "REJECTED" && next.code === "UNKNOWN_OUTCOME";
   return next.revision > stored.revision || reopened ? entries.with(index, next) : entries;
 }

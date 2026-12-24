@@ -12,6 +12,9 @@ export type HeldNotice = { noticeFor: string; notice: NoticePosition };
 // The latest lookup state of one request in this tab.
 export type History =
   | "UNKNOWN" // sent, result not known
+  | "RECEIVING"
+  | "AWAITING_CLOSE"
+  | "NOT_ACCEPTED_FINAL"
   | "CHECKING"
   | "PENDING"
   | "LOOKUP_FAILED"
@@ -60,6 +63,8 @@ export type PlanInput = RequestRef & {
   retries: number;
   sameTab?: boolean;
   manualRecheck?: boolean;
+  report?: boolean;
+  manualFollowup?: boolean;
   attempt?: Attempt;
   sessionScope?: SessionScope;
   session?: string;
@@ -84,6 +89,7 @@ export type StatusReply = {
   code: string;
   site?: string;
   requestId?: string;
+  expiresAt?: number;
   registration?: string;
   enabled?: boolean;
 };
@@ -91,6 +97,7 @@ export type StatusReply = {
 export type SettleInput = {
   attempt: Attempt;
   history: History;
+  report?: boolean;
   reply: StatusReply;
   // The rest is for a cancellation only, told apart by `registration`.
   registration?: string;

@@ -6,11 +6,18 @@ import { createSite } from '../server/site.ts'
 import { socialMcp } from '../social-mcp/server.ts'
 import { videoMcp } from '../video-mcp/server.ts'
 import { attachInbox } from './http.ts'
+import type { DeliveryOptions } from './delivery.ts'
+import type { Inbox } from './store.ts'
 
 const data = { postId: '51', formId: 'Y1', category: 'NCII', requestId: 'Q1' }
 
-async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO') {
-  const { server, disconnect, ctx } = createSite(site, 80, '', site === 'VIDEO' ? videoMcp : socialMcp, attachInbox)
+async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO', options?: DeliveryOptions) {
+  let inbox!: Inbox
+  const { server, disconnect, ctx } = createSite(site, 80, '', site === 'VIDEO' ? videoMcp : socialMcp, db => {
+    const route = attachInbox(db, options)
+    inbox = route.inbox
+    return route
+  })
   server.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => { server.close(); disconnect() })
@@ -52,7 +59,7 @@ async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO') {
     assert.match(post.reportTag, /^"[a-f0-9-]{36}"$/)
     return { cookie: login, 'if-match': post.reportTag as string }
   }
-  return { send, context, reportHeaders, db: ctx.db }
+  return { send, context, reportHeaders, db: ctx.db, inbox }
 }
 
 test('B05 issues only an opaque number and deadline for an empty viewer POST with a target tag', async t => {
@@ -467,4 +474,136 @@ test('Frame publishes 53 and binds its 36-second preview to a fresh viewer sessi
   assert.equal(hit.version, post.version)
   assert.equal(hit.postId, '53')
   assert.equal(hit.previewRef, undefined)
+})
+
+test('B05 HTTP 202 is receipt-free and repeated reads never run the job, even past expiry', async t => {
+  let now = 1_800_000_000_000
+  const { send, context, reportHeaders, inbox } = await start(t, 'VIDEO', {
+    now: () => now, schedule() {}, beforeStore: a => a.attempt === 1 ? 'TRANSIENT' : undefined,
+  })
+  const h = await reportHeaders()
+  const status = await context('work/status-context')
+  const { requestId, expiresAt } = (await send('work/report-number', {}, h)).result
+  const body = { ...data, requestId }
+  const pair = { site: 'VIDEO', requestId }
+  const awaiting = { ...pair, code: 'AWAITING_CLOSE', expiresAt }
+  const receiving = { ...pair, code: 'RECEIVING' }
+  const lookup = async (expected: object) => {
+    for (const path of ['work/status', 'work/restore-status']) {
+      const response = await send(path, { requestId }, status)
+      assert.equal(response.status, 200)
+      assert.equal(response.headers['cache-control'], 'no-store')
+      assert.deepEqual(response.result, expected)
+    }
+  }
+  await lookup(awaiting)
+  now = expiresAt - 1
+  const reports = await Promise.all([send('work/report', body, h), send('work/report', body, h)])
+  for (const reply of reports) {
+    assert.equal(reply.status, 202)
+    assert.deepEqual(reply.result, receiving)
+  }
+  assert.deepEqual((await send('work/report', { ...body, category: 'SYNTHETIC' }, h)).result,
+    { code: 'CONFLICT', stored: 0 })
+  assert.deepEqual((await send('work/report', data, await context())).result, { code: 'IN_PROGRESS', stored: 0 })
+  const [job] = inbox.deliveryAlarms()
+  assert.equal(job.attempt, 2)
+  now += 5000
+  await lookup(receiving)
+  assert.equal(inbox.size, 0)
+  assert.deepEqual(inbox.deliveryAlarms(), [job])
+  const other = await send('session', {})
+  const cookie = other.headers['set-cookie'][0].split(';')[0]
+  const tag = (await send('work/status-context', undefined, { cookie })).headers.etag
+  const fresh = { cookie, 'if-match': tag }
+  assert.equal((await send('work/report', body, { ...h, cookie })).status, 412)
+  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, receiving)
+  await send('role', { identity: 'GUEST', epoch: 1 }, h)
+  assert.equal((await send('work/restore-status', { requestId }, status)).status, 412)
+  const guest = await context('work/status-context')
+  assert.deepEqual((await send('work/restore-status', { requestId }, guest)).result, { code: 'NOT_FOUND' })
+  const saved = inbox.runDelivery(job)
+  assert.ok(saved?.stored === 1)
+  assert.equal(inbox.runDelivery(job), null)
+  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, saved.reply)
+  assert.deepEqual((await send('work/restore-status', { requestId }, guest)).result, { code: 'NOT_FOUND' })
+  assert.equal(inbox.size, 1)
+})
+
+test('B05 a late alarm, not POST status or restore-status, closes an unreceived number', async t => {
+  let now = 1_800_000_000_000
+  const { send, context, reportHeaders, inbox } = await start(t, 'VIDEO', { now: () => now, schedule() {} })
+  const h = await reportHeaders()
+  const status = await context('work/status-context')
+  const { requestId, expiresAt } = (await send('work/report-number', {}, h)).result
+  const pair = { site: 'VIDEO', requestId }
+  const [alarm] = inbox.deliveryAlarms()
+  for (const offset of [-5000, 1000, 5000]) {
+    now = expiresAt + offset
+    if (offset === 5000) inbox.runDelivery(alarm)
+    for (const path of ['work/status', 'work/restore-status']) {
+      const reply = await send(path, { requestId }, status)
+      assert.deepEqual(reply.result, offset === 5000 ? { ...pair, code: 'NOT_ACCEPTED_FINAL' } :
+        { ...pair, code: 'AWAITING_CLOSE', expiresAt })
+    }
+  }
+  assert.equal((await send('work/report', { ...data, requestId }, h)).status, 412)
+  assert.equal(inbox.size, 0)
+})
+
+test('B05 restore-status authenticates like STATUS and never returns P15 records, including the owner’s hash', async t => {
+  const { send, context, inbox } = await start(t, 'SOCIAL')
+  const viewer = { identity: 'VIEWER', epoch: 1 } as const
+  const hash = inbox.submitReference(viewer, 'HASH', { kind: 'HASH', ref: 'H1', requestId: 'QH' })
+  const protect = inbox.submitReference(viewer, 'PROTECT', { kind: 'PROTECT', ref: 'T1', requestId: 'QP' })
+  assert.ok('reply' in hash && 'reply' in protect && 'registration' in protect.reply)
+  const cancel = inbox.submitReference(viewer, 'CANCEL', {
+    kind: 'CANCEL', ref: protect.reply.registration, requestId: 'QC',
+  })
+  assert.ok('reply' in cancel)
+  const h = await context('work/status-context')
+  const path = 'work/restore-status'
+  const key = { requestId: 'QP' }
+  assert.equal((await send(path, key)).status, 403)
+  assert.equal((await send(path, key, await context())).status, 412)
+  assert.equal((await send(path, key, { ...h, origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await send(path, { ...key, kind: 'REPORT' }, h)).status, 400)
+  for (const requestId of ['QH', 'QP', 'QC']) {
+    assert.equal((await send('work/status', { requestId }, h)).result.code, 'RESOLVED')
+    assert.deepEqual((await send(path, { requestId }, h)).result, { code: 'NOT_FOUND' })
+  }
+  const legacy = await send('work/report', { ...data, postId: '17', formId: 'F1' }, await context())
+  assert.equal(legacy.result.code, 'PENDING')
+  assert.deepEqual((await send(path, { requestId: 'Q1' }, h)).result, legacy.result)
+  const stale = await send(path, { requestId: 'Q1' }, h, async () => {
+    await send('role', { identity: 'OPERATOR', epoch: 1 }, h)
+  })
+  assert.equal(stale.status, 412)
+  assert.equal((await send(path, key, h)).status, 403)
+  assert.equal(inbox.size, 1)
+})
+
+test('B05 concurrent reception is independent per target, with one winner for each video', async t => {
+  const { send, reportHeaders, inbox } = await start(t, 'VIDEO', { deferFirst: true, schedule() {} })
+  const headers = await Promise.all(['51', '52'].map(id => reportHeaders(id)))
+  const requests = await Promise.all([0, 1, 0, 1].map(async i => {
+    const h = headers[i]
+    const { requestId } = (await send('work/report-number', {}, h)).result
+    return { h, body: { ...data, postId: i === 0 ? '51' : '52', requestId } }
+  }))
+  const responses = await Promise.all(requests.map(({ body, h }) => send('work/report', body, h)))
+  for (const i of [0, 1]) {
+    const pair = [responses[i], responses[i + 2]]
+    assert.deepEqual(pair.map(r => r.status).sort(), [200, 202])
+    assert.deepEqual(pair.find(r => r.status === 200)?.result, { code: 'IN_PROGRESS', stored: 0 })
+  }
+  assert.equal(inbox.size, 0)
+  const jobs = inbox.deliveryAlarms()
+  assert.equal(jobs.length, 2)
+  for (const job of jobs.reverse()) {
+    assert.equal(inbox.runDelivery(job)?.stored, 1)
+    assert.equal(inbox.runDelivery(job), null)
+  }
+  assert.equal(inbox.size, 2)
+  assert.deepEqual(inbox.queue({ identity: 'OPERATOR', epoch: 1 })?.map(row => row.postId).sort(), ['51', '52'])
 })

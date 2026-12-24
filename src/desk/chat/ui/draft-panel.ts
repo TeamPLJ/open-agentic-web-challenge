@@ -8,7 +8,7 @@ import { reportChannel } from "../../drafting/report-channel.ts";
 import { reportFlow } from "../../write/report-flow.ts";
 import type { ReadLedger } from "../../executor/read-ledger.ts";
 import type { ResetSignal } from "../../write/send-write.ts";
-import { updateCard } from "../../card/update-card.ts";
+import { originalReport, describeDelivery } from "../../card/report-delivery.ts";
 import { element } from "./panel.ts";
 
 export type DraftRuntime = {
@@ -109,13 +109,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   function showDeliveries() {
-    for (const {attempt, result} of reports.attempts()) {
-      const { caseId, site, requestId, target } = attempt;
-      const card = result && updateCard({ caseId, accountVerified: true, entries: [],
-        attempts: [attempt], sites: [site], waiting: [], ...result.outcome });
-      const entry = card && "entries" in card ? card.entries[0] : undefined;
-      const state = !result ? "Sending…" : entry?.code === "REJECTED" ? "Rejected · " + entry.rejectCode :
-        entry?.receiptId ? "Receipt confirmed · " + entry.code : "Outcome unknown. Check the original number. Do not resend.";
+    for (const row of reports.attempts()) {
+      const { requestId, target } = row.attempt;
+      const delivery = originalReport(row);
+      const state = !row.result ? "Sending…" : delivery ? describeDelivery(delivery) : "Inconsistent report record. Check on the site.";
       const line = node("article");
       line.dataset.request = requestId;
       line.append(node("strong", target + " · Demo report"), node("p", state), node("p", "Original number · " + requestId));

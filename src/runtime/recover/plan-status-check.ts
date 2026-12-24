@@ -95,6 +95,12 @@ function meetsManualRecheckConditions(input: PlanInput): boolean {
 // Only a temporary failure is retried, once per request and tab: a new grant does not reset the count.
 function retriesAfter(input: PlanInput): number | undefined {
   switch (input.history) {
+    case "RECEIVING":
+      return input.report === true && !input.retry ? input.retries : undefined;
+    case "NEED_INFO":
+    case "AWAITING_CLOSE":
+      return input.report === true && input.manualFollowup === true &&
+        meetsManualRecheckConditions({ ...input, manualRecheck: true }) ? input.retries : undefined;
     case "UNKNOWN":
     case "PENDING":
       return input.retry ? undefined : input.retries;

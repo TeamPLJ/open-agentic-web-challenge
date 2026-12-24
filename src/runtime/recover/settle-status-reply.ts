@@ -10,6 +10,9 @@ import type { Attempt, HeldNotice, History, SettleInput, SettleResult, StatusRep
 const HISTORIES: readonly History[] = [
   "UNKNOWN",
   "CHECKING",
+  "RECEIVING",
+  "AWAITING_CLOSE",
+  "NOT_ACCEPTED_FINAL",
   "PENDING",
   "LOOKUP_FAILED",
   "NOT_FOUND",
@@ -37,7 +40,7 @@ function isReplyToAttempt(reply: unknown, attempt: Attempt): reply is StatusRepl
 
 // A closed request no longer blocks a new submission for the same target.
 function isClosed(history: History): boolean {
-  return history === "RESOLVED" || history === "DECLINED" || history === "NO_ACTION";
+  return history === "NOT_ACCEPTED_FINAL" || history === "RESOLVED" || history === "DECLINED" || history === "NO_ACTION";
 }
 
 function result(history: History, autoCheck: boolean): SettleResult {
@@ -52,7 +55,7 @@ function settleHistory(previous: History | undefined, code: History | undefined)
   if (code === undefined) return result(previous === "CHECKING" ? "UNKNOWN" : previous, false);
   // A reply to a manual recheck never turns the auto-check on, and only a found request moves NOT_FOUND.
   if (previous === "NOT_FOUND") return result(code === "LOOKUP_FAILED" ? previous : code, false);
-  return result(code, code === "PENDING" || code === "LOOKUP_FAILED");
+  return result(code, code === "PENDING" || code === "RECEIVING" || code === "LOOKUP_FAILED");
 }
 
 // A RESOLVED cancellation counts only with the cancel tool's receipt: this registration, now disabled.
@@ -106,12 +109,21 @@ export function settleStatusReply(input: SettleInput): SettleResult {
   const fields: Partial<SettleInput> = isRecord(input) ? input : {};
   const { attempt, reply, registration, consented } = fields;
   const previous = fields.history !== undefined && HISTORIES.includes(fields.history) ? fields.history : undefined;
+  const delivery = reply && ["AWAITING_CLOSE", "RECEIVING", "NOT_ACCEPTED_FINAL"].includes(reply.code);
+  if (fields.report && previous !== undefined && isClosed(previous)) return result(previous, false);
   const verified =
     previous !== undefined &&
     isAttempt(attempt) &&
     isReplyToAttempt(reply, attempt) &&
+    (!delivery || (fields.report === true && registration === undefined &&
+      previous !== "PENDING" && previous !== "NEED_INFO" &&
+      !(previous === "RECEIVING" && reply.code === "AWAITING_CLOSE") &&
+      Object.keys(reply).length === (reply.code === "AWAITING_CLOSE" ? 4 : 3) &&
+      (reply.code !== "AWAITING_CLOSE" || (Number.isSafeInteger(reply.expiresAt) && reply.expiresAt! > 0)))) &&
     (registration === undefined || (isText(registration) && isAboutRegistration(reply, attempt, registration)));
   const settled = settleHistory(previous, verified ? reply.code : undefined);
+  if (registration === undefined && fields.report === true && (previous === "NEED_INFO" || previous === "AWAITING_CLOSE"))
+    return { ...settled, autoCheck: false };
   if (registration === undefined) return settled;
 
   // A list that could not be read is left out, so a caller storing the result does not overwrite its own.

@@ -16,6 +16,14 @@ export const labels = {
 function summary(result, site, requestId) {
   if (result.code === 'NOT_FOUND') return 'No report found. Check the site, account and original request ID.'
   const { code, revision, receiptId, service, postId, missing } = result
+  if (['AWAITING_CLOSE', 'RECEIVING', 'NOT_ACCEPTED_FINAL'].includes(code)) {
+    if (result.site !== site || result.requestId !== requestId || receiptId !== undefined || revision !== undefined ||
+        Object.keys(result).length !== (code === 'AWAITING_CLOSE' ? 4 : 3)) throw Error()
+    if (code === 'RECEIVING') return 'Received by the demo site. Processing is not complete.'
+    if (code === 'NOT_ACCEPTED_FINAL') return 'Not accepted. This request number is closed.'
+    if (!Number.isSafeInteger(result.expiresAt) || result.expiresAt <= 0) throw Error()
+    return Date.now() < result.expiresAt ? 'Waiting for delivery. Do not resend.' : 'Checking closure. Do not resend.'
+  }
   if (result.site !== site || result.requestId !== requestId || !Object.hasOwn(states, code) ||
       !Number.isSafeInteger(revision) || revision < 1 || typeof receiptId !== 'string' || !receiptId) throw Error()
   let detail = ''
