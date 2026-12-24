@@ -901,7 +901,7 @@ test("supplement requires the exact report, site, receipt, location and fields o
       { postId: "18" }, { extra: "not part of the report" }] as const)
     assert.equal(book.supplement(target, { ...body, ...change }, entry), undefined);
   for (const change of [{ requestId: "Q2" }, { site: "VIDEO" }, { service: "PROFILE" }, { postId: "18" },
-      { receiptId: undefined }, { revision: 0 }, { missing: [] }, { missing: ["position", "position"] },
+      { receiptId: undefined }, { revision: 0 }, { revision: 3 }, { missing: [] }, { missing: ["position", "position"] },
       { missing: ["position", "ageAtCreation"] }, { missing: ["description"] }])
     assert.equal(book.supplement(target, body, { ...entry, ...change }), undefined);
   assert.equal(book.supplement("PROFILE/17", body, entry), undefined);

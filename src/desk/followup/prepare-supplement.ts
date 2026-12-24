@@ -20,7 +20,7 @@ export function prepareSupplement({
 }: Preparation): { questions: string[] } | undefined {
   const position = key(post);
   const { site, facts, evidenceVersion, version } = target;
-  if (!entry || !requestNumber(entry.receiptId) || !Number.isSafeInteger(entry.revision) || entry.revision < 2 ||
+  if (!entry || !requestNumber(entry.receiptId) || !Number.isSafeInteger(entry.revision) || entry.revision < 2 || entry.revision % 2 !== 0 ||
       input.target !== position || !supports(body.formId, body.category) || body.category !== target.type ||
       body.postId !== post.postId || services[body.formId] !== post.service ||
       previous.target !== position || previous.type !== target.type || previous.missing.length ||
