@@ -934,12 +934,21 @@ test('B07 only the owner can read a sealed QC, then a fresh same-login QP check 
   assert.deepEqual((await send('work/report', report, await context())).result, collision)
   assert.deepEqual((await send('work/protect', { ...protectBody, ...qc }, await context('work/protect-context'))).result,
     collision)
-  now += 119_999
-  assert.deepEqual((await send('work/status', qc, h)).result, { code: 'NOT_FOUND' })
+  const waiting = { ...qc, site: 'VIDEO', code: 'AWAITING_CLOSE', expiresAt: now + 120_000 }
+  now += 115_000
+  assert.deepEqual((await send('work/status', qc, h)).result, waiting)
+  now += 4_999
   assert.equal((await send(p.cancel, action, reserved, async () => { now++ })).status, 412)
   assert.equal((await send(p.release, pair, reserved)).status, 412)
   assert.equal((await send(p.context, qp, h)).result.pending, true)
   assert.deepEqual((await send('work/restore-status', qc, h)).result, { code: 'NOT_FOUND' })
+  now += 1000
+  assert.deepEqual((await send(p.list, undefined, h)).result.rows[0].pending, true)
+  assert.deepEqual((await send('work/status', qc, h)).result, waiting)
+  now += 4000
+  assert.deepEqual((await send('work/status', qc, h)).result, waiting)
+  inbox.runDueCancellations()
+  inbox.runDueCancellations()
   const final = { ...qc, site: 'VIDEO', registration: a.registration, code: 'CANCEL_NOT_PROCESSED_FINAL' }
   assert.deepEqual((await send('work/status', qc, h)).result, final)
   assert.deepEqual((await send('work/status', qp, h)).result, a)

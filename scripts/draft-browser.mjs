@@ -342,6 +342,7 @@ try {
       await check(other);
       assert.ok(db.moderate({identity:"OPERATOR",epoch:1}, {...removed,version:1}, "DELETE"));
       alarmTime = Date.now() + 121000;
+      inbox.runDueCancellations();
       await left.desk.getByRole("button", {name:"Check cancellation once"}).click();
       await left.desk.getByRole("button", {name:"Check protection once"}).click();
       await left.desk.getByRole("button", {name:"Consent to cancellation"}).waitFor();
@@ -380,11 +381,12 @@ try {
       await page.getByText(/Cancellation result unknown/).waitFor();
       assert.equal(cancelSends.length, 1);
       await click("Check cancellation once");
-      await page.getByText(/You can check once more/).waitFor();
+      await page.getByText(/Waiting for cancellation delivery/).waitFor();
       await click("Check cancellation once");
-      await page.getByText(/Check directly on the site/).waitFor();
+      await page.getByText(/Waiting for cancellation delivery/).waitFor();
       assert.equal(cancelSends.length, 1);
       alarmTime = Date.now() + 121000;
+      peers.get(weave).inbox.runDueCancellations();
       await reopen();
       await click("Check cancellation once");
       await page.getByText(/Cancellation was not processed/).waitFor();

@@ -144,7 +144,6 @@ export class Registry {
     for (const state of this.#states.values()) {
       if (state.owner !== account) continue
       const { registration, requestId, receiptId, enabled, reason, cancelRequestId } = state
-      if (cancelRequestId) this.expireCancel(account, cancelRequestId)
       rows.push({ registration, requestId, receiptId, enabled, pending: state.pending,
         ...(enabled && reason && { reason }), ...(cancelRequestId && { cancelRequestId }) })
     }
@@ -162,7 +161,6 @@ export class Registry {
     const qc = state.cancelRequestId
     let resumed = false
     if (state.pending && qc) {
-      this.expireCancel(account, qc)
       const item = this.#history.get(key(account, qc))
       if (receipt.enabled && checked.has(qc) && item && 'phase' in item && item.phase === 'FINAL' &&
           item.registration === state.registration && item.generation + 1 === state.generation) {
@@ -194,7 +192,6 @@ export class Registry {
   }
 
   #reservation(account: string, { ref, requestId }: CancelPair, generation: number) {
-    this.expireCancel(account, requestId)
     const item = this.#history.get(key(account, requestId))
     const state = this.#states.get(ref)
     const now = this.#now()
@@ -245,8 +242,15 @@ export class Registry {
   }
 
   status(account: string, requestId: string): Lookup {
-    this.expireCancel(account, requestId)
     const item = this.#history.get(key(account, requestId))
+    if (item && 'phase' in item && item.phase === 'RESERVED') {
+      const { registration, generation, expiresAt } = item
+      const currentRegistration = this.#states.get(registration)
+      const site = this.#site
+      return lookup({ site, account, requestId, available: true, owner: account, kind: 'CANCEL',
+        record: { site, requestId, code: 'AWAITING_CLOSE', expiresAt },
+        currentRegistration, generation, registration })
+    }
     if (item && 'phase' in item && item.phase === 'FINAL') {
       const { registration } = item
       const currentRegistration = this.#states.get(registration)

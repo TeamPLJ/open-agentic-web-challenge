@@ -39,6 +39,16 @@ export function solve(x: unknown): Lookup {
       !requestNumber(x.requestId) || r.requestId !== x.requestId) return absent
   const { site, requestId } = x
   const { receiptId, revision, code } = r
+  // An owner-bound reservation proves issuance only.
+  if (x.kind === 'CANCEL' && code === 'AWAITING_CLOSE') {
+    const live = x.currentRegistration
+    if (requestId.startsWith(REPORT_PREFIX) || !exact(r, ['site', 'requestId', 'code', 'expiresAt']) ||
+        !positive(r.expiresAt) || !validRegistration(x.registration) || !record(live) ||
+        live.site !== site || live.owner !== x.account || live.registration !== x.registration ||
+        live.cancelRequestId !== requestId || live.pending !== true || !positive(live.generation) ||
+        live.generation !== x.generation) return absent
+    return { site, requestId, code, expiresAt: r.expiresAt }
+  }
   // A sealed number has no receipt. Check its registration in the current owner's ledger.
   if (code === 'CANCEL_NOT_PROCESSED_FINAL') {
     const live = x.currentRegistration

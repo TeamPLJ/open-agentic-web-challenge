@@ -135,6 +135,9 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
           notices.end(scope);
           return show(title + " · Cancellation confirmed. Receipt " + reply.receiptId);
         }
+        if (settled.history === "AWAITING_CLOSE" && reply.code === "AWAITING_CLOSE")
+          return ask(Date.now() < reply.expiresAt ? "Waiting for cancellation delivery. Do not resend."
+            : "Checking cancellation closure. Do not resend.");
         if (!settled.rejection) return ask("Cancellation pending. Do not resend.");
         rejection = { viewer, reply, sequence: ++sequence };
         return ask("Cancellation was not processed. Check the original protection before a new request.");

@@ -81,6 +81,8 @@ export function isCancelReply(raw: unknown, scope: CancelScope, live: unknown): 
     if (!matchesViewer(scope, live) || !scope.cancelRequestId || !data(raw)) return false;
     if (isLookupFailure(raw)) return true;
     if (raw.site !== scope.site || raw.requestId !== scope.cancelRequestId) return false;
+    if (raw.code === "AWAITING_CLOSE")
+      return exact(raw, ["site", "requestId", "code", "expiresAt"]) && positive(raw.expiresAt);
     if (raw.code === "CANCEL_NOT_PROCESSED_FINAL")
       return exact(raw, ["site", "requestId", "registration", "code"]) &&
         raw.registration === scope.registration;
