@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import type { Versioned } from '../common.ts'
 import type { Report } from '../draft/index.ts'
 import type { Refused } from '../receipts.ts'
 
@@ -19,9 +20,11 @@ export type DeliveryOptions = {
   beforeStore?: (alarm: DeliveryAlarm) => 'TRANSIENT' | 'PERMANENT' | 'UNKNOWN' | undefined
   canClose?: (alarm: DeliveryAlarm) => boolean
 }
-export type Receiving = { phase: 'RECEIVING'; body: Report; alarm: DeliveryAlarm | null }
+// Target metadata and the four fields exist only until first receipt or closure.
+export type ReportTarget = Versioned & { formRevision: number; reportTag: string }
+type Receiving = { target: ReportTarget; phase: 'RECEIVING'; body: Report; alarm: DeliveryAlarm | null }
 export type Delivery =
-  | { phase: 'ISSUED'; alarm: DeliveryAlarm; expired?: boolean }
+  | { phase: 'ISSUED'; target: ReportTarget; alarm: DeliveryAlarm; expired?: boolean }
   | Receiving
   | { phase: 'ACCEPTED' }
   | { phase: 'FINAL'; rejection?: { fingerprint: string; code: Refused } }
@@ -40,8 +43,9 @@ export function owns(state: Delivery, alarm: DeliveryAlarm) {
     current.attempt === alarm.attempt && current.dueAt === alarm.dueAt
 }
 
-export function receive(body: Report, now: number) {
-  return { phase: 'RECEIVING', body, alarm: { requestId: body.requestId, generation: 1, attempt: 1, dueAt: now } } as const
+export function receive(body: Report, target: ReportTarget, now: number) {
+  const alarm = { requestId: body.requestId, generation: 1, attempt: 1, dueAt: now }
+  return { phase: 'RECEIVING', body, target, alarm } as const
 }
 
 // Backoff starts when failure is observed, even if the previous alarm was late.
