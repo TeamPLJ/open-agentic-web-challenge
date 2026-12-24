@@ -62,7 +62,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       if (h.cookie !== undefined || h.authorization !== undefined || h['x-compare-scope'] !== undefined ||
           h['x-demo-view'] !== undefined || (h.origin !== undefined && h.origin !== desk)) return fail(res, 403)
       if (req.method === 'OPTIONS' && (h.origin !== desk || h['access-control-request-method'] !== 'POST' ||
-          String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').some(name =>
+          String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').filter(Boolean).some(name =>
             !['content-type', 'mcp-protocol-version', 'accept', 'x-demo-view'].includes(name.trim()))))
         return fail(res, 403)
     }

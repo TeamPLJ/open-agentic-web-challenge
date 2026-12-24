@@ -104,7 +104,7 @@ for (const name of names) {
   const route = "/" + base + ".network.json";
   writeFileSync(join(folder,"_headers"), [
     "/*", "  Referrer-Policy: no-referrer", "  X-Content-Type-Options: nosniff",
-    "  Content-Security-Policy: frame-ancestors 'none'; base-uri 'none'",
+    "  Content-Security-Policy: object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     ...["/", "/index.html"].flatMap(path => [path,"  Cache-Control: no-cache"]),
     ...["/agent-manifest.json", route].flatMap(path => [path, "  Access-Control-Allow-Origin: *","  Cache-Control: no-cache"]),
     ...(name === "DESK" ? ["/models/*","  Cache-Control: public, max-age=31536000, immutable"] : []), "",
@@ -135,7 +135,7 @@ function wrangler(config, dry) {
 }
 for (const [i, config] of configs.entries()) {
   const env = wrangler(config,true);
-  if (i > 0) await checkWorker(config,sites[names[i]],sites.DESK.origin,env);
+  await checkWorker(config,sites[names[i]],sites.DESK.origin,env);
 }
 json(root + "/build.json",evidence);
 console.log("Checked", root, commit, "No upload during checks.");

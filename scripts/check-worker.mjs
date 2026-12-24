@@ -32,6 +32,14 @@ export async function checkWorker(config, row, desk, env) {
       assert.match(result.headers.get("content-type"),/^application\/json/);
       await result.json();
     }
+    if (row.site === "DESK") {
+      const missing = await probe("/missing.network.json");
+      assert.equal(missing.status,404);
+      assert.doesNotMatch(missing.headers.get("content-type") ?? "",/text\/html/i);
+      assert.equal((await probe("/desk/chat/ui/main.js")).status,200);
+      console.log("Local workerd passed", row.site);
+      return;
+    }
     for (const path of ["/missing.network.json","/_internal/media/harbour.jpg",
       "/_internal/compare/manifest.json","/%5finternal/media/harbour.jpg","//_internal/media/harbour.jpg",
       "/_internal%2fmedia/harbour.jpg","/private/play/VIDEO/51/1","/local/80/state"])

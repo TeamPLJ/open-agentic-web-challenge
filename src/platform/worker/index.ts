@@ -25,7 +25,7 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) 
     res.setHeader('Access-Control-Allow-Headers', allow.join(', '))
   }
   if (request.method === 'OPTIONS') {
-    const names = (h.get('access-control-request-headers') ?? '').toLowerCase().split(',')
+    const names = (h.get('access-control-request-headers') ?? '').toLowerCase().split(',').filter(Boolean)
     if (h.get('access-control-request-method') !== 'POST' ||
         names.some(name => !allow.some(value => value.toLowerCase() === name.trim()))) return res.deny()
     return res.writeHead(204).response()
@@ -60,6 +60,7 @@ async function route(request: Request, env: Env, res: Reply) {
     const html = await asset(env, '/')
     if (!/^text\/html(?:;|$)/i.test(html.headers.get('content-type') ?? '')) return res.deny(404)
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
+    if (request.method === 'HEAD') await html.body?.cancel()
     return res.response(request.method === 'HEAD' ? null : html.body)
   }
 

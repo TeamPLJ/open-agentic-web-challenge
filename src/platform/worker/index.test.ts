@@ -96,6 +96,7 @@ test('credential-free DESK preflight never creates a space or reads an asset', a
     const mcp = path === '/mcp'
     const permit = { origin: desk, 'access-control-request-method': 'POST',
       'access-control-request-headers': mcp ? 'content-type, X-Demo-View' : 'Content-Type, x-compare-scope' }
+    assert.equal((await send(path, { origin: desk, 'access-control-request-method': 'POST' }, 'OPTIONS')).status, 204)
     const response = await send(path, permit, 'OPTIONS')
     assert.equal(response.status, 204)
     assert.equal(response.headers.get('access-control-allow-origin'), desk)
