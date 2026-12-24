@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { positive, type Site } from '../common.ts'
+import { NoticeEvents, type Visibility } from '../notice/events.ts'
+import type { Session } from '../fixtures/catalog.ts'
+import { positive, type Position, type Site } from '../common.ts'
 import { refused, type Refused } from '../receipts.ts'
 import { solve as lookup, type Lookup } from '../status/index.ts'
 import { decide, readArgs, readCancelPair, validReference, type Args, type CancelPair, type Current, type Reply } from './index.ts'
@@ -25,7 +27,7 @@ type Reservation = {
 }
 type Entry = Reservation | ({ fingerprint: string } & ({ reply: Reply } | { code: Refused }))
 type Registration = Current & {
-  generation: number; target?: string; reason?: string; requestId: string; receiptId: string
+  events?: NoticeEvents; generation: number; target?: string; reason?: string; requestId: string; receiptId: string
   pending: boolean; cancelRequestId?: string
 }
 export type CancelCheck = () => 'UNKNOWN' | 'REJECT' | undefined
@@ -109,6 +111,31 @@ export class Registry {
     item.phase = 'FINAL'
     delete item.previousCancel
     state.generation++
+    return true
+  }
+
+  published(target: string, position: Position) {
+    for (const state of this.#states.values())
+      if (state.enabled && state.target === target) state.events?.add(position)
+  }
+
+  claim(account: string, ref: string, generation: number, session: Session, visible: Visibility) {
+    const state = this.#states.get(ref)
+    if (!state || state.owner !== account) return null
+    return state.events?.claim(state, session, generation, this.#now(), visible) ?? null
+  }
+
+  resolveNotice(account: string, ref: string, generation: number, session: Session, id: string, token: string,
+      visible: Visibility, ack: boolean) {
+    const state = this.#states.get(ref)
+    return !!state && state.owner === account &&
+      state.events?.resolve(this.#site, state, session, generation, this.#now(), id, token, visible, ack)
+  }
+
+  withdrawNotices(account: string, ref: string) {
+    const state = this.#states.get(ref)
+    if (!state?.enabled || state.owner !== account || !state.events) return false
+    state.events.discard()
     return true
   }
 
@@ -288,7 +315,7 @@ export class Registry {
       const generation = (target?.generation ?? 0) + 1
       const original = target
         ? { requestId: target.requestId, receiptId: target.receiptId, cancelRequestId: requestId }
-        : { requestId, receiptId: reply.receiptId, target: row!.target, reason: row!.reason }
+        : { requestId, receiptId: reply.receiptId, target: row!.target, reason: row!.reason, events: new NoticeEvents() }
       this.#states.set(number, { ...currentRegistration, generation, pending: false, ...original })
     }
     this.#history.set(id, { fingerprint: digest, reply: { ...reply } })
