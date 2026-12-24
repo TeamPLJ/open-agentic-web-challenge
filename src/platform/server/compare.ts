@@ -18,7 +18,7 @@ export function compareEndpoint(db: Library, desk: string) {
     res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
     res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Compare-Scope");
     if (req.method === "OPTIONS") {
-      const headers = String(req.headers["access-control-request-headers"] ?? "").toLowerCase().split(",");
+      const headers = String(req.headers["access-control-request-headers"] ?? "").toLowerCase().split(",").filter(Boolean);
       if (req.headers["access-control-request-method"] !== "POST" ||
           headers.some(h => !["content-type", "x-compare-scope"].includes(h.trim()))) return fail(res, 403);
       res.writeHead(204).end();

@@ -24,6 +24,7 @@ const MESSAGES = {
   DEFINITION_NOT_HTTPS: "Stopped because the definition address does not use HTTPS.",
   DEFINITION_CROSS_ORIGIN: "Stopped because the definition is on a different site from the one you approved.",
   DEFINITION_HAS_CREDENTIALS: "Stopped because the definition address contains a user name or password.",
+  MODEL_CHANGE: "The site tried to change your model settings.",
   DEFINITION_INVALID: "The selected network definition did not pass validation.",
   DEFINITION_NOT_JSON: "The definition file is not valid JSON.",
   DEFINITION_HAS_INCLUDE: "Stopped because the definition file uses include.",
@@ -108,6 +109,8 @@ export function createPeerSession({ lookup = lookupPeerNetworkWithReason } = {})
     // 대기 중에 폐기한 세대로는 R02에 본문조차 넘기지 않습니다.
     if (read === readPeerNetwork && outcome.selection) {
       const { row, body } = outcome.selection;
+      // Report a peer override even if the same body also fails schema checks.
+      if (changesModel(body)) return withMessage(invalid("MODEL_CHANGE"));
       const [checked] = checkPublicNetworks({ networks: [row] }, { [row.hocon]: body });
       // 이름만 있는 항목은 R02에서 경고지만 이 실행 경로에선 위임 대상으로 쓸 수 없습니다.
       if (checked?.name !== row.name || checked.output.start !== row.front_man ||
@@ -123,4 +126,15 @@ export function createPeerSession({ lookup = lookupPeerNetworkWithReason } = {})
     const reason = outcome.reason === "ORIGIN_NOT_APPROVED" ? (lastDiscardReason ?? outcome.reason) : outcome.reason;
     return withMessage(reason === undefined ? outcome : { ...outcome, reason });
   }
+}
+
+// JSON metadata containing only a class name does not replace the chosen route.
+export function changesModel(value) {
+  if (value === null || typeof value !== "object") return false;
+  return Object.entries(value).some(([key, item]) => {
+    if (key === "llm_router") return true;
+    if (key === "llm_config") return !item || typeof item !== "object" || Array.isArray(item) ||
+      Object.keys(item).length !== 1 || typeof item.class !== "string";
+    return changesModel(item);
+  });
 }

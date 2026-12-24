@@ -11,12 +11,17 @@
     "build:models": "node scripts/build-models.ts",
     "pretest": "node scripts/build-comparison.ts",
     "typecheck": "tsc",
-    "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\""
+    "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\"",
+    "test:local": "node scripts/build-ocr.ts && node scripts/build-chat.ts --local && node scripts/build-comparison.ts && node scripts/local.mjs",
+    "deploy:check": "node scripts/deploy.mjs --check",
+    "deploy": "node scripts/deploy.mjs --publish"
   },
   "devDependencies": {
     "@types/node": "^24",
+    "playwright-core": "1.66.1",
     "sharp": "0.35.2",
-    "typescript": "^5.9"
+    "typescript": "^5.9",
+    "wrangler": "4.177.0"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",

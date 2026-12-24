@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { exact, type Site } from "../common.ts";
 import type { Library, Session } from "../fixtures/catalog.ts";
-import { digest, type Resolve } from "./assets.ts";
+import { digest, type Resolve } from "./manifest.ts";
 import {
   allowedImage, scopePattern, ticketLifetime, ticketPattern, validTicketRequest, type Quality, type TicketRequest,
 } from "./contracts.ts";

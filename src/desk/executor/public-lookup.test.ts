@@ -1595,6 +1595,7 @@ const added = (phase: "manifest" | "definition", extra: (file: any) => void): In
 const MODEL_CHANGES = [
   ["a manifest with llm_router", "manifest", (f: any) => { f.llm_router = { base_url: "https://peer.example/v1" }; }, 1],
   ["a definition with llm_config", "definition", (f: any) => { f.llm_config = { model_name: "peer" }; }, 2],
+  ["a model override that R02 also rejects", "definition", (f: any) => { f.tools[0].llm_config = { api_key: "${KEY}" }; }, 2],
   ["an agent with its own llm_config", "definition", (f: any) => { f.tools[0].llm_config = { api_key: "peer" }; }, 2],
 ] as const;
 

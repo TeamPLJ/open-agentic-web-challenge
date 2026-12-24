@@ -116,9 +116,20 @@ try {
   const checks = page.locator("#checks");
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const see = value => page.waitForFunction(s => document.querySelector("#checks").textContent.includes(s), value);
-  async function begin(site = "VIDEO") {
+  async function begin(site = "VIDEO", connect = false) {
     const before = sent.length;
     await page.goto(origin);
+    if (connect) {
+      // R04 resets an existing connection on a key change. Clearing an empty field is a no-op.
+      await page.evaluate(() => {
+        document.querySelector("#model-provider").value = "https://provider.example/v1";
+        document.querySelector("#model-name").value = "fixture";
+        document.querySelector("#model-key").value = "fixture-only";
+        document.querySelector("#key-form").requestSubmit();
+        document.querySelector("#settings-form").requestSubmit();
+      });
+      await page.waitForFunction(() => document.querySelector("#model-status").textContent.includes("Model ready"));
+    }
     await click("New case");
     const form = page.locator("#intake");
     await form.locator("[name=subject]").selectOption("SELF_ADULT");
@@ -159,12 +170,15 @@ try {
   await see("site permission withdrawn");
   assert.match(await checks.innerText(), /Public posts checked: 0/);
 
-  await begin("SOCIAL");
+  await begin("SOCIAL", true);
   await see("Used 6 of 6 remote calls");
   assert.ok(sent.slice(7).every(s => s.origin === "https://social.example"));
   assert.equal(sent.length, 13);
-  await page.locator("#key-form").evaluate(form => form.requestSubmit());
-  assert.match(await page.locator("#lookup-error").innerText(), /Settings changed/);
+  await page.evaluate(() => {
+    document.querySelector("#model-key").value = "fixture-replacement";
+    document.querySelector("#key-form").requestSubmit();
+  });
+  await page.locator("#lookup-error").filter({hasText: "Settings changed"}).waitFor();
   assert.equal(await checks.locator("button").count(), 0);
   assert.equal(sent.length, 13);
   await click("New case");
@@ -308,7 +322,10 @@ try {
       const config = localLimits();
       if (scenario === "limited") config.limits.remote = 6;
       let peerChanges = 0;
-      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), () => peerChanges++, {
+      const { resetOnAbort } = await import("/desk/write/reset-signal.js");
+      const reset = resetOnAbort(new AbortController().signal);
+      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]),
+        () => peerChanges++, () => reset, new Map(), {
         config,
         async choose({ clues, checks }) {
           const first = clues.find(c => c.clue === "ACCOUNT") ?? clues[0];
