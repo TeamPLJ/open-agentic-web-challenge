@@ -16,7 +16,12 @@ function gate() {
 }
 
 function setup(remaining = 1, restored = false) {
-  const reset = new AbortController();
+  let reset = new AbortController();
+  /** A RESET as the app sees it: the connection in use ends and the next one has its own signal (#111). */
+  function reconnect() {
+    reset.abort();
+    reset = new AbortController();
+  }
   const usage = purposeUsage(false, () => true, 1);
   const scope = { caseId: "C1", account: "U1", site: "VIDEO" as const, session: "S1",
     registration: "Z1", requestId: "QP1", receiptId: "RP1" };
@@ -55,7 +60,7 @@ function setup(remaining = 1, restored = false) {
     assert.deepEqual(flow.attempts(), []);
     assert.ok(!stages().includes("submission"));
   };
-  return { flow, live, input, reservations, sent, reset, prepare, stages, unsent, usage };
+  return { flow, live, input, reservations, sent, reset, reconnect, prepare, stages, unsent, usage };
 }
 
 test("no number without consent, an active exact QP1/RP1, a valid tab and a current selection", () => {
@@ -145,6 +150,18 @@ test("withdrawal, RESET, superseded approval and altered display cannot reserve 
     assert.equal(reservations.length, 0);
     unsent();
   }
+});
+
+test("a consent from before a RESET cannot cancel over the new connection; a new consent can (#111)", async () => {
+  const { flow, prepare, reconnect, reservations, sent, unsent } = setup();
+  const draft = prepare();
+  reconnect();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(await flow.approve(draft), stopped);
+  assert.equal(reservations.length, 0);
+  unsent();
+  assert.equal((await flow.approve(prepare())).state, "SENT");
+  assert.equal(sent.length, 1);
 });
 
 test("reservation returned after withdrawal or RESET is released once even after approve has stopped", async () => {
