@@ -9,8 +9,8 @@ import type { ConfigureModel } from "./types.ts";
 export type RouterChecks = {
   /** Whether the default inference service can be used. */
   defaultAvailable: boolean;
-  /** Whether the browser can call the visitor's provider itself. */
-  direct: boolean;
+  /** Whether the browser can call the visitor's provider itself, fixed or asked for the address. */
+  direct: boolean | ((provider: string) => boolean);
 };
 
 export function connectRouter({ defaultAvailable, direct }: RouterChecks): ConfigureModel {
@@ -18,7 +18,7 @@ export function connectRouter({ defaultAvailable, direct }: RouterChecks): Confi
     const result = decideModelRoute({
       mode: settings.mode,
       defaultAvailable,
-      direct,
+      direct: typeof direct === "function" ? direct(settings.provider ?? "") : direct,
       keyReady: Boolean(readKey()),
       provider: settings.provider ?? "",
       model: settings.model ?? "",

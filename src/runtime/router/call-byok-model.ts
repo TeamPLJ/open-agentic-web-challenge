@@ -51,7 +51,7 @@ const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
  * A provider given without a scheme is an HTTPS one, never a path on this site.
  * Nothing is returned where the key would travel unencrypted to another machine.
  */
-function completionsUrl(provider: string): string | undefined {
+export function completionsUrl(provider: string): string | undefined {
   const url = new URL(provider.includes("://") ? provider : `https://${provider}`);
   if (url.protocol !== "https:" && !(url.protocol === "http:" && LOOPBACK.has(url.hostname))) return undefined;
   url.pathname = `${url.pathname.replace(/\/+$/, "")}/chat/completions`;

@@ -10,7 +10,7 @@ npm run desk                 # http://127.0.0.1:4320 (다른 포트: node script
 
 R04의 판정은 `connect-router.ts`로 연결했어요. R05는 아직이라 `ui/fake-agent.ts`가 대신하고, 모델은 부르지 않아요.
 
-화면은 `ui/main.ts`에서 `defaultAvailable: true`, `direct: true`를 시연 값으로 넣어요. 기본 엔드포인트도, 브라우저 직접 호출 확인도 아직 없어요. 실제 모델을 연결하기 전에 확인한 값으로 바꿔야 해요.
+화면은 개인 키(BYOK)만 받아요. 배포한 기본 추론 주소가 없어서 `ui/main.ts`는 `defaultAvailable: false`를 넣어요. `direct`는 `provider-checks.ts`가 주소로 판단해요(`https`, 또는 로컬의 `http`). 제공자가 브라우저 호출(CORS)을 허용하는지는 실제 호출을 연결한 뒤에야 알 수 있어요. Anthropic 주소를 입력하면 입력란 옆에 안내를 보여 줘요.
 
 ## R04 연결
 

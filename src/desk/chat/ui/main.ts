@@ -1,4 +1,5 @@
 import { connectRouter } from "../connect-router.ts";
+import { canCallDirectly } from "../provider-checks.ts";
 import { createChatSession } from "../session.ts";
 import { chatPanel } from "./chat-panel.ts";
 import { errorPanel } from "./error-panel.ts";
@@ -8,9 +9,9 @@ import { investigationPanel } from "./investigation-panel.ts";
 import { reportPanel } from "./report-panel.ts";
 import { settingsPanel } from "./settings-panel.ts";
 
-// Demo values, checked by nobody: no default endpoint is deployed yet and the fake agent
-// calls no model. Before a real one is connected, both have to come from a real check.
-const configureModel = connectRouter({ defaultAvailable: true, direct: true });
+// No default endpoint is deployed, so there is none to use. The fake agent calls no model, so
+// `direct` is judged from the address alone: whether the provider allows the call is not known.
+const configureModel = connectRouter({ defaultAvailable: false, direct: canCallDirectly });
 const session = createChatSession({ runAgent, configureModel });
 const investigation = investigationPanel(new Map());
 const draws = [chatPanel, errorPanel, settingsPanel, reportPanel, investigation, lifecycle].map((panel) => panel(session, redraw));
