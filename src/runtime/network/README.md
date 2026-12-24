@@ -33,12 +33,22 @@
 | `front` | 공개 목록의 `front_man` 그대로 |
 | `agents` | 정의 `tools[]` 항목 중 `class`·`toolbox`가 없는 것의 `name` (검사기와 같은 분류, 순서·중복 그대로) |
 | `tools` | 정의 `tools[]` 항목 중 `class`(코드 도구)나 `toolbox`(툴박스 도구)가 있는 것의 `name` |
-| `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로). 정의의 `links`(이름 → 주소)나 `link_slots`에 선언한 심볼은 해석하지 않고 뺍니다 |
-| `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름. MCP 주소는 제외(경로가 비었거나 경로에 `mcp` 조각이 있음, 주소에 `//mcp.`나 `.mcp.`가 있음) |
+| `references` | 모든 항목의 `tools` 목록에 적힌 내부 이름 (순서·중복 그대로). [심볼](#linksjson-심볼)은 넣지 않습니다 |
+| `peers` | `"/이름"` 참조와 `https://…/이름` 참조의 네트워크 이름. 주소를 찾은 [심볼](#linksjson-심볼)도 참조 순서대로 넣습니다. MCP 주소는 제외(경로가 비었거나 경로에 `mcp` 조각이 있음, 주소에 `//mcp.`나 `.mcp.`가 있음) |
 | `resolved` | 정의가 있고, 어디에도 `${`·파일을 가리키는 include·`llm_info_file`·`toolbox_info_file`·도구 목록의 서버 파일 경로(`/a/b.hocon`)·어디에 있든 `file:` 주소 값이 없으면 `true` |
 | `code` | `tools[]` 항목 중 하나라도 `class`가 있으면 `true` |
 
 `networks`는 입력에 넣지 않습니다. R03의 `network`, `definition`은 자리만 남겼습니다(`from-public-list.mjs` 머리말).
+
+## links.json 심볼
+
+협력 네트워크를 이름으로 부르는 참조입니다. `checkPublicNetworks(result, definitions, links)`의 `links`는 R01이 넘긴 `links.json`의 `networks`이며 명세 입력 7칸은 바뀌지 않습니다.
+
+1. 정의의 에이전트·도구 이름이면 내부 참조입니다.
+2. 주소는 `links.json`의 그 네트워크 항목, 정의의 `links` 순으로 찾습니다.
+3. 전체 `http(s)` 주소면 그 주소를 직접 적은 것처럼 처리합니다. 협력 이름은 주소의 마지막 조각이라 심볼과 다를 수 있습니다.
+4. 전체 주소가 아니거나 `link_slots`에만 있으면 통과시키되 `peers`에 넣지 않습니다.
+5. 어디에도 없거나 이름 규칙에 어긋나면 거절합니다.
 
 ## 판정 규칙
 
@@ -51,7 +61,7 @@
 ## 파일
 
 - `objects.mjs`, `judge.mjs`, `from-public-list.mjs`, `schema.mjs`, `index.mjs`: 브라우저와 Node 공용, import는 같은 폴더 파일만
-- `site.mjs`: Node 전용 연결 코드. `checkSitePublicList(url)` → `checkPublicNetworks(result, definitions)`. R01 `index.mjs`가 `node:url`을 가져와 브라우저에서 import되지 않습니다. 실행: `node src/runtime/network/site.mjs <HTTPS 주소> [--origin <다른 출처>]`. 표준 출력은 네트워크별 명세 출력만이고, 거절 사유와 경고는 `<네트워크> <FAIL|WARN> <규칙> <위치>` 줄로 표준 오류에 냅니다. R01 문제 기록의 `detail`(fetch 오류 문장)은 주소 속 계정 정보가 실릴 수 있어 내지 않습니다
+- `site.mjs`: Node 전용 연결 코드. `checkSitePublicList(url)` → `checkPublicNetworks(result, definitions, links)`. R01 `index.mjs`가 `node:url`을 가져와 브라우저에서 import되지 않습니다. 실행: `node src/runtime/network/site.mjs <HTTPS 주소> [--origin <다른 출처>]`. 표준 출력은 네트워크별 명세 출력만이고, 거절 사유와 경고는 `<네트워크> <FAIL|WARN> <규칙> <위치>` 줄로 표준 오류에 냅니다. R01 문제 기록의 `detail`(fetch 오류 문장)은 주소 속 계정 정보가 실릴 수 있어 내지 않습니다
 - `network.test.ts`: 저장소의 `npm test`가 `test/*.test.mjs`를 함께 돌리게 하는 진입 파일
 
 ## 시험
@@ -88,7 +98,6 @@ node --test "src/runtime/network/test/*.test.mjs"
 
 - `allow`나 방향 값이 객체가 아님 (`allow.not_object`)
 - MCP 서술자의 `tools`가 문자열 배열이 아님 (`mcp.tools`)
-- `links.json`에만 있고 정의의 `links`·`link_slots`에 선언하지 않은 심볼 (`reference.undeclared`)
 
 매니페스트가 선언한 사이트 동작 이름은 검사기가 받지만, R01이 넘기는 값에 없어 R02는 위 접두사로만 알아봅니다. 접두사가 없는 이름은 `reference.undeclared`로 거절합니다.
 
@@ -98,7 +107,7 @@ node --test "src/runtime/network/test/*.test.mjs"
 2. `llm_config.class`는 실행 코드로 세지 않고, `commondefs`가 남아 있어도 미전개로 보지 않습니다.
 3. `available`은 정의에 적힌 협력 사이트 전부입니다. 실제 지원 여부는 R03 연결 뒤 걸러야 합니다.
 4. `peers`에 같은 이름이 여러 번 오면 `available`에는 한 번만 내고 경고와 함께 통과시킵니다. 이름만 같은 다른 사이트(`peer.name_shared`)는 `available`만으로 구분할 수 없어 R03이 `peerRefs`의 주소를 봐야 합니다.
-5. links.json에만 있고 정의의 `links`·`link_slots`에 선언하지 않은 심볼은 선언되지 않은 참조로 거절합니다. 받으려면 R01이 links.json을 함께 넘겨야 합니다. 통과한 심볼도 주소를 해석하지 않아 `available`에는 들어가지 않습니다.
+5. 방문자가 주소 없는 심볼을 직접 잇는 기능(규격의 caller-owned binding)은 없습니다.
 6. 사이트 동작은 명세에 이름 형식이 없어 거절합니다. 허용하려면 형식을 먼저 정해야 합니다.
 7. `lookup_profile` 같은 플랫폼 도구를 정의에 어떻게 적을지: 툴박스 도구(`toolbox`)로 적으면 `tools`에 들어가고, MCP 서술자로 적으면 `tools`·`references` 밖에서 처리됩니다. 시험은 두 모양 모두 통과합니다.
 8. 진입 에이전트에 지시문이 없으면 거절합니다. 검사기보다 엄격한 선택 중 하나입니다.

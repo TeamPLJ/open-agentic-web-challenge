@@ -43,7 +43,7 @@ function findWarnings(definition, input, peerRefs) {
   return problems;
 }
 
-// R01이 넘긴 두 값(result, definitions)으로 네트워크마다 판정합니다.
+// R01이 넘긴 값(result, definitions, links)으로 네트워크마다 판정합니다. links는 없어도 됩니다.
 // 스키마 검증(지시문·허용 규칙·입출력 스키마)과 판정 함수(명세 입력 7칸)를 모두 통과해야 합니다.
 // 반환 [{ name, output, peerRefs, problems }]
 //   output    명세 출력 그대로: { start, available } 또는 { state: "INVALID" }
@@ -52,8 +52,8 @@ function findWarnings(definition, input, peerRefs) {
 //             스키마 검증의 위치는 정의 JSON 기준(tools[0].allow),
 //             판정 함수의 위치는 입력 7칸 기준(input.agents[2])이며 처음 어긴 규칙 하나입니다.
 // R01이 배포 오류면 판정할 네트워크가 없으므로 빈 배열입니다.
-export function checkPublicNetworks(result, definitions) {
-  return fromPublicList(result, definitions).map(({ name, front_man, definition, input, peerRefs }) => {
+export function checkPublicNetworks(result, definitions, links) {
+  return fromPublicList(result, definitions, links).map(({ name, front_man, definition, input, peerRefs }) => {
     const schema = checkDefinitionSchema(definition, { front: front_man });
     const judged = checkNetworkDefinition(input);
     const output = schema.valid ? judged : { state: "INVALID" };

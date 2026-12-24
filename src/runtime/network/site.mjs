@@ -13,12 +13,13 @@ import { checkSitePublicList } from "../public/index.mjs";
 import { checkPublicNetworks } from "./index.mjs";
 
 export async function checkSiteNetworks(url, options = {}) {
-  const { result, problems, definitions } = await checkSitePublicList(url, options);
+  const { result, problems, definitions, links, warnings } = await checkSitePublicList(url, options);
   // R01의 detail은 fetch 오류 문장이라 계정 정보가 든 주소가 그대로 실릴 수 있어 넘기지 않습니다.
   return {
     publicList: result,
     problems: problems.map(({ detail, ...problem }) => problem),
-    networks: checkPublicNetworks(result, definitions),
+    warnings: warnings.map(({ detail, ...warning }) => warning),
+    networks: checkPublicNetworks(result, definitions, links),
   };
 }
 
@@ -37,7 +38,8 @@ async function main(argv) {
     process.stderr.write(USAGE);
     return 2;
   }
-  const { publicList, problems, networks } = await checkSiteNetworks(url, options);
+  const { publicList, problems, warnings, networks } = await checkSiteNetworks(url, options);
+  for (const warning of warnings) process.stderr.write(`경고: ${JSON.stringify(warning)}\n`);
   if (!("networks" in publicList)) {
     process.stderr.write("R01 배포 오류: 판정할 네트워크가 없습니다.\n");
     for (const problem of problems) process.stderr.write(`배포 오류 원인: ${JSON.stringify(problem)}\n`);

@@ -23,6 +23,22 @@ describe("R01 → R02 연결 (가짜 사이트)", () => {
     ]);
   });
 
+  test("links.json의 심볼이 available까지 이어지고, 읽기 경고는 따로 낸다", async () => {
+    const definition = virtualDeskDefinition();
+    const planner = definition.tools.find((entry) => entry.name === "Planner");
+    (planner.tools ??= []).push("transit");
+    const files = { "/agent-manifest.json": MANIFEST, "/desk.network.json": definition,
+      "/links.json": { version: 1, networks: { DESK: { transit: "https://peer.example/agents/transit" } } } };
+    const linked = await checkSiteNetworks(ORIGIN, { fetchImpl: createFakeFetch(files).fetchImpl });
+    assert.deepEqual(linked.networks[0].output, { start: "Intake", available: ["SOCIAL", "VIDEO", "transit"] });
+    assert.deepEqual(linked.warnings, []);
+
+    files["/links.json"] = [];
+    const broken = await checkSiteNetworks(ORIGIN, { fetchImpl: createFakeFetch(files).fetchImpl });
+    assert.deepEqual(broken.networks[0].output, { state: "INVALID" });
+    assert.deepEqual(broken.warnings.map((warning) => warning.kind), ["bad-links"]);
+  });
+
   test("R01이 매니페스트를 거절하면(같은 네트워크 이름 두 번) 정의를 넘기지 않고 R02 결과 없음", async () => {
     const twice = { networks: [MANIFEST.networks[0], MANIFEST.networks[0]] };
     const { fetchImpl } = createFakeFetch({ "/agent-manifest.json": twice, "/desk.network.json": virtualDeskDefinition() });

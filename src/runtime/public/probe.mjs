@@ -17,6 +17,7 @@ import { MAX_NETWORKS } from "./judge.mjs";
 
 export const DEFAULT_PROBE_ORIGIN = "https://r01-probe.invalid";
 export const MANIFEST_FILE = "agent-manifest.json";
+export const LINKS_FILE = "links.json";
 // 대회 검사기와 같은 한도: 리디렉션 5번까지.
 export const MAX_REDIRECTS = 5;
 
@@ -147,8 +148,28 @@ async function readPublicJson(url, { origin, fetchImpl, maxRedirects, allowLoopb
   return { ok: false, https: true, problem: { kind: "too-many-redirects", url: redactUrl(url) } };
 }
 
+// links.json은 협력 네트워크 이름을 주소에 잇는 선택 파일입니다 (규격 §3). 대회 검사기처럼 없거나 읽지 못해도
+// 배포 오류로 보지 않고 빈 값으로 둡니다. 없는 것(404)은 알리지 않고, 읽지 못한 것은 warnings에 남깁니다.
+// 읽었는데 키가 들어 있으면 다른 공개 파일처럼 배포 오류입니다 (규격 F1).
+async function readLinks(manifestUrl, options, problems, warnings) {
+  const file = await readPublicJson(new URL(LINKS_FILE, manifestUrl).href, options);
+  if (!file.ok) {
+    if (file.problem.status !== 404) warnings.push(file.problem);
+    return {};
+  }
+  if (file.secret) {
+    problems.push({ kind: "secret-in-public-file", url: redactUrl(file.finalUrl) });
+    return {};
+  }
+  if (!isPlainObject(file.data) || !isPlainObject(file.data.networks)) {
+    warnings.push({ kind: "bad-links", url: redactUrl(file.finalUrl) });
+    return {};
+  }
+  return file.data.networks;
+}
+
 // 사이트 주소나 매니페스트 주소를 받아 판정 함수 입력을 만듭니다.
-// 반환 { input: { networks, https, cors }, problems: [...] }
+// 반환 { input: { networks, https, cors }, problems, definitions, links, warnings }
 export async function probeSite(
   siteOrManifestUrl,
   {
@@ -165,6 +186,8 @@ export async function probeSite(
   // R02는 원격 정의를 직접 내려받지 않으므로 이 값을 넘겨받아 씁니다.
   // 키가 외부 값(hocon)이므로 "__proto__" 같은 키가 와도 안전하도록 프로토타입 없는 객체를 씁니다.
   const definitions = Object.create(null);
+  const warnings = [];
+  let links = {};
   let https = true;
   let cors = true;
 
@@ -221,9 +244,10 @@ export async function probeSite(
       seen.set(definitionUrl, definition.ok ? definition.data : undefined);
       if (definition.ok) definitions[hocon] = definition.data;
     }
+    if (networks.length > 0) links = await readLinks(manifest.finalUrl, options, problems, warnings);
   }
 
-  return { input: { networks, https, cors }, problems, definitions };
+  return { input: { networks, https, cors }, problems, definitions, links, warnings };
 }
 
 // 사이트 주소만 주면 그 아래의 agent-manifest.json을 읽습니다.
