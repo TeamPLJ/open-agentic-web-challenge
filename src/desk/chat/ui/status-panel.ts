@@ -98,6 +98,8 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
     if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend. If the delivery window is open, wait until it ends before using your one recheck."));
+    if (restored && state.history === "NOT_FOUND" && !state.directCheck)
+      line.append(note("If you used a different account, sign in with the original one and reopen the file for your remaining recheck."));
     if (state.history === "LOOKUP_FAILED") line.append(note("The site could not check this number."));
     if (state.directCheck) {
       line.append(note("Check this original number directly on the site. No further attempts here."));
@@ -144,7 +146,7 @@ export function reportRows(options: Options) {
     });
     const saved = saveCaseFile({ caseId: first.caseId, entries });
     if (!("file" in saved) || !entries.length) return;
-    area.append(note(CASE_FILE_COPY.saveNotice + " Without this file, closing the tab loses these numbers."),
+    area.append(note(CASE_FILE_COPY.saveNotice + " Save before closing the tab, ending the investigation or starting another one. These numbers cannot be recovered automatically."),
       button(CASE_FILE_COPY.saveButton, () => downloadCaseFile(saved.file, window)));
   }
   return { draw, save, value: (pair: CaseRequest) => rows.get(key(pair))?.value(),

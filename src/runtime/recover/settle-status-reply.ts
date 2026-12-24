@@ -116,10 +116,14 @@ export function settleStatusReply(input: SettleInput): SettleResult {
     isAttempt(attempt) &&
     isReplyToAttempt(reply, attempt) &&
     (!delivery || (fields.report === true && registration === undefined &&
+      previous !== "PENDING" && previous !== "NEED_INFO" &&
+      !(previous === "RECEIVING" && reply.code === "AWAITING_CLOSE") &&
       Object.keys(reply).length === (reply.code === "AWAITING_CLOSE" ? 4 : 3) &&
       (reply.code !== "AWAITING_CLOSE" || (Number.isSafeInteger(reply.expiresAt) && reply.expiresAt! > 0)))) &&
     (registration === undefined || (isText(registration) && isAboutRegistration(reply, attempt, registration)));
   const settled = settleHistory(previous, verified ? reply.code : undefined);
+  if (registration === undefined && fields.report === true && (previous === "NEED_INFO" || previous === "AWAITING_CLOSE"))
+    return { ...settled, autoCheck: false };
   if (registration === undefined) return settled;
 
   // A list that could not be read is left out, so a caller storing the result does not overwrite its own.

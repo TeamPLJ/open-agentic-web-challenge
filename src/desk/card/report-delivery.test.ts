@@ -39,6 +39,8 @@ test("only report status can close an unconfirmed attempt, late unknown cannot r
   const done = reportReply(pair, receiving, final)!;
   assert.equal(done.entry.rejectCode, "NOT_ACCEPTED_FINAL");
   assert.deepEqual(mergeEntry([done.entry], entry), [done.entry]);
+  assert.equal(reportReply(pair, done, receipt), undefined);
+  assert.equal(mergeEntry([done.entry], receipt as Entry), undefined);
   assert.equal(reportReply(pair, {entry:receipt as Entry}, final), undefined);
   const sent = reportCase({caseId:"C6", entries:[done.entry], attempts:[attempt]}, [], []);
   assert.ok("report" in sent);
@@ -79,4 +81,16 @@ test("only an explicit one-time check may follow NEED_INFO or an outstanding iss
   }
   assert.equal("action" in planStatusCheck({...plan, report:true, history:"RECEIVING"}), true);
   assert.equal("state" in planStatusCheck({...plan, report:true, history:"NOT_ACCEPTED_FINAL"}), true);
+});
+
+test("R11 does not regress verified reports or restart an expired auto-check", () => {
+  const waiting = { ...pair, code: "AWAITING_CLOSE", expiresAt: 120000 };
+  for (const history of ["PENDING", "NEED_INFO", "RECEIVING"] as const) {
+    for (const reply of history === "RECEIVING" ? [waiting] : [waiting, { ...pair, code: "RECEIVING" }, { ...pair, code: "NOT_ACCEPTED_FINAL" }])
+      assert.deepEqual(settleStatusReply({ history, attempt, report: true, reply }), { history, autoCheck: false, holdSubmit: true });
+  }
+  for (const history of ["AWAITING_CLOSE", "NEED_INFO"] as const)
+    assert.equal(settleStatusReply({ history, attempt, report: true, reply: receipt }).autoCheck, false);
+  assert.equal(reportReply(pair, undefined, { ...receipt, revision: 2, code: "NEED_INFO", service: "VIDEO",
+    postId: "51", missing: ["ageAtCreation"] }), undefined);
 });

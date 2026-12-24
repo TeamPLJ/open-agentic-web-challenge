@@ -135,7 +135,8 @@ export function mergeEntry(entries: Entry[], next: Entry): Entry[] | undefined {
   if (stored.receiptId !== undefined && next.receiptId !== undefined && next.receiptId !== stored.receiptId) {
     return undefined;
   }
-  if (stored.rejectCode === "NOT_ACCEPTED_FINAL" && next.revision === 0) return entries;
+  if (stored.rejectCode === "NOT_ACCEPTED_FINAL")
+    return next.revision === 0 && next.receiptId === undefined ? entries : undefined;
   if (stored.code === "UNKNOWN_OUTCOME" && next.rejectCode === "NOT_ACCEPTED_FINAL")
     return entries.with(index, next);
   const reopened = stored.code === "REJECTED" && next.code === "UNKNOWN_OUTCOME";

@@ -13,8 +13,10 @@ const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
 const lost = process.argv.includes("--lost");
+const closed = process.argv.includes("--closed");
+let alarmTime;
 const supplement = process.argv.includes("--supplement");
-const delivery = supplement || lost || process.argv.includes("--report");
+const delivery = supplement || closed || lost || process.argv.includes("--report");
 const reports = [];
 const statusReads = [];
 const peers = new Map();
@@ -108,6 +110,8 @@ async function forward(route) {
       assert.deepEqual(payload, { postId: "51", formId: "Y1", category: "NCII", requestId: payload.requestId });
       assert.match(payload.requestId, /^RQ_/);
       reports.push(payload);
+      if (closed && reports.length === 1)
+        return route.fulfill({status: 412, json: {error: "CHANGED"}});
     }
   } else if (method === "POST") {
     assert.equal(pathname, "/local/80/session");
@@ -173,7 +177,7 @@ try {
   for (const [origin, site, mcp] of [[weave, "SOCIAL", socialMcp], [frame, "VIDEO", videoMcp]]) {
     let inbox;
     const peer = createSite(site, 80, desk, mcp, db => {
-      const route = attachInbox(db);
+      const route = attachInbox(db, { now: () => alarmTime ?? Date.now() });
       inbox = route.inbox;
       return route;
     });
@@ -292,63 +296,90 @@ try {
     const send = first.getByRole("button", { name: "Approve and send demo report" });
     assert.equal(reports.length, 0);
     await send.evaluate(button => { button.click(); button.click(); });
-    await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
-    assert.equal(statusReads.length, 0);
-    const downloading = page.waitForEvent("download");
-    await click("Save case file");
-    const download = await downloading;
-    const chunks = [];
-    for await (const chunk of await download.createReadStream()) chunks.push(chunk);
-    const buffer = Buffer.concat(chunks);
-    const file = JSON.parse(buffer.toString());
-    assert.deepEqual(file, {version:1, caseId:file.caseId, requests:[{site:"VIDEO", requestId:reports[0].requestId}]});
-    const change = (revision, transition, missing = []) => {
-      const inbox = peers.get(frame).inbox;
-      const { receiptId } = inbox.original("U1", reports[0].requestId).current;
-      const state = inbox.change({ identity:"OPERATOR", epoch:1 }, { receiptId, revision, transition, missing });
-      assert.equal(state.code, transition);
-    };
-    if (supplement) change(1, "NEED_INFO", ["timeRange"]);
-    await click("Allow one status check");
-    await page.waitForFunction(() => document.querySelector("[data-request]")?.textContent.includes("Receipt confirmed") &&
-      !document.querySelector("[data-request]")?.textContent.includes("Checking…"));
-    assert.deepEqual(statusReads, [{path:"/local/80/work/status", id:reports[0].requestId}]);
-    if (supplement) {
-      await area.getByText(/No new answers needed/).waitFor();
-      assert.equal(await area.locator("[data-request] form").count(), 0);
-      for (const [revision, next] of [[2,"PENDING"], [3,"RESOLVED"]]) {
-        change(revision, next);
-        assert.equal(statusReads.length, revision - 1);
-        await click("Allow one status check");
-        await area.getByText(new RegExp("Receipt confirmed · " + next)).waitFor();
-        assert.equal(await area.getByText(/Supplement requested/).count(), 0);
-        assert.equal(reports.length, 1);
+    if (closed) {
+      await area.getByText(/Outcome unknown/).waitFor();
+      await field("VIDEO/52", "timeRange").fill("00:35");
+      await click("Allow up to 3 checks, 15 seconds apart");
+      await area.getByText(/Waiting for delivery/).waitFor();
+      assert.equal(await field("VIDEO/52", "timeRange").inputValue(), "00:35");
+      assert.equal(await area.getByText("Review a new draft").count(), 0);
+      const { inbox } = peers.get(frame);
+      const alarm = inbox.deliveryAlarms().find(item => item.requestId === reports[0].requestId);
+      alarmTime = alarm.dueAt;
+      inbox.runDelivery(alarm);
+      alarmTime = undefined;
+      await click("Allow one status check");
+      await click("Review a new draft");
+      await send.waitFor();
+      assert.equal(reports.length, 1);
+      assert.equal(inbox.original("U1", reports[0].requestId), undefined);
+      await send.click();
+      await area.getByText(/Receipt confirmed/).waitFor();
+      assert.equal(reports.length, 2);
+      assert.notEqual(reports[0].requestId, reports[1].requestId);
+      assert.equal(inbox.original("U1", reports[1].requestId).current.code, "PENDING");
+      assert.equal(statusReads.length, 2);
+      console.log("PASS Awaiting closure → final non-receipt → fresh approval and new number. One receipt.");
+    } else await checkSavedReport();
+    async function checkSavedReport() {
+      await area.getByText(lost ? /Outcome unknown/ : /Receipt confirmed/).waitFor();
+      assert.equal(statusReads.length, 0);
+      const downloading = page.waitForEvent("download");
+      await click("Save case file");
+      const download = await downloading;
+      const chunks = [];
+      for await (const chunk of await download.createReadStream()) chunks.push(chunk);
+      const buffer = Buffer.concat(chunks);
+      const file = JSON.parse(buffer.toString());
+      assert.deepEqual(file, {version:1, caseId:file.caseId, requests:[{site:"VIDEO", requestId:reports[0].requestId}]});
+      const change = (revision, transition, missing = []) => {
+        const inbox = peers.get(frame).inbox;
+        const { receiptId } = inbox.original("U1", reports[0].requestId).current;
+        const state = inbox.change({ identity:"OPERATOR", epoch:1 }, { receiptId, revision, transition, missing });
+        assert.equal(state.code, transition);
+      };
+      if (supplement) change(1, "NEED_INFO", ["timeRange"]);
+      await click("Allow one status check");
+      await page.waitForFunction(() => document.querySelector("[data-request]")?.textContent.includes("Receipt confirmed") &&
+        !document.querySelector("[data-request]")?.textContent.includes("Checking…"));
+      assert.deepEqual(statusReads, [{path:"/local/80/work/status", id:reports[0].requestId}]);
+      if (supplement) {
+        await area.getByText(/No new answers needed/).waitFor();
+        assert.equal(await area.locator("[data-request] form").count(), 0);
+        for (const [revision, next] of [[2,"PENDING"], [3,"RESOLVED"]]) {
+          change(revision, next);
+          assert.equal(statusReads.length, revision - 1);
+          await click("Allow one status check");
+          await area.getByText(new RegExp("Receipt confirmed · " + next)).waitFor();
+          assert.equal(await area.getByText(/Supplement requested/).count(), 0);
+          assert.equal(reports.length, 1);
+        }
+        assert.equal(await area.getByRole("button", {name:"Allow one status check"}).count(), 0);
+        console.log("PASS NEED_INFO → PENDING → RESOLVED. Fresh consent, no repeat question or additional report.");
       }
-      assert.equal(await area.getByRole("button", {name:"Allow one status check"}).count(), 0);
-      console.log("PASS NEED_INFO → PENDING → RESOLVED. Fresh consent, no repeat question or additional report.");
+      await click("Withdraw Frame preparation");
+      await click("Allow Frame preparation");
+      assert.equal(await first.count(), 0);
+      assert.equal(await field("VIDEO/51", "consent").count(), 0);
+      assert.equal(reports.length, 1);
+      assert.ok((await area.innerText()).includes(reports[0].requestId));
+      await click("Check an existing request");
+      const upload = area.getByLabel("Open a case file");
+      const load = data => upload.setInputFiles({ name:"case-file.json", mimeType:"application/json", buffer:data });
+      await load(Buffer.from(JSON.stringify({...file, active:true})));
+      await area.getByText(/Invalid case file/).waitFor();
+      await load(buffer);
+      const consent = area.getByRole("button", {name:"Allow one status check"});
+      await consent.waitFor();
+      assert.equal(statusReads.length, supplement ? 3 : 1);
+      await consent.click();
+      await area.getByText(/Receipt confirmed/).waitFor();
+      assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
+      assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
+      assert.equal(reports.length, 1);
+      assert.deepEqual(errors, []);
+      console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
     }
-    await click("Withdraw Frame preparation");
-    await click("Allow Frame preparation");
-    assert.equal(await first.count(), 0);
-    assert.equal(await field("VIDEO/51", "consent").count(), 0);
-    assert.equal(reports.length, 1);
-    assert.ok((await area.innerText()).includes(reports[0].requestId));
-    await click("Check an existing request");
-    const upload = area.getByLabel("Open a case file");
-    const load = data => upload.setInputFiles({ name:"case-file.json", mimeType:"application/json", buffer:data });
-    await load(Buffer.from(JSON.stringify({...file, active:true})));
-    await area.getByText(/Invalid case file/).waitFor();
-    await load(buffer);
-    const consent = area.getByRole("button", {name:"Allow one status check"});
-    await consent.waitFor();
-    assert.equal(statusReads.length, supplement ? 3 : 1);
-    await consent.click();
-    await area.getByText(/Receipt confirmed/).waitFor();
-    assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
-    assert.deepEqual(statusReads.at(-1), {path:"/local/80/work/restore-status", id:reports[0].requestId});
-    assert.equal(reports.length, 1);
-    assert.deepEqual(errors, []);
-    console.log("PASS Frame 51 double click, one send. 52 held.", lost ? "412 retained number" : "Receipt confirmed");
   } else await checkDrafts();
 
   async function checkDrafts() {

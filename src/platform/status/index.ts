@@ -13,6 +13,11 @@ export type DeliveryStatus = { site: Site; requestId: string } & (
 )
 export type Lookup = Status | Registration | DeliveryStatus | { code: 'NOT_FOUND' | 'LOOKUP_FAILED' }
 
+export function validMissing(site: Site, service: unknown, missing: unknown[]) {
+  return serviceAt(site, service) && missing.length > 0 && new Set(missing).size === missing.length &&
+    fields[service].some(form => missing.every(k => typeof k === 'string' && form.includes(k)))
+}
+
 const fields = {
   VIDEO: [required('Y1', 'SYNTHETIC')],
   PROFILE: [required('F1', 'NCII'), required('F2', 'IMPERSONATION')],
@@ -55,8 +60,7 @@ export function solve(x: unknown): Lookup {
     if (!serviceAt(site, service) || !validId(postId) || revision < 2 ||
         !Array.isArray(r.missing) || !r.missing.length) return absent
     const missing = Array.from(r.missing)
-    if (new Set(missing).size !== missing.length ||
-        !fields[service].some(form => missing.every(k => form.includes(k)))) return absent
+    if (!validMissing(site, service, missing)) return absent
     return { ...base, code, service, postId, missing }
   }
   if (code === 'PENDING' || code === 'RESOLVED' || code === 'DECLINED' || code === 'NO_ACTION')

@@ -92,7 +92,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   function changed() { queueMicrotask(() => { if (!closed) draw(running); }); }
   const reports = reportFlow({ remaining: runtime?.reportLimit ?? 12, usage: ledger.purposes,
     availableMs: ledger.remainingMs, resetSignal, changed });
-  const statuses = reportRows({sessions, peer: runtime?.siteWindow, usage:ledger.purposes, restored:false, changed});
+  const deliveries = node("div");
+  function updateDeliveries() {
+    queueMicrotask(() => { if (!closed && deliveries.isConnected) showDeliveries(); });
+  }
+  const statuses = reportRows({ sessions, peer: runtime?.siteWindow, usage: ledger.purposes,
+    restored: false, changed: updateDeliveries });
   const book = draftBook(desk, {
     occupied: reports.occupied,
     number: channel && (async (view, signal) => {
@@ -130,6 +135,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   function showDeliveries() {
+    deliveries.replaceChildren();
     const attempts = reports.attempts().filter(row => {
       const { site, account } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") return false;
@@ -203,9 +209,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             void prepare(site, true);
           }));
       }
-      area.append(line);
+      deliveries.append(line);
     }
-    statuses.save(area, attempts);
+    statuses.save(deliveries, attempts);
   }
 
   function draw(busy: boolean) {
@@ -215,6 +221,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const { list, questions } = book.review();
     const attempts = reports.attempts();
     area.hidden = !list.length && !attempts.length;
+    area.append(deliveries);
     showDeliveries();
     if (area.hidden) return;
     area.append(node("h3", "Prepare reports"), node("p",
