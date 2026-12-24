@@ -2,7 +2,7 @@ import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import { handleChat } from "../handle-chat.ts";
 import { NO_ROUTE } from "../no-route.ts";
 import type { CallerRoute, ChatStore, Settings } from "../types.ts";
-import { cancelCalls } from "./clear.ts";
+import { cancelCalls, endConnection } from "./clear.ts";
 import { showCallFailure, showState } from "./show-state.ts";
 
 /** Every reader given so far is spent with it. */
@@ -43,6 +43,7 @@ function reset(store: ChatStore, keepNewKey: boolean): void {
   if (keepNewKey) spendReaders(store);
   else dropKey(store);
   interrupt(store);
+  endConnection(store);
   delete store.setUp;
   delete store.route;
   store.view.replies = [];
@@ -84,6 +85,8 @@ export async function saveSettings(store: ChatStore, settings: unknown): Promise
   const settingsChanged = isChange(store, output.settings);
   const keyReplaced = isKeyReplaced(store, output.settings);
   if (settingsChanged || !isSame(store.settings, output.settings)) interrupt(store);
+  // R04 will answer RESET. A write does not wait for that answer to be held back.
+  if (settingsChanged) endConnection(store);
   moveTo(store, output.settings.provider);
   // What R04 answered before is not true of the new settings.
   store.view.model = null;

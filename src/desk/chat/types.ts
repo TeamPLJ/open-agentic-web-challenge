@@ -1,6 +1,7 @@
 /** Names shared by the chat contract, the session and the screen (D17). */
 
 import type { ReportOutput } from "../card/report.ts";
+import type { ResetSignal } from "../write/send-write.ts";
 
 export type Stop = { state: "STOP"; calls: 0 };
 
@@ -112,6 +113,8 @@ export type ChatStore = {
   route?: CallerRoute;
   /** One for each call to R05 still on its way. */
   calls: Set<AbortController>;
+  /** Aborted and replaced when the settings or key in use change, or the tab is cleared. */
+  connection: AbortController;
 };
 
 export type ChatSession = {
@@ -122,5 +125,7 @@ export type ChatSession = {
   saveKey(key: string): Promise<void>;
   showReport(input: unknown): void;
   clear(): void;
+  /** The write path's RESET signal for the connection in use now. */
+  resetSignal(): ResetSignal;
   view(): ChatView;
 };

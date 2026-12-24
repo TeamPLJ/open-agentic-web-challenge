@@ -9,12 +9,22 @@ export function cancelCalls(store: ChatStore): void {
 }
 
 /**
+ * Fires the reset signal of the connection in use and starts a new one. A write that holds
+ * the old signal is not sent, or is cancelled if it is on its way.
+ */
+export function endConnection(store: ChatStore): void {
+  store.connection.abort();
+  store.connection = new AbortController();
+}
+
+/**
  * Forgets everything this tab holds. Answers still on their way are dropped: each action
  * compares `epoch` with the one it started in. A provider's own copy is not reached.
  */
 export function clear(store: ChatStore): void {
   store.epoch += 1;
   cancelCalls(store);
+  endConnection(store);
   delete store.setUp;
   delete store.key;
   delete store.provider;
