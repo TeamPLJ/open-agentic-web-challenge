@@ -142,9 +142,10 @@ function channel(t: TestContext, answer: () => unknown, reads = 6) {
   network.tools[0].tools[0].url = origin + "/mcp";
   t.mock.method(globalThis, "fetch", async (url: string) => {
     fetches.push(url);
+    const reply = (file: unknown) => Object.defineProperty(Response.json(file), "url", { value: url });
     if (url === origin + "/agent-manifest.json")
-      return Response.json({ networks: [{ name: "SOCIAL", front_man: "SocialAgent", hocon: "social.network.json" }] });
-    if (url === origin + "/social.network.json") return Response.json(network);
+      return reply({ networks: [{ name: "SOCIAL", front_man: "SocialAgent", hocon: "social.network.json" }] });
+    if (url === origin + "/social.network.json") return reply(network);
     throw Error("unexpected address");
   });
   const target = {

@@ -2,8 +2,9 @@
 // 진입점(index.mjs)은 상태를 저장하지 않으므로, 살아 있는 승인은 여기서만 기억합니다.
 // 브라우저에서 import할 수 있게 Node 전용 API를 쓰지 않습니다.
 
-import { lookupPeerNetworkWithReason } from "./index.mjs";
-import { stop } from "./outcome.mjs";
+import { checkPublicNetworks } from "../network/index.mjs";
+import { lookupPeerNetworkWithReason, readPeerNetwork } from "./index.mjs";
+import { invalid, stop } from "./outcome.mjs";
 import { REDIRECT_MESSAGE } from "./redirect.mjs";
 
 // 형식 오류는 동의나 설정이 바뀐 것이 아니라서 승인을 그대로 둡니다.
@@ -23,6 +24,7 @@ const MESSAGES = {
   DEFINITION_NOT_HTTPS: "Stopped because the definition address does not use HTTPS.",
   DEFINITION_CROSS_ORIGIN: "Stopped because the definition is on a different site from the one you approved.",
   DEFINITION_HAS_CREDENTIALS: "Stopped because the definition address contains a user name or password.",
+  DEFINITION_INVALID: "The selected network definition did not pass validation.",
   DEFINITION_NOT_JSON: "The definition file is not valid JSON.",
   DEFINITION_HAS_INCLUDE: "Stopped because the definition file uses include.",
   DEFINITION_HTTP_ERROR: "Stopped because the site did not return the definition file.",
@@ -58,44 +60,67 @@ export function createPeerSession({ lookup = lookupPeerNetworkWithReason } = {})
       approveCalls += 1;
       if (approval?.origin === origin) return;
       discard("ORIGIN_CHANGED");
-      approval = { origin, discardReason: null };
+      approval = { origin, generation: approveCalls, discardReason: null };
       lastDiscardReason = null;
+    },
+    // 목록과 정의를 같은 승인 세대에 묶습니다. 같은 출처에 다시 동의해도 옛 목록은 폐기합니다.
+    capture(origin) {
+      const current = approval;
+      return () => current !== null && current.origin === origin && current === approval;
     },
     withdrawConsent: () => discard("CONSENT_WITHDRAWN"),
     changeSettings: () => discard("SETTINGS_CHANGED"),
 
-    async lookup(input, options = {}) {
-      const approvalAtStart = approval;
-      const approveCallsAtStart = approveCalls;
-      const coveredByApproval = approvalAtStart !== null && input?.origin === approvalAtStart.origin;
-      // 살아 있는 승인이 없으면 입력에 남은 approved를 믿지 않습니다.
-      const guarded = coveredByApproval || typeof input?.approved !== "string" ? input : { ...input, approved: "" };
-      const changed = () => coveredByApproval && approval !== approvalAtStart;
-
-      // 요청 직전에 승인이 살아 있는지 한 번 더 봅니다.
-      const send = options.request ?? globalThis.fetch;
-      const request = async (...args) => {
-        if (changed()) throw new Error("approval discarded");
-        return send(...args);
-      };
-
-      let outcome;
-      try {
-        outcome = await lookup(guarded, { ...options, request });
-      } catch (error) {
-        if (!changed()) throw error;
-      }
-      if (changed()) return withMessage(stop(approvalAtStart.discardReason));
-
-      // 늦게 끝난 조회의 결과로 그 조회가 시작한 뒤의 승인을 폐기하지 않습니다.
-      if (approveCalls === approveCallsAtStart) {
-        if (outcome.reason === "NO_CONSENT") discard("CONSENT_WITHDRAWN");
-        else if (outcome.reason === "COOKIES_REQUESTED") discard("SETTINGS_CHANGED");
-        else if (!coveredByApproval && !INPUT_ERRORS.includes(outcome.reason)) discard("ORIGIN_CHANGED");
-      }
-
-      const reason = outcome.reason === "ORIGIN_NOT_APPROVED" ? (lastDiscardReason ?? outcome.reason) : outcome.reason;
-      return withMessage(reason === undefined ? outcome : { ...outcome, reason });
-    },
+    lookup: (input, options) => run(lookup, input, options),
+    validatedLookup: (input, options) => run(readPeerNetwork, input, options),
   };
+
+  async function run(read, input, options = {}) {
+    const approvalAtStart = approval;
+    const approveCallsAtStart = approveCalls;
+    const coveredByApproval = approvalAtStart !== null && input?.origin === approvalAtStart.origin;
+    // 살아 있는 승인이 없으면 입력에 남은 approved를 믿지 않습니다.
+    const guarded = coveredByApproval || typeof input?.approved !== "string" ? input : { ...input, approved: "" };
+    const changed = () => coveredByApproval && approval !== approvalAtStart;
+
+    // 요청 직전에 승인이 살아 있는지 한 번 더 봅니다.
+    const send = options.request ?? globalThis.fetch;
+    const request = async (...args) => {
+      if (changed()) throw new Error("approval discarded");
+      return send(...args);
+    };
+
+    let outcome;
+    try {
+      outcome = await read(guarded, { ...options, request });
+    } catch (error) {
+      if (!changed()) throw error;
+    }
+    if (changed()) return withMessage(stop(approvalAtStart.discardReason));
+
+    // 늦게 끝난 조회의 결과로 그 조회가 시작한 뒤의 승인을 폐기하지 않습니다.
+    if (approveCalls === approveCallsAtStart) {
+      if (outcome.reason === "NO_CONSENT") discard("CONSENT_WITHDRAWN");
+      else if (outcome.reason === "COOKIES_REQUESTED") discard("SETTINGS_CHANGED");
+      else if (!coveredByApproval && !INPUT_ERRORS.includes(outcome.reason)) discard("ORIGIN_CHANGED");
+    }
+
+    // 대기 중에 폐기한 세대로는 R02에 본문조차 넘기지 않습니다.
+    if (read === readPeerNetwork && outcome.selection) {
+      const { row, body } = outcome.selection;
+      const [checked] = checkPublicNetworks({ networks: [row] }, { [row.hocon]: body });
+      // 이름만 있는 항목은 R02에서 경고지만 이 실행 경로에선 위임 대상으로 쓸 수 없습니다.
+      if (checked?.name !== row.name || checked.output.start !== row.front_man ||
+          checked.problems.some(problem => problem.rule === "instructions.missing")) {
+        return withMessage(invalid("DEFINITION_INVALID"));
+      }
+      return {
+        result: outcome.result,
+        verified: { ...outcome.selection, start: checked.output.start, generation: approvalAtStart.generation,
+          current: () => approval === approvalAtStart },
+      };
+    }
+    const reason = outcome.reason === "ORIGIN_NOT_APPROVED" ? (lastDiscardReason ?? outcome.reason) : outcome.reason;
+    return withMessage(reason === undefined ? outcome : { ...outcome, reason });
+  }
 }

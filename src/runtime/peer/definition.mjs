@@ -2,7 +2,7 @@
 
 /**
  * @param {Response} response 리디렉션이 아닌 정의 파일 응답
- * @returns {Promise<{ state: "STOP" | "INVALID", reason: string } | undefined>} 통과하면 undefined
+ * @returns {Promise<{ state: "STOP" | "INVALID", reason: string } | { body: unknown }>}
  */
 export async function checkDefinition(response) {
   // 404·500 같은 응답의 본문은 정의 파일이 아니라 읽지 않습니다.
@@ -10,8 +10,9 @@ export async function checkDefinition(response) {
   const text = await response.text();
   // include는 다른 파일을 끌어오는 HOCON 토큰입니다. JSON에서는 키로만 남을 수 있어 모든 깊이의 키를 봅니다.
   let included = false;
+  let body;
   try {
-    JSON.parse(text, (key, value) => {
+    body = JSON.parse(text, (key, value) => {
       included ||= key === "include";
       return value;
     });
@@ -19,4 +20,5 @@ export async function checkDefinition(response) {
     return { state: "INVALID", reason: "DEFINITION_NOT_JSON" };
   }
   if (included) return { state: "INVALID", reason: "DEFINITION_HAS_INCLUDE" };
+  return { body };
 }

@@ -1,6 +1,6 @@
 import { exact, record, serviceAt, validAlias, validId, type Site, type Obj } from "../../platform/common.ts";
 import type { LookupFailure } from "../../runtime/engine/next-action.ts";
-import { checkPublicNetworks } from "../../runtime/network/index.mjs";
+import { checkPublicList } from "../../runtime/public/judge.mjs";
 import { createPeerSession } from "../../runtime/peer/session.mjs";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
 import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
@@ -25,10 +25,14 @@ const invalid = () => new PeerError("ERROR");
 const modelChange = () => new PeerError("MODEL_CHANGE",
   "This site tried to change your model or key settings. Your settings are unchanged and calls to this site have stopped.");
 
-/** Whether `key` is at any depth: a network or one of its agents can each name a model. */
-export function hasKey(value: unknown, key: string): boolean {
+// Class metadata alone is inert. Never forward a peer's model, router or keys.
+function changesModel(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
-  return Object.hasOwn(value, key) || Object.values(value).some(item => hasKey(item, key));
+  return Object.entries(value).some(([key, item]) => {
+    if (key === "llm_router") return true;
+    if (key === "llm_config") return !exact(item, ["class"]) || typeof item.class !== "string";
+    return changesModel(item);
+  });
 }
 
 function propertiesMatch(input: unknown, site: Site, names: string[]) {
@@ -46,21 +50,87 @@ function propertiesMatch(input: unknown, site: Site, names: string[]) {
   });
 }
 
-export function validatedAgent(networks: Obj[], hocon: string, definition: unknown, site: Site, mcpUrl: string): Agent {
-  const [checked] = checkPublicNetworks({ networks }, { [hocon]: definition });
-  if (!checked || !("start" in checked.output) || checked.output.start !== networks[0].front_man ||
-      !record(definition) || !Array.isArray(definition.tools) || definition.tools.length !== 1) throw invalid();
+function validatedAgent(start: string, definition: unknown, site: Site, mcpUrl: string): Agent {
+  if (!record(definition) || !Array.isArray(definition.tools) || definition.tools.length !== 1) throw invalid();
   const [agent] = definition.tools;
   const descriptor = agent?.tools?.[0];
   const schema = agent?.function?.parameters;
-  if (agent?.name !== networks[0].front_man || typeof agent.instructions !== "string" ||
+  if (agent?.name !== start || typeof agent.instructions !== "string" ||
       !Array.isArray(agent.tools) || agent.tools.length !== 1 || descriptor?.url !== mcpUrl ||
       !Array.isArray(descriptor.tools) || !descriptor.tools.every(known) ||
       new Set(descriptor.tools).size !== descriptor.tools.length || schema?.type !== "object" ||
       schema.additionalProperties !== false || !propertiesMatch(schema.properties, site, ["service", "postId", "alias"])) {
     throw invalid();
   }
-  return agent;
+  return { name: start, instructions: agent.instructions, tools: [{ url: mcpUrl, tools: [...descriptor.tools] }] };
+}
+
+export function checkResponse(response: Response, url: string, mode: RequestMode | undefined) {
+  if (response.redirected || response.type === "opaque" || response.type === "opaqueredirect" ||
+      response.url !== url) throw invalid();
+  // Successful, readable CORS-mode fetch. The browser hides ACAO from JS.
+  const https = new URL(response.url).protocol === "https:";
+  const cors = mode === "cors" && response.type !== "error";
+  if (!https || !cors) throw invalid();
+  return { https, cors };
+}
+
+/** Both callers use mode: cors and checkResponse before handing a readable file to R01.
+ * Do not accept manifest claims about HTTPS, CORS or the destination of the next fetch. */
+export function approvedDefinition(site: Site, origin: string, signal: AbortSignal) {
+  if (!URL.canParse(origin) || new URL(origin).origin !== origin || new URL(origin).protocol !== "https:") throw invalid();
+  const peer = createPeerSession();
+  peer.approve(origin);
+  const current = peer.capture(origin);
+  const active = () => current() && !signal.aborted;
+  const hocon = site.toLowerCase() + ".network.json";
+  const front = site === "SOCIAL" ? "SocialAgent" : "VideoAgent";
+  let networks: Obj[] = [];
+
+  function manifest({ raw, https, cors }: { raw: string; https: boolean; cors: boolean }) {
+    if (!active()) throw new PeerError("WITHDRAWN");
+    const file: unknown = JSON.parse(raw);
+    if (!record(file)) throw invalid();
+    if (changesModel(file)) throw modelChange();
+    const list = checkPublicList({ networks: file.networks, https, cors });
+    if (!("networks" in list)) throw invalid();
+    const entry = list.networks.find((row: Obj) => row.name === site);
+    if (!entry || entry.front_man !== front || entry.hocon !== hocon) throw invalid();
+    networks = list.networks;
+  }
+
+  async function read(load: (url: string) => Promise<string>) {
+    if (!active()) throw new PeerError("WITHDRAWN");
+    let failure: unknown;
+    const outcome = await peer.validatedLookup({ networks, requested: site, consent: true, cookies: false,
+      origin, approved: origin, redirect: "" }, {
+      request: async (url: URL) => {
+        if (!active() || url.href !== origin + "/" + hocon) throw invalid();
+        try {
+          const raw = await load(url.href);
+          if (!active()) throw new PeerError("WITHDRAWN");
+          return new Response(raw);
+        } catch (error) {
+          failure = error;
+          throw error;
+        }
+      },
+    });
+    if (!active()) throw new PeerError("WITHDRAWN");
+    if (failure !== undefined && (!(failure instanceof TypeError) || !("message" in outcome))) throw failure;
+    if (!("verified" in outcome)) throw new PeerError("ERROR", "message" in outcome ? outcome.message : undefined);
+    const { row, url, body, start, current } = outcome.verified;
+    if (!current() || row.name !== site || start !== front || outcome.verified.origin !== origin ||
+        url !== origin + "/" + hocon) throw invalid();
+    if (changesModel(body)) throw modelChange();
+    return validatedAgent(start, body, site, origin + "/mcp");
+  }
+
+  return { manifest, read, active, discard(settings: boolean) {
+    if (settings) peer.changeSettings();
+    else peer.withdrawConsent();
+    networks = [];
+  } };
 }
 
 function availableTools(agent: Agent, site: Site, tools: unknown): Tool[] {
@@ -118,24 +188,20 @@ export async function bounded<T>(lifetime: AbortSignal, ledger: ReadLedger,
  * source of addresses. Returned URLs and tool names never decide where to send. */
 export function createPublicPeer(site: Site, origin: string, signal: AbortSignal, ledger: ReadLedger,
   authorized: () => boolean, canStart: () => boolean) {
-  const peer = createPeerSession();
-  peer.approve(origin);
+  const definition = approvedDefinition(site, origin, signal);
   const delegate = origin + "/" + site;
   const mcpUrl = origin + "/mcp";
-  const hocon = site.toLowerCase() + ".network.json";
-  const front = site === "SOCIAL" ? "SocialAgent" : "VideoAgent";
-  let networks: Obj[] = [];
   let agent: Agent | undefined;
   let available: Tool[] | undefined;
   let completed = 0;
   let preparing: Promise<void> | undefined;
 
   function check() {
-    if (signal.aborted || !authorized()) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
+    if (!definition.active() || !authorized()) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
   }
 
   async function exchange(phase: Setup | "tools/call", url: string, body?: string) {
-    const init: RequestInit = { credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer",
+    const init: RequestInit = { mode: "cors", credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer",
       cache: "no-store", method: body ? "POST" : "GET", body };
     if (body) init.headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream",
       ...(phase === "initialize" ? {} : { "MCP-Protocol-Version": protocol }) };
@@ -143,6 +209,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       init.signal = timeout;
       let pending!: Promise<Response>;
       const send = () => {
+        check();
         pending = fetch(url, init);
         if (body) ledger.transfer(new TextEncoder().encode(body).length, 0);
       };
@@ -152,7 +219,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
         if (!canStart() || !ledger.remote(phase, site, delegate, send)) throw new PeerError("WITHDRAWN");
       }
       const response = await pending;
-      if (response.redirected || response.type === "opaqueredirect" || response.url !== url) throw invalid();
+      const checked = checkResponse(response, url, init.mode);
       if (response.status === 429) throw new PeerError("RATE_LIMIT", "This site has limited requests. Try again later.");
       if (response.status === 403) throw new PeerError("SITE_DENIED", "This site declined the request.");
       const notification = phase === "notifications/initialized";
@@ -164,13 +231,13 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       ledger.transfer(0, bytes.byteLength);
       check();
       if (bytes.byteLength > 1_048_576 || (notification && bytes.byteLength !== 0)) throw invalid();
-      return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      return { ...checked, raw: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
     }, phase !== "tools/call");
   }
 
   async function rpc(method: Method, params?: Obj): Promise<Obj> {
     const id = method === "notifications/initialized" ? undefined : crypto.randomUUID();
-    const raw = await exchange(method, mcpUrl, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
+    const { raw } = await exchange(method, mcpUrl, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     if (id === undefined) return {};
     const reply: unknown = JSON.parse(raw);
     // Only a rejection bound to this page call is conclusive. An arbitrary
@@ -184,44 +251,13 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     return reply.result;
   }
 
-  async function definition() {
-    let raw: string | undefined;
-    let failure: unknown;
-    const outcome = await peer.lookup({ networks, requested: site, consent: true, cookies: false,
-      origin, approved: origin, redirect: "" }, {
-      request: async (url: URL) => {
-        if (url.href !== origin + "/" + hocon) throw invalid();
-        try {
-          raw = await exchange("definition", url.href);
-          // R03 consumes the verified bytes. R02 examines the same file, without a second GET.
-          return new Response(raw);
-        } catch (error) {
-          failure = error;
-          throw error;
-        }
-      },
-    });
-    if (failure !== undefined && (!(failure instanceof TypeError) || !("message" in outcome))) throw failure;
-    if (!("network" in outcome.result) || outcome.result.network !== site || raw === undefined) {
-      throw new PeerError("ERROR", "message" in outcome ? outcome.message : undefined);
-    }
-    const file: unknown = JSON.parse(raw);
-    if (hasKey(file, "llm_config")) throw modelChange();
-    return validatedAgent(networks, hocon, file, site, mcpUrl);
-  }
-
   async function prepare() {
     while (completed < phases.length) {
       check();
       const phase = phases[completed];
       if (phase === "manifest") {
-        const manifest = JSON.parse(await exchange(phase, origin + "/agent-manifest.json"));
-        if (record(manifest) && Object.hasOwn(manifest, "llm_router")) throw modelChange();
-        const entry = manifest?.networks?.[0];
-        if (!Array.isArray(manifest?.networks) || manifest.networks.length !== 1 ||
-            entry?.name !== site || entry.front_man !== front || entry.hocon !== hocon) throw invalid();
-        networks = manifest.networks;
-      } else if (phase === "definition") agent = await definition();
+        definition.manifest(await exchange(phase, origin + "/agent-manifest.json"));
+      } else if (phase === "definition") agent = await definition.read(async url => (await exchange(phase, url)).raw);
       else if (phase === "initialize") {
         const init = await rpc(phase, { protocolVersion: protocol, capabilities: {},
           clientInfo: { name: "Victim Desk", version: "1.0.0" } });
@@ -241,12 +277,12 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     preparing ??= prepare().finally(() => { preparing = undefined; });
     await preparing;
     check();
-    return { agent: agent!, available: available!, mcpUrl };
+    return { agent: structuredClone(agent!), available: [...available!], mcpUrl, origin };
   }
 
   // Only invoked inside runWithdrawableRead's synchronous send callback.
   function accepts(name: string, args: Record<string, unknown>) {
-    if (!known(name) || !available?.includes(name) || signal.aborted) return false;
+    if (!known(name) || !available?.includes(name) || !definition.active() || !authorized()) return false;
     if (name === pageTool) return pageRequest(args);
     return name === "lookup_profile" ? exact(args, ["alias"]) && validAlias(args.alias) :
       exact(args, ["service", "postId"]) && serviceAt(site, args.service) && validId(args.postId);
@@ -265,9 +301,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     supports: (name: Tool) => available === undefined || available.includes(name),
     next: (): Setup | "tools/call" => phases[completed] ?? "tools/call",
     discard: (settings: boolean) => {
-      if (settings) peer.changeSettings();
-      else peer.withdrawConsent();
-      networks = [];
+      definition.discard(settings);
       agent = available = undefined;
       completed = 0;
     } };

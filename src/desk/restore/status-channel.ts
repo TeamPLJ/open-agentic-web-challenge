@@ -1,5 +1,5 @@
-import { record, type Site } from "../../platform/common.ts";
-import { hasKey, validatedAgent } from "../executor/public-peer.ts";
+import type { Site } from "../../platform/common.ts";
+import { approvedDefinition, checkResponse } from "../executor/public-peer.ts";
 import { siteOrigin } from "../executor/public-lookup.ts";
 import type { SiteWindow } from "../drafting/preview.ts";
 import type { Context } from "../investigation/investigation.ts";
@@ -11,23 +11,23 @@ export type LoginMap = ReadonlyMap<Site, StatusLogin>;
 type Prepare = (stage: "manifest" | "definition") => boolean;
 export async function verifySite(site: Site, signal: AbortSignal, prepare: Prepare) {
   const origin = siteOrigin(site);
-  async function get(path: string) {
-    const response = await fetch(origin + path, { signal, credentials: "omit", cache: "no-store",
-      redirect: "error", referrerPolicy: "no-referrer" });
-    if (!response.ok) throw Error();
-    return response.json();
+  const definition = approvedDefinition(site, origin, signal);
+  async function get(url: string) {
+    signal.throwIfAborted();
+    const init: RequestInit = { signal, mode: "cors", credentials: "omit", cache: "no-store",
+      redirect: "error", referrerPolicy: "no-referrer" };
+    const response = await fetch(url, init);
+    const checked = checkResponse(response, url, init.mode);
+    if (response.status !== 200 ||
+        response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") throw Error();
+    const bytes = await response.arrayBuffer();
+    if (bytes.byteLength > 1_048_576) throw Error();
+    return { ...checked, raw: new TextDecoder("utf-8", { fatal: true }).decode(bytes) };
   }
   if (!prepare("manifest")) throw Error();
-  const manifest = await get("/agent-manifest.json");
-  const hocon = site.toLowerCase() + ".network.json";
-  const entry = manifest?.networks?.[0];
-  if (!record(manifest) || hasKey(manifest, "llm_router") || !Array.isArray(manifest.networks) ||
-      manifest.networks.length !== 1 || entry?.hocon !== hocon || entry.name !== site ||
-      entry.front_man !== (site === "SOCIAL" ? "SocialAgent" : "VideoAgent")) throw Error();
+  definition.manifest(await get(origin + "/agent-manifest.json"));
   if (!prepare("definition")) throw Error();
-  const definition = await get("/" + hocon);
-  if (hasKey(definition, "llm_config")) throw Error();
-  validatedAgent(manifest.networks, hocon, definition, site, origin + "/mcp");
+  await definition.read(async url => (await get(url)).raw);
 }
 
 export async function statusChannel(peer: SiteWindow, login: StatusLogin, site: Site, restored: boolean,
