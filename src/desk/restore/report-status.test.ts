@@ -346,3 +346,65 @@ test("reopening a file in this tab cannot reset NOT_FOUND or LOOKUP_FAILED limit
     }
   }
 });
+
+test("reference reads exclude restore, timers, reserved report numbers and report histories before opening", async () => {
+  const reference = "PROTECT";
+  for (const changes of [
+    { restored: true }, { current: () => ({ ...original, requestId: "RQ_123" }) },
+    { reference: "HASH" as const }, // VIDEO
+    ...(["PENDING", "NEED_INFO", "RECEIVING", "AWAITING_CLOSE"] as const).map(history => ({ history })),
+  ]) {
+    const f = fixture([], { reference, ...changes });
+    assert.equal(await f.check("manual"), false);
+    assert.deepEqual(f.usage.report().entries, []);
+  }
+  const f = fixture([], { reference });
+  for (const mode of ["enable", "auto"] as const) assert.equal(await f.check(mode), false);
+  assert.deepEqual(f.usage.report().entries, []);
+});
+
+test("only the original site's revision-one P15 shape for this purpose can settle a reference", async () => {
+  const current = () => ({ ...original, site: "SOCIAL" as const });
+  const hash = { ...resolved, site: "SOCIAL", revision: 1 };
+  const protect = { ...hash, registration: "Z9", enabled: false };
+  for (const reference of ["HASH", "PROTECT"] as const) {
+    const reply = reference === "HASH" ? hash : protect;
+    for (const invalid of [
+      reference === "HASH" ? protect : hash, { ...reply, site: "VIDEO" }, { ...reply, requestId: "other" },
+      { ...reply, owner: "U2" }, { ...reply, receiptId: "bad id" }, { ...reply, revision: 2 },
+      { ...reply, code: "PENDING" }, { ...reply, code: "DECLINED" }, { ...reply, code: "NO_ACTION" },
+      { ...need, site: "SOCIAL" }, { ...hash, registration: "Z1" }, { ...protect, enabled: 1 },
+      { ...protect, registration: "R1" }, { ...protect, generation: 1 }, { ...absent, stored: 0 },
+      { code: "INVALID", stored: 0 }, { ...failed, requestId: reply.requestId }, null,
+      ...["RECEIVING", "AWAITING_CLOSE", "NOT_ACCEPTED_FINAL"].map(code =>
+        ({ site: "SOCIAL", requestId: pair.requestId, code, ...(code === "AWAITING_CLOSE" && { expiresAt: 10 }) })),
+    ]) {
+      const f = fixture([invalid, reply], { reference, current });
+      assert.equal(await f.check("manual"), false, JSON.stringify(invalid));
+      assert.deepEqual(f.accepted, []);
+      assert.equal(f.view().history, "UNKNOWN");
+      assert.ok(f.view().holdSubmit);
+      assert.ok(await f.check("manual"));
+      assert.deepEqual(f.accepted, [reply]);
+      assert.equal(f.view().history, "RESOLVED");
+      assert.equal(f.view().holdSubmit, false);
+      assert.equal(await f.check("manual"), false);
+      assert.deepEqual(f.sent, [pair.requestId, pair.requestId]);
+    }
+  }
+});
+
+test("reference lookup failures keep R11 manual limits and never create an automatic window", async () => {
+  for (const failure of [failed, absent]) {
+    const f = fixture([failure, failure], { reference: "PROTECT" });
+    assert.ok(await f.check("manual"));
+    assert.equal(f.view().history, failure.code);
+    assert.equal(f.view().autoCheck, false);
+    assert.equal(await f.check("enable"), false);
+    assert.ok(await f.check("manual"));
+    assert.ok(f.view().directCheck);
+    assert.ok(f.view().holdSubmit);
+    assert.equal(await f.check("manual"), false);
+    assert.deepEqual(f.sent, [pair.requestId, pair.requestId]);
+  }
+});

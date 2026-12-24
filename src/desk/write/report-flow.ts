@@ -3,41 +3,48 @@ import { validSite } from "../../platform/common.ts";
 import { approveDraft } from "../approval/approve-draft.ts";
 import { resetOnAbort } from "./reset-signal.ts";
 import {
-  sendWrite, type Approval, type Attempt, type GrantRecord, type ReportBody, type ResetSignal, type WriteResult,
+  sendWrite, type Approval, type Attempt, type GrantRecord, type Material, type HashBody, type ProtectBody, type ReportBody, type ResetSignal, type WriteResult,
 } from "./send-write.ts";
 
-type Options = {
+export type Options = {
   remaining: number;
   usage: ReturnType<typeof import("../executor/purpose-usage.ts").purposeUsage>;
   availableMs: () => number;
   resetSignal: () => ResetSignal;
   changed?: () => void;
 };
-type Read = () => { approval: Approval; grantRecord: GrantRecord; signal: AbortSignal; expiresAt: number; space?: number } | undefined;
-type Open = (signal: AbortSignal) => Promise<((body: ReportBody) => Promise<unknown>) | undefined>;
-type Entry = { space?: number; attempt: Attempt; body: ReportBody; result?: Exclude<WriteResult, { state: "STOP" }> };
+type Read = () => { approval: Approval; grantRecord: GrantRecord; signal: AbortSignal; expiresAt: number; space?: number; material?: Material; checkedAt?: string } | undefined;
+type ReferenceBody = HashBody | ProtectBody;
+type Open<B> = (signal: AbortSignal) => Promise<((body: B) => Promise<unknown>) | undefined>;
+type Entry<B> = { space?: number; attempt: Attempt; body: B; result?: Exclude<WriteResult, { state: "STOP" }> };
 
 function stop(): WriteResult {
   return { state: "STOP", attempted: false, calls: 0 };
 }
 
 // D12 returns fresh, exact copies. Never hold a mutable book binding across the window check.
-function snapshot(read: Read) {
+function snapshot<B extends ReportBody | ReferenceBody>(read: Read, accepts: (body: Approval['body']) => body is B) {
   let value: ReturnType<Read>;
   try { value = read(); } catch { return; }
   if (!value || value.signal.aborted || !Number.isSafeInteger(value.expiresAt) || Date.now() >= value.expiresAt) return;
   const { approval, grantRecord, signal, expiresAt } = value;
   const { binding, body, once } = approval;
-  if (binding.action !== "report" || binding.purpose !== "REPORT") return;
+  if (!body || typeof body !== "object" || !accepts(body)) return;
   if ("account" in grantRecord && grantRecord.account !== binding.account) return;
   if ("session" in grantRecord && grantRecord.session !== binding.session) return;
   const checked = approveDraft({ approved: once, binding, body, grantRecord, postVersion: binding.version,
     active: grantRecord.active, sent: false, restored: false });
-  if (!("once" in checked) || "kind" in checked.body) return;
+  if (!("once" in checked)) return;
+  const copy = checked.body;
+  if ("kind" in copy && copy.kind !== "HASH" && copy.kind !== "PROTECT") return;
+  const draft = "kind" in copy ? { ...copy, kind: copy.kind as "HASH" | "PROTECT" } : copy;
+  if (!accepts(draft)) return;
+  if ("kind" in draft && (!value.material || !value.checkedAt)) return;
   // D12 checked case, grant id, active status and the empty request list.
   const grantScope = JSON.stringify([grantRecord.sites, grantRecord.purposes,
     "account" in grantRecord && grantRecord.account, "session" in grantRecord && grantRecord.session]);
-  return { approval: { once: checked.once, binding: checked.binding, body: checked.body },
+  return { approval: { once: checked.once, binding: checked.binding, body: draft },
+    material: value.material, checkedAt: value.checkedAt,
     grantRecord, grantScope, signal, expiresAt, space: value.space };
 }
 
@@ -47,6 +54,16 @@ function sameFields<T extends object>(a: T, b: T) {
 
 /** One flow per case tab. Only the approval click may enter submit. */
 export function reportFlow(options: Options) {
+  return writeFlow(options, (body): body is ReportBody => !("kind" in body));
+}
+
+export function referenceWrites(options: Options) {
+  return writeFlow(options, (body): body is ReferenceBody =>
+    "kind" in body && (body.kind === "HASH" || body.kind === "PROTECT"));
+}
+
+// Separate ledgers keep references out of report counts and case-file restoration.
+function writeFlow<B extends ReportBody | ReferenceBody>(options: Options, accepts: (body: Approval["body"]) => body is B) {
   const limit = Number.isSafeInteger(options.remaining) && options.remaining > 0 ? options.remaining : 0;
   const released = new Set<string>();
   const key = (attempt: Attempt) => JSON.stringify([attempt.caseId, attempt.site, attempt.account, attempt.requestId]);
@@ -56,18 +73,18 @@ export function reportFlow(options: Options) {
       !released.has(key(a)) && entries.some(e => key(e.attempt) === key(a) && e.result?.state === "UNRESOLVED");
   }
   const preparing = new Set<Attempt>();
-  let entries: Entry[] = [];
+  let entries: Entry<B>[] = [];
   const remaining = () => limit - entries.length;
 
   function notify() {
     try { options.changed?.(); } catch { /* The next render reads the same ledger. */ }
   }
 
-  async function submit(read: Read, open: Open): Promise<WriteResult> {
+  async function submit(read: Read, open: Open<B>): Promise<WriteResult> {
     const reset = options.resetSignal();
     if (reset.fired() || !remaining()) return stop();
     const start = Date.now();
-    const first = snapshot(read);
+    const first = snapshot(read, accepts);
     if (!first) return stop();
     const { approval, expiresAt, signal: draft, grantScope, space } = first;
     const { binding, body } = approval;
@@ -101,14 +118,14 @@ export function reportFlow(options: Options) {
       return true;
     }
     function current() {
-      const now = snapshot(read);
+      const now = snapshot(read, accepts);
       if (!now || now.space !== space || now.signal !== draft || now.expiresAt !== expiresAt || now.grantScope !== grantScope ||
           !sameFields(binding, now.approval.binding) || !sameFields(body, now.approval.body) ||
           interrupted.fired() || Date.now() >= deadline || !remaining() || blocked()) return;
       return now;
     }
-    const action = { site, purpose: "REPORT" as const, requestId, expires: expiresAt, valid: () => !!current() };
-    let recorded: Entry | undefined;
+    const action = { site, purpose: "kind" in body ? body.kind : "REPORT" as const, requestId, expires: expiresAt, valid: () => !!current() };
+    let recorded: Entry<B> | undefined;
     preparing.add(scope);
     try {
       if (!arm(Math.min(deadline, expiresAt)) || !options.usage.prepare(action, "session")) return stop();
@@ -117,12 +134,14 @@ export function reportFlow(options: Options) {
 
       const writing = sendWrite({
         restored: false, approval, body, grantRecord: first.grantRecord, postVersion: binding.version,
+        material: first.material, checkedAt: first.checkedAt,
         active: true, current: binding, attempted: false, unresolved: [], remaining: remaining(),
       }, {
         reset: interrupted,
         readTab: () => {
           const live = current();
           return {
+            material: live?.material, checkedAt: live?.checkedAt,
             restored: false, grantRecord: live?.grantRecord ?? null, current: live?.approval.binding ?? binding,
             postVersion: live?.approval.binding.version ?? binding.version, remaining: remaining(),
             unresolved: entries.filter(e => !released.has(key(e.attempt)) && e.result?.state !== "SENT").map(e => e.attempt),
@@ -139,7 +158,7 @@ export function reportFlow(options: Options) {
           return { remaining: remaining() };
         }),
         // A same-turn response can beat the RESET promise even after fired() is true.
-        send: args => "kind" in args ? Promise.resolve(null) : send(args).then(reply =>
+        send: args => !accepts(args) ? Promise.resolve(null) : send(args).then(reply =>
           interrupted.fired() || Date.now() >= deadline ? null : reply),
         cancel: async () => abort(),
       });

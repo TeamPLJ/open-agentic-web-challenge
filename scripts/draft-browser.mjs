@@ -12,12 +12,15 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
+const references = process.argv.includes("--references");
+const submissions = [];
+const requests = [];
 const lost = process.argv.includes("--lost");
 const withdraw = process.argv.includes("--withdraw");
 const closed = withdraw || process.argv.includes("--closed");
 let alarmTime;
 const supplement = process.argv.includes("--supplement");
-const delivery = supplement || closed || lost || process.argv.includes("--report");
+const delivery = references || supplement || closed || lost || process.argv.includes("--report");
 const reports = [];
 const statusReads = [];
 const peers = new Map();
@@ -30,6 +33,32 @@ let browser;
 // Only the B02 composition point receives test credentials, planner and B05 issuer.
 // Keep real WindowProxy objects so the desk must transfer its own MessagePort.
 const entry = "const investigation = investigationPanel(new Map());";
+// Only the test composition point installs synthetic K metadata.
+const referenceDevice = `
+  const proofs = new Map();
+  const device = {
+    async prepare(scope, row) {
+      const { caseId, site, purpose, answerVersion, grant, context: {account, session, tag} } = scope;
+      const module = purpose === "HASH" ? "HASH" : "FACE";
+      const modelVersion = module + "-browser-test";
+      const loader = { module, modelVersion, ready: true };
+      const recordIds = ["one", "two"];
+      proofs.set(grant.grant, {
+        binding: { caseId, site, account, session, answerVersion, tag, row, grant: grant.grant },
+        result: { ref: row.ref, purpose, released: true }, allowed: true, consented: true,
+        modelVersion, loader, revision: 1, expiresAt: row.expiresAt,
+        evaluation: { ...loader, copyValidation: module === "HASH" },
+        ...(module === "HASH" ? { source: "COPY" } : {
+          source: "SELF", screenConsent: true, template: {recordIds, from_records: 2},
+          records: recordIds.map(record_id => ({ record_id, faces: 1, accepted: true, original_destroyed: true }))
+        })
+      });
+    },
+    current: grant => proofs.get(grant),
+    destroy: grant => proofs.delete(grant)
+  };
+  globalThis.proofCount = () => proofs.size;
+`;
 const fixture = `
   const sessions = new Map(), windows = new Map(), issued = [];
   globalThis.openSite = origin => { windows.set(origin, window.open(origin + "/#prepare", "_blank")); };
@@ -37,7 +66,9 @@ const fixture = `
     sessions.set(site, { site, origin, session, tab: "T", space: 1, account: "U1", expires: Date.now() + 120000 });
   };
   globalThis.numbers = () => issued.map(({target, signal}) => [target, signal.aborted]);
+  ${references ? referenceDevice : ""}
   const investigation = investigationPanel(sessions, {
+    ${references ? "get references() { return globalThis.useDevice ? device : undefined; }," : ""}
     choose: async ({clues, types}) => {
       if (!clues.length) return {finish: true};
       const {site, clue, clueRef} = clues[0];
@@ -101,7 +132,13 @@ async function forward(route) {
     assert.equal(headers.origin, origin);
     assert.ok(headers["if-match"]);
     const payload = req.postDataJSON();
-    if (pathname.endsWith("/report-number")) assert.deepEqual(payload, {});
+    if (references && /\/work\/(hash|protect)$/.test(pathname)) {
+      const kind = pathname.endsWith("/hash") ? "HASH" : "PROTECT";
+      const ref = kind === "HASH" ? "H1" : origin === weave ? "T2" : "T1";
+      assert.deepEqual(payload, { kind, ref, requestId: payload.requestId });
+      assert.ok(payload.requestId && !payload.requestId.startsWith("RQ_"));
+      submissions.push(payload);
+    } else if (pathname.endsWith("/report-number")) assert.deepEqual(payload, {});
     else if (pathname.endsWith("/status") || pathname.endsWith("/restore-status")) {
       assert.deepEqual(Object.keys(payload), ["requestId"]);
       statusReads.push({ path: pathname, id: payload.requestId });
@@ -123,7 +160,10 @@ async function forward(route) {
   }
   if (local) {
     assert.equal(new URL(req.frame().url()).origin, origin);
-    if (pathname.endsWith("/work/context")) {
+    if (references && pathname.includes("/work/")) {
+      assert.match(pathname, /^\/local\/80\/work\/(hash|protect|status)(-context)?$/);
+      requests.push(pathname);
+    } else if (pathname.endsWith("/work/context")) {
       assert.equal(req.frame().url(), origin + "/#prepare");
       contexts.push(origin);
     } else if (pathname.includes("/preview/")) {
@@ -168,6 +208,10 @@ async function forward(route) {
     assert.equal(returned["x-local-account"], "U1");
     assert.equal(returned["x-local-session"], peer.session);
     assert.ok(returned.etag);
+  }
+  if (references && origin === weave && pathname.endsWith("/work/protect")) {
+    assert.equal(JSON.parse(body.toString()).enabled, true);
+    return route.fulfill({status: 412, json: {error: "CHANGED"}});
   }
   if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
   return route.fulfill({ status: res.statusCode, headers: returned, body });
@@ -217,6 +261,80 @@ try {
   assert.notEqual(peers.get(weave).stream, peers.get(frame).stream);
 
   const click = name => page.getByRole("button", { name, exact: true }).click();
+  if (references) await runReferences(page, click);
+  else await runReports(page, click, social, video);
+} catch (error) {
+  if (errors.length) throw new AggregateError([...errors, error], "Draft browser failed");
+  throw error;
+} finally {
+  await browser?.close();
+  for (const peer of peers.values()) {
+    peer.disconnect();
+    peer.server.close();
+  }
+  server.kill();
+}
+
+async function runReferences(page, click) {
+  const form = page.locator("#intake");
+  const area = page.locator("#references");
+  const hash = area.locator('[data-purpose="HASH"]');
+  const protect = area.locator('[data-purpose="PROTECT"]');
+  const allow = box => box.getByRole("checkbox").check();
+  async function start() {
+    await click("New case");
+    await form.locator("[name=subject]").selectOption("SELF_ADULT");
+    await form.locator("[name=region]").selectOption("US");
+    for (const harm of ["NCII", "IMPERSONATION", "SYNTHETIC"]) await form.locator("[value=" + harm + "]").check();
+    await form.locator("[name=intimate]").selectOption("yes");
+    await click("Review investigation");
+    await area.waitFor();
+  }
+  await start();
+  await allow(hash);
+  await click("Prepare HASH");
+  await hash.getByText(/module is unavailable/).waitFor();
+  assert.deepEqual(requests, []);
+  await page.evaluate(() => { globalThis.useDevice = true; });
+  await start();
+  await protect.locator("select").selectOption({ label: "Weave · Impersonation" });
+  await allow(protect);
+  await click("Prepare PROTECT");
+  await protect.locator("code").filter({hasText:"T2"}).waitFor();
+  assert.ok(requests.every(x => x.endsWith("/protect-context")));
+  await allow(hash);
+  await click("Prepare HASH");
+  await hash.locator("code").filter({hasText:"H1"}).waitFor();
+  assert.equal(submissions.length, 0);
+  await click("Withdraw HASH consent");
+  assert.equal(await page.evaluate(() => globalThis.proofCount()), 1);
+  await click("Approve PROTECT");
+  await area.getByText(/Do not resend/).first().waitFor();
+  assert.equal(statusReads.length, 0);
+  await click("Check original number");
+  await area.getByText(/Demo receipt/).first().waitFor();
+  assert.deepEqual(statusReads, [{path: "/local/80/work/status", id: submissions[0].requestId}]);
+  await allow(hash);
+  await click("Prepare HASH");
+  await click("Approve HASH");
+  await area.getByText(/Demo receipt/).nth(1).waitFor();
+  await protect.locator("select").selectOption({ label: "Frame · Altered or synthetic images" });
+  await allow(protect);
+  await click("Prepare PROTECT");
+  await click("Approve PROTECT");
+  await area.getByText(/Demo receipt/).nth(2).waitFor();
+  assert.deepEqual(submissions.map(s => s.ref), ["T2", "H1", "T1"]);
+  assert.equal(new Set(submissions.map(s => s.requestId)).size, 3);
+  assert.equal(await page.evaluate(() => globalThis.proofCount()), 0);
+  assert.equal(peers.get(weave).inbox.size + peers.get(frame).inbox.size, 0);
+  assert.deepEqual([lookups, reports, errors], [[], [], []]);
+  await click("Check an existing request");
+  assert.equal(await area.isVisible(), false);
+  console.log("PASS No lookup or report. Missing module held, Weave T2 lost reply recovered, H1 and Frame T1 separately approved.");
+}
+
+async function runReports(page, click, social, video) {
+  const context = page.context();
   const numbers = () => page.evaluate(() => globalThis.numbers());
   const area = page.locator("#drafts");
   const article = target => area.locator('article[data-target="' + target + '"]');
@@ -501,14 +619,4 @@ try {
     assert.deepEqual(errors, []);
     console.log("Draft browser passed: Weave guidance, Frame preview ports, separate answers, correction and withdrawal.");
   }
-} catch (error) {
-  if (errors.length) throw new AggregateError([...errors, error], "Draft browser failed");
-  throw error;
-} finally {
-  await browser?.close();
-  for (const peer of peers.values()) {
-    peer.disconnect();
-    peer.server.close();
-  }
-  server.kill();
 }

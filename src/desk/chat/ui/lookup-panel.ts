@@ -5,11 +5,13 @@ import type { Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { element } from "./panel.ts";
 import { draftPanel, type DraftRuntime } from "./draft-panel.ts";
+import { referencePanel } from "./reference-panel.ts";
 import { showChecks } from "./checks-panel.ts";
 
 type Reads = ReturnType<typeof createPublicLookup>;
 export type Runtime = {
   drafts?: DraftRuntime;
+  references?: import("../../write/reference-flow.ts").Device;
   photoScope?: import("../../executor/receive-photo.ts").ScopeReader;
   choose: Parameters<Reads["step"]>[0];
   propose: Propose;
@@ -39,9 +41,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const area = element("#site-access");
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
-  const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
+  const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); }, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts);
+  const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
+    runtime?.drafts?.siteWindow, runtime?.references);
   let revision = 0;
   let ended = false;
   let message = "";
@@ -202,6 +206,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     revision++;
     rerun = false;
     waiting.clear();
+    references.reset();
     forms.stop();
     reads.changeSettings();
     message = "Settings changed. Previous permissions have ended. Completed calls are still counted.";
@@ -212,6 +217,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (ended) return;
     revision++;
     ended = true;
+    references.close();
     forms.close();
     desk.close();
     warning.textContent = "";
