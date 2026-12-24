@@ -206,10 +206,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
         if (!live(channel)) return stop;
         const rows = desk.receivePage(site, original, current() ? reply : undefined);
         if (rows === "UNKNOWN") {
-          if (exact(reply, ["code"]) && reply.code === "LOOKUP_FAILED") {
-            channel.message = "The public list lookup failed. Some posts remain unchecked.";
-            return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
-          }
+          if (exact(reply, ["code"]) && reply.code === "LOOKUP_FAILED") throw new PeerError("LOOKUP_FAILED");
           throw new PeerError("ERROR");
         }
         if (!rows) return held;
@@ -223,8 +220,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
       if (page) desk.receivePage(site, page, undefined);
       channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
-      if (page && error instanceof PeerError && error.code === "PAGE_REJECTED") {
-        channel.message = "The page is invalid or expired. The remaining posts on this site are unchecked.";
+      // Replan after ledger.run releases the active slot, never during WAIT.
+      if (page && error instanceof PeerError && (error.code === "PAGE_REJECTED" || error.code === "LOOKUP_FAILED")) {
+        channel.message = error.code === "PAGE_REJECTED"
+          ? "The page is invalid or expired. The remaining posts on this site are unchecked."
+          : "The public list lookup failed. Some posts remain unchecked.";
         return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
       }
       if (error instanceof PeerError && error.code === "RATE_LIMIT") {
