@@ -26,7 +26,7 @@ export async function checkFlow(page, sites) {
       const replace = async route => {
         const headers = { "Access-Control-Allow-Origin": sites.DESK.origin };
         if (scenario === "html") return route.fulfill({headers, contentType:"text/html", body:"<html></html>"});
-        if (scenario === "cors") return route.fulfill({json:await original.json()});
+        if (scenario === "cors") return route.fulfill({headers:{"Access-Control-Allow-Origin":sites.SOCIAL.origin},json:await original.json()});
         let json = {};
         if (scenario === "unresolved") {
           json = await original.json();
