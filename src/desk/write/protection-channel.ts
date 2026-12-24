@@ -5,6 +5,9 @@ import type { StatusLogin } from "../restore/status-channel.ts";
 import type { CancelBody } from "./send-write.ts";
 
 type Action = { kind: "choose" } | { kind: "context" | "status"; requestId: string }
+  | { kind: "claim"; ref: string; tag: string }
+  | { kind: "show" | "ack"; ref: string; tag: string; id: string; token: string }
+  | { kind: "withdraw"; ref: string }
   | { kind: "reserve"; ref: string; requestId: string; tag: string };
 type Reservation = {
   expiresAt: number;

@@ -145,6 +145,7 @@ const choices: Record<Site, Entry[]> = {
       0,
       'PROFILE',
     ),
+    photo(demo, '23', 'forest', 'A quiet trail by the lake.', 'Morning walk', 'Just now', 0),
     photo(orbit, '22', 'drift', 'Finally got to take that sunrise flight.', 'Windy Hill', 'Just now', 0),
   ],
 }
@@ -177,7 +178,18 @@ export type SiteState = {
   privatePosts?: Versioned[]
   choices: Choice[]
 }
+// Only explicitly bound fictional examples generate events. No analysis of
+// existing media, matching by author or arbitrary selection of recipients.
+const examples = new Map([
+  ['SOCIAL/PHOTO/20', 'face-a'], ['SOCIAL/PROFILE/20', 'face-a'], ['SOCIAL/PHOTO/23', 'face-a'],
+  ['SOCIAL/PHOTO/22', 'face-b'], ['VIDEO/VIDEO/53', 'face-a'],
+])
 export class Library {
+  readonly #published = new Set<(target: string, position: Position) => void>()
+  onExample(listener: (target: string, position: Position) => void) {
+    this.#published.add(listener)
+    return () => this.#published.delete(listener)
+  }
   readonly site: Site
   #rows: Row[]
   #info = new Map<string, Entry>()
@@ -203,7 +215,7 @@ export class Library {
     const row = this.#entry(position)
     return row && { ...row }
   }
-  status(position: Position) {
+  status(position: Position): { status: 'DELETED' | 'PUBLIC' | 'PRIVATE'; version: number } | null {
     const id = key(position)
     const version = this.#deleted.get(id)
     if (version !== undefined) return { status: 'DELETED', version }
@@ -273,6 +285,8 @@ export class Library {
     this.#rows = out.rows
     this.#info.set(key(item), item)
     this.revision++
+    const target = examples.get(this.site + '/' + key(item))
+    if (target) for (const notify of this.#published) notify(target, { service, postId })
     return true
   }
   moderate(session: Session, p: Versioned, operation: unknown) {

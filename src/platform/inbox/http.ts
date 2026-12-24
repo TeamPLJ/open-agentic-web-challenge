@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
-import { exact, record } from '../common.ts'
+import { validRegistration, exact, record } from '../common.ts'
 import { readArgs, readCancelPair } from '../registry/index.ts'
 import { report, requestNumber } from '../draft/index.ts'
 import { REPORT_PREFIX, sameReport } from './index.ts'
@@ -69,6 +69,27 @@ export function attachInbox(db: Library, options?: InboxOptions) {
       if (role !== 'VIEWER') return fail(res, 403)
       res.setHeader('ETag', statusTag(session))
       return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
+    }
+    if (req.method === 'POST' && ['/work/notice-claim', '/work/notice-show', '/work/notice-ack', '/work/notice-withdraw'].includes(path)) {
+      const { role, account } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
+      const expected = req.headers['if-match']
+      const withdraw = path === '/work/notice-withdraw'
+      const claimed = path === '/work/notice-show' || path === '/work/notice-ack'
+      const valid = () => accounts[session.identity].account === account && expected &&
+        (withdraw ? expected === statusTag(session) : inbox.hasCancelTag(session, expected, false))
+      if (!expected || !valid()) return changed(res)
+      const data = await body(req)
+      if (!valid()) return changed(res)
+      if (!exact(data, claimed ? ['ref', 'id', 'token'] : ['ref']) || !validRegistration(data.ref)) return fail(res)
+      let proof
+      if (claimed) {
+        if (!requestNumber(data.id) || !requestNumber(data.token)) return fail(res)
+        proof = { id: data.id, token: data.token, ack: path === '/work/notice-ack' }
+      }
+      const result = withdraw ? inbox.withdrawNotices(session, data.ref) : inbox.notice(session, expected, data.ref, proof)
+      if (!result) return changed(res)
+      return json(res, 200, result)
     }
     if (req.method === 'GET' && path === '/work/my-registrations') {
       const view = inbox.myRegistrations(session)

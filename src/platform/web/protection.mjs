@@ -99,6 +99,17 @@ export async function protection({ id, site, account, session, action }, port, c
       return
     }
     const { requestId, ref, tag } = action
+    if (registration(ref)) {
+      if (action.kind === 'withdraw' && keys(action, ['kind', 'ref']))
+        return finish((await request('notice-withdraw', { ref }, auth.tag)).value)
+      if (typeof tag === 'string' && tag) {
+        if (action.kind === 'claim' && keys(action, ['kind', 'ref', 'tag']))
+          return finish((await request('notice-claim', { ref }, tag)).value)
+        if ((action.kind === 'show' || action.kind === 'ack') && keys(action, ['kind', 'ref', 'tag', 'id', 'token']) &&
+            number(action.id) && number(action.token))
+          return finish((await request('notice-' + action.kind, { ref, id: action.id, token: action.token }, tag)).value)
+      }
+    }
     if (!number(requestId)) throw Error()
     if (action.kind === 'status' && keys(action, ['kind', 'requestId'])) {
       const result = await request('status', { requestId }, auth.tag)

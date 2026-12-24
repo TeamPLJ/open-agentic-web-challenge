@@ -12,7 +12,8 @@ import { attachInbox } from "../src/platform/inbox/http.ts";
 const desk = "http://127.0.0.1:4399";
 const weave = "https://social.example";
 const frame = "https://video.example";
-const cancellation = process.argv.includes("--cancellation");
+const notices = process.argv.includes("--notices");
+const cancellation = notices || process.argv.includes("--cancellation");
 const cancelSends = [], holds = [];
 const references = cancellation || process.argv.includes("--references");
 const submissions = [];
@@ -134,7 +135,9 @@ async function forward(route) {
     assert.equal(headers.origin, origin);
     assert.ok(headers["if-match"]);
     const payload = req.postDataJSON();
-    if (cancellation && pathname.endsWith("/cancel")) {
+    if (notices && pathname.includes("/work/notice-")) {
+      assert.deepEqual(Object.keys(payload).sort(), /-(ack|show)$/.test(pathname) ? ["id","ref","token"] : ["ref"]);
+    } else if (cancellation && pathname.endsWith("/cancel")) {
       assert.deepEqual(payload, { kind: "CANCEL", ref: holds.at(-1).ref, requestId: holds.at(-1).requestId });
       cancelSends.push(payload);
       if (cancelSends.length === 1) return route.fulfill({status: 412, json: {error:"CHANGED"}});
@@ -142,7 +145,8 @@ async function forward(route) {
       assert.deepEqual(Object.keys(payload).sort(), ["ref","requestId"]);
       holds.push(payload);
     } else if (cancellation && pathname.endsWith("/cancel-context")) {
-      assert.deepEqual(payload, { requestId: submissions[0].requestId });
+      assert.deepEqual(Object.keys(payload), ["requestId"]);
+      assert.ok(payload.requestId === submissions[0].requestId || (notices && payload.requestId === "QP1"));
     } else if (references && /\/work\/(hash|protect)$/.test(pathname)) {
       const kind = pathname.endsWith("/hash") ? "HASH" : "PROTECT";
       const ref = kind === "HASH" ? "H1" : origin === weave ? "T2" : "T1";
@@ -172,7 +176,7 @@ async function forward(route) {
   if (local) {
     assert.equal(new URL(req.frame().url()).origin, origin);
     if (references && pathname.includes("/work/")) {
-      if (!cancellation || !/\/work\/(my-registrations|cancel(-context|-reservation)?)$/.test(pathname))
+      if (!(notices && /\/work\/notice-(claim|show|ack|withdraw)$/.test(pathname)) && (!cancellation || !/\/work\/(my-registrations|cancel(-context|-reservation)?)$/.test(pathname)))
         assert.match(pathname, /^\/local\/80\/work\/(hash|protect|status)(-context)?$/);
       requests.push(pathname);
     } else if (pathname.endsWith("/work/context")) {
@@ -279,7 +283,66 @@ try {
   const click = name => page.getByRole("button", { name, exact: true }).click();
   if (references) {
     await runReferences(page, click);
-    if (cancellation) {
+    if (notices) {
+      const { ctx: {db}, inbox } = peers.get(weave);
+      const viewer = { identity: "VIEWER", epoch:1 };
+      const z1 = inbox.submitReference(viewer, "PROTECT", {kind:"PROTECT", ref:"T1", requestId:"QP1"}).reply.registration;
+      const z2 = inbox.status(viewer, submissions[0].requestId).registration;
+      const fresh = async () => {
+        page = await context.newPage();
+        await page.goto(desk);
+        const tab = await connect(weave);
+        await click("Manage protection");
+        return { desk: page, tab };
+      };
+      const left = await fresh(), right = await fresh();
+      async function select({ desk, tab }, registration) {
+        await desk.getByRole("button", { name: "Choose on Weave (" + weave + ")" }).click();
+        const row = tab.locator("#modal details").filter({ hasText:registration });
+        await row.locator("summary").click();
+        await row.getByRole("button", {name:"Share this registration"}).click();
+        await desk.getByRole("button", {name:"Check protection once"}).click();
+        await desk.getByRole("button", {name:"Allow alerts for this registration"}).click();
+        return desk.locator("#protection article").filter({has:desk.locator("strong", {hasText:registration})});
+      }
+      const a = await select(left, z1);
+      const b = await select(right, z1);
+      const other = await select(right, z2);
+      await left.desk.getByRole("button", {name:"Consent to cancellation"}).click();
+      await left.desk.getByRole("button", {name:"Approve cancellation"}).click();
+      await left.desk.getByText(/Cancellation result unknown/).waitFor();
+      assert.equal(cancelSends.length, 1);
+      const check = async (box, message = /Check complete/) => {
+        await box.getByRole("button", {name:"Check protection and alerts once"}).click();
+        await box.getByText(message).waitFor();
+      };
+      const removed = {service:"PROFILE",postId:"20"};
+      for (const position of [{service:"PHOTO",postId:"20"}, removed, {service:"PHOTO",postId:"23"}])
+        assert.ok(db.publish({ identity:"AUTHOR",epoch:1 }, position));
+      assert.ok(db.publish({identity:"STUDIO",epoch:1}, {service:"PHOTO",postId:"22"}));
+      await check(b, /Alerts on hold/);
+      await check(other);
+      assert.deepEqual(await other.locator("li").allTextContents(), ["Candidate · Weave · PHOTO/22"]);
+      assert.equal(await b.locator("li").count(), 0);
+      assert.ok(db.moderate({identity:"OPERATOR",epoch:1}, {...removed,version:1}, "DELETE"));
+      alarmTime = Date.now() + 121000;
+      await left.desk.getByRole("button", {name:"Check cancellation once"}).click();
+      await left.desk.getByRole("button", {name:"Check protection once"}).click();
+      await left.desk.getByRole("button", {name:"Consent to cancellation"}).waitFor();
+      await Promise.all([check(a), check(b)]);
+      const all = async () => [...await a.locator("li").allTextContents(), ...await b.locator("li").allTextContents()].sort();
+      const expected = ["Candidate · Weave · PHOTO/20","Candidate · Weave · PHOTO/23"];
+      assert.deepEqual(await all(), expected);
+      await check(a);
+      await check(b);
+      assert.deepEqual(await all(), expected);
+      await other.getByRole("button", {name:"Withdraw alerts"}).click();
+      await right.desk.getByText(/Waiting alerts cleared/).waitFor();
+      assert.equal(inbox.status(viewer, submissions[0].requestId).enabled, true);
+      assert.deepEqual([lookups, reports, errors], [[], [], []]);
+      assert.equal(cancelSends.length, 1);
+      console.log("PASS Two tabs hold Z1, show one on Z2, then two surviving Z1 candidates once, no investigation or report.");
+    } else if (cancellation) {
       const reopen = async () => {
         await page.close();
         page = await context.newPage();

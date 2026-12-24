@@ -37,6 +37,7 @@ function readReport(input: unknown): Report | null {
 
 // One instance per local site. Request IDs are scoped to the authenticated account.
 export class Inbox {
+  readonly #unlisten: () => void
   readonly #db: Library
   #registry: Registry | null
   readonly #referenceLogins = new WeakMap<Session, ReferenceLogin>()
@@ -53,10 +54,12 @@ export class Inbox {
     this.#now = options.now ?? (() => Date.now())
     this.#db = db
     this.#registry = new Registry(db.site, this.#now)
+    this.#unlisten = db.onExample((target, position) => this.#registry?.published(target, position))
     this.#numbers = new ReportNumbers(db)
   }
   // Called when the site space ends, never on logout or tab close.
   dispose() {
+    this.#unlisten()
     this.#registry = null
     this.#entries.clear()
     this.#numbers.clear()
@@ -177,6 +180,23 @@ export class Inbox {
     }
     return login
   }
+  // Only a current QP context tag for this viewer and registration can claim
+  // or acknowledge an event. A reservation tag has no read authority.
+  notice(session: Session, tag: string, ref: string, proof?: { id: string; token: string; ack: boolean }) {
+    const login = this.#cancelLogin(session)
+    const scope = login?.tags.get(tag)
+    if (!login || !scope || scope.requestId || scope.ref !== ref || !this.#registry) return null
+    const visible = (p: import('../common.ts').Position) => this.#db.status(p)?.status
+    if (proof) return this.#registry.resolveNotice(login.account, ref, scope.generation, session,
+      proof.id, proof.token, visible, proof.ack)
+    return this.#registry.claim(login.account, ref, scope.generation, session, visible)
+  }
+
+  withdrawNotices(session: Session, ref: string) {
+    const login = this.#cancelLogin(session)
+    return !!login && this.#registry?.withdrawNotices(login.account, ref) === true
+  }
+
   myRegistrations(session: Session) {
     const login = this.#cancelLogin(session)
     return login && this.#registry?.registrations(login.account)

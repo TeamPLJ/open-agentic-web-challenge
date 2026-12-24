@@ -10,6 +10,7 @@ import { protectionStatus, selectedRegistration } from "../../restore/protection
 import { cancelFlow } from "../../write/cancel-flow.ts";
 import { protectionPort } from "../../write/protection-channel.ts";
 import type { ResetSignal } from "../../write/send-write.ts";
+import { noticePanel } from "./notice-panel.ts";
 import type { Runtime } from "./lookup-panel.ts";
 
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
@@ -31,6 +32,8 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     resetSignal: () => ResetSignal, runtime?: Runtime) {
   const peer = runtime?.drafts?.siteWindow;
   const status = protectionStatus(usage);
+  const alerts = document.createElement("div");
+  const notices = noticePanel(alerts, status);
   let selection: AbortController | undefined;
   let reserve: ReturnType<typeof protectionPort>["reserve"] | undefined;
   let sequence = 0;
@@ -40,6 +43,10 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   area.setAttribute("aria-live", "polite");
   const show = (message: string, ...controls: HTMLElement[]) => area.replaceChildren(note(message), ...controls);
   function reset() {
+    notices.reset();
+    clearSelection();
+  }
+  function clearSelection() {
     selection?.abort();
     selection = undefined;
     reserve = undefined;
@@ -47,7 +54,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     show("Select a registration again. Previous permissions have ended.");
   }
   async function select(site: Site) {
-    reset();
+    clearSelection();
     const target = peer?.(site);
     const login = sessions.get(site);
     const origin = siteOrigin(site);
@@ -62,12 +69,13 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const resetAtStart = resetSignal();
     selection = new AbortController();
     const { signal } = selection;
-    const current = () => {
+    const liveLogin = () => {
       const live = sessions.get(site);
-      return !signal.aborted && !resetAtStart.fired() && peer(site) === target && !target.closed && !!live &&
+      return !resetAtStart.fired() && peer(site) === target && !target.closed && !!live &&
         live.account === account && live.session === session && live.space === space && live.tab === saved.tab &&
         live.site === site && live.origin === origin && live.expires === saved.expires && Date.now() < saved.expires;
     };
+    const current = () => !signal.aborted && liveLogin();
     const expire = () => { if (!signal.aborted) reset(); };
     const timer = setTimeout(expire, Math.min(2147483647, saved.expires - Date.now()));
     signal.addEventListener("abort", () => clearTimeout(timer), {once:true});
@@ -112,8 +120,10 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (result.kind === "cancellation") {
         const { viewer, reply } = result;
         const settled = settleStatusReply({ ...base, viewer, reply });
-        if (settled.history === "RESOLVED" && "receiptId" in reply)
+        if (settled.history === "RESOLVED" && "receiptId" in reply) {
+          notices.end(scope);
           return show(title + " · Cancellation confirmed. Receipt " + reply.receiptId);
+        }
         if (!settled.rejection) return ask("Cancellation pending. Do not resend.");
         rejection = { viewer, reply, sequence: ++sequence };
         return ask("Cancellation was not processed. Check the original protection before a new request.");
@@ -144,7 +154,10 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
           scope.cancelRequestId = sent.requestId;
           rejection = undefined;
           const { outcome } = sent;
-          if ("response" in outcome) return show(title + " · Cancellation confirmed. Receipt " + outcome.response.receiptId);
+          if ("response" in outcome) {
+            notices.end(scope);
+            return show(title + " · Cancellation confirmed. Receipt " + outcome.response.receiptId);
+          }
           if (outcome.state === "REJECTED") {
             const viewer: CancelViewer = { caseId, account, session, site, registration, space, role: "VIEWER",
               owner: account, epoch: scope.epoch };
@@ -161,7 +174,8 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         show(title + " · " + reason + " · This ends protection and clears pending alerts for this registration only.",
           note("Send to " + origin + " · " + JSON.stringify(draft.body)), approve, withdraw);
       });
-      show(title + " · Protection is active. Cancellation ends this registration and its alerts only.", consent);
+      show(title + " · Protection is active. Cancellation ends this registration and its alerts only.", consent,
+        notices.offer(scope, port, liveLogin, saved.expires));
     }
     ask("No permission or approval yet.");
   }
@@ -169,6 +183,6 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     () => { void select(site).catch(reset); }));
   root.hidden = false;
   root.replaceChildren(note("Manage demo protection. Connect to one fictional site to select your registration. No real report or cancellation."),
-    ...sites, area);
+    ...sites, area, alerts);
   return { reset, close() { reset(); root.replaceChildren(); root.hidden = true; } };
 }
