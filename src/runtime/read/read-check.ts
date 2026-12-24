@@ -1,6 +1,9 @@
 import { serviceAt, validSite } from "../../platform/common.ts";
+import { pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
 
 export type ReadInput = {
+  /** Never populated by a model. This object is read again at the R08 send boundary. */
+  page?: { grant: string; scope: "LIST"; original: PageRequest; current: () => boolean };
   restored: boolean;
   action: string;
   args: Record<string, unknown>;
@@ -41,6 +44,7 @@ export type ReadStopped = { state: "STOP"; calls: 0 };
 const PUBLIC_ACTIONS: Record<string, { purpose: string; allowedArgs: string[] }> = {
   lookup_profile: { purpose: "ACCOUNT", allowedArgs: ["alias"] },
   get_post_public: { purpose: "PUBLIC", allowedArgs: ["service", "postId"] },
+  [pageTool]: { purpose: "PUBLIC", allowedArgs: ["cursor", "limit"] },
   match_past: { purpose: "FACE_PAST", allowedArgs: ["ref"] },
 };
 
@@ -99,7 +103,12 @@ export function checkBeforeSend(input: ReadInput): boolean {
   if (!grant.purposes.includes(rule.purpose)) return false;
   if (!sameKeys(input.args, rule.allowedArgs)) return false;
 
-  if (input.action === "lookup_profile") {
+  if (input.action === pageTool) {
+    const { page, args } = input;
+    if (!page || page.scope !== "LIST" || page.grant !== grant.grant || !pageRequest(args) ||
+        !pageRequest(page.original) || page.original.cursor !== args.cursor || page.original.limit !== args.limit ||
+        typeof page.current !== "function" || page.current() !== true) return false;
+  } else if (input.action === "lookup_profile") {
     if (typeof input.args.alias !== "string" || !ALIAS_PATTERN.test(input.args.alias)) return false;
   } else if (input.action === "match_past") {
     if (typeof input.args.ref !== "string" || input.args.ref.length === 0) return false;

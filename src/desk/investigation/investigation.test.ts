@@ -1,4 +1,5 @@
 import { bindIntake } from "./intake.ts";
+import { Library } from "../../platform/fixtures/catalog.ts";
 import { issueGrant } from "../grants/issue-grant.ts";
 import { readFileSync } from "node:fs";
 import { selectVideoTool } from "../../platform/video-agent/index.ts";
@@ -692,11 +693,28 @@ test("a separate, current REPORT grant can receive a minimal D10 target before s
   const grant = issueGrant({ caseId: "C6", grant: "Report-1", account: context.account, session: context.session,
     purposes: ["REPORT"], sites: ["VIDEO"], consents: { report: true } });
   const preview = "/preview/VIDEO/51/1";
-  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => undefined), { state: "HOLD" });
-  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => { throw Error(); }), { state: "HOLD" });
-  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => ({ ...grant, account: "new" })), { state: "HOLD" });
-  assert.deepEqual(desk.prepare(ref, "SYNTHETIC", preview, () => grant), { state: "HOLD" });
-  const target = desk.prepare(ref, "NCII", preview, () => grant);
+  const db = new Library("VIDEO");
+  let previews = 0;
+  const readPreview = () => {
+    previews++;
+    return db.preview({ service: "VIDEO", postId: "51", version: 1 }).previewRef;
+  };
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => grant), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => undefined, readPreview), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => { throw Error(); }, readPreview), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => ({ ...grant, account: "new" }), readPreview), { state: "HOLD" });
+  assert.deepEqual(desk.prepare(ref, "SYNTHETIC", preview, () => grant, readPreview), { state: "HOLD" });
+  assert.equal(previews, 0, "unapproved or inapplicable reasons never open the preview");
+  let active = true;
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => ({ ...grant, active }), () => {
+    active = false;
+    return readPreview();
+  }), { state: "HOLD" });
+  assert.equal(previews, 1);
+  const target = desk.prepare(ref, "NCII", preview, () => grant, readPreview);
+  assert.equal(previews, 2);
+  db.moderate({ identity: "OPERATOR", epoch: 1 }, { service: "VIDEO", postId: "51", version: 1 }, "PRIVATE");
+  assert.deepEqual(desk.prepare(ref, "NCII", preview, () => grant, readPreview), { state: "HOLD" });
   assert.equal(desk.finish(remote).state, "CHECKED");
   assert.deepEqual(target, { purpose: "REPORT", caseId: "C6", site: "VIDEO", service: "VIDEO", postId: "51",
     version: 1, type: "NCII", qualified: true, person: "P1", facts: "S", evidenceVersion: 1 });

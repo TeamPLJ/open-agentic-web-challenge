@@ -8,6 +8,7 @@ import { showChecks } from "./checks-panel.ts";
 
 type Reads = ReturnType<typeof createPublicLookup>;
 export type Runtime = {
+  photoScope?: import("../../executor/receive-photo.ts").ScopeReader;
   choose: Parameters<Reads["step"]>[0];
   propose: Propose;
   config?: Limits;
@@ -35,7 +36,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   runtime?: Runtime) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
-  const reads = createPublicLookup(desk, { config: runtime?.config, onPeerChange,
+  const reads = createPublicLookup(desk, { config: runtime?.config, onPeerChange, photoScope: runtime?.photoScope,
     propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
   let revision = 0;
   let ended = false;

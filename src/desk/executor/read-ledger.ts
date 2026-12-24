@@ -13,7 +13,7 @@ export type Limits = {
   chain: string[];
 };
 export type Phase = "manifest" | "definition" | "initialize" | "notifications/initialized" | "tools/list" |
-  "tools/call" | "list" | "photo permission" | "photo" | "space" | "planning" | "selection" | "local";
+  "tools/call" | "list" | "photo permission" | "photo" | "verify post" | "space" | "planning" | "selection" | "local";
 type Decision = { phase: Phase; site?: Site; input: BudgetInput; result: string; sent: boolean };
 export type Extension = { limit: Extendable; amount: number; used: number; cap: number };
 

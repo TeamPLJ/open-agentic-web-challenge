@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { mock, test } from "node:test";
+import { test } from "node:test";
 import ts from "typescript";
 import { nextAction } from "./next-action.ts";
 
@@ -78,27 +78,40 @@ test("budgetState is used as the state even when it is not OVER_BUDGET", () => {
 
 // Side effects (ticket checkbox: no external calls, storage, or console output).
 
-test("makes no fetch, console, or other external call", () => {
-  const fetchSpy = mock.method(globalThis, "fetch", () => {
-    throw new Error("fetch must not be called");
+for (const [name, input, expected] of [
+  ["delegate", baseInput(), { delegate: "Planner", clue: "ACCOUNT" }],
+  ["not ready", baseInput({ ready: false }), stopped],
+  ["over budget", baseInput({ budgetAllowed: false }), stopped],
+  ["invalid proposal", baseInput({ modelAnswer: { delegate: "Unknown", clue: "ACCOUNT" } }),
+    { state: "INVALID", calls: 0 }],
+] as const) {
+  test(`nextAction (${name}) makes no storage, fetch or console calls`, t => {
+    const fetchSpy = t.mock.method(globalThis, "fetch", () => {
+      throw new Error("fetch must not be called");
+    });
+    const output = (["log", "warn", "error"] as const).map(key => t.mock.method(console, key, () => {}));
+    // Save descriptors without opening Node's lazy storage getters. Trap even
+    // the first access so a caught exception cannot hide a storage call.
+    const storage = ["localStorage", "sessionStorage", "indexedDB"].map(key => ({
+      key, original: Object.getOwnPropertyDescriptor(globalThis, key),
+      access: t.mock.fn(() => { throw new Error(`${key} must not be accessed`); }),
+    }));
+    try {
+      for (const { key, access } of storage) {
+        Object.defineProperty(globalThis, key, { configurable: true, get: access, set: access });
+      }
+      assert.deepStrictEqual(nextAction(input), expected);
+      for (const { key, access } of storage) assert.equal(access.mock.callCount(), 0, key);
+      assert.equal(fetchSpy.mock.callCount(), 0);
+      for (const spy of output) assert.equal(spy.mock.callCount(), 0);
+    } finally {
+      for (const { key, original } of storage) {
+        if (original) Object.defineProperty(globalThis, key, original);
+        else Reflect.deleteProperty(globalThis, key);
+      }
+    }
   });
-  const logSpy = mock.method(console, "log", () => {});
-  const warnSpy = mock.method(console, "warn", () => {});
-  const errorSpy = mock.method(console, "error", () => {});
-
-  try {
-    nextAction(baseInput());
-    nextAction(baseInput({ ready: false }));
-    nextAction(baseInput({ budgetAllowed: false }));
-
-    assert.equal(fetchSpy.mock.callCount(), 0);
-    assert.equal(logSpy.mock.callCount(), 0);
-    assert.equal(warnSpy.mock.callCount(), 0);
-    assert.equal(errorSpy.mock.callCount(), 0);
-  } finally {
-    mock.restoreAll();
-  }
-});
+}
 
 // R05-02: tool-result and model-response checks (issue cases 3, 6, 7, 10, 11, 12, 14, 15).
 

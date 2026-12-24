@@ -3,8 +3,9 @@ import type { LookupFailure } from "../../runtime/engine/next-action.ts";
 import { checkPublicNetworks } from "../../runtime/network/index.mjs";
 import { createPeerSession } from "../../runtime/peer/session.mjs";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
+import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
 
-export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | LookupFailure;
+export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | "PAGE_REJECTED" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
   constructor(code: PeerFailure, message = "Could not verify this site’s response. Further calls are on hold.") {
@@ -17,9 +18,9 @@ const protocol = "2025-11-25";
 const phases = ["manifest", "definition", "initialize", "notifications/initialized", "tools/list"] as const;
 type Setup = typeof phases[number];
 type Method = Exclude<Setup, "manifest" | "definition"> | "tools/call";
-type Tool = "lookup_profile" | "get_post_public";
+type Tool = "lookup_profile" | "get_post_public" | typeof pageTool;
 type Agent = { instructions: string; name: string; tools: [{ url: string; tools: Tool[] }] };
-const known = (name: unknown): name is Tool => name === "lookup_profile" || name === "get_post_public";
+const known = (name: unknown): name is Tool => name === "lookup_profile" || name === "get_post_public" || name === pageTool;
 const invalid = () => new PeerError("ERROR");
 const modelChange = () => new PeerError("MODEL_CHANGE",
   "This site tried to change your model or key settings. Your settings are unchanged and calls to this site have stopped.");
@@ -72,6 +73,11 @@ function availableTools(agent: Agent, site: Site, tools: unknown): Tool[] {
     if (!known(item.name) || !agent.tools[0].tools.includes(item.name)) continue;
     const names = item.name === "lookup_profile" ? ["alias"] : ["service", "postId"];
     const schema = item.inputSchema;
+    if (item.name === pageTool) {
+      if (!record(item.annotations) || item.annotations.readOnlyHint !== true || !pageSchemaMatches(schema)) throw invalid();
+      available.push(item.name);
+      continue;
+    }
     if (!record(item.annotations) || item.annotations.readOnlyHint !== true ||
         !exact(schema, ["type", "properties", "required", "additionalProperties"]) ||
         schema.type !== "object" || schema.additionalProperties !== false ||
@@ -167,6 +173,12 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     const raw = await exchange(method, mcpUrl, JSON.stringify({ jsonrpc: "2.0", id, method, params }));
     if (id === undefined) return {};
     const reply: unknown = JSON.parse(raw);
+    // Only a rejection bound to this page call is conclusive. An arbitrary
+    // invalid-params error or a different request ID is still uncertain.
+    if (method === "tools/call" && params?.name === pageTool &&
+        exact(reply, ["jsonrpc", "id", "error"]) && reply.jsonrpc === "2.0" && reply.id === id &&
+        exact(reply.error, ["code", "message"]) && reply.error.code === pageRejected.code &&
+        reply.error.message === pageRejected.message) throw new PeerError("PAGE_REJECTED");
     if (!exact(reply, ["jsonrpc", "id", "result"]) || reply.jsonrpc !== "2.0" ||
         reply.id !== id || !record(reply.result)) throw invalid();
     return reply.result;
@@ -235,6 +247,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   // Only invoked inside runWithdrawableRead's synchronous send callback.
   function accepts(name: string, args: Record<string, unknown>) {
     if (!known(name) || !available?.includes(name) || signal.aborted) return false;
+    if (name === pageTool) return pageRequest(args);
     return name === "lookup_profile" ? exact(args, ["alias"]) && validAlias(args.alias) :
       exact(args, ["service", "postId"]) && serviceAt(site, args.service) && validId(args.postId);
   }
@@ -250,7 +263,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   return { delegate, connect, accepts, call, completed: () => phases.slice(0, completed),
     callsToResult: () => phases.length - completed + 1,
     supports: (name: Tool) => available === undefined || available.includes(name),
-    next: () => phases[completed] ?? "tools/call",
+    next: (): Setup | "tools/call" => phases[completed] ?? "tools/call",
     discard: (settings: boolean) => {
       if (settings) peer.changeSettings();
       else peer.withdrawConsent();

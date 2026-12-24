@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Victim desk</title>
   <link rel="stylesheet" href="chat.css">
-  <script type="importmap">{"imports":{"tesseract.js":"./ocr/tesseract.esm.min.js"}}</script>
+  <script type="importmap">{"imports":{"tesseract.js":"./ocr/tesseract.esm.min.js","jpeg-js":"./jpeg.js"}}</script>
   <script type="module" src="desk/chat/ui/main.js"></script>
 </head>
 <body>
@@ -43,13 +43,18 @@
           <label><input type="checkbox" name="confirmed"> I confirm this name and site</label>
         </fieldset>
         <fieldset><legend>Optional investigation permissions</legend>
-          <p>Only the confirmed name or post location goes to each selected site. Decline to skip that site.
+          <p>You may check just your confirmed names and addresses or also search public pages.
+            Add an address or a confirmed account above to narrow the search. A broader search may take several minutes.
+            Private posts and low-quality images may be missed. Frame checks a representative image, not an entire video.
+            You can stop the investigation or withdraw either site at any time.
             Permissions and search material last until the search ends, you withdraw, or this tab closes.</p>
           <div id="lookup-options"></div>
           <label><input type="checkbox" name="copy"> Find copies of the shared image on this device.
             Neither the original nor its fingerprint goes to a platform.</label>
           <label><input type="checkbox" name="face"> I consent to comparing my face on this device using at least two accepted reference photos.</label>
-          <p>Declining skips only that check. Photos and derived features stay on this device. These choices do not approve a report, fingerprint submission or protection.</p>
+          <p>Declining skips only that check. Reference photos and derived features stay on this device.
+            The desk requests a processed image from the site for each permitted check.
+            These choices do not approve a report, fingerprint submission or protection.</p>
         </fieldset>
         <button type="submit">Review investigation</button>
       </form>

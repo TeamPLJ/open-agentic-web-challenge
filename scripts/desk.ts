@@ -13,11 +13,13 @@ createServer(async (request, response) => {
   const { pathname } = new URL(request.url ?? "/", "http://localhost");
   // normalize() on a rooted path cannot climb above the root.
   const path = normalize(pathname === "/" ? "/index.html" : pathname);
-  const type = TYPES[extname(path)];
+  const type = /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
+    ? "application/octet-stream" : TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");
     const content = await readFile(join(path.startsWith("/ocr/") ? "dist" : "dist/desk", path));
-    response.writeHead(200, { "Content-Type": type === "application/gzip" ? type : `${type}; charset=utf-8`, "Cache-Control": "no-store" });
+    response.writeHead(200, { "Content-Type": type.startsWith("application/") ? type : `${type}; charset=utf-8`,
+      "Content-Length": content.length, "Cache-Control": "no-store" });
     response.end(content);
   } catch {
     response.writeHead(404).end();

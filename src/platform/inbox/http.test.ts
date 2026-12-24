@@ -138,7 +138,7 @@ test('Weave receives both 17s through its session while MCP only lists reads', a
   const rpc = await send('/mcp', { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} },
     { accept: 'application/json, text/event-stream' })
   assert.equal(rpc.status, 200)
-  assert.deepEqual(rpc.result.result.tools.map((v: { name: string }) => v.name), ['lookup_profile', 'get_post_public'])
+  assert.deepEqual(rpc.result.result.tools.map((v: { name: string }) => v.name), ['lookup_profile', 'get_post_public', 'list_public_posts'])
 })
 
 test('P09 queue and changes require the current moderator and the exact receipt revision', async t => {

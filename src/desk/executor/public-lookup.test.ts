@@ -47,7 +47,7 @@ function received(url: string, body: unknown, status = 200) {
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
-  markers?: string[]; onPeerChange?: () => void;
+  markers?: string[]; onPeerChange?: () => void; impersonation?: boolean;
 } = {}) {
   const calls: Call[] = [];
   const contexts = new Map<Site, Context>();
@@ -86,7 +86,8 @@ async function open(t: TestContext, options: {
     };
     return options.intercept ? options.intercept(call, send) : send();
   });
-  const desk = startInvestigation({ ...owner, type: "NCII", types: ["NCII", "SYNTHETIC"], intimate: true,
+  const desk = startInvestigation({ ...owner, type: options.impersonation ? "IMPERSONATION" : "NCII",
+    types: options.impersonation ? ["IMPERSONATION"] : ["NCII", "SYNTHETIC"], intimate: true,
     subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
     captures: [
       ...(options.aliases ?? []).map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })),
@@ -449,7 +450,7 @@ test("wrong peer, invalid initialization, redirect, notification body, changed d
           const list = data.result.tools;
           if (change === "tools-schema") list[1].inputSchema.required = ["private"];
           if (change === "duplicate") list.push(list[1]);
-          if (change === "missing") list.pop();
+          if (change === "missing") data.result.tools = list.filter((entry: { name: string }) => entry.name !== "get_post_public");
           return received(url, data);
         }
         return reply;
@@ -820,7 +821,7 @@ test("a discovered missing tool ends the clue even if discovery consumed the las
       const response = await send();
       if (call.phase !== "tools/list") return response;
       const data = await response.json();
-      data.result.tools.pop();
+      data.result.tools = data.result.tools.filter((entry: { name: string }) => entry.name !== "get_post_public");
       return received(response.url, data);
     } });
   allow("VIDEO");
@@ -992,7 +993,7 @@ test("discovery rules out all other requests needing the same absent tool", asyn
       const response = await send();
       if (call.phase !== "tools/list") return response;
       const data = await response.json();
-      data.result.tools.pop();
+      data.result.tools = data.result.tools.filter((entry: { name: string }) => entry.name !== "get_post_public");
       return received(response.url, data);
     } });
   allow("VIDEO");
@@ -1302,6 +1303,257 @@ test("replacing a candidate cannot erase a live 429 or an unconfirmed transport 
   });
 });
 
+const explore = { lookup: true, scope: "LIST", explore: true } as const;
+
+test("LIST requires explicit additional scope. A planner cannot create a page, an argument or a cursor", async t => {
+  const { reads, allow, calls, clues, perform, sent } = await open(t, {
+    propose: async request => {
+      assert.deepEqual(request.tools, ["lookup_profile", "get_post_public"]);
+      return { action: "list_public_posts", args: { cursor: null, limit: 10 } };
+    },
+  });
+  assert.ok(allow("VIDEO"));
+  assert.equal((await reads.list("VIDEO")).state, "STOP");
+  assert.equal((await reads.list("SOCIAL")).state, "STOP");
+  assert.equal(reads.request({ site: "VIDEO", type: "NCII", clue: "LIST", cursor: null }), undefined);
+  assert.equal(calls.length, 0);
+  assert.equal((await perform(clues("VIDEO")[0])).state, "STOP");
+  assert.equal(sent().length, 0);
+  assert.ok(reads.approve("SOCIAL", social, explore));
+  for (const limit of [0, -1, 11, 1.5, "2", NaN, null]) {
+    assert.equal((await reads.list("SOCIAL", limit as number)).state, "STOP");
+  }
+  assert.equal(calls.length, 5);
+});
+
+test("two public catalogs yield only current opaque references, including both 17s and later pages", async t => {
+  const { reads, desk, sent } = await open(t, { addresses: [] });
+  for (const site of ["VIDEO", "SOCIAL"] as const) {
+    assert.ok(reads.approve(site, siteOrigin(site), explore));
+    const replies = await Promise.all([reads.list(site, 2), reads.list(site, 2)]);
+    assert.deepEqual(replies.map(x => x.state), ["MATCH", "STOP"]);
+    while (desk.pageState(site) === "PENDING") assert.equal((await reads.list(site)).state, "MATCH");
+    assert.equal(desk.pageState(site), "DONE");
+    assert.equal((await reads.list(site)).state, "STOP");
+  }
+  assert.equal(sent().length, 7);
+  const items = reads.view().publicRefs.map(ref => desk.candidate(ref)!);
+  assert.equal(items.length, 13);
+  assert.equal(items.filter(row => row.key[3] === "17").length, 2);
+  assert.equal(reads.report().used.remote, 17);
+  assert.equal(reads.report().used.agent, 0);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().unchecked.filter(item => item.reason === "LIST_ONLY").length, 13);
+  assert.doesNotMatch(JSON.stringify(reads.view()), /cursor|PHOTO|PROFILE|ticket/);
+  for (const { body } of sent()) {
+    assert.equal(body!.params.name, "list_public_posts");
+    assert.deepEqual(Object.keys(body!.params.arguments).sort(), ["cursor", "limit"]);
+  }
+  reads.withdraw("SOCIAL");
+  assert.equal(reads.view().publicRefs.length, 6);
+});
+
+test("impersonation follows listed references through the verified peer before counting posts", async t => {
+  const { reads, sent } = await open(t, { addresses: [], impersonation: true, config: settings(12, 25) });
+  for (const site of ["SOCIAL", "VIDEO"] as const) reads.approve(site, siteOrigin(site), explore);
+  const choose = async () => assert.fail("no model-selected targets for an approved catalog");
+  await reads.step(choose);
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().state, "REPLAN");
+  for (let i = 0; i < 32; i++) {
+    const report = reads.progress();
+    if (report.state === "CONTINUE") await reads.resume(reads.continuation()!);
+    else if (report.state === "REPLAN") await reads.step(choose);
+    else break;
+  }
+  assert.equal(sent().filter(c => c.body!.params.name === "get_post_public").length, 13);
+  assert.equal(reads.progress().investigated, 13);
+  assert.equal(reads.progress().state, "CHECKED");
+  assert.equal(reads.report().used.remote, 25);
+});
+
+test("an expired page holds only its list and the other site's approved work continues", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { reads, desk, contexts, sent } = await open(t, { addresses: [] });
+  for (const site of ["VIDEO", "SOCIAL"] as const) {
+    contexts.get(site)!.expires = now + 180_000;
+    assert.ok(reads.approve(site, siteOrigin(site), explore));
+  }
+  const choose = async () => assert.fail("the model must not choose pages");
+  assert.equal((await reads.list("VIDEO", 2)).state, "MATCH");
+  now += 60_000;
+  assert.equal((await reads.step(choose)).state, "REPLAN");
+  assert.equal(desk.pageState("VIDEO"), "HOLD");
+  assert.equal((await reads.list("VIDEO")).state, "STOP");
+  assert.equal((await reads.step(choose)).state, "MATCH");
+  assert.equal(desk.pageState("SOCIAL"), "DONE");
+  assert.deepEqual(sent().map(call => call.site), ["VIDEO", "VIDEO", "SOCIAL"]);
+  assert.equal(reads.report().used.remote, 13);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.ok(reads.progress().unchecked.some(item => item.site === "VIDEO"));
+});
+
+test("an unverified page error still holds all calls", async t => {
+  for (const change of ["id", "code", "message", "extra", "status"]) await t.test(change, async t => {
+    const { reads, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (!c.body?.params?.arguments?.cursor) return r;
+      const error = { code: change === "code" ? -32603 : -32602,
+        message: change === "message" ? "Other failure" : "Invalid or expired page" };
+      const id = change === "id" ? "wrong" : c.body.id;
+      return received(r.url, { jsonrpc: "2.0", id, error, ...(change === "extra" ? { result: {} } : {}) },
+        change === "status" ? 503 : 200);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    await reads.list("VIDEO", 2);
+    assert.equal((await reads.list("VIDEO")).state, "HOLD");
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.equal(sent().length, 2);
+  });
+});
+
+test("the executor resumes pages after setup with no model call and charges once per page", async t => {
+  const { reads, calls, sent } = await open(t, { config: settings(5, 9), addresses: [] });
+  reads.approve("VIDEO", video, explore);
+  const choose = async () => assert.fail("a page is not a model proposal");
+  assert.equal((await reads.step(choose)).state, "OVER_BUDGET");
+  assert.equal(calls.length, 5);
+  const offer = reads.continuation()!;
+  assert.equal(offer.next, "list");
+  await reads.resume(offer);
+  assert.equal((await reads.resume(offer)).state, "STOP");
+  assert.equal((await reads.step(choose)).state, "MATCH");
+  assert.equal(sent().length, 1);
+  assert.deepEqual(sent()[0].body!.params.arguments, { cursor: null, limit: 10 });
+  assert.equal(reads.progress().investigated, 0);
+  assert.equal(reads.progress().unchecked.filter(item => item.reason === "LIST_ONLY").length, 6);
+  assert.equal(reads.report().used.remote, 6);
+  assert.equal(reads.continuation(), undefined);
+});
+
+test("withdrawal while the page is in flight cannot populate a new grant", async t => {
+  const start = deferred(), end = deferred();
+  const { reads, desk } = await open(t, { addresses: [], intercept: async (c, send) => {
+    const reply = await send();
+    if (c.phase === "tools/call") { start.release(); await end.ready; }
+    return reply;
+  } });
+  reads.approve("VIDEO", video, explore);
+  const pending = reads.list("VIDEO");
+  await start.ready;
+  reads.withdraw("VIDEO");
+  reads.approve("VIDEO", video, explore);
+  end.release();
+  assert.equal((await pending).state, "STOP");
+  assert.equal(desk.pageState("VIDEO"), "PENDING");
+  assert.equal(reads.view().publicRefs.length, 0);
+  assert.equal(reads.report().used.remote, 6);
+});
+
+for (const mode of ["LOOKUP_FAILED", "DENIED", "UNSUPPORTED", "403", "missing"]) {
+  test(`a confirmed list failure (${mode}) holds its list without blocking another site`, async t => {
+    const { reads, desk, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (c.site !== "VIDEO" || c.phase !== (mode === "missing" ? "tools/list" : "tools/call")) return r;
+      if (mode === "403") return received(r.url, {}, 403);
+      const data = await r.json();
+      if (mode === "missing") {
+        data.result.tools = data.result.tools.filter((tool: { name: string }) => tool.name !== "list_public_posts");
+      } else {
+        data.result = { isError: mode === "LOOKUP_FAILED", structuredContent: { code: mode } };
+      }
+      return received(r.url, data);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    const choose = async () => assert.fail("list requests do not need a planner");
+    assert.equal((await reads.step(choose)).state, "REPLAN");
+    assert.equal(desk.pageState("VIDEO"), "HOLD");
+    assert.deepEqual(reads.progress().emptyLists, []);
+    assert.equal(reads.progress().unchecked.find(item => item.site === "VIDEO")?.reason,
+      mode === "missing" ? "UNSUPPORTED" : mode === "403" ? "DENIED" : mode);
+    assert.equal((await reads.step(choose)).state, "MATCH");
+    assert.equal(sent().length, mode === "missing" ? 1 : 2);
+    assert.equal(reads.progress().state, "HOLD");
+  });
+}
+
+for (const value of [{ code: "DENIED", extra: true }, { code: "EMPTY" }]) {
+  test(`a malformed list reply (${value.code}) cannot authorize further calls`, async t => {
+    const { reads, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (c.site !== "VIDEO" || c.phase !== "tools/call") return r;
+      const data = await r.json();
+      data.result = { isError: false, structuredContent: value };
+      return received(r.url, data);
+    } });
+    reads.approve("VIDEO", video, explore);
+    reads.approve("SOCIAL", social, explore);
+    assert.equal((await reads.list("VIDEO")).state, "HOLD");
+    assert.equal(reads.progress().state, "HOLD");
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.equal(sent().length, 1);
+  });
+}
+
+test("an unsent page can resume at the same cursor when time expires before dispatch", async t => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const { reads, desk, sent } = await open(t, { addresses: [] });
+  reads.approve("VIDEO", video, explore);
+  assert.equal((await reads.list("VIDEO", 2)).state, "MATCH");
+  const next = desk.nextPage;
+  const requests: unknown[] = [];
+  t.mock.method(desk, "nextPage", (...args: Parameters<typeof next>) => {
+    const page = next(...args);
+    requests.push(page?.cursor);
+    if (requests.length === 1) clock += 120_001;
+    return page;
+  });
+  assert.equal((await reads.list("VIDEO")).state, "OVER_BUDGET");
+  assert.equal(sent().length, 1);
+  assert.equal(reads.report().used.remote, 6);
+  assert.equal(desk.pageState("VIDEO"), "PENDING");
+  const offer = reads.continuation()!;
+  assert.equal(offer.change.limit, "seconds");
+  await reads.resume(offer);
+  assert.equal((await reads.list("VIDEO")).state, "MATCH");
+  assert.ok(requests[0]);
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+  assert.equal(sent().length, 2);
+  assert.equal(reads.report().used.remote, 7);
+  assert.equal(reads.view().publicRefs.length, 4);
+});
+
+test("a repeated cursor, extra data, wrong site or string version cannot complete a list", async t => {
+  for (const change of ["cursor", "extra", "site", "version"]) await t.test(change, async t => {
+    const { reads, desk } = await open(t, { addresses: [], intercept: async (c, send) => {
+      const r = await send();
+      if (c.phase !== "tools/call" || !c.body?.params.arguments.cursor) return r;
+      const data = await r.json();
+      const page = data.result.structuredContent;
+      if (change === "cursor") page.nextCursor = c.body.params.arguments.cursor;
+      if (change === "extra") page.posts[0].photo = "forbidden";
+      if (change === "site") page.site = "SOCIAL";
+      if (change === "version") page.posts[0].version = "1";
+      return received(r.url, data);
+    } });
+    reads.approve("VIDEO", video, explore);
+    await reads.list("VIDEO", 1);
+    assert.equal((await reads.list("VIDEO")).state, "HOLD");
+    assert.equal(desk.pageState("VIDEO"), "HOLD");
+    assert.equal(reads.view().publicRefs.length, 1);
+    assert.ok(reads.approve("SOCIAL", social, explore));
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.ok(reads.report().warnings.some(w => w.site === "VIDEO"));
+    assert.equal(reads.progress().state, "HOLD");
+    assert.equal(reads.report().used.remote, 7);
+  });
+});
+
 /** The real peer file with `extra` added to it. */
 const added = (phase: "manifest" | "definition", extra: (file: any) => void): Intercept => async (call, send) => {
   const response = await send();
@@ -1319,6 +1571,21 @@ const MODEL_CHANGES = [
 ] as const;
 
 for (const [name, phase, extra, reads] of MODEL_CHANGES) {
+  test(`a catalog also stops at ${name} and notifies R04 once`, async t => {
+    let changes = 0;
+    const { reads: lookup, calls, sent } = await open(t, { addresses: [],
+      intercept: added(phase, extra), onPeerChange: () => changes++ });
+    lookup.approve("VIDEO", video, explore);
+    lookup.approve("SOCIAL", social, explore);
+    await lookup.list("VIDEO");
+    assert.equal(changes, 1);
+    assert.equal((await lookup.list("VIDEO")).state, "STOP");
+    assert.equal(calls.length, reads);
+    assert.equal(sent().length, 0);
+    assert.equal((await lookup.list("SOCIAL")).state, "MATCH");
+    assert.equal(changes, 1);
+  });
+
   test(`${name} stops that site and has R04 stop the model, leaving the settings and key`, async t => {
     const session = createChatSession({ configureModel: connectRouter({ defaultAvailable: true, direct: true }),
       runAgent: async () => ({ reply: "ok" }) });

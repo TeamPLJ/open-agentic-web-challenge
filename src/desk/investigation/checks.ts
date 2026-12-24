@@ -5,6 +5,7 @@ import { issueGrant, type Grant } from "../grants/issue-grant.ts";
 import { discardGrant } from "../grants/discard-grant.ts";
 import { withdrawGrant } from "../revoke/withdraw-grant.ts";
 import { planNextAction } from "../planner/plan-next-action.ts";
+import { discardWork, nextPhoto, type Finding, type ReceivePhoto, type Work } from "./photographs.ts";
 import {
   Device, usable, verdict, type Choice, type DeviceModule, type Kind, type LocalScope, type Receipt,
 } from "./device.ts";
@@ -13,12 +14,14 @@ export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usa
 type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
 type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
 type Permission = {
+  preparing?: boolean;
   scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule;
   expiry?: { at: number; cancel: () => void };
 };
 type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
-type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING";
+type Reason = "NOT_READY" | "NO_CONSENT" | "MATERIAL" | "CHANGED" | "UNKNOWN" | "BUDGET" | "LIMIT" | "RUNNING" | "PENDING" | "ERROR" | "HOLD";
 type Job = {
+  work?: Work; paused?: boolean; finding?: Finding; same?: boolean;
   site: string; stamp: string; controller: AbortController; finished: Promise<Done | undefined>;
   result?: Done; failed?: boolean;
 };
@@ -65,6 +68,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const job = group.get(ref);
     if (!job) return;
     group.delete(ref);
+    if (job.work) discardWork(job.work);
     job.controller.abort();
     invalidate(ref, kind);
   }
@@ -170,19 +174,20 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     } catch { return "UNKNOWN"; }
   }
 
-  function stage(ref: string, kind: Kind, budget: Budget): Reason | Job | (Ready & { row: Row }) {
+  function stage(ref: string, kind: Kind, budget: Budget): Reason | "PHOTO_BUDGET" | Job | (Ready & { row: Row }) {
     const row = current(ref);
     if (!row || !requested.has(kind)) return "CHANGED";
     const ready = inspect(kind, row);
     const job = jobs.get(kind)!.get(ref);
     if (job && (typeof ready === "string" || job.stamp !== ready.stamp)) drop(ref, kind);
-    else if (job) return job;
+    else if (job && !job.paused) return job;
     if (typeof ready === "string") return ready;
     const allowance = checkBudget({ ...budget, remoteStep: false });
     if (budget.restored !== false) return "LIMIT";
     if (!("allowed" in allowance)) {
-      return allowance.state === "OVER_BUDGET" && allowance.limit && budget.extendable?.includes(allowance.limit)
-        ? "BUDGET" : "LIMIT";
+      if (allowance.state !== "OVER_BUDGET" || !allowance.limit ||
+          !budget.extendable?.includes(allowance.limit)) return "LIMIT";
+      return ready.module.photos ? "PHOTO_BUDGET" : "BUDGET";
     }
     if (kind === "FACE_PAST") {
       const face = ready.permission.face!.get(row.key[1])!.grant;
@@ -194,22 +199,48 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     return { ...ready, row };
   }
 
-  function run(ref: string, kind: Kind, budget: Budget): Promise<Done | undefined> {
+  function run(ref: string, kind: Kind, budget: Budget, receive?: ReceivePhoto): Promise<Done | undefined> {
     const state = stage(ref, kind, budget);
     if (typeof state === "string") return Promise.resolve(undefined);
     if ("finished" in state) return state.finished;
     const { row, receipt, module, stamp } = state;
     const group = jobs.get(kind)!;
+    const previous = group.get(ref);
     const controller = new AbortController();
     const { signal } = controller;
     let resolve!: (result: Done | undefined) => void;
     const promise = new Promise<Done | undefined>(done => { resolve = done; });
     const job: Job = { site: row.key[1], controller, stamp, finished: promise };
+    if (module.photos) job.work = previous?.work ?? { quality: "SMALL" };
+    if (previous) previous.controller.abort();
     group.set(ref, job);
     signal.addEventListener("abort", () => resolve(undefined), { once: true });
     // Reserve before starting the job. Late completion may never replace a newer job.
     void (async () => {
       try {
+        const valid = () => {
+          const latest = current(ref);
+          const actual = latest && inspect(kind, latest);
+          return !signal.aborted && group.get(ref) === job && !!actual && typeof actual !== "string" && actual.stamp === stamp;
+        };
+        if (module.photos && job.work) {
+          if (!receive || !valid()) return;
+          const checked = await receive({ row: structuredClone(row), receipt: structuredClone(receipt),
+            current: valid, signal, engine: module.photos, work: job.work });
+          if (!valid()) {
+            if (group.get(ref) === job) drop(ref, kind);
+            return;
+          }
+          if (checked === "PAUSED") {
+            job.paused = true;
+            return;
+          }
+          job.finding = checked.finding;
+          job.same = checked.same && kind === "COPY" && checked.finding.code === "MATCH";
+          const code = checked.finding.code;
+          if (code !== "HOLD" && code !== "ERROR") job.result = code;
+          return;
+        }
         const result = await module.compare(structuredClone(row), structuredClone(receipt), signal);
         const latest = current(ref);
         const actual = latest && inspect(kind, latest);
@@ -218,7 +249,8 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         job.result = verdict(receipt, result);
       } catch { /* an unknown error is held, not retried on every proposal */ }
       finally {
-        job.failed = !job.result;
+        if (job.work && !job.paused) discardWork(job.work);
+        job.failed = !job.result && !job.paused;
         resolve(job.result);
       }
     })();
@@ -226,22 +258,67 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   function progress(rows: Row[], budget: Budget) {
-    const performed: (Identity & { result: Done })[] = [];
-    const skipped: (Identity & { reason: Reason })[] = [];
+    const performed: (Identity & { result: Done; finding?: Finding })[] = [];
+    const skipped: (Identity & { reason: Reason; next?: ReturnType<typeof nextPhoto>; missing?: "SSCD" })[] = [];
     for (const { candidate: ref, version } of rows) {
       for (const kind of requested) {
         const id = { candidateRef: ref, version, kind };
         const state = stage(ref, kind, budget);
-        if (typeof state === "string") skipped.push({ ...id, reason: state });
-        else if ("row" in state) skipped.push({ ...id, reason: "PENDING" });
-        else if (state.result) performed.push({ ...id, result: state.result });
-        else skipped.push({ ...id, reason: state.failed ? "UNKNOWN" : "RUNNING" });
+        if (state === "PHOTO_BUDGET") {
+          // Even before a job exists this is a remote photo operation. D17
+          // must check its scope and remaining calls before offering more time.
+          const work = jobs.get(kind)?.get(ref)?.work;
+          skipped.push({ ...id, reason: "BUDGET", next: work ? nextPhoto(work) : "photo permission" });
+        } else if (typeof state === "string") skipped.push({ ...id, reason: state });
+        else if ("row" in state) {
+          const work = jobs.get(kind)?.get(ref)?.work;
+          skipped.push({ ...id, reason: "PENDING", ...(state.module.photos ? {
+            next: work ? nextPhoto(work) : "photo permission" as const } : {}) });
+        } else if (state.result) {
+          performed.push({ ...id, result: state.result, ...(state.finding ? { finding: { ...state.finding } } : {}) });
+        } else {
+          const code = state.finding?.code;
+          skipped.push({ ...id, ...(state.finding?.missing ? { missing: state.finding.missing } : {}),
+            reason: code === "HOLD" || code === "ERROR" ? code : state.failed ? "UNKNOWN" : "RUNNING" });
+        }
       }
     }
     const has = (reason: Reason) => skipped.some(item => item.reason === reason);
     const state = has("PENDING") ? "REPLAN" : has("RUNNING") ? "WAIT" : has("BUDGET") ? "CONTINUE" :
-      skipped.length ? "HOLD" : "CHECKED";
+      skipped.length || performed.some(item => item.finding?.recheck) ? "HOLD" : "CHECKED";
     return { state, performed, skipped };
+  }
+
+  async function prepareCopy(bytes: Uint8Array) {
+    const permission = permissions.get("COPY");
+    let started = false;
+    try {
+      const module = device.installed("COPY");
+      if (!permission || permission.preparing || !module?.prepareCopy ||
+          (permission.owner && permission.owner !== module) || module.current({ ...permission.scope })) return false;
+      permission.preparing = true;
+      started = true;
+      permission.owner = module;
+      const prepared = await module.prepareCopy({ ...permission.scope }, bytes);
+      return prepared && permissions.get("COPY") === permission && device.installed("COPY") === module;
+    } catch { return false; }
+    finally {
+      if (permission && started) permission.preparing = false;
+      bytes.fill(0);
+    }
+  }
+
+  function sameContent(ref: string) {
+    const job = jobs.get("COPY")!.get(ref);
+    const row = current(ref);
+    if (!row || !job?.same) return;
+    const ready = inspect("COPY", row);
+    if (typeof ready === "string" || job.stamp !== ready.stamp) {
+      drop(ref, "COPY");
+      return;
+    }
+    const { scope, reference, revision } = ready.receipt;
+    return { material: scope.material, reference: reference.ref, materialRevision: revision, basis: "SAME_CONTENT" as const };
   }
 
   function forget(ref: string) {
@@ -253,5 +330,5 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.clear();
   }
 
-  return { request, refreshFace, forget, run, progress, withdraw, close };
+  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent, prepareCopy };
 }

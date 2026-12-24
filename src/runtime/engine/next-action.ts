@@ -15,6 +15,14 @@ export type ToolCode = "MATCH" | LookupFailure | "ERROR";
 /** Clues this engine supports. The full list is still open (see the spec's open questions). */
 const SUPPORTED_CLUES: readonly string[] = ["ACCOUNT", "URL"];
 
+/** Independent of modelAnswer. A page is an executor action and never an external clue. */
+export function nextPublicPage(scope: string, active: boolean, delegate: string, allowed: readonly string[],
+  chain: readonly string[], budgetAllowed: boolean) {
+  if (scope !== "LIST" || active !== true || !delegate || !allowed.includes(delegate) || !budgetAllowed) return invalid();
+  if (chain.includes(delegate)) return { state: "CYCLE", calls: 0 } as const;
+  return { delegate, action: "list_public_posts" } as const;
+}
+
 /** One completed hop in the call chain. A plain string is an agent id (R06 R-4). */
 export interface ChainHop {
   agent: string;

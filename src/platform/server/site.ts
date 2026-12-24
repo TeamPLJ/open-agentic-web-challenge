@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { compareEndpoint } from './compare.ts'
 import { randomUUID } from 'node:crypto'
 import { Library, accounts, type Session, type Identity } from '../fixtures/catalog.ts'
 import { exact, serviceAt, validId, versioned, same, type Site } from '../common.ts'
@@ -15,6 +16,7 @@ type PrivateRoute = (req: Req, res: Res, path: string, session: Session, changed
 export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: (db: Library) => PrivateRoute) {
   const { origin, host } = new URL('http://127.0.0.1:' + port)
   const db = new Library(site)
+  const comparison = compareEndpoint(db, desk)
   const ctx = { site, origin, desk, db }
   const privateRoute = attach?.(db)
   const sessions = new Map<string, Session>()
@@ -53,6 +55,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     if (req.headers.host !== host && req.headers.host !== '127.0.0.1:' + port) return fail(res, 403)
     const route = (req.url ?? '').split('?')[0]
     const get = req.method === 'GET'
+    if (route.startsWith('/compare/')) return comparison.handle(req, res)
     // Public definitions and the read-only MCP never open or forward a login.
     if (extend && (await extend(req, res, route, ctx))) return
     if (req.headers.origin && req.headers.origin !== origin) return fail(res, 403)
@@ -117,6 +120,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     }
     if (req.method !== 'POST') return fail(res, 404)
     const x = await body(req)
+    if (path === '/compare-scope') {
+      if (!desk || !exact(x, ['epoch', 'consented']) || x.epoch !== session.epoch || x.consented !== true)
+        return fail(res, 403)
+      const reply = comparison.authorize(session)
+      if (!reply) return fail(res, 429)
+      return json(res, 200, reply)
+    }
     if (
       path === '/role' &&
       exact(x, ['identity', 'epoch']) &&
@@ -163,6 +173,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     })
   })
   server.on('close', () => sessions.clear())
+  server.on('close', comparison.close)
   return {
     server,
     ctx,

@@ -3,10 +3,13 @@ import { nextAction } from "../../runtime/engine/next-action.ts";
 import { ALLOWED } from "../address/check-address.ts";
 import { dedupCandidate, isPostId, isSiteService, isVersion, sameKey, type DedupResult, type Row } from "../candidates/dedup-candidate.ts";
 import { isExactText, isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
-import { checkEvidence } from "../evidence/check-evidence.ts";
+import { accountFacts, checkEvidence } from "../evidence/check-evidence.ts";
+import type { ReceivePhoto } from "./photographs.ts";
 import { selectDraftTarget } from "../selection/select-draft-target.ts";
 import { issueGrant, type Grant } from "../grants/issue-grant.ts";
-import { planNextAction, type Plan } from "../planner/plan-next-action.ts";
+import { planNextAction, planPage, type Plan } from "../planner/plan-next-action.ts";
+import { validPage, type PageRequest } from "../../platform/public-page.ts";
+import type { BudgetInput } from "../../runtime/engine/check-budget.ts";
 import { expireAt, localChecks, retire, type Budget } from "./checks.ts";
 import type { Choice, Kind } from "./device.ts";
 import { bindIntake, invalid, type Clue, type Intake, type Site } from "./intake.ts";
@@ -22,11 +25,16 @@ export type PublicPost = {
 };
 export type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
-type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "NO_SESSION";
+type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "LIST_ONLY" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
 type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
 type Authority = {
+  listing?: {
+    cursor: string | null; seen: Set<string>; limit?: number; done: boolean; empty?: boolean;
+    failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED";
+    active?: { request: PageRequest; order: number; ref: string };
+  };
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
   lifetime: AbortController;
@@ -37,7 +45,7 @@ type Ticket = { generation: string; clueRef: string; order: number; candidate?: 
 type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = {
-  row: Row; post: PublicPost; authority: Authority; order: number;
+  row: Row; post: PublicPost; authority: Authority; order: number; listedOnly: boolean;
   confirmedBy: Set<string>; disposals: Set<() => void>;
 };
 
@@ -129,6 +137,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!closed) gaps.set(site, reason);
     authority.cancel();
     authority.lifetime.abort();
+    authority.listing = undefined;
     authority.clues.clear();
     authority.history.clear();
     authority.outcomes.clear();
@@ -193,8 +202,66 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     gaps.delete(site);
     const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
     sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
-      history: new Map(), outcomes: new Map() });
+      history: new Map(), outcomes: new Map(), listing: choice.scope === "LIST"
+        ? { cursor: null, seen: new Set(), done: false } : undefined });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
+  }
+
+  function nextPage(site: Site, limit: number, budget: BudgetInput) {
+    const source = live(site);
+    const list = source?.listing;
+    if (!source || !list || list.active || list.failed || list.done ||
+        (list.limit !== undefined && list.limit !== limit)) return;
+    const request = planPage(site, source.scope, source.grant, source.context.origin + "/" + site, list.cursor, limit, budget);
+    if (!request) return;
+    list.limit = limit;
+    list.active = { request, order: ++order, ref: crypto.randomUUID() };
+    return request;
+  }
+
+  // Release only an unsent reservation. The cursor and all received pages
+  // still belong to the same live grant.
+  function releasePage(site: Site, request: PageRequest) {
+    const list = live(site)?.listing;
+    if (list?.active?.request === request) list.active = undefined;
+  }
+
+  function receivePage(site: Site, request: PageRequest, body: unknown) {
+    const authority = live(site);
+    const list = authority?.listing;
+    const page = list?.active;
+    if (!authority || !list || !page || page.request !== request) return;
+    list.active = undefined;
+    list.failed = "UNKNOWN";
+    if (!validPage(body, site, request) || (body.nextCursor && list.seen.has(body.nextCursor))) return "UNKNOWN" as const;
+    if (body.nextCursor && list.seen.size >= 128) return;
+    const result: Row[] = [];
+    const checked = { authority, generation: authority.grant.grant, order: page.order, clueRef: page.ref };
+    for (const post of body.posts) {
+      if (live(site) !== authority) return;
+      const row = applyPost(checked, { site, purpose: "LIST" }, { ...post, site, code: "MATCH", public: true });
+      if (!row) return;
+      result.push(row);
+    }
+    if (live(site) !== authority) return;
+    list.cursor = body.nextCursor;
+    if (list.cursor) list.seen.add(list.cursor);
+    list.done = list.cursor === null;
+    list.failed = undefined;
+    list.empty = body.code === "EMPTY";
+    return result;
+  }
+
+  function holdPage(site: Site, request: PageRequest | undefined, reason: "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED") {
+    const list = live(site)?.listing;
+    if (!list || list.done || list.active?.request !== request) return;
+    list.active = undefined;
+    list.failed = reason;
+  }
+
+  function pageState(site: Site) {
+    const list = live(site)?.listing;
+    return !list ? undefined : list.failed ? "HOLD" : list.done ? "DONE" : list.active ? "ACTIVE" : "PENDING";
   }
 
   function plan(proposal: unknown, budget: Budget, retry?: "CONFIRMED_FAILURE") {
@@ -398,7 +465,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return applyPost(checked, plan, post);
   }
 
-  function applyPost(checked: Verified, plan: PublicPlan, post: PublicPost, batch?: BatchItem): Row | undefined {
+  function applyPost(checked: Verified, plan: PublicPlan | { site: Site; purpose: "LIST" }, post: PublicPost, batch?: BatchItem): Row | undefined {
     // A consumed ticket needs an outcome even if the peer supplied no usable publication.
     const reject = (reason: Outcome, location?: string, hidden?: boolean) => {
       if (!batch) rejectClue(checked, reason, location, hidden);
@@ -406,7 +473,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     };
     if (post?.site !== plan.site || !isSiteService(post.site, post.service) || !isPostId(post.postId) ||
         (plan.purpose === "ACCOUNT" ? post.alias !== plan.alias :
-          post.service !== plan.service || post.postId !== plan.postId)) return reject("UNKNOWN");
+          plan.purpose === "PUBLIC" && (post.service !== plan.service || post.postId !== plan.postId))) return reject("UNKNOWN");
     const location = JSON.stringify([caseId, post.site, post.service, post.postId]);
     const previous = batch ? batch.previous : checked.authority.outcomes.get(checked.clueRef);
     const history = checked.authority.history.get(location);
@@ -454,16 +521,28 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { key, candidate, version } = result;
     const facts = mergeFacts(history, post, checked.order);
     checked.authority.history.set(location, { ...history, version, hidden: false, facts });
-    if (!batch) checked.authority.outcomes.set(checked.clueRef, { locations: new Set([location]), order: last });
+    if (!batch) {
+      // One page can establish many positions. Keep the page outcome after
+      // D08 removes a changed post so a partial scan never looks negative.
+      const locations = new Set(plan.purpose === "LIST" ? previous?.locations : undefined);
+      locations.add(location);
+      checked.authority.outcomes.set(checked.clueRef, { locations, order: last });
+    }
     const { site, service, postId, code } = post;
     const relation = facts.relation?.value, conflict = facts.conflict?.value;
-    const publication = { site, service, postId, version, code, public: true, bio: post.bio, relation, conflict };
+    const publication = { site, service, postId, version, code, public: true, bio: post.bio, alias: post.alias, relation, conflict };
     if (existing && !result.review) {
       const stored = candidates.get(candidate)!;
       stored.confirmedBy.add(checked.clueRef);
-      if (checked.order < stored.order) publication.bio = stored.post.bio;
+      if (plan.purpose === "LIST") return structuredClone(existing);
+      if (checked.order < stored.order && !stored.listedOnly) {
+        publication.bio = stored.post.bio;
+        publication.alias = stored.post.alias;
+      }
+      stored.listedOnly = false;
       stored.order = Math.max(stored.order, checked.order);
-      if (stored.post.bio !== publication.bio || stored.post.relation !== relation || stored.post.conflict !== conflict) {
+      if (stored.post.bio !== publication.bio || stored.post.alias !== publication.alias ||
+          stored.post.relation !== relation || stored.post.conflict !== conflict) {
         stored.post = publication;
         invalidate(candidate);
       }
@@ -471,7 +550,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     if (existing) remove(existing.candidate);
     const row = { key, candidate, version };
-    candidates.set(candidate, { row, authority: checked.authority, order: checked.order, confirmedBy: new Set([checked.clueRef]),
+    candidates.set(candidate, { row, authority: checked.authority, order: checked.order, listedOnly: plan.purpose === "LIST",
+      confirmedBy: new Set([checked.clueRef]),
       disposals: new Set(), post: publication });
     return structuredClone(row);
   }
@@ -486,29 +566,83 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     remove(ref);
   }
 
+  /** A K03 refresh is issued by the executor against this exact live candidate.
+   * It is never planned from a model-supplied location. */
+  function confirmPublication(row: Row, response: unknown) {
+    const latest = current(row.candidate);
+    if (!latest || latest.version !== row.version || !sameKey(latest.key, row.key)) return false;
+    const [, site, service, postId] = latest.key;
+    const plan = { site, service, postId, remaining: 1, purpose: "PUBLIC" as const };
+    const posts = publicResponse(plan, response);
+    if (typeof posts === "string") {
+      if (posts === "EMPTY") unavailable(row.candidate, row.version);
+      return failure(posts) === "UNKNOWN" ? "UNKNOWN" as const : false;
+    }
+    const fresh = posts[0];
+    if (fresh.version < row.version) return false;
+    const authority = candidates.get(row.candidate)!.authority;
+    const checked = { authority, generation: authority.grant.grant, candidate: latest, order: ++order, clueRef: row.candidate };
+    const received = applyPost(checked, plan, fresh);
+    return received?.version === row.version && received.candidate === row.candidate;
+  }
+
+  function reviseStatement(next: unknown) {
+    const before = record.statement?.claim;
+    if (closed || !before || !isPlainRecord(next) || before.id !== next.id ||
+        !isVersion(before.revision) || !isVersion(next.revision) || next.revision <= before.revision) return false;
+    const updated = bindIntake({ ...record.eligible, person: record.person, statement: next });
+    if (!("statement" in updated) || !updated.statement) return false;
+    record.statement = updated.statement;
+    for (const ref of candidates.keys()) {
+      checks.forget(ref);
+      invalidate(ref);
+    }
+    return true;
+  }
+
   function evidence(ref: string) {
     const row = current(ref);
     const statement = record.statement;
     if (!row || !statement || statement.caseId !== caseId || statement.person !== record.person) return hold;
     const { post } = candidates.get(ref)!;
+    const { claim, person } = statement;
+    const account = accountFacts(claim, post.site, post.alias);
+    const conflict = post.conflict === true || !!(account && post.relation && account !== post.relation);
+    const same = checks.sameContent(ref);
+    if (current(ref) !== row || record.statement !== statement) return hold;
+    const proof = same && isExactText(claim.id) && isVersion(claim.revision) ?
+      { ...same, ...row, person, facts: claim.id, revision: claim.revision } : undefined;
     return checkEvidence({ ...statement, ...row, types: record.eligible.types, site: post.site,
-      publication: post, relation: post.relation, conflict: post.conflict });
+      publication: post, relation: account ?? post.relation, conflict }, proof);
   }
 
   /** Desk-only handoff before finishing the search. A separately authorized preparation owns
    * the minimal D10 result and its lifetime. It receives no search material or right to send. */
-  function prepare(ref: string, type: string, previewRef: string, readReportGrant: () => Grant | undefined) {
-    let grant: Grant | undefined;
-    try { grant = readReportGrant(); } catch { return hold; }
-    const basis = evidence(ref);
-    const row = current(ref);
-    if (!row || !("qualified" in basis) || !grant || grant.active !== true || grant.caseId !== caseId ||
-        !isExactText(grant.grant) || !Array.isArray(grant.sites) || grant.sites.length !== 1 ||
-        grant.sites[0] !== row.key[1] || !Array.isArray(grant.purposes) ||
-        grant.purposes.length !== 1 || grant.purposes[0] !== "REPORT") return hold;
-    const { context } = candidates.get(ref)!.authority;
-    if (grant.account !== context.account || grant.session !== context.session) return hold;
-    return selectDraftTarget({ ...row, ...basis, type, previewRef });
+  function prepare(ref: string, type: string, previewRef: string, readReportGrant: () => Grant | undefined,
+    readPreview?: (row: Row) => string | null | undefined) {
+    const selected = current(ref);
+    if (!selected || !readPreview || !isExactText(previewRef)) return hold;
+    const authorized = () => {
+      const grant = readReportGrant();
+      if (!grant || grant.active !== true || grant.caseId !== caseId ||
+          !isExactText(grant.grant) || !Array.isArray(grant.sites) || grant.sites.length !== 1 ||
+          grant.sites[0] !== selected.key[1] || !Array.isArray(grant.purposes) ||
+          grant.purposes.length !== 1 || grant.purposes[0] !== "REPORT") return;
+      const basis = evidence(ref);
+      if (current(ref) !== selected || !("qualified" in basis)) return;
+      const { context } = candidates.get(ref)!.authority;
+      if (grant.account !== context.account || grant.session !== context.session) return;
+      const target = selectDraftTarget({ ...selected, ...basis, type, previewRef });
+      if ("purpose" in target) return { id: grant.grant, target };
+    };
+    try {
+      const before = authorized();
+      if (!before || readPreview(structuredClone(selected)) !== previewRef) return hold;
+      // Resolving a preview can invalidate the grant, the statement or the candidate.
+      const after = authorized();
+      return after?.id === before.id && after.target.facts === before.target.facts &&
+        after.target.evidenceVersion === before.target.evidenceVersion ? after.target : hold;
+    } catch { return hold; }
   }
 
   function onDiscard(ref: string, version: number, dispose: () => void) {
@@ -527,7 +661,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     checks.request(kind, choice, bindings);
   }
 
-  function match(proposal: unknown, budget: Budget) {
+  function match(proposal: unknown, budget: Budget, receivePhoto?: ReceivePhoto) {
     if (closed || !isPlainRecord(proposal) || Object.keys(proposal).some(k => !["candidateRef", "kind"].includes(k))) {
       return Promise.resolve(undefined);
     }
@@ -537,7 +671,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       message: "", ready: true, browser: true, budgetAllowed: true, allowed: ["Planner"],
       publicRefs: rows().map(row => row.candidate), modelAnswer: { delegate: "Planner", candidateRef } });
     if (!("candidateRef" in decision) || decision.candidateRef !== candidateRef) return Promise.resolve(undefined);
-    return checks.run(candidateRef, kind, budget);
+    return checks.run(candidateRef, kind, budget, receivePhoto);
   }
 
   /** For progress, plannerView and finish pass the internal step projection (remote already used).
@@ -546,6 +680,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     checks.refreshFace();
     const list = rows();
     const result = checks.progress(list, budget);
+    const emptyLists: Site[] = [];
     const unchecked: { site: Site; reason: Outcome | Gap | "PENDING" | "BUDGET" | "LIMIT" }[] = [];
     const projected = { ...budget.projected, remote: budget.projected?.remote + 1 };
     const next = checkBudget({ ...budget, projected, remoteStep: true });
@@ -555,7 +690,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     for (const site of sources.keys()) {
       const authority = live(site);
       if (!authority) continue;
-      if (authority.scope === "LIST") unchecked.push({ site, reason: "LIST_PENDING" });
+      if (authority.listing?.empty) emptyLists.push(site);
+      if (authority.listing && !authority.listing.done) {
+        unchecked.push({ site, reason: authority.listing.failed ?? "LIST_PENDING" });
+      }
       for (const ref of authority.clues.keys()) {
         const outcome = authority.outcomes.get(ref);
         if (!outcome) unchecked.push({ site, reason: pending });
@@ -565,11 +703,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         if (!authority.clues.has(ref) && entry.reason) unchecked.push({ site, reason: entry.reason });
       }
     }
+    // A page tells us where to look, not what the public post says.
+    const listed = list.filter(row => candidates.get(row.candidate)?.listedOnly);
+    for (const row of listed) unchecked.push({ site: row.key[1] as Site, reason: "LIST_ONLY" });
     for (const [site, reason] of gaps) unchecked.push({ site, reason });
     const state = result.state === "REPLAN" || unchecked.some(item => item.reason === "PENDING") ? "REPLAN" :
       result.state === "WAIT" ? "WAIT" : result.state === "CONTINUE" || unchecked.some(item => item.reason === "BUDGET")
         ? "CONTINUE" : !list.length || unchecked.length ? "HOLD" : result.state;
-    return { ...result, unchecked, state, types: [...record.eligible.types], investigated: list.length };
+    return { ...result, emptyLists, unchecked, state, types: [...record.eligible.types], investigated: list.length - listed.length,
+      representativeOnly: list.some(row => row.key[1] === "VIDEO") };
   }
 
   /** Called on a proposed finish, and again after a D17 decision. Continuing never grants
@@ -610,9 +752,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, access, candidate: (ref: string) => structuredClone(current(ref)),
+  return { authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
+    pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
+    candidate: (ref: string) => structuredClone(current(ref)),
+    identityLookups: () => record.eligible.types.includes("IMPERSONATION")
+      ? rows().filter(row => candidates.get(row.candidate)?.listedOnly)
+        .map(row => ({ site: row.key[1] as Site, type: "IMPERSONATION" as const, candidateRef: row.candidate }))
+      : [],
     changedClue: (site: Site, ref: string) => live(site)?.outcomes.get(ref)?.reason === "CHANGED",
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
-    revoke: checks.withdraw, close };
+    prepareCopy: checks.prepareCopy, revoke: checks.withdraw, close };
 }

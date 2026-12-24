@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
+import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
@@ -16,11 +17,13 @@ const server = spawn(process.execPath, ["scripts/desk.ts", "4398"], { stdio: ["i
 const peers = new Map();
 const servers = [];
 let browser;
+let frameDb;
 try {
   await Promise.race([once(server.stdout, "data"), once(server, "exit").then(() => { throw Error("No desk"); })]);
   for (const site of ["SOCIAL", "VIDEO"]) {
     const address = "https://" + site.toLowerCase() + ".example";
     const ctx = { site, origin: address, desk: origin, db: new Library(site) };
+    if (site === "VIDEO") frameDb = ctx.db;
     const mcp = site === "SOCIAL" ? socialMcp : videoMcp;
     const local = createServer(async (req, res) => {
       if (!await mcp(req, res, req.url, ctx)) res.writeHead(404).end();
@@ -144,7 +147,7 @@ try {
   await see("Used 6 of 6 remote calls");
   assert.equal(sent.length, 6);
   assert.ok(sent.every(item => item.origin === "https://video.example"));
-  assert.match(await checks.innerText(), /tools\/list.*Unfinished lookups: 1.*tools\/call.*2 more remote calls.*charge extra/);
+  assert.match(await checks.innerText(), /tools\/list.*Known unfinished tasks: 1.*tools\/call.*2 more remote calls.*charge extra/);
   await click("View current results");
   assert.equal(sent.length, 6);
   await click("Continue");
@@ -304,7 +307,8 @@ try {
       site => ({ ...owner, site, tab: "T", account: "A", space: 1, session: "S", expires, origin }));
       const config = localLimits();
       if (scenario === "limited") config.limits.remote = 6;
-      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), {
+      let peerChanges = 0;
+      const panel = lookupPanel(desk, new Map([["VIDEO", { lookup: true, scope: "TARGETS" }]]), () => peerChanges++, {
         config,
         async choose({ clues, checks }) {
           const first = clues.find(c => c.clue === "ACCOUNT") ?? clues[0];
@@ -321,12 +325,91 @@ try {
       await panel.advance();
       const summary = document.querySelector("#checks").textContent;
       panel.end();
-      return { checked, summary };
+      return { checked, summary, peerChanges };
     }, setup);
+    assert.equal(result.peerChanges, 0);
     mixed.push([setup, result.checked, sent.length - count, result.summary.includes("Used 6 of 6 remote calls")]);
   }
   assert.deepEqual(mixed, [["empty", 1, 7, false], ["changed", 2, 7, false], ["limited", 1, 6, true]]);
+  setup = "list";
+  const intake = page.locator("#intake");
+  async function startList() {
+    await page.goto(origin);
+    await click("New case");
+    await intake.locator("[name=subject]").selectOption("SELF_ADULT");
+    await intake.locator("[name=region]").selectOption("US");
+    await intake.locator("[value=NCII]").check();
+    await intake.locator("[name=intimate]").selectOption("unknown");
+  }
+  await startList();
+  const beforeList = sent.length;
+  await intake.locator("[name=addresses]").fill("https://video.example/VIDEO/51");
+  assert.ok(await intake.locator("[name=explore-VIDEO]").isDisabled());
+  await intake.locator("[name=VIDEO]").check();
+  assert.equal(await intake.locator("[name=explore-VIDEO]").isChecked(), false);
+  await intake.locator("[name=explore-VIDEO]").check();
+  await intake.locator("[name=VIDEO]").uncheck();
+  assert.equal(await intake.locator("[name=explore-VIDEO]").isChecked(), false);
+  await intake.locator("[name=addresses]").fill("");
+  await intake.locator("[name=VIDEO]").check();
+  assert.equal(sent.length, beforeList);
+  await click("Review investigation");
+  await see("Locations awaiting review: 6");
+  await see("Public posts checked: 0");
+  await see("only the location is known");
+  assert.doesNotMatch(await checks.innerText(), /No related posts/);
+  assert.equal(sent.length, beforeList + 6);
+  assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+  assert.match(await checks.innerText(), /representative images only/);
+  await click("Withdraw Frame permission");
+  await see("Public posts checked: 0");
+  assert.doesNotMatch(await checks.innerText(), /Locations awaiting review/);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
+  await page.goto(origin);
+  await click("New case");
+  await intake.locator("[name=subject]").selectOption("SELF_ADULT");
+  await intake.locator("[name=region]").selectOption("US");
+  await intake.locator("[value=IMPERSONATION]").check();
+  await intake.locator("[name=intimate]").selectOption("no");
+  await intake.locator("[name=VIDEO]").check();
+  const beforeIdentity = sent.length;
+  await click("Review investigation");
+  await see("Known unfinished tasks: 6");
+  await see("Public posts checked: 0");
+  assert.equal(sent.length, beforeIdentity + 6);
+  await click("Continue");
+  await see("Public posts checked: 2");
+  await see("Locations awaiting review: 4");
+  assert.equal(sent.length, beforeIdentity + 8);
+  assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+  // A verified empty page is different from zero inspected locations.
+  for (const row of frameDb.rows()) assert.ok(frameDb.moderate({ identity: "OPERATOR", epoch: 3 }, row, "PRIVATE"));
+  assert.equal(frameDb.rows().length, 0);
+  await startList();
+  await intake.locator("[name=VIDEO]").check();
+  await click("Review investigation");
+  await see("No related posts were found in the public list checked on Frame.");
+  await click("Withdraw Frame permission");
+  await see("Public posts checked: 0");
+  assert.doesNotMatch(await checks.innerText(), /No related posts/);
+  // Both ends must obtain the very same derivative from the existing
+  // synthetic sources. Do not upload either the source or its digest.
+  const manifest = JSON.parse(await readFile("dist/compare/manifest.json", "utf8"));
+  const inputs = Object.keys(manifest).filter(key => key.endsWith(".SMALL"));
+  assert.equal(inputs.length, 7);
+  for (const key of inputs) {
+    const input = await readFile("src/platform/media/" + key.split(".")[0] + ".jpg");
+    const matches = await page.evaluate(async ({ source, id }) => {
+      const { normalizeCopy } = await import("/platform/compare/normalize.js");
+      const raw = Uint8Array.from(atob(source), value => value.charCodeAt(0));
+      const bytes = await normalizeCopy(raw);
+      try {
+        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+        return Array.from(hash, x => x.toString(16).padStart(2, "0")).join("") === id;
+      } finally { raw.fill(0); bytes.fill(0); }
+    }, { source: input.toString("base64"), id: manifest[key].id });
+    assert.ok(matches);
+  }
   assert.deepEqual(errors, []);
   assert.deepEqual(extra, []);
   console.log("PASS D17: origin, both peers, view, double click, withdrawal, 429, cap, finish, session loss, model error, settings, window, mobile.");
