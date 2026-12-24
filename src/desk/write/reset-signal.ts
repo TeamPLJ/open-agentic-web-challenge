@@ -10,3 +10,14 @@ export function resetOnAbort(signal: AbortSignal): ResetSignal {
     }),
   };
 }
+
+/**
+ * Runs `discard` each time the connection in use ends. `current` gives the signal of the
+ * connection in use now, so the next one is watched as soon as one ends.
+ */
+export function onEveryReset(current: () => ResetSignal, discard: () => void): void {
+  void current().once.then(() => {
+    onEveryReset(current, discard);
+    discard();
+  });
+}
