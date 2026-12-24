@@ -64,18 +64,14 @@
       <ul id="model-notice">
         <li>Your key is sent only to the provider you select.</li>
         <li>Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.</li>
-        <li>The default model route also uses real tools and the network.</li>
+        <li>The model route also uses real tools and the network.</li>
       </ul>
       <form id="settings-form">
-        <label for="model-mode">Mode</label>
-        <select id="model-mode" autocomplete="off">
-          <option value="DEFAULT">Default model</option>
-          <option value="BYOK">My own model and key (BYOK)</option>
-        </select>
         <fieldset id="own-model">
           <legend>Your model</legend>
           <label for="model-provider">Model base URL</label>
-          <input id="model-provider" type="url" placeholder="https://api.example.com/v1" autocomplete="off">
+          <input id="model-provider" type="url" placeholder="https://api.example.com/v1" aria-describedby="provider-note" autocomplete="off">
+          <p id="provider-note" role="status"></p>
           <label for="model-name">Model name</label>
           <input id="model-name" type="text" autocomplete="off">
         </fieldset>

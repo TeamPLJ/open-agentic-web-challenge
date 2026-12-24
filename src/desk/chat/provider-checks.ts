@@ -1,0 +1,25 @@
+/** What the screen can tell about a provider address before any call is made. */
+
+import { completionsUrl } from "../../runtime/router/call-byok-model.ts";
+
+/**
+ * Whether a key may be sent to `provider` from the browser: HTTPS, or HTTP on this machine.
+ * It does not show that the provider allows the call (CORS); only a call does.
+ */
+export function canCallDirectly(provider: string): boolean {
+  try {
+    return completionsUrl(provider) !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+/** What to tell the visitor about a provider that needs browser access allowed, or "". */
+export function providerNote(provider: string): string {
+  const address = provider.trim();
+  const url = address.includes("://") ? address : `https://${address}`;
+  if (!URL.canParse(url)) return "";
+  const { hostname } = new URL(url);
+  if (hostname !== "anthropic.com" && !hostname.endsWith(".anthropic.com")) return "";
+  return "Anthropic needs direct browser access to be allowed. Your organization's settings may block it.";
+}

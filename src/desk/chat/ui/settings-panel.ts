@@ -1,4 +1,5 @@
 import { stopText } from "../messages.ts";
+import { providerNote } from "../provider-checks.ts";
 import type { ChatView } from "../types.ts";
 import { element, type Panel } from "./panel.ts";
 
@@ -9,10 +10,9 @@ function status(model: ChatView["model"]): string {
 
 export const settingsPanel: Panel = (session, redraw) => {
   const form = element<HTMLFormElement>("#settings-form");
-  const mode = element<HTMLSelectElement>("#model-mode");
-  const own = element<HTMLFieldSetElement>("#own-model");
   const provider = element<HTMLInputElement>("#model-provider");
   const name = element<HTMLInputElement>("#model-name");
+  const note = element("#provider-note");
   const button = element<HTMLButtonElement>("#settings-save");
   const line = element("#model-status");
   const keyForm = element<HTMLFormElement>("#key-form");
@@ -21,9 +21,9 @@ export const settingsPanel: Panel = (session, redraw) => {
 
   // A blank field is left out; R04 answers SETUP for what is missing.
   const settings = () => ({
-    mode: mode.value,
-    ...(mode.value === "BYOK" && provider.value.trim() && { provider: provider.value.trim() }),
-    ...(mode.value === "BYOK" && name.value.trim() && { model: name.value.trim() }),
+    mode: "BYOK",
+    ...(provider.value.trim() && { provider: provider.value.trim() }),
+    ...(name.value.trim() && { model: name.value.trim() }),
   });
 
   const showKey = (text: string) => {
@@ -49,11 +49,11 @@ export const settingsPanel: Panel = (session, redraw) => {
     redraw();
   }
 
-  const showOwn = () => {
-    own.hidden = own.disabled = mode.value !== "BYOK";
+  const showNote = () => {
+    const text = providerNote(provider.value);
+    if (note.textContent !== text) note.textContent = text;
   };
-  mode.addEventListener("change", showOwn);
-  showOwn();
+  provider.addEventListener("input", showNote);
 
   form.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -70,8 +70,8 @@ export const settingsPanel: Panel = (session, redraw) => {
   });
 
   return (view) => {
-    // A cleared form is back on its first mode.
-    showOwn();
+    // A cleared form has no address left to note.
+    showNote();
     // The session drops a key when the provider changes, so the line follows it.
     if (view.keyHeld) showKey("Key held in this tab.");
     else if (keyLine.textContent === "Key held in this tab.") showKey("No key held.");
