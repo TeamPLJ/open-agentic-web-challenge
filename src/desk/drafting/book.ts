@@ -260,6 +260,9 @@ export function draftBook(desk: Desk, ports: Ports) {
           // declaration later. Do not copy a D11 answer between reasons.
           if (field !== "private" && field !== "ageAtCreation" && field !== "consent") continue;
           if (field === "consent" && item.ownPermission) continue;
+          // Invalidate the original statement or this group's old value, not the
+          // independent confirmation just supplied for a different reason.
+          if (field !== "ageAtCreation" && field in item.edits && item.shared.get(field) !== key) continue;
           const independent = currentStage.type === "IMPERSONATION" ||
             (currentStage.type === "SYNTHETIC" && other.source.post.service !== "PROFILE");
           if (!independent) invalidate(item);

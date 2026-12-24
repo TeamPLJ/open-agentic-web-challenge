@@ -722,3 +722,20 @@ test("a common private declaration cannot reappear on a late second site after r
   await prepare();
   assert.deepEqual(item(b).questions, ["private"]);
 });
+
+test("answering both F1 categories in one form does not erase the other category's confirmation", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  for (const field of ["consent", "private"] as const) for (const order of [[a, b], [b, a]]) {
+    const { prepare, book, ref, item } = open([a, b], { ...facts, change: "Face replaced" }, {},
+      ["NCII", "SYNTHETIC"]);
+    await prepare();
+    assert.ok(book.choose(ref(b), "SYNTHETIC"));
+    await prepare();
+    book.edit(ref(a), field, null);
+    assert.equal((await prepare()).questions.filter(q => q.field === field).length, 2);
+    for (const id of order) book.edit(ref(id), field, field === "private");
+    assert.deepEqual((await prepare()).report?.counts, { READY: 2 });
+    assert.equal(item(a).draft?.category, "NCII");
+    assert.equal(item(b).draft?.category, "SYNTHETIC");
+  }
+});
