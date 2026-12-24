@@ -55,7 +55,7 @@ const hold = { state: "HOLD" } as const;
 function validContext(value: Context | undefined, site: Site, intake: Intake): value is Context {
   return !!value && value.caseId === intake.eligible.caseId && value.person === intake.person &&
     [value.account, value.session, value.tab].every(isExactText) && isVersion(value.space) &&
-    value.site === site && ALLOWED.some(item => item.site === site && "https://" + item.host === value.origin) &&
+    value.site === site && ALLOWED.some(item => item.site === site && item.origin === value.origin) &&
     Number.isSafeInteger(value.expires) && Date.now() < value.expires;
 }
 

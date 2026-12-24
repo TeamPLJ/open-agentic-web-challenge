@@ -1,4 +1,6 @@
 import { createServer } from 'node:http'
+import { createServer as httpsServer, type ServerOptions } from 'node:https'
+import { sites } from '../../site-config.ts'
 import { compareEndpoint } from './compare.ts'
 import { randomUUID } from 'node:crypto'
 import { Library, accounts, type Session, type Identity } from '../fixtures/catalog.ts'
@@ -13,8 +15,8 @@ const media = (name: string, video: boolean) =>
 
 type PrivateRoute = (req: Req, res: Res, path: string, session: Session, changed: (account: string) => void) => Promise<void>
 
-export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: (db: Library) => PrivateRoute) {
-  const { origin, host } = new URL('http://127.0.0.1:' + port)
+export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: (db: Library) => PrivateRoute, secure?: { origin: string; tls: ServerOptions }) {
+  const { origin, host } = new URL(secure?.origin ?? 'http://127.0.0.1:' + port)
   const db = new Library(site)
   const comparison = compareEndpoint(db, desk)
   const ctx = { site, origin, desk, db }
@@ -23,7 +25,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
   // Independent, non-authorizing label for invalidation channels. Never accepted as a cookie.
   const streams = new WeakMap<Session, string>()
   const cookie = 'plj_' + site + '_' + port
-  const scope = '/local/' + port
+  const scope = secure ? '/private' : '/local/' + port
   const watchers = new Map<Res, Session>()
   const broadcast = (owner?: Session) => {
     for (const [res, session] of watchers)
@@ -47,25 +49,36 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     const session: Session = { identity: 'VIEWER', epoch: 1 }
     sessions.set(fresh, session)
     streams.set(session, randomUUID())
-    res.setHeader('Set-Cookie', cookie + '=' + fresh + '; Path=' + scope + '/; HttpOnly; SameSite=Strict')
+    res.setHeader('Set-Cookie', cookie + '=' + fresh + '; Path=' + scope + '/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''))
     return session
   }
   async function handle(req: Req, res: Res) {
     protect(res)
-    if (req.headers.host !== host && req.headers.host !== '127.0.0.1:' + port) return fail(res, 403)
+    if (req.headers.host !== host) return fail(res, 403)
     const route = (req.url ?? '').split('?')[0]
     const get = req.method === 'GET'
+    if (secure && route !== req.url) return fail(res, 404)
+    if (secure && route === '/mcp') {
+      const h = req.headers
+      if (h.cookie !== undefined || h.authorization !== undefined || h['x-compare-scope'] !== undefined ||
+          h['x-demo-view'] !== undefined || (h.origin !== undefined && h.origin !== desk)) return fail(res, 403)
+      if (req.method === 'OPTIONS' && (h.origin !== desk || h['access-control-request-method'] !== 'POST' ||
+          String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').some(name =>
+            !['content-type', 'mcp-protocol-version', 'accept', 'x-demo-view'].includes(name.trim()))))
+        return fail(res, 403)
+    }
     if (route.startsWith('/compare/')) return comparison.handle(req, res)
     // Public definitions and the read-only MCP never open or forward a login.
     if (extend && (await extend(req, res, route, ctx))) return
     if (req.headers.origin && req.headers.origin !== origin) return fail(res, 403)
     if (req.method === 'POST' && req.headers.origin !== origin) return fail(res, 403)
-    if (get && route === '/') {
+    const post = /^\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(route)
+    if (get && (route === '/' || (post && serviceAt(site, post[1]) && validId(post[2])))) {
       return serve(res, asset(site.toLowerCase() + '.html'), 'text/html; charset=utf-8')
     }
     if (get && route === '/desk-origin.mjs') {
       res.writeHead(200, { 'Content-Type': 'text/javascript; charset=utf-8' })
-      return res.end('export const deskOrigin = ' + JSON.stringify(desk))
+      return res.end('export const deskOrigin = ' + JSON.stringify(desk) + '; export const shareOrigin = ' + JSON.stringify(secure ? origin : sites[site].origin))
     }
     if (get && /^\/(site|draft-context|protection|reference-context|icons|social|video|session|watch|view|moderation|status)\.(mjs|css)$/.test(route))
       return serve(res, asset(route.slice(1)), route.endsWith('.css') ? 'text/css' : 'text/javascript')
@@ -77,6 +90,8 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     // Cookies are scoped by path, not by port. Use a distinct local route for each
     // private API and preview so unrelated local pages never receive this cookie.
     if (!route.startsWith(scope + '/')) return fail(res, 403)
+    if (secure && ((req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') ||
+        req.headers['x-demo-view'] !== undefined || req.headers['x-compare-scope'] !== undefined)) return fail(res, 403)
     const path = route.slice(scope.length)
     if (path === '/session' && req.method === 'POST') {
       const entry = open(req, res, true)
@@ -176,12 +191,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     } else return fail(res)
     json(res, 200, db.state(session))
   }
-  const server = createServer((req, res) => {
+  const listener = (req: Req, res: Res) => {
     handle(req, res).catch(() => {
       if (res.headersSent) res.destroy()
       else fail(res)
     })
-  })
+  }
+  const server = secure ? httpsServer(secure.tls, listener) : createServer(listener)
   server.on('close', () => sessions.clear())
   server.on('close', comparison.close)
   return {

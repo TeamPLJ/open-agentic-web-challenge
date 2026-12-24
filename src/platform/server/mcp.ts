@@ -24,7 +24,7 @@ async function mcp(req: Req, res: Res, { origin, desk, db }: Context, options: O
   if (source) {
     res.setHeader('Access-Control-Allow-Origin', source)
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, MCP-Protocol-Version, Accept')
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, MCP-Protocol-Version, Accept' + (origin.startsWith('https:') ? ', X-Demo-View' : ''))
   }
   if (req.method === 'OPTIONS') {
     res.writeHead(204).end()

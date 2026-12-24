@@ -1,3 +1,4 @@
+import { shareOrigin } from './desk-origin.mjs'
 import { watchDrafts } from './draft-context.mjs'
 import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
@@ -31,6 +32,9 @@ function observe({ epoch, revision }) {
 const key = (p) => p.service + '/' + p.postId
 const find = (k) => state.posts.find((p) => key(p) === k)
 const privatePost = (id) => state.privatePosts?.find(p => key(p) === id)
+// Resolve a shared canonical path through the same live visibility check as a feed link.
+if (!location.hash && /^\/(PROFILE|PHOTO|VIDEO)\/(0|[1-9]\d{0,17})$/.test(location.pathname))
+  history.replaceState(null, '', '/#post' + location.pathname)
 const route = () => location.hash.slice(1) || 'home'
 function navigate(hash) {
   if (hash === route()) render()
@@ -320,7 +324,8 @@ function showGuide() {
 function showLinks(id) {
   const row = find(id)
   if (!row) return
-  const sample = 'https://' + state.site.toLowerCase() + '.example/' + id
+  const secure = location.protocol === 'https:'
+  const sample = shareOrigin + '/' + id
   const local = location.origin + '/#post/' + id
   const option = (kind, title, description, url) =>
     '<div class="link-option"><h3>' +
@@ -341,11 +346,11 @@ function showLinks(id) {
     '<div class="dialog-body guide">' +
       option(
         'sample',
-        'Sample URL',
-        'For the separate victim desk demo. This sample URL won’t open in a browser or work in site search.',
+        secure ? 'Post URL' : 'Sample URL',
+        secure ? 'Use this address to open the current post or share it with the victim desk.' : 'For the separate victim desk demo. This sample URL won’t open in a browser or work in site search.',
         sample,
       ) +
-      option('local', 'Local link', 'Use this link to reopen the post on this computer.', local) +
+      (secure ? '' : option('local', 'Local link', 'Use this link to reopen the post on this computer.', local)) +
       '<p id="copied" role="status"></p></div>',
   )
 }
@@ -687,7 +692,7 @@ document.addEventListener('click', async (event) => {
     if (url && status) {
       try {
         await navigator.clipboard.writeText(url)
-        status.textContent = (id === 'sample' ? 'Sample URL' : 'Local link') + ' copied.'
+        status.textContent = (id === 'sample' ? (location.protocol === 'https:' ? 'Post URL' : 'Sample URL') : 'Local link') + ' copied.'
       } catch {
         status.textContent = 'Select the link and copy it manually.'
       }

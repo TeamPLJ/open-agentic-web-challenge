@@ -55,7 +55,7 @@ function blockedMessage(reason: BudgetBlocked) {
 
 export function siteOrigin(site: Site) {
   const entry = ALLOWED.find(value => value.site === site);
-  return entry ? "https://" + entry.host : "";
+  return entry ? entry.origin : "";
 }
 
 function keyFor(clue: { alias?: string; service?: string; postId?: string }) {

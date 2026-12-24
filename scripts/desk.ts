@@ -1,19 +1,22 @@
 /** Serves the built chat screen on this machine. Usage: node scripts/desk.ts [port, default 4320] */
 import { readFile } from "node:fs/promises";
-import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { extname, join } from "node:path";
 
 const TYPES: Record<string, string> = {
-  ".mjs": "text/javascript",
+  ".wasm": "application/wasm", ".mjs": "text/javascript",
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".gz": "application/gzip", ".txt": "text/plain",
 };
-const port = Number(process.argv[2] ?? 4320);
-
-createServer(async (request, response) => {
-  const { pathname } = new URL(request.url ?? "/", "http://localhost");
-  // normalize() on a rooted path cannot climb above the root.
-  const path = normalize(pathname === "/" ? "/index.html" : pathname);
-  const type = /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
+export async function serveDesk(request: IncomingMessage, response: ServerResponse) {
+  const pathname = (request.url ?? "/").split("?")[0];
+  if (!["GET", "HEAD"].includes(request.method ?? "") || !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\/)*[a-zA-Z0-9_.-]*$/.test(pathname)
+      || pathname.includes("..")) return response.writeHead(404).end();
+  const path = pathname === "/" ? "/index.html" : pathname;
+  const metadata = path === "/agent-manifest.json" || path === "/desk.network.json";
+  if (metadata) response.setHeader("Access-Control-Allow-Origin", "*");
+  response.setHeader("X-Content-Type-Options", "nosniff");
+  response.setHeader("Referrer-Policy", "no-referrer");
+  const type = metadata ? "application/json" : /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
     ? "application/octet-stream" : TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");
@@ -24,4 +27,8 @@ createServer(async (request, response) => {
   } catch {
     response.writeHead(404).end();
   }
-}).listen(port, "127.0.0.1", () => console.log(`Desk http://127.0.0.1:${port}`));
+}
+if (import.meta.main) {
+  const port = Number(process.argv[2] ?? 4320);
+  createServer(serveDesk).listen(port, "127.0.0.1", () => console.log(`Desk http://127.0.0.1:${port}`));
+}
