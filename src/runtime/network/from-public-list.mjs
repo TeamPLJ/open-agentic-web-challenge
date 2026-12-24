@@ -13,10 +13,8 @@ import { isToolEntry } from "./schema.mjs";
 import { NAME_PATTERN } from "./judge.mjs";
 import { isPlainObject, hasOwn } from "./objects.mjs";
 //
-// 자리만 남긴 값 (R03 incoming): R03은 network(단수)와 definition을 넘깁니다.
-// "상대 정의도 같은 검증을 통과한 뒤 조합"하므로, R03이 생기면 그 값을
-// toDefinitionInput({ name: network, front_man: <R03이 정한 진입점>, hocon: <키> }, { [키]: definition })
-// 형태로 같은 변환과 판정을 거치게 할 예정입니다. 지금은 R03 필드를 만들지 않습니다.
+// 상대 사이트 정의(R03)도 같은 검증을 통과한 뒤에만 조합합니다. R03 출력에는 정의 내용이 없어, 데스크가
+// R03이 받은 본문을 그대로 checkPublicNetworks에 넘깁니다 (src/desk/executor/public-peer.ts).
 
 // 정의에 문자열이 아닌 이름이나 알 수 없는 항목이 있을 때 넣는 표시입니다.
 // "#"은 이름 규칙에 맞지 않으므로 판정 함수가 반드시 거절합니다. 값을 지우지 않고 남기기 위한 장치입니다.
