@@ -1,10 +1,12 @@
 import { positive, validAlias, versioned, type Site, type Versioned } from "../../platform/common.ts";
 import { checkDeskDraft } from "../../platform/draft/desk.ts";
-import { issueDraft, type Report } from "../../platform/draft/index.ts";
+import { issueDraft, report, type Report } from "../../platform/draft/index.ts";
 import { approveDraft, type Binding } from "../approval/approve-draft.ts";
+import type { Entry } from "../card/entry.ts";
 import { reportCase, type ReportOutput } from "../card/report.ts";
 import type { HarmType } from "../eligibility/check-eligibility.ts";
 import type { Desk } from "../executor/bound-read.ts";
+import { prepareSupplement } from "../followup/prepare-supplement.ts";
 import { issueGrant, type Grant } from "../grants/issue-grant.ts";
 import { retire } from "../investigation/checks.ts";
 import { shareAnswers, type Answer, type QuestionTarget, type SharedTarget } from "../questions/share-answers.ts";
@@ -31,7 +33,7 @@ export type Ports = {
   changed?: () => void;
 };
 type Item = ReportOutput["report"]["items"][number];
-type Ready = { body: Report; expiresAt: number; binding: Binding; controller: AbortController };
+type Ready = { body: Report; expiresAt: number; binding: Binding; controller: AbortController; scope: string };
 // Scope controls reuse. Object identity records which posts received a single
 // confirmation, even when their proposed categories later diverge.
 type Confirmation = Readonly<{ scope: string }>;
@@ -475,7 +477,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       const binding = { caseId, account, origin: new URL(origin).host, session, site: where.site,
         grant: grant.grant, purpose: "REPORT", action: "report", target: s.target, version: r.version,
         reason: target.type, answerVersion: row.answerVersion };
-      r.ready = { binding, body, controller, expiresAt: ticket.expiresAt };
+      r.ready = { binding, body, controller, expiresAt: ticket.expiresAt, scope: scope(s, target.type, "description") };
       if (Number.isFinite(ticket.expiresAt)) {
         const timeout = setTimeout(() => {
           if (r.ready?.controller === controller) ports.changed?.();
@@ -488,6 +490,18 @@ export function draftBook(desk: Desk, ports: Ports) {
     out.draft = { ...r.ready.body };
     out.outcome = "READY";
     out.reasonCode = "DRAFT_PREPARED";
+  }
+
+  function workFor(s: Source, r: RecordState, stage: Stage, grant: Grant) {
+    if (!stage.type || stage.questions.length || stage.hold || stage.guide || !validPreview(s, r, r.preview)) return;
+    const preview = r.preview;
+    const target = desk.prepare(r.ref, stage.type, preview.previewRef, () => current(r)?.grant,
+      () => validPreview(s, r, preview) ? preview.previewRef : undefined, stage.facts);
+    if (!("purpose" in target)) return;
+    const plan = planFor(s, stage, target);
+    if ("state" in plan) return plan;
+    const input = { ...target, ...plan, target: s.target, answers: answerFields(plan, stage, s) };
+    return { source: s, record: r, stage, grant, target, input };
   }
 
   function evaluate(issue?: Issue, pending?: AbortController) {
@@ -553,22 +567,18 @@ export function draftBook(desk: Desk, ports: Ports) {
         out.outcome = "WAITING";
         out.reasonCode = stage.invalidAge && stage.questions.includes("ageAtCreation") ? "INVALID_FIELDS" : "MISSING_FIELDS";
         out.questions = stage.questions;
-      } else if (stage.type && validPreview(s, r, r.preview)) {
-        const preview = r.preview;
-        const target = desk.prepare(ref, stage.type, preview.previewRef, () => current(r)?.grant,
-          () => validPreview(s, r, preview) ? preview.previewRef : undefined, stage.facts);
-        if (!("purpose" in target)) continue;
-        const plan = planFor(s, stage, target);
-        if ("state" in plan) {
+      } else {
+        const work = workFor(s, r, stage, active.grant);
+        if (!work) continue;
+        if ("state" in work) {
           out.outcome = "UNAVAILABLE";
           out.reasonCode = "NO_SUPPORTED_FORM";
           continue;
         }
         if (where.service === "VIDEO") out.editable.push("medium", "description", "timeRange");
-        const input = { ...target, ...plan, target: s.target, answers: answerFields(plan, stage, s) };
-        const key = scope(s, target.type, "description");
+        const key = scope(s, work.target.type, "description");
         const bucket = groups.get(key) ?? [];
-        bucket.push({ source: s, record: r, stage, grant: active.grant, target, input });
+        bucket.push(work);
         groups.set(key, bucket);
       }
     }
@@ -625,7 +635,53 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (r?.ready?.body.requestId === requestId) invalidate(r);
   }
 
-  return { discardNumber, allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
+  // D13 owns the latest receipt. Sent posts are absent from evaluate(), and the
+  // delivery ticket's deadline no longer limits a local check of an existing report.
+  function supplement(target: string, body: Report, entry: Entry, answers?: Record<string, Answer>) {
+    if (closed || entry?.code !== "NEED_INFO" || !report(body) || (ports.occupied && !ports.occupied(target))) return;
+    const r = [...records.values()].find(item => item.ready?.binding.target === target);
+    const active = r && current(r);
+    if (!r?.ready || !active || !r.previous || r.ready.controller.signal.aborted || recheckExceptions.has(r.site)) return;
+    const { source: s, context, grant } = active;
+    const { ready, previous } = r;
+    const { binding, body: original, scope: group } = ready;
+    if (body.requestId !== original.requestId || body.postId !== original.postId ||
+        body.formId !== original.formId || body.category !== original.category ||
+        s.target !== target || binding.site !== r.site || binding.version !== r.version ||
+        binding.caseId !== context.caseId || binding.account !== context.account ||
+        binding.session !== context.session || binding.origin !== new URL(context.origin).host ||
+        binding.grant !== grant.grant || binding.answerVersion !== previous.answerVersion ||
+        group !== scope(s, binding.reason, "description")) return;
+    const stage = assess(desk, s, r.edits, r.preferred);
+    const work = workFor(s, r, stage, grant);
+    const where = location(s);
+    if (!where || !work || "state" in work || work.target.type !== binding.reason) return;
+
+    // D11 can have supplied a common answer from a neighbour at preparation time.
+    // Use only still-qualified sources in that same group, never a cached answer.
+    const peers: QuestionTarget[] = [];
+    for (const other of work.input.common.length ? records.values() : []) {
+      if (other === r || other.site !== r.site) continue;
+      const peer = current(other);
+      if (!peer || scope(peer.source, binding.reason, "description") !== group) continue;
+      const assessment = assess(desk, peer.source, other.edits, other.preferred);
+      if (assessment.type !== binding.reason || assessment.guide || assessment.hold) continue;
+      // As in evaluate(), a conflicting edit matters even before the next preview.
+      for (const field of work.input.common) {
+        const value = assessment.answers[field];
+        if (value !== undefined && value !== previous.answers[field]) return;
+      }
+      const member = workFor(peer.source, other, assessment, peer.grant);
+      if (member && "input" in member) peers.push(member.input);
+    }
+    const eligible = { ...s.eligible, intimate: stage.facts.private ?? s.eligible.intimate };
+    const result = prepareSupplement({ eligible, target: work.target, post: whereWithPost(s, where),
+      input: work.input, peers, previous, body: original, entry, answers });
+    if (result && result.questions.every(field => editableFields.includes(field as Field)) &&
+        r.ready === ready && r.previous === previous && validPreview(s, r, r.preview)) return result;
+  }
+
+  return { supplement, discardNumber, allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
     close() {
       closed = true;
       for (const site of permissions.keys()) withdraw(site);

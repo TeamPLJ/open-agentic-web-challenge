@@ -11,6 +11,7 @@ import type { ResetSignal } from "../../write/send-write.ts";
 import { reportRows } from "./status-panel.ts";
 import type { LoginMap } from "../../restore/status-channel.ts";
 import { originalReport } from "../../card/report-delivery.ts";
+import { report } from "../../../platform/draft/index.ts";
 import { element } from "./panel.ts";
 
 export type DraftRuntime = {
@@ -59,6 +60,24 @@ function button(text: string, action: () => void) {
   b.type = "button";
   b.addEventListener("click", action);
   return b;
+}
+
+function answerControl(field: Field) {
+  const choices = field === "ageAtCreation" ? [["ADULT", "Yes"], ["MINOR", "No"]] :
+    field === "medium" ? [["IMAGE", "Image"], ["VOICE", "Voice"]] :
+    field === "private" || field === "consent" ? [["yes", "Yes"], ["no", "No"]] : undefined;
+  let control: HTMLSelectElement | HTMLInputElement;
+  if (choices) {
+    control = node("select");
+    control.add(new Option("Unsure / leave unanswered", ""));
+    for (const [value, title] of choices) control.add(new Option(title, value));
+  } else {
+    control = node("input");
+    control.maxLength = 300;
+    control.spellcheck = false;
+  }
+  control.name = field;
+  return control;
 }
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
@@ -115,7 +134,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
   }
 
+  // Keep edits only while the same live receipt asks for the same missing fields.
+  type LocalAnswers = { edits: Record<string, string>; checked: Record<string, string | boolean> };
+  const supplements = new Map<string, LocalAnswers>();
   function showDeliveries() {
+    const active = new Set<string>();
     deliveries.replaceChildren();
     const attempts = reports.attempts().filter(row => {
       const { site, account } = row.attempt;
@@ -137,6 +160,61 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       else {
         statuses.draw(line, caseId, pair, row);
         const latest = statuses.value(pair);
+        if (latest?.entry.code === "NEED_INFO" && report(row.body)) {
+          const entry = latest.entry;
+          const body = row.body;
+          const baseline = book.supplement(target, body, entry);
+          const id = JSON.stringify([site, requestId, entry.receiptId, entry.revision, baseline?.questions]);
+          const prior: LocalAnswers = supplements.get(id) ?? { edits: {}, checked: {} };
+          const { edits, checked: local } = prior;
+          const panel = node("section");
+          line.append(panel);
+          function renderSupplement() {
+            panel.replaceChildren();
+            if (closed || statuses.value(pair)?.entry !== entry) return;
+            const prepared = book.supplement(target, body, entry, local);
+            if (!baseline || !prepared) {
+              supplements.delete(id);
+              panel.append(node("p", "Check the request directly on the site. The original details could not be verified."));
+              return;
+            }
+            active.add(id);
+            supplements.set(id, prior);
+            panel.append(node("p", "Supplement requested. Preparation stays on this device. No reply or new report is sent."));
+            if (!prepared.questions.length) {
+              panel.append(node("p", Object.keys(local).length ?
+                "Details prepared on this device. Complete the follow-up directly on the demo site." :
+                "The requested details are already available. No new answers needed."));
+              return;
+            }
+            const form = node("form");
+            form.autocomplete = "off";
+            const fields = prepared.questions as Field[];
+            const controls = fields.map(field => {
+              const label = node("label", prompts[field]);
+              const control = answerControl(field);
+              control.value = edits[field] ?? "";
+              control.oninput = () => { edits[field] = control.value; };
+              label.append(control);
+              form.append(label);
+              return control;
+            });
+            form.append(node("button", "Check locally"));
+            form.onsubmit = event => {
+              event.preventDefault();
+              if (!form.isConnected || running || checking.size || closed) return;
+              fields.forEach((field, i) => {
+                const value = controls[i].value.trim();
+                if (value) local[field] = field === "consent" ? value === "yes" : value;
+                delete edits[field];
+                controls[i].value = "";
+              });
+              renderSupplement();
+            };
+            panel.append(form);
+          }
+          renderSupplement();
+        }
         if (latest && reports.canRelease(row.attempt, latest.entry))
           line.append(button("Review a new draft", () => {
             if (closed || !line.isConnected || statuses.value(pair) !== latest) return;
@@ -149,6 +227,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       }
       deliveries.append(line);
     }
+    for (const key of supplements.keys()) if (!active.has(key)) supplements.delete(key);
     statuses.save(deliveries, attempts);
   }
 
@@ -283,20 +362,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const save: (() => void)[] = [];
     for (const { field, targets, refs } of questions) {
       const label = node("label", targets.join(", ") + " — " + prompts[field]);
-      const choices = field === "ageAtCreation" ? [["ADULT", "Yes"], ["MINOR", "No"]] :
-        field === "medium" ? [["IMAGE", "Image"], ["VOICE", "Voice"]] :
-        field === "private" || field === "consent" ? [["yes", "Yes"], ["no", "No"]] : undefined;
-      let control: HTMLSelectElement | HTMLInputElement;
-      if (choices) {
-        control = node("select");
-        control.add(new Option("Unsure / leave unanswered", ""));
-        for (const [value, title] of choices) control.add(new Option(title, value));
-      } else {
-        control = node("input");
-        control.maxLength = 300;
-        control.spellcheck = false;
-      }
-      control.name = field;
+      const control = answerControl(field);
       if (list.some(i => refs.includes(i.ref) && i.reasonCode === "INVALID_FIELDS")) control.setAttribute("aria-invalid", "true");
       label.append(control);
       form.append(label);
@@ -317,11 +383,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   return { draw, stop: statuses.stop, reset() {
+    supplements.clear();
     statuses.stop();
     book.withdraw("SOCIAL");
     book.withdraw("VIDEO");
   }, close() {
     closed = true;
+    supplements.clear();
     statuses.close();
     book.close();
     area.replaceChildren();

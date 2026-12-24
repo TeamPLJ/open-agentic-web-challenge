@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mergeEntry, type Entry } from "../card/entry.ts";
 import { startInvestigation } from "../investigation/investigation.ts";
+import { recordGlobalIo } from "../testing/io-guard.ts";
 import { draftBook, type Ports, type Preview } from "./book.ts";
 import type { Site } from "../../platform/common.ts";
 import type { HarmType } from "../eligibility/check-eligibility.ts";
@@ -10,8 +12,8 @@ const budget = { projected: zero, limits: { ...zero, remote: 40 }, chain: [], re
 const five = ["PROFILE/1", "PROFILE/2", "PROFILE/3", "PROFILE/4", "PROFILE/5"];
 const facts = { ageAtCreation: "ADULT", denied: true, private: true };
 function open(targets = five, statement: Record<string, unknown> = {}, ports: Partial<Ports> = {},
-    types: HarmType[] = ["NCII"], duration: number | null = 36, later: string[] = [], intimate = true) {
-  const expiry = Date.now() + 60000;
+    types: HarmType[] = ["NCII"], duration: number | null = 36, later: string[] = [], intimate = true, lifetime = 60000) {
+  const expiry = Date.now() + lifetime;
   const identity = { caseId: "C6", person: "P1" };
   const host = (site: string) => "https://" + site.toLowerCase() + ".example";
   const siteOf = (target: string) => target.startsWith("VIDEO/") ? "VIDEO" as const : "SOCIAL" as const;
@@ -849,6 +851,137 @@ test("a delayed site number cannot outlive a corrected answer, withdrawal or the
     assert.equal(!!item("PROFILE/1").draft, change === "unchanged");
     book.close();
   }
+});
+
+function needInfo(target: string, requestId: string, missing: string[]): Entry {
+  const [service, postId] = target.split("/");
+  return { site: service === "VIDEO" ? "VIDEO" : "SOCIAL", service, postId, requestId,
+    receiptId: "R1", revision: 2, code: "NEED_INFO", missing };
+}
+
+test("a sent report keeps its valid answers after the ticket deadline, only until the session expires", async t => {
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ["Date"], now });
+  const target = "PROFILE/17";
+  let sent = false, numbers = 0;
+  const { book, prepare } = open([target], facts, {
+    occupied: () => sent,
+    async number() {
+      numbers++;
+      return { requestId: "RQ_" + crypto.randomUUID(), expiresAt: now + 120000 };
+    },
+  }, ["NCII"], 36, [], true, 180000);
+  t.after(() => book.close());
+  const item = (await prepare()).list[0];
+  const body = item.draft!;
+  const entry = needInfo(target, body.requestId, ["ageAtCreation", "consent", "kind", "capacity"]);
+  assert.equal(book.supplement(target, body, entry), undefined);
+  sent = true;
+  t.mock.timers.setTime(now + 121000);
+  assert.deepEqual(book.review().list, []);
+  const before = structuredClone({ body, entry });
+  assert.deepEqual(recordGlobalIo(() => {
+    assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
+    assert.equal(book.supplement(target, body, entry, { consent: true }), undefined);
+    assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
+  }), []);
+  assert.deepEqual({ body, entry }, before);
+  assert.equal(numbers, 1);
+  t.mock.timers.setTime(now + 180000);
+  assert.equal(book.supplement(target, body, entry), undefined);
+});
+
+test("supplement requires the exact report, site, receipt, location and fields of its selected form", async () => {
+  const target = "PHOTO/17";
+  const { book, prepare, issued } = open([target], facts);
+  const body = (await prepare()).list[0].draft!;
+  const entry = needInfo(target, body.requestId, ["position", "subject"]);
+  assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
+  for (const change of [{ requestId: "Q2" }, { formId: "F1" }, { category: "SYNTHETIC" },
+      { postId: "18" }, { extra: "not part of the report" }] as const)
+    assert.equal(book.supplement(target, { ...body, ...change }, entry), undefined);
+  for (const change of [{ requestId: "Q2" }, { site: "VIDEO" }, { service: "PROFILE" }, { postId: "18" },
+      { receiptId: undefined }, { revision: 0 }, { revision: 3 }, { missing: [] }, { missing: ["position", "position"] },
+      { missing: ["position", "ageAtCreation"] }, { missing: ["description"] }])
+    assert.equal(book.supplement(target, body, { ...entry, ...change }), undefined);
+  assert.equal(book.supplement("PROFILE/17", body, entry), undefined);
+  assert.deepEqual(issued, ["17"]);
+});
+
+test("only a lost common answer is asked locally, and a late revision 2 does not reopen it", async () => {
+  const target = "VIDEO/51", peer = "VIDEO/52";
+  let sent = false;
+  const { book, prepare, ref, views, item, issued } = open([peer, target], facts, {
+    occupied: name => sent && name === target,
+  });
+  await prepare();
+  // Only the neighbour has its own description. D11 shares it with 51 at preparation.
+  book.edit(ref(peer), "description", "Shared description", false);
+  book.edit(ref(target), "timeRange", "00:12");
+  book.edit(ref(target), "medium", "IMAGE");
+  await prepare();
+  const body = item(target).draft!;
+  const entry = needInfo(target, body.requestId, ["medium", "description", "timeRange"]);
+  sent = true;
+  assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
+  views.get(peer)!.abort();
+  const pending = { questions: ["description"] };
+  assert.deepEqual(book.supplement(target, body, entry), pending);
+  assert.equal(book.supplement(target, body, { ...entry, missing: ["timeRange"] }), undefined);
+  assert.equal(book.supplement(target, body, entry, { timeRange: "00:35" }), undefined);
+  assert.equal(book.supplement(target, body, entry, { change: "Out of scope" }), undefined);
+  assert.deepEqual(book.supplement(target, body, entry, { description: false }), pending);
+  assert.deepEqual(book.supplement(target, body, entry, { description: " " }), pending);
+  assert.deepEqual(book.supplement(target, body, entry, { description: "Confirmed locally" }), { questions: [] });
+  assert.deepEqual(book.supplement(target, body, entry), pending);
+  book.edit(ref(peer), "description", "Conflicting edit", false);
+  assert.equal(book.supplement(target, body, entry), undefined);
+  book.edit(ref(peer), "description", "Shared description", false);
+  assert.deepEqual(book.supplement(target, body, entry), pending);
+  const { site, requestId, receiptId } = entry;
+  const resumed: Entry = { site, requestId, receiptId, revision: 3, code: "PENDING" };
+  const resolved: Entry = { ...resumed, revision: 4, code: "RESOLVED" };
+  let entries = [entry];
+  for (const next of [resumed, resolved, entry]) {
+    entries = mergeEntry(entries, next)!;
+    assert.equal(entries.length, 1);
+    assert.equal(book.supplement(target, body, entries[0]), undefined);
+  }
+  assert.deepEqual(entries, [resolved]);
+  assert.deepEqual(issued, ["51"]);
+  assert.equal(item(peer).draft, undefined);
+});
+
+test("a supplement cannot revive a discarded ready record, changed evidence, post or authority", async () => {
+  const target = "PROFILE/17";
+  for (const change of ["answer", "reason", "evidence", "post", "preview", "withdraw", "session", "discard", "close"]) {
+    const { book, prepare, ref, views, desk, sessions, issued } = open([target],
+      { ...facts, change: "Face replaced" }, {}, ["NCII", "SYNTHETIC"]);
+    const body = (await prepare()).list[0].draft!;
+    const entry = needInfo(target, body.requestId, ["consent"]);
+    assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
+    const id = ref(target);
+    if (change === "answer") {
+      book.edit(id, "consent", null);
+      book.edit(id, "consent", false);
+    }
+    if (change === "reason") assert.ok(book.choose(id, "SYNTHETIC"));
+    if (change === "evidence") assert.ok(desk.reviseStatement({ id: "E", revision: 2, targets: [target], ...facts }));
+    if (change === "post") desk.confirmPublication(desk.candidate(id)!, { site: "SOCIAL", code: "MATCH",
+      service: "PROFILE", postId: "17", version: 2, alias: "acct17" });
+    if (change === "preview") views.get(target)!.abort();
+    if (change === "withdraw") { book.withdraw("SOCIAL"); book.allow("SOCIAL"); }
+    if (change === "session") sessions.clear();
+    if (change === "discard") book.discardNumber(id, body.requestId);
+    if (change === "close") book.close();
+    assert.equal(book.supplement(target, body, entry, { consent: false }), undefined, change);
+    assert.equal(book.supplement(target, body, entry), undefined, change);
+    assert.deepEqual(issued, ["17"]);
+  }
+  const fresh = open([target], facts);
+  const body = { postId: "17", formId: "F1", category: "NCII", requestId: "Q1" } as const;
+  assert.equal(fresh.book.supplement(target, body, needInfo(target, "Q1", ["consent"])), undefined);
+  assert.deepEqual(fresh.issued, []);
 });
 
 test("the ticket expiry redraw does not cancel a delivery already reserved, withdrawal still does", async t => {
