@@ -101,3 +101,29 @@ test("ambiguous purpose or unbound reply prevents a partial report", () => {
     assert.deepEqual(book.snapshot(), { state: "INVALID" });
   }
 });
+
+test("verified QC closes a pending QP without borrowing a registration version, including a new tab", () => {
+  const scope = { site: "VIDEO" as const, caseId, account, space };
+  const identity = { site: scope.site, registration: "Z1", requestId: "QP", receiptId: "RP" };
+  for (const existing of [false, true]) {
+    const { book, read } = setup();
+    if (existing) {
+      book.protection(scope, { ...identity, version: 4, state: "PENDING" });
+      book.protection(scope, { ...identity, version: 3, state: "ACTIVE" });
+      book.protection(scope, { ...identity, receiptId: "different", state: "CANCELLED" });
+      assert.equal(read().details.protections[0].state, "PENDING");
+    }
+    book.protection(scope, { ...identity, state: "CANCELLED" });
+    book.protection(scope, { ...identity, version: 5, state: "ACTIVE" });
+    assert.deepEqual(read().details.protections, [{ ...identity, state: "CANCELLED" }]);
+    assert.deepEqual(read().report.sends, {});
+  }
+});
+
+test("a failed check does not replace the last result", () => {
+  const { book, read } = setup();
+  book.observe(sent(1), { entry: receipt(1) });
+  book.markFailed(sent(1));
+  assert.equal(read().report.sends?.REPORT?.confirmed, 1);
+  assert.equal(read().details.rows[0].check, "FAILED");
+});
