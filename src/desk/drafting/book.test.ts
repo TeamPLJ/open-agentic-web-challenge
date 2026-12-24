@@ -739,3 +739,32 @@ test("answering both F1 categories in one form does not erase the other category
     assert.equal(item(b).draft?.category, "SYNTHETIC");
   }
 });
+
+test("clearing one shared confirmation after a category switch cancels both dependent approvals", async () => {
+  const a = "PROFILE/17", b = "PROFILE/18";
+  for (const switched of [a, b]) {
+    const { prepare, book, ref, item } = open([a, b], { ageAtCreation: "ADULT", change: "Face replaced" }, {},
+      ["NCII", "SYNTHETIC"]);
+    assert.equal((await prepare()).questions.length, 1);
+    book.edit(ref(a), "consent", false);
+    await prepare();
+    assert.ok(book.choose(ref(switched), "SYNTHETIC"));
+    const ready = await prepare();
+    const approvals = ready.list.map(i => book.approve(i.ref, i.draft!, i.answerVersion!)!);
+    book.edit(ref(switched), "consent", false);
+    await prepare();
+    assert.ok(approvals.every(approval => !approval.signal.aborted));
+    book.edit(ref(switched), "consent", null);
+    assert.ok(approvals.every(approval => approval.signal.aborted));
+    assert.deepEqual((await prepare()).report?.counts, { WAITING: 2 });
+    for (const id of [a, b]) book.edit(ref(id), "consent", false);
+    assert.deepEqual((await prepare()).report?.counts, { READY: 2 });
+    const other = switched === a ? b : a;
+    const kept = item(other);
+    const approval = book.approve(kept.ref, kept.draft!, kept.answerVersion!)!;
+    book.edit(ref(switched), "consent", null);
+    await prepare();
+    assert.equal(approval.signal.aborted, false);
+    assert.deepEqual(item(other), kept);
+  }
+});

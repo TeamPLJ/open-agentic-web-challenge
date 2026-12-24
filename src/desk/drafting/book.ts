@@ -27,9 +27,12 @@ export type Ports = {
 };
 type Item = ReportOutput["report"]["items"][number];
 type Ready = { body: Report; binding: Binding; controller: AbortController };
+// Scope controls reuse. Object identity records which posts received a single
+// confirmation, even when their proposed categories later diverge.
+type Confirmation = Readonly<{ scope: string }>;
 type RecordState = {
   site: Site; ref: string; version: number; edits: Edits; preferred?: HarmType;
-  ownPermission?: boolean; shared: Map<Field, string>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
+  ownPermission?: boolean; shared: Map<Field, Confirmation>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
   pending?: AbortController; observed?: AbortController;
 };
 type Work = {
@@ -173,19 +176,20 @@ export function draftBook(desk: Desk, ports: Ports) {
         // Age is a local fact about this material, independent of F1 category.
         // D11 common answers still require a matching reason.
         const key = field === "ageAtCreation" ? declaration(source, field) : scope(source, category, field);
-        const values = new Set<Answer | null>();
+        const values = new Map<Answer | null, Confirmation>();
         for (const other of records.values()) {
-          if (other.shared.get(field) !== key || other.edits.exception || !current(other)) continue;
+          const confirmation = other.shared.get(field);
+          if (confirmation?.scope !== key || other.edits.exception || !current(other)) continue;
           const value = other.edits[field];
-          if (value !== undefined) values.add(value);
+          if (value !== undefined) values.set(value, confirmation);
         }
         if (values.size !== 1) continue;
-        const value = [...values][0];
+        const [value, confirmation] = [...values][0];
         // A cleared answer suppresses the initial declaration. It carries no permission.
         if (field === "consent" && value !== null && source.post.service === "PROFILE" &&
             assess(desk, source, r.edits).answers.ageAtCreation !== "ADULT") continue;
         r.edits[field] = value;
-        r.shared.set(field, key);
+        r.shared.set(field, confirmation);
       }
     }
   }
@@ -246,6 +250,9 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (r.ownPermission) group = false;
     }
     const key = field === "ageAtCreation" ? declaration(before.source, field) : scope(before.source, reason, field);
+    const previous = r.shared.get(field);
+    const unchanged = value !== null && value === (field === "private" ? original.facts.private : original.answers[field]);
+    const confirmation = unchanged && previous ? previous : { scope: key };
     for (const item of records.values()) {
       const other = current(item);
       if (!other || item.edits.exception || other.source.excluded) continue;
@@ -256,13 +263,15 @@ export function draftBook(desk: Desk, ports: Ports) {
           if (key !== declaration(other.source, field)) continue;
         } else if (scope(other.source, reason, field) !== key) continue;
         if (currentStage.type !== reason) {
+          if (unchanged) continue;
           // A different active form cannot continue relying on a retracted
           // declaration later. Do not copy a D11 answer between reasons.
           if (field !== "private" && field !== "ageAtCreation" && field !== "consent") continue;
           if (field === "consent" && item.ownPermission) continue;
           // Invalidate the original statement or this group's old value, not the
           // independent confirmation just supplied for a different reason.
-          if (field !== "ageAtCreation" && field in item.edits && item.shared.get(field) !== key) continue;
+          if (field !== "ageAtCreation" && field in item.edits &&
+              (!previous || item.shared.get(field) !== previous)) continue;
           const independent = currentStage.type === "IMPERSONATION" ||
             (currentStage.type === "SYNTHETIC" && other.source.post.service !== "PROFILE");
           if (!independent) invalidate(item);
@@ -280,7 +289,7 @@ export function draftBook(desk: Desk, ports: Ports) {
           (original.answers.consent === true) !== (currentStage.answers.consent === true))) continue;
       const prior = field === "private" ? currentStage.facts.private : currentStage.answers[field];
       if (value !== null && prior === value) {
-        if (group && item.edits[field] === value) item.shared.set(field, key);
+        if (group && item.edits[field] === value) item.shared.set(field, confirmation);
         else if (!group) item.shared.delete(field);
         continue;
       }
@@ -289,13 +298,13 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (group && (field === "ageAtCreation" || field === "private" || field === "consent")) {
         suppress(other.source, item.site, field);
       }
-      if (group) item.shared.set(field, key);
+      if (group) item.shared.set(field, confirmation);
       else item.shared.delete(field);
       if (field === "ageAtCreation" && value !== "ADULT") {
         item.edits.consent = null;
         if (group) suppress(other.source, item.site, "consent");
         if (group && !item.ownPermission) {
-          item.shared.set("consent", scope(other.source, reason, "consent"));
+          item.shared.set("consent", { scope: scope(other.source, reason, "consent") });
         } else item.shared.delete("consent");
       }
       if (assess(desk, other.source, item.edits, item.preferred).type !== reason) {
