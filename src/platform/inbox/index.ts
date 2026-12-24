@@ -1,4 +1,4 @@
-import { record, validId, validSite, serviceAt, same, type Versioned } from '../common.ts'
+import { record, validId, validSite, serviceAt, same, type Site, type Versioned } from '../common.ts'
 import { report, identifier, requestNumber, type Report } from '../draft/index.ts'
 import { services } from '../forms/index.ts'
 import { baseReceipt, refused, type WriteResult } from '../receipts.ts'
@@ -11,7 +11,8 @@ export function sameReport(a: Report, b: Report) {
     a.postId === b.postId && a.formId === b.formId && a.category === b.category && a.requestId === b.requestId
   )
 }
-export function accept(x: unknown, issueReceipt: () => unknown, issuedTarget?: Versioned): WriteResult {
+// Validate before reserving a target and again before issuing its receipt.
+export function checkReport(x: unknown, issuedTarget?: Versioned): WriteResult | { site: Site; requestId: string } {
   if (
     !record(x) ||
     x.verified !== true ||
@@ -36,7 +37,7 @@ export function accept(x: unknown, issueReceipt: () => unknown, issuedTarget?: V
       receipt.requestId !== body.requestId
     )
       return refused('CONFLICT')
-    return { reply: receipt, stored: 0 }
+    return { reply: receipt, stored: 0 } as const
   }
   const { postId, requestId } = body
   if (requestId.startsWith(REPORT_PREFIX) && (!issuedTarget || !same(issuedTarget, { service, postId }))) return refused()
@@ -56,6 +57,13 @@ export function accept(x: unknown, issueReceipt: () => unknown, issuedTarget?: V
     return refused()
   if (x.pendingTargets.some((p) => p.site === site && p.account === account && same(p, { service, postId })))
     return refused('IN_PROGRESS')
+  return { site, requestId }
+}
+
+export function accept(x: unknown, issueReceipt: () => unknown, issuedTarget?: Versioned): WriteResult {
+  const checked = checkReport(x, issuedTarget)
+  if ('stored' in checked) return checked
+  const { site, requestId } = checked
   let receiptId
   try {
     receiptId = issueReceipt()

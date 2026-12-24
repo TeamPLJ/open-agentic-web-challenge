@@ -55,3 +55,22 @@ test('only the fields of a single form can be returned and the internal record s
   assert.deepEqual(solve({ ...input, record: { ...row, revision: 3, code: 'PENDING' } }),
     { ...base, revision: 3, code: 'PENDING' })
 })
+
+test('B05 receipt-free replies require an owned REPORT record and an exact valid shape', () => {
+  const pair = { site: 'SOCIAL', requestId: 'RQ_1' }
+  const base = { ...input, ...pair, kind: 'REPORT' }
+  for (const report of [
+    { ...pair, code: 'AWAITING_CLOSE', expiresAt: 1_800_000_000_000 },
+    { ...pair, code: 'RECEIVING' },
+    { ...pair, code: 'NOT_ACCEPTED_FINAL' },
+  ]) {
+    const args = { ...base, record: report }
+    assert.deepEqual(solve(args), report)
+    for (const patch of [
+      { account: 'U2' }, { owner: 'U2' }, { kind: 'HASH' }, { kind: undefined },
+      { requestId: 'RQ_2' }, { site: 'VIDEO' }, { currentRegistration: live },
+      { record: { ...report, receiptId: 'R1', revision: 1 } }, { record: { ...report, expiresAt: 0 } },
+    ]) assert.deepEqual(solve({ ...args, ...patch }), { code: 'NOT_FOUND' })
+    assert.deepEqual(solve({ ...args, available: false }), { code: 'LOOKUP_FAILED' })
+  }
+})
