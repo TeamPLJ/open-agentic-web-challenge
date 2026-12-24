@@ -607,3 +607,184 @@ test('B05 concurrent reception is independent per target, with one winner for ea
   assert.equal(inbox.size, 2)
   assert.deepEqual(inbox.queue({ identity: 'OPERATOR', epoch: 1 })?.map(row => row.postId).sort(), ['51', '52'])
 })
+
+const hashBody = { kind: 'HASH', ref: 'H1', requestId: 'QH' }
+const protectBody = { kind: 'PROTECT', ref: 'T1', requestId: 'QP' }
+const refused = { code: 'INVALID', stored: 0 }
+const collision = { code: 'CONFLICT', stored: 0 }
+const duplicate = { code: 'IN_PROGRESS', stored: 0 }
+
+test('B06 contexts expose exactly the five demo rows and preserve the status login', async t => {
+  const now = 1_800_000_000_000
+  for (const site of ['SOCIAL', 'VIDEO'] as const) {
+    const { send, context, inbox } = await start(t, site, { now: () => now })
+    const { cookie } = await context('work/status-context')
+    const status = await send('work/status-context', undefined, { cookie })
+    const expiresAt = new Date(now + 600_000).toISOString()
+    for (const purpose of ['HASH', 'PROTECT'] as const) {
+      const path = 'work/' + purpose.toLowerCase()
+      const view = await send(path + '-context', undefined, { cookie })
+      if (site === 'VIDEO' && purpose === 'HASH') {
+        assert.equal(view.status, 403)
+        continue
+      }
+      const pairs = purpose === 'HASH' ? [['H1', 'NCII'], ['H2', 'SYNTHETIC']] :
+        site === 'SOCIAL' ? [['T1', 'SYNTHETIC'], ['T2', 'IMPERSONATION']] : [['T1', 'SYNTHETIC']]
+      const rows = pairs.map(([ref, reason]) => ({ ref, reason, version: 1, expiresAt }))
+      assert.equal(view.status, 200)
+      assert.deepEqual(view.result, { site, account: 'U1', purpose, rows })
+      assert.equal(view.headers['x-local-account'], 'U1')
+      assert.ok(view.headers['x-local-session'])
+      assert.equal(view.headers['x-local-session'], status.headers['x-local-session'])
+      assert.equal(view.headers['cache-control'], 'no-store')
+      const headers = await context(path + '-context')
+      assert.equal(view.headers.etag, headers['if-match'])
+      for (const { ref } of rows) {
+        const requestId = 'Q' + ref
+        const reply = await send(path, { kind: purpose, ref, requestId }, headers)
+        assert.equal(reply.status, 200)
+        const { receiptId, registration } = reply.result
+        assert.match(receiptId, /^R[a-f0-9-]{36}$/)
+        if (purpose === 'PROTECT') assert.match(registration, /^Z[A-F0-9]{32}$/)
+        assert.deepEqual(reply.result, { site, requestId, receiptId, revision: 1, code: 'RESOLVED',
+          ...(purpose === 'PROTECT' && { registration, enabled: true }) })
+        const lookup = await send('work/status', { requestId }, await context('work/status-context'))
+        assert.deepEqual(lookup.result, reply.result)
+      }
+    }
+    assert.equal(inbox.size, 0)
+    assert.deepEqual(inbox.deliveryAlarms(), [])
+  }
+})
+
+test('B06 rejects foreign tags before parsing, validates exact fields and rechecks the login after upload', async t => {
+  const { send, context, db } = await start(t, 'SOCIAL')
+  const path = 'work/hash'
+  const h = await context(path + '-context')
+  const { cookie } = h
+  const p = await context('work/protect-context')
+  assert.equal((await send(path + '-context')).status, 403)
+  assert.equal((await send(path, hashBody, { ...h, origin: 'https://other.invalid' })).status, 403)
+  const second = (await send('session', {})).headers['set-cookie'][0].split(';')[0]
+  for (const headers of [{ cookie }, { cookie, 'if-match': '*' }, p, await context(), await context('work/status-context'),
+    { ...h, cookie: second }]) {
+    const response = await send(path, hashBody, { ...headers, 'content-type': 'text/plain' })
+    assert.equal(response.status, 412)
+    assert.deepEqual(response.result, { error: 'CHANGED' })
+  }
+  for (const value of [protectBody, { ...hashBody, ref: 'P1' }, { ...hashBody, reason: 'SYNTHETIC' },
+    { ...hashBody, requestId: 'RQ_blocked' }, { ...hashBody, account: 'U1' }, { ...hashBody, version: 1 }])
+    assert.deepEqual((await send(path, value, h)).result, refused)
+  assert.deepEqual((await send(path, { ...hashBody, ref: 'H9', requestId: 'Unknown' }, h)).result,
+    { code: 'NOT_FOUND', stored: 0 })
+  assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
+    { service: 'PROFILE', postId: '17', version: 2 }, 'REVISE'))
+  assert.deepEqual(await context(path + '-context'), h)
+  const switched = await send(path, hashBody, h, async () => {
+    await send('role', { identity: 'GUEST', epoch: 1 }, { cookie })
+  })
+  assert.equal(switched.status, 412)
+  assert.equal((await send(path + '-context', undefined, { cookie })).status, 403)
+  assert.equal((await send(path, hashBody, h)).status, 412)
+  await send('role', { identity: 'VIEWER', epoch: 2 }, { cookie })
+  const fresh = await context(path + '-context')
+  assert.notEqual(fresh['if-match'], h['if-match'])
+  assert.equal((await send(path, hashBody, h)).status, 412)
+  const lookup = { requestId: hashBody.requestId }
+  assert.deepEqual((await send('work/status', lookup, await context('work/status-context'))).result, { code: 'NOT_FOUND' })
+  assert.equal((await send(path, hashBody, fresh)).result.code, 'RESOLVED')
+  await send('role', { identity: 'OPERATOR', epoch: 3 }, { cookie })
+  assert.equal((await send(path, hashBody, fresh)).status, 403)
+  assert.equal((await send('work/protect-context', undefined, { cookie })).status, 403)
+})
+
+test('B06 at expiry seals unreceived numbers, replays accepted bodies and keeps conflicts distinct', async t => {
+  let now = 1_800_000_000_000
+  const { send, context, inbox } = await start(t, 'SOCIAL', { now: () => now })
+  const path = 'work/hash'
+  const h = await context(path + '-context')
+  const accepted = await send(path, hashBody, h)
+  assert.equal(accepted.result.code, 'RESOLVED')
+  const late = { ...hashBody, requestId: 'Late' }
+  const expired = await send(path, late, h, async () => { now += 600_000 })
+  assert.equal(expired.status, 200)
+  assert.deepEqual(expired.result, refused)
+  assert.deepEqual((await send(path, hashBody, h)).result, accepted.result)
+  assert.deepEqual((await send(path, { ...hashBody, ref: 'H2' }, h)).result, collision)
+  const p = await context('work/protect-context')
+  assert.deepEqual((await send('work/protect', { ...protectBody, requestId: 'QH' }, p)).result, collision)
+  const fresh = await context(path + '-context')
+  assert.notEqual(fresh['if-match'], h['if-match'])
+  assert.deepEqual(await context('work/protect-context'), p)
+  assert.deepEqual((await send(path, hashBody, h)).result, accepted.result)
+  assert.deepEqual((await send(path, hashBody, fresh)).result, accepted.result)
+  assert.deepEqual((await send(path, late, fresh)).result, refused)
+  assert.deepEqual((await send(path, { ...late, ref: 'H2' }, fresh)).result, collision)
+  assert.deepEqual((await send('work/report', { ...data, postId: '17', formId: 'F1', requestId: 'Late' },
+    await context())).result, collision)
+  assert.equal(inbox.size, 0)
+  const pending = { ...hashBody, requestId: 'Race' }
+  let first
+  const stale = await send(path, pending, fresh, async () => {
+    first = (await send(path, pending, fresh)).result
+    assert.ok(inbox.replaceReference('U1', 'HASH', 'H1', 2, 'NCII', 'H3'))
+  })
+  assert.equal(stale.status, 200)
+  assert.deepEqual(stale.result, first)
+  const other = { ...hashBody, requestId: 'Replaced', ref: 'H2' }
+  assert.deepEqual((await send(path, other, fresh)).result, refused)
+  const replaced = await context(path + '-context')
+  assert.deepEqual((await send(path, other, replaced)).result, refused)
+  const during = await send(path, { ...other, requestId: 'InFlight' }, replaced, async () => {
+    assert.ok(inbox.replaceReference('U1', 'HASH', 'H2', 2, 'SYNTHETIC', 'H4'))
+  })
+  assert.equal(during.status, 200)
+  assert.deepEqual(during.result, refused)
+})
+
+test('B06 two sessions share a single active target across renewal, but sites and new spaces are independent', async t => {
+  let now = 1_800_000_000_000
+  const { send, context, inbox } = await start(t, 'SOCIAL', { now: () => now })
+  const path = 'work/protect'
+  const a = await context(path + '-context')
+  const second = await send('session', {})
+  const cookie = second.headers['set-cookie'][0].split(';')[0]
+  const tag = (await send(path + '-context', undefined, { cookie })).headers.etag
+  const b = { cookie, 'if-match': tag }
+  assert.notEqual(tag, a['if-match'])
+  const replies = await Promise.all([a, b].map((headers, i) =>
+    send(path, { ...protectBody, requestId: 'Tab' + i }, headers)))
+  assert.deepEqual(replies.map(v => v.status), [200, 200])
+  const first = replies.find(v => v.result.code === 'RESOLVED')!.result
+  assert.deepEqual(replies.find(v => v.result.code !== 'RESOLVED')!.result, duplicate)
+  const key = { requestId: first.requestId }
+  const ownerStatus = await context('work/status-context')
+  assert.deepEqual((await send('work/status', key, ownerStatus)).result, first)
+  assert.deepEqual((await send('work/restore-status', key, ownerStatus)).result, { code: 'NOT_FOUND' })
+  now += 600_000
+  const renewed = await context(path + '-context')
+  assert.notEqual(renewed['if-match'], a['if-match'])
+  assert.deepEqual((await send(path, { ...protectBody, ...key }, renewed)).result, first)
+  assert.deepEqual((await send(path, protectBody, renewed)).result, duplicate)
+  assert.deepEqual((await send('work/status', key, ownerStatus)).result, first)
+  await send('role', { identity: 'GUEST', epoch: 1 }, a)
+  assert.deepEqual((await send('work/status', key, await context('work/status-context'))).result, { code: 'NOT_FOUND' })
+  assert.equal(inbox.size, 0)
+
+  const frame = await start(t, 'VIDEO', { now: () => now })
+  const frameTag = await frame.context(path + '-context')
+  assert.equal((await frame.send(path, protectBody, { ...a, cookie: frameTag.cookie })).status, 412)
+  const independent = await frame.send(path, { ...protectBody, ...key }, frameTag)
+  assert.equal(independent.result.site, 'VIDEO')
+  assert.notEqual(independent.result.registration, first.registration)
+  const disposed = await send(path, { ...protectBody, ref: 'T2', requestId: 'End' }, {
+    cookie, 'if-match': (await send(path + '-context', undefined, { cookie })).headers.etag,
+  }, async () => { inbox.dispose() })
+  assert.equal(disposed.status, 412)
+  const restarted = await start(t, 'SOCIAL', { now: () => now })
+  const fresh = await restarted.context(path + '-context')
+  assert.notEqual(fresh['if-match'], renewed['if-match'])
+  assert.equal((await restarted.send(path, { ...protectBody, ...key }, { ...renewed, cookie: fresh.cookie })).status, 412)
+  assert.deepEqual((await restarted.send('work/status', key, await restarted.context('work/status-context'))).result,
+    { code: 'NOT_FOUND' })
+})

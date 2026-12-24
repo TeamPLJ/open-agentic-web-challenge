@@ -197,3 +197,71 @@ test('P15 rejects a cross-site cancellation and P13/P14 hold until the delayed F
   assert.deepEqual(confirmationFromDesk(scope, attempt, frame.status(viewer, 'QC1')), { state: 'CLOSED' })
   assert.equal(notice(false).state, 'STOP')
 })
+
+test('B06 demo rows are snapshots and each purpose has its own first issue time and edition', () => {
+  let now = 1_800_000_000_000
+  const registry = new Registry('SOCIAL', () => now)
+  assert.equal(registry.context('U2', 'HASH'), null)
+  assert.equal(new Registry('VIDEO').context('U1', 'HASH'), null)
+  now += 1000
+  const first = registry.context('U1', 'HASH')!
+  const end = now + 600_000
+  assert.deepEqual(first.view.rows, [
+    { ref: 'H1', reason: 'NCII', version: 1, expiresAt: new Date(end).toISOString() },
+    { ref: 'H2', reason: 'SYNTHETIC', version: 1, expiresAt: new Date(end).toISOString() },
+  ])
+  const snapshot = structuredClone(first)
+  Object.assign(first.view.rows[0], { reason: 'SYNTHETIC', version: 99, ref: 'H7', expiresAt: 'bad' })
+  now = end - 1
+  assert.deepEqual(registry.context('U1', 'HASH'), snapshot)
+  const other = registry.context('U1', 'PROTECT')!
+  const body = { ...hash, kind: 'HASH' } as const
+  const firstReply = registry.submit('U1', body, first.edition)
+  assert.ok('reply' in firstReply && firstReply.stored === 1)
+  now = end
+  const late = { ...body, requestId: 'Late' }
+  assert.deepEqual(registry.submit('U1', late, first.edition), invalid)
+  assert.deepEqual(registry.submit('U1', { ...late, requestId: 'Direct' }), invalid)
+  assert.deepEqual(registry.submit('U1', body, first.edition), { reply: firstReply.reply, stored: 0 })
+  const fresh = registry.context('U1', 'HASH')!
+  assert.equal(fresh.edition, first.edition + 1)
+  assert.equal(fresh.view.rows[0].version, 2)
+  assert.equal(fresh.view.rows[0].expiresAt, new Date(now + 600_000).toISOString())
+  assert.deepEqual(registry.context('U1', 'PROTECT'), other)
+  assert.deepEqual(registry.submit('U1', late, fresh.edition), invalid)
+  assert.deepEqual(registry.submit('U1', { ...late, ref: 'H2' }, fresh.edition), conflict)
+  assert.deepEqual(registry.status('U1', late.requestId), absent)
+  assert.equal(registry.submit('U1', { ...late, requestId: 'Fresh' }, fresh.edition).stored, 1)
+})
+
+test('B06 replacement retains the protection target, retires aliases and never rewrites the reason', () => {
+  let now = 1_800_000_000_000
+  const registry = new Registry('SOCIAL', () => now)
+  const before = registry.context('U1', 'PROTECT')!
+  const body = { kind: 'PROTECT', ref: 'T2', requestId: 'P2' } as const
+  const accepted = registry.submit('U1', body, before.edition)
+  assert.ok('reply' in accepted && 'registration' in accepted.reply)
+  const reason = 'IMPERSONATION'
+  assert.equal(registry.replace('U1', 'PROTECT', 'T2', 1, 'SYNTHETIC', 'T3'), false)
+  assert.equal(registry.replace('U2', 'PROTECT', 'T2', 1, reason, 'T3'), false)
+  assert.equal(registry.replace('U1', 'HASH', 'T2', 1, reason, 'H3'), false)
+  for (const ref of ['T1', 'T2', 'P1', 'H3', 'T0'])
+    assert.equal(registry.replace('U1', 'PROTECT', 'T2', 1, reason, ref), false)
+  assert.deepEqual(registry.context('U1', 'PROTECT'), before)
+  now += 100
+  assert.equal(registry.replace('U1', 'PROTECT', 'T2', 1, reason, 'T3'), true)
+  assert.equal(registry.replace('U1', 'PROTECT', 'T3', 1, reason, 'T4'), false)
+  assert.equal(registry.replace('U1', 'PROTECT', 'T3', 2, reason, 'T2'), false)
+  const after = registry.context('U1', 'PROTECT')!
+  assert.deepEqual(after.view.rows[0], before.view.rows[0])
+  assert.deepEqual(after.view.rows[1], { ref: 'T3', reason, version: 2, expiresAt: new Date(now + 600_000).toISOString() })
+  const next = { ...body, ref: 'T3', requestId: 'New' }
+  assert.deepEqual(registry.submit('U1', next, after.edition), { code: 'IN_PROGRESS', stored: 0 })
+  assert.deepEqual(registry.submit('U1', { ...body, requestId: 'Retired' }, after.edition), { ...absent, stored: 0 })
+  assert.deepEqual(registry.submit('U1', body, before.edition), { stored: 0, reply: accepted.reply })
+  const cancel = { kind: 'CANCEL', requestId: 'C', ref: accepted.reply.registration } as const
+  assert.equal(registry.submit('U1', cancel).stored, 1)
+  assert.deepEqual(registry.submit('U1', body, after.edition), { stored: 0, reply: accepted.reply })
+  assert.deepEqual(registry.status('U1', 'P2'), { ...accepted.reply, enabled: false })
+  assert.equal(registry.submit('U1', { ...next, requestId: 'Again' }, after.edition).stored, 1)
+})

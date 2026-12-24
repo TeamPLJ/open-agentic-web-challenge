@@ -32,7 +32,32 @@ export function attachInbox(db: Library, options?: DeliveryOptions) {
   // previously accepted under that tag in this login. It can never reach submit.
   const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
   const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
-  async function route(req: Req, res: Res, path: string, session: Session) {
+  async function route(req: Req, res: Res, path: string, session: Session, changedRegistration?: (owner: string) => void) {
+    const prepare = req.method === 'GET' && (path === '/work/hash-context' || path === '/work/protect-context')
+    const submit = req.method === 'POST' && (path === '/work/hash' || path === '/work/protect')
+    if (prepare || submit) {
+      const purpose = path === '/work/hash-context' || path === '/work/hash' ? 'HASH' : 'PROTECT'
+      const { role, account } = accounts[session.identity]
+      if (role !== 'VIEWER') return fail(res, 403)
+      if (prepare) {
+        if (res.getHeader('X-Local-Account') !== account || !res.getHeader('X-Local-Session')) return fail(res, 403)
+        const context = inbox.referenceContext(session, purpose)
+        if (!context) return fail(res, 403)
+        res.setHeader('ETag', context.tag)
+        return json(res, 200, context.view)
+      }
+      const expected = req.headers['if-match']
+      if (!expected) return changed(res)
+      const edition = inbox.referenceEdition(session, purpose, expected)
+      if (edition === null) return changed(res)
+      const origin = req.headers.origin
+      const data = await body(req)
+      if (req.headers.origin !== origin || req.headers['if-match'] !== expected ||
+          inbox.referenceEdition(session, purpose, expected) !== edition) return changed(res)
+      const result = inbox.submitReference(session, purpose, data, edition)
+      if (purpose === 'PROTECT' && result.stored === 1) changedRegistration?.(account)
+      return json(res, 200, 'reply' in result ? result.reply : result)
+    }
     if (req.method === 'GET' && path === '/work/context') {
       const view = inbox.reportContext(session)
       if (!view || res.getHeader('X-Local-Account') !== accounts[session.identity].account) return fail(res, 403)
