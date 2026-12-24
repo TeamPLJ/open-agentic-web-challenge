@@ -106,7 +106,15 @@ function prepareReport(x, port, current) {
   port.onmessage = async ({ data }) => {
     if (data === 'close') return close()
     try {
-      if (data?.id !== id || !ticket || Date.now() >= ticket.expiresAt || !matches(current())) throw Error()
+      if (data?.id !== id || !ticket || Date.now() >= ticket.expiresAt) throw Error()
+      // A neighbouring post can briefly suspend the viewer while /state reloads.
+      // P08 still verifies this post's own tag after reading the complete body.
+      if (!current()) {
+        const until = performance.now() + 1500
+        while (!current() && !signal.aborted && performance.now() < until)
+          await new Promise(resolve => setTimeout(resolve, 25))
+      }
+      if (signal.aborted || !matches(current()) || Date.now() >= ticket.expiresAt) throw Error()
       if (stage === 'issued' && data.requestId === ticket.requestId && Object.keys(data).length === 2) {
         stage = 'busy'
         await check()
