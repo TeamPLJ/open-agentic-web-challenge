@@ -47,6 +47,10 @@ function sameFields<T extends object>(a: T, b: T) {
 /** One flow per case tab. Only the approval click may enter submit. */
 export function reportFlow(options: Options) {
   const limit = Number.isSafeInteger(options.remaining) && options.remaining > 0 ? options.remaining : 0;
+  const released = new Set<string>();
+  function canRelease(id: string) {
+    return !released.has(id) && entries.some(e => e.attempt.requestId === id && e.result?.state === "UNRESOLVED");
+  }
   const preparing = new Set<Attempt>();
   let entries: Entry[] = [];
   const remaining = () => limit - entries.length;
@@ -73,7 +77,7 @@ export function reportFlow(options: Options) {
         (other.requestId === requestId || (active && other.target === target));
     }
     const blocked = () => entries.some(({ attempt, result }) =>
-      conflicts(attempt, result?.state !== "SENT" || "response" in result.outcome));
+      conflicts(attempt, !released.has(attempt.requestId) && (result?.state !== "SENT" || "response" in result.outcome)));
     if (blocked() || [...preparing].some(other => conflicts(other, true))) return stop();
 
     const controller = new AbortController();
@@ -117,7 +121,7 @@ export function reportFlow(options: Options) {
           return {
             restored: false, grantRecord: live?.grantRecord ?? null, current: live?.approval.binding ?? binding,
             postVersion: live?.approval.binding.version ?? binding.version, remaining: remaining(),
-            unresolved: entries.filter(e => e.result?.state !== "SENT").map(e => e.attempt),
+            unresolved: entries.filter(e => !released.has(e.attempt.requestId) && e.result?.state !== "SENT").map(e => e.attempt),
           };
         },
         reserve: options.usage.writeReserve(action, ({ attempt }) => {
@@ -152,5 +156,8 @@ export function reportFlow(options: Options) {
     }
   }
 
-  return { submit, attempts: () => structuredClone(entries), remaining };
+  return { submit, canRelease,
+    release(id: string) { if (canRelease(id)) released.add(id); },
+    occupied: (target: string) => entries.some(e => e.attempt.target === target && !released.has(e.attempt.requestId)),
+    attempts: () => structuredClone(entries), remaining };
 }
