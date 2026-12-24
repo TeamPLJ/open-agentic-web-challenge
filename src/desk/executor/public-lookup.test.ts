@@ -1422,10 +1422,56 @@ test("withdrawal while the page is in flight cannot populate a new grant", async
   reads.withdraw("VIDEO");
   reads.approve("VIDEO", video, explore);
   end.release();
-  await pending;
+  assert.equal((await pending).state, "STOP");
   assert.equal(desk.pageState("VIDEO"), "PENDING");
   assert.equal(reads.view().publicRefs.length, 0);
   assert.equal(reads.report().used.remote, 6);
+});
+
+test("a confirmed lookup failure holds its list without blocking another site", async t => {
+  const { reads, desk, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+    const r = await send();
+    if (c.site !== "VIDEO" || c.phase !== "tools/call") return r;
+    const data = await r.json();
+    data.result = { isError: true, structuredContent: { code: "LOOKUP_FAILED" } };
+    return received(r.url, data);
+  } });
+  reads.approve("VIDEO", video, explore);
+  reads.approve("SOCIAL", social, explore);
+  assert.equal((await reads.list("VIDEO")).state, "REPLAN");
+  assert.equal(desk.pageState("VIDEO"), "HOLD");
+  assert.equal((await reads.list("SOCIAL")).state, "MATCH");
+  assert.equal(sent().length, 2);
+  assert.equal(reads.progress().state, "HOLD");
+});
+
+test("an unsent page can resume at the same cursor when time expires before dispatch", async t => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const { reads, desk, sent } = await open(t, { addresses: [] });
+  reads.approve("VIDEO", video, explore);
+  assert.equal((await reads.list("VIDEO", 2)).state, "MATCH");
+  const next = desk.nextPage;
+  const requests: unknown[] = [];
+  t.mock.method(desk, "nextPage", (...args: Parameters<typeof next>) => {
+    const page = next(...args);
+    requests.push(page?.cursor);
+    if (requests.length === 1) clock += 120_001;
+    return page;
+  });
+  assert.equal((await reads.list("VIDEO")).state, "OVER_BUDGET");
+  assert.equal(sent().length, 1);
+  assert.equal(reads.report().used.remote, 6);
+  assert.equal(desk.pageState("VIDEO"), "PENDING");
+  const offer = reads.continuation()!;
+  assert.equal(offer.change.limit, "seconds");
+  await reads.resume(offer);
+  assert.equal((await reads.list("VIDEO")).state, "MATCH");
+  assert.ok(requests[0]);
+  assert.deepEqual(requests, [requests[0], requests[0]]);
+  assert.equal(sent().length, 2);
+  assert.equal(reads.report().used.remote, 7);
+  assert.equal(reads.view().publicRefs.length, 4);
 });
 
 test("a repeated cursor, extra data, wrong site or string version cannot complete a list", async t => {
@@ -1446,6 +1492,9 @@ test("a repeated cursor, extra data, wrong site or string version cannot complet
     assert.equal((await reads.list("VIDEO")).state, "HOLD");
     assert.equal(desk.pageState("VIDEO"), "HOLD");
     assert.equal(reads.view().publicRefs.length, 1);
+    assert.ok(reads.approve("SOCIAL", social, explore));
+    assert.equal((await reads.list("SOCIAL")).state, "STOP");
+    assert.ok(reads.report().warnings.some(w => w.site === "VIDEO"));
     assert.equal(reads.progress().state, "HOLD");
     assert.equal(reads.report().used.remote, 7);
   });

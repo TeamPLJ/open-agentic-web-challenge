@@ -167,6 +167,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
         !pageRequest({ cursor: null, limit: size }) || (channel.pageSize && channel.pageSize !== size)) return stop;
     const { peer, signal } = channel;
     let page: PageRequest | undefined;
+    let dispatched = false;
     channel.listing = true;
     channel.pageSize = size;
     try {
@@ -194,19 +195,33 @@ export function createPublicLookup(desk: Desk, options: Options) {
           return stop;
         }
         let sent!: ReturnType<Peer["call"]>;
-        if (!ledger.remote("list", site, peer.delegate, () => { sent = peer.call(pageTool, args); })) {
+        if (!ledger.remote("list", site, peer.delegate, () => {
+          dispatched = true;
+          sent = peer.call(pageTool, args);
+        })) {
           desk.receivePage(site, original, undefined);
           return stop;
         }
         const reply = await sent;
+        if (!live(channel)) return stop;
         const rows = desk.receivePage(site, original, current() ? reply : undefined);
+        if (rows === "UNKNOWN") {
+          if (exact(reply, ["code"]) && reply.code === "LOOKUP_FAILED") {
+            channel.message = "The public list lookup failed. Some posts remain unchecked.";
+            return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
+          }
+          throw new PeerError("ERROR");
+        }
         if (!rows) return held;
         return { state: "MATCH", rows } as const;
       });
     } catch (error) {
       if (!live(channel)) return stop;
+      if (error instanceof Blocked && !dispatched) {
+        if (page) desk.releasePage(site, page);
+        return error.reason;
+      }
       if (page) desk.receivePage(site, page, undefined);
-      if (error instanceof Blocked) return error.reason;
       channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
       if (page && error instanceof PeerError && error.code === "PAGE_REJECTED") {
         channel.message = "The page is invalid or expired. The remaining posts on this site are unchecked.";
@@ -746,6 +761,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
                 ledger.limit(site);
                 channel.blocked = "RATE_LIMIT";
                 channel.message = "This site has limited requests. Further image checks are on hold.";
+              } else if (error.code === "ERROR") {
+                channel.uncertain = true;
+                channel.message = "Could not verify the image request or post refresh. Further calls are on hold.";
               } else channel.message = "The site declined this image check.";
             }
             return { finding: { code: "ERROR", recheck: false }, same: false };

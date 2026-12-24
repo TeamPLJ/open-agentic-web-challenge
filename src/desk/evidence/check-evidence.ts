@@ -133,6 +133,9 @@ export function accountFacts(claim: Record<string, unknown>, site: string, alias
     const ref = fact.site + "/" + fact.alias;
     if (seen.has(ref)) return "UNKNOWN";
     seen.add(ref);
+    // A listing has no alias. It cannot rule out a declared account exception
+    // until the current version's public post identifies the account.
+    if (site === fact.site && !isExactText(alias)) return "UNKNOWN";
     if (site === fact.site && alias === fact.alias) {
       result = fact.takenOver ? "COMPROMISED" : fact.own || fact.allowed ? "AUTHORIZED" : "OTHER";
     }

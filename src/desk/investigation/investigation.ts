@@ -218,6 +218,13 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return request;
   }
 
+  // Release only an unsent reservation. The cursor and all received pages
+  // still belong to the same live grant.
+  function releasePage(site: Site, request: PageRequest) {
+    const list = live(site)?.listing;
+    if (list?.active?.request === request) list.active = undefined;
+  }
+
   function receivePage(site: Site, request: PageRequest, body: unknown) {
     const authority = live(site);
     const list = authority?.listing;
@@ -225,8 +232,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!authority || !list || !page || page.request !== request) return;
     list.active = undefined;
     list.failed = true;
-    if (!validPage(body, site, request) || (body.nextCursor &&
-        (list.seen.has(body.nextCursor) || list.seen.size >= 128))) return;
+    if (!validPage(body, site, request) || (body.nextCursor && list.seen.has(body.nextCursor))) return "UNKNOWN" as const;
+    if (body.nextCursor && list.seen.size >= 128) return;
     const result: Row[] = [];
     const checked = { authority, generation: authority.grant.grant, order: page.order, clueRef: page.ref };
     for (const post of body.posts) {
@@ -558,7 +565,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const posts = publicResponse(plan, response);
     if (typeof posts === "string") {
       if (posts === "EMPTY") unavailable(row.candidate, row.version);
-      return false;
+      return failure(posts) === "UNKNOWN" ? "UNKNOWN" as const : false;
     }
     const fresh = posts[0];
     if (fresh.version < row.version) return false;
@@ -729,7 +736,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     record.clues = [];
   }
 
-  return { authorize, publicScope, access, nextPage, receivePage, pageState, confirmPublication, reviseStatement,
+  return { authorize, publicScope, access, nextPage, releasePage, receivePage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     candidate: (ref: string) => structuredClone(current(ref)),
     changedClue: (site: Site, ref: string) => live(site)?.outcomes.get(ref)?.reason === "CHANGED",

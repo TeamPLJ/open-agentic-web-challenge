@@ -417,6 +417,60 @@ test("the actual derivative of the permitted original can support D09 after a pr
   });
 });
 
+test("a list entry cannot bypass an account exception while the current alias is unknown", async t => {
+  for (const revised of [false, true]) await t.test(revised ? "new version" : "list only", async t => {
+    const { desk, q, db, one } = await scene(t, { noLocation: !revised });
+    assert.ok(desk.reviseStatement({ ...statement, revision: 2, targets: ["PHOTO/17"],
+      accounts: [{ ...account, allowed: true }] }));
+    if (revised) {
+      assert.ok(q.approve("SOCIAL", siteOrigin("SOCIAL"), { lookup: true, scope: "LIST", explore: true }));
+      assert.deepEqual(desk.evidence(await one()), hold);
+      assert.ok(db.moderate(operator, location, "REVISE"));
+    }
+    assert.equal((await q.list("SOCIAL")).state, "MATCH");
+    const row = q.view().publicRefs.map(ref => desk.candidate(ref)!).find(r => r.key[2] === "PHOTO" && r.key[3] === "17")!;
+    assert.equal(row.version, revised ? 3 : 2);
+    assert.deepEqual(desk.evidence(row.candidate), hold);
+  });
+});
+
+test("a quality retry cannot end in a definitive negative while another check is required", async t => {
+  for (const verdict of ["NO_FACE", "NO_MATCH"] as const) await t.test(verdict, async t => {
+    const { desk, q, one, match, pictures } = await scene(t, { match: async () =>
+      ({ verdict, performed: ["face"], retry: verdict === "NO_FACE" ? "SMALL_FACE" : "LOW_QUALITY" }) });
+    desk.request("FACE_PAST", face);
+    await match(await one(), "FACE_PAST");
+    assert.deepEqual(pictures().filter(p => p.path === "/compare/ticket").map(p => p.args.quality), ["SMALL", "DETAIL"]);
+    assert.equal(q.finish().state, "HOLD");
+  });
+});
+
+test("an uncertain photo request or post refresh holds subsequent requests", async t => {
+  for (const step of ["ticket", "image", "refresh", "lost", "unknown"]) await t.test(step, async t => {
+    let photo = false, failed = false;
+    const { desk, q, traffic } = await scene(t, { noLocation: true, inspect: async (path, r) => {
+      if (path === "/compare/image") photo = true;
+      const refresh = photo && path === "/mcp" && ["refresh", "lost", "unknown"].includes(step);
+      if (path !== "/compare/" + step && !refresh) return r;
+      failed = true;
+      if (step === "lost") throw new TypeError("connection lost");
+      const error = step === "unknown" ? Response.json({ ...await r.json(),
+        result: { structuredContent: { code: "ERROR" }, isError: false } }) : new Response(null, { status: 503 });
+      Object.defineProperty(error, "url", { value: r.url });
+      return error;
+    } });
+    desk.request("COPY", copy);
+    await q.list("SOCIAL");
+    const choose = async () => assert.fail("no planning during photo checks");
+    await q.step(choose);
+    assert.ok(failed);
+    const before = traffic.length;
+    await q.step(choose);
+    assert.equal(traffic.length, before);
+    assert.equal(q.progress().state, "HOLD");
+  });
+});
+
 test("an unfinished face recheck keeps a negative result incomplete", async t => {
   const { desk, q, one, match } = await scene(t, { match: async () =>
     ({ verdict: "NO_MATCH", performed: ["face"], faces: [{ recheck: true }] }) });

@@ -49,6 +49,7 @@ async function readLimited(reply: Response, cap: number, signal: AbortSignal) {
 function parsePermission(bytes: Uint8Array, expires: number): Ticket {
   let data: unknown;
   try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+  catch { throw new PeerError("ERROR"); }
   finally { bytes.fill(0); }
   if (!exact(data, ["ticket", "expiresAt"]) || typeof data.ticket !== "string" ||
       !ticketPattern.test(data.ticket) || !positive(data.expiresAt) ||
@@ -81,6 +82,16 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
   }
   const life = AbortSignal.any([signal, access.signal]);
 
+  // Transport and protocol failures leave an unknown remote outcome. Keep
+  // local comparison errors separate so they do not stop unrelated lookups.
+  async function remoteResult<T>(pending: Promise<T>): Promise<T> {
+    try { return await pending; }
+    catch (error) {
+      if (error instanceof Blocked || error instanceof PeerError) throw error;
+      throw new PeerError("ERROR");
+    }
+  }
+
   async function request(path: "ticket" | "image", data: object, quality: Quality) {
     const url = origin + "/compare/" + path;
     const body = JSON.stringify(data);
@@ -106,6 +117,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         void reply.body?.cancel().catch(() => {});
         if (reply.status === 429) throw new PeerError("RATE_LIMIT");
         if (reply.status === 409) desk.unavailable(row.candidate, version);
+        if (reply.status === 409 || reply.status === 404) throw new PeerError("LOOKUP_FAILED");
         if (reply.status === 403) throw new PeerError("SITE_DENIED");
         throw new PeerError("ERROR");
       }
@@ -121,7 +133,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
 
   try {
     if (!ready()) return failure("HOLD");
-    await peer.connect();
+    await remoteResult(peer.connect());
     const args = { service, postId };
     const checked = filterLookupRequest({ network: site, permitted: context.site, action: "get_post_public",
       fields: ["service", "postId"], args, privateMarkers: markers, freeText: false }, { port: { send() {} } });
@@ -130,7 +142,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       const { quality } = work;
       if (!ready()) return failure("HOLD");
       if (!work.permission) {
-        const bytes = await request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality);
+        const bytes = await remoteResult(request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality));
         const permission = parsePermission(bytes, expires);
         if (!ready()) return failure("HOLD");
         work.permission = permission;
@@ -141,7 +153,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         work.expired = true;
         continue;
       }
-      const bytes = await request("image", { ticket: work.permission.ticket }, quality);
+      const bytes = await remoteResult(request("image", { ticket: work.permission.ticket }, quality));
       const clear = () => bytes.fill(0);
       life.addEventListener("abort", clear, { once: true });
       try {
@@ -157,10 +169,16 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           return { decision, same, retry: raw.retry };
         }); // A local timeout can resume. The spent ticket and bytes cannot.
         if (!ready()) return failure("HOLD");
-        if (!copy && quality === "SMALL" && (outcome.retry === "SMALL_FACE" || outcome.retry === "LOW_QUALITY") &&
-            (outcome.decision.code === "NO_FACE" || outcome.decision.code === "HOLD" || outcome.decision.recheck)) {
-          work.quality = "DETAIL";
-          continue;
+        if (!copy && (outcome.retry === "SMALL_FACE" || outcome.retry === "LOW_QUALITY") &&
+            outcome.decision.code !== "ERROR") {
+          if (quality === "SMALL" && (outcome.decision.code !== "MATCH" || outcome.decision.recheck)) {
+            work.quality = "DETAIL";
+            continue;
+          }
+          // No third request. Keep a confirmed clue but never count this
+          // check as a conclusive negative while quality is unresolved.
+          if (outcome.decision.code !== "MATCH") return failure("HOLD");
+          outcome.decision.recheck = true;
         }
         if (outcome.decision.code === "HOLD" || outcome.decision.code === "ERROR") {
           return { finding: outcome.decision, same: false };
@@ -181,12 +199,16 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     if (!ledger.remote("verify post", site, peer.delegate, () => { confirm = peer.call("get_post_public", args); })) {
       return failure("HOLD");
     }
-    const publication = await confirm;
-    if (!ready() || !desk.confirmPublication(row, publication) || !ready()) return failure("HOLD");
+    const publication = await remoteResult(confirm);
+    if (!ready()) return failure("HOLD");
+    const confirmed = desk.confirmPublication(row, publication);
+    if (confirmed === "UNKNOWN") throw new PeerError("ERROR");
+    if (!confirmed || !ready()) return failure("HOLD");
     return work.completed;
   } catch (error) {
     if (error instanceof Blocked && ready() && ledger.extension(error.reason.limit)) return "PAUSED";
-    if (error instanceof PeerError && (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED")) throw error;
+    if (!life.aborted && error instanceof PeerError &&
+        (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED" || error.code === "ERROR")) throw error;
     return failure(life.aborted ? "HOLD" : "ERROR");
   }
 }
