@@ -1,7 +1,7 @@
 // These are the local demonstration logins. Neither role nor author is supplied by the visitor.
 export const demoAccounts = [
-  { id: 'VIEWER', role: 'VIEWER', alias: 'visitor' },
-  { id: 'GUEST', role: 'VIEWER', alias: 'guest' },
+  { id: 'VIEWER', account: 'U1', role: 'VIEWER', alias: 'visitor' },
+  { id: 'GUEST', account: 'U2', role: 'VIEWER', alias: 'guest' },
   { id: 'AUTHOR', role: 'AUTHOR', alias: 'demo' },
   { id: 'STUDIO', role: 'AUTHOR', alias: 'orbit' },
   { id: 'OPERATOR', role: 'OPERATOR', alias: 'mod' },
@@ -66,7 +66,9 @@ export function checkView(data, site, withChoices) {
     return id
   }
   for (const x of data.posts) {
-    const id = target(x, post)
+    const tagged = !withChoices && data.role === 'VIEWER' && Object.hasOwn(x, 'reportTag')
+    if (tagged && !text(x.reportTag, 256)) return invalid()
+    const id = target(x, tagged ? [...post, 'reportTag'] : post)
     if (
       !positive(x.version) ||
       !text(x.alias, 30) ||

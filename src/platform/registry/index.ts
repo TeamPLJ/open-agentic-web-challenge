@@ -2,6 +2,7 @@ import { isPlainRecord } from '../../desk/eligibility/check-eligibility.ts'
 import { validSite, type Site } from '../common.ts'
 import { identifier, requestNumber } from '../draft/index.ts'
 import { canProtect } from '../enroll/index.ts'
+import { REPORT_PREFIX } from '../inbox/index.ts'
 import { refused } from '../receipts.ts'
 
 export type Action = 'HASH' | 'PROTECT' | 'CANCEL'
@@ -23,7 +24,7 @@ export function readArgs(x: unknown): Args | null {
   try {
     if (!isPlainRecord(x) || Reflect.ownKeys(x).length !== 3) return null
     const kind = field(x, 'kind'), ref = field(x, 'ref'), requestId = field(x, 'requestId')
-    if (typeof ref !== 'string' || !requestNumber(requestId)) return null
+    if (typeof ref !== 'string' || !requestNumber(requestId) || requestId.startsWith(REPORT_PREFIX)) return null
     if (kind === 'HASH' && /^H[1-9][0-9]{0,5}$/.test(ref) ||
         kind === 'PROTECT' && /^T[1-9][0-9]{0,5}$/.test(ref) ||
         kind === 'CANCEL' && registrationId(ref)) return { kind, ref, requestId }

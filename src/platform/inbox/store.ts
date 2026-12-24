@@ -1,6 +1,6 @@
 import { solve as status, type Lookup } from '../status/index.ts'
 import { randomUUID } from 'node:crypto'
-import { exact, positive, type Site } from '../common.ts'
+import { exact, positive, type Site, type Versioned } from '../common.ts'
 import { report, type Report } from '../draft/index.ts'
 import { accounts, type Session, type Library } from '../fixtures/catalog.ts'
 import { solve as moderate, type Status } from '../moderation/index.ts'
@@ -8,19 +8,30 @@ import { required, services } from '../forms/index.ts'
 import { refused, type WriteResult, type Receipt } from '../receipts.ts'
 import { Registry } from '../registry/store.ts'
 import { readArgs, type Action } from '../registry/index.ts'
-import { accept } from './index.ts'
+import { accept, REPORT_PREFIX, sameReport } from './index.ts'
+import { ReportNumbers } from './report-numbers.ts'
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
 const key = (account: string, requestId: string) => JSON.stringify([account, requestId])
+
+// Capture only JSON data fields before checking the reserved namespace or committing.
+function readReport(input: unknown): Report | null {
+  if (!input || typeof input !== 'object' || Array.isArray(input) || Reflect.ownKeys(input).length !== 4) return null
+  const { postId, formId, category, requestId } = Object.getOwnPropertyDescriptors(input)
+  const body = { postId: postId?.value, formId: formId?.value, category: category?.value, requestId: requestId?.value }
+  return report(body) ? body : null
+}
 
 // One instance per local site. Request IDs are scoped to the authenticated account.
 export class Inbox {
   readonly #db: Library
   readonly #registry: Registry
+  readonly #numbers: ReportNumbers
   readonly #entries = new Map<string, Entry>()
   constructor(db: Library) {
     this.#db = db
     this.#registry = new Registry(db.site)
+    this.#numbers = new ReportNumbers(db)
   }
   get size() {
     return this.#entries.size
@@ -76,10 +87,39 @@ export class Inbox {
     if (this.#entries.has(key(actor.account, args.requestId))) return refused('CONFLICT')
     return this.#registry.submit(actor.account, args)
   }
-  submit(session: Session, body: unknown): WriteResult {
+  reportContext(session: Session) {
+    return this.#numbers.context(session)
+  }
+  issueReportNumber(session: Session, tag: string) {
+    return this.#numbers.issue(session, tag)
+  }
+  // A failed precondition is not a definite rejection. Never fall back to a
+  // legacy submission, even if the site lost the issuance record on restart.
+  submitIssued(session: Session, input: unknown, tag: string): WriteResult | null {
+    const body = readReport(input)
+    if (!body) return null
+    const issued = this.#numbers.lookup(session, tag, body.requestId)
+    if (!issued) return null
+    const { login: { account }, target, rejected } = issued
+    const previous = this.#entries.get(key(account, body.requestId))
+    if (previous) return sameReport(previous.body, body)
+      ? { reply: { ...previous.reply }, stored: 0 } : refused('CONFLICT')
+    if (rejected) return refused(sameReport(rejected.body, body) ? rejected.code : 'CONFLICT')
+    if (!this.#numbers.canReceive(issued, body)) return null
+
+    // Synchronous P08 commit. A definite rejection must also prevent a delayed
+    // duplicate from being accepted after the pending target is released.
+    const result = this.#commit(account, body, target)
+    if ('code' in result) issued.rejected = { body, code: result.code }
+    return result
+  }
+  submit(session: Session, input: unknown): WriteResult {
+    const body = readReport(input)
     const actor = accounts[session.identity]
-    if (actor?.role !== 'VIEWER' || !report(body)) return refused()
-    const { account } = actor
+    if (actor?.role !== 'VIEWER' || !body || body.requestId.startsWith(REPORT_PREFIX)) return refused()
+    return this.#commit(actor.account, body)
+  }
+  #commit(account: string, body: Report, target?: Versioned): WriteResult {
     const site = this.#db.site
     if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
     const id = key(account, body.requestId)
@@ -95,7 +135,7 @@ export class Inbox {
     }
     const result = accept({
       verified: true, account, site, body, previous, pendingTargets, rows: previous ? [] : this.#db.rows(),
-    }, () => 'R' + randomUUID())
+    }, () => 'R' + randomUUID(), target)
     if (result.stored === 1) {
       const reply = { ...result.reply }
       this.#entries.set(id, { site, owner: account, body: { ...body }, reply, current: { ...reply }, history: [] })

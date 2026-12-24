@@ -4,11 +4,17 @@ import { readPreview, type SiteWindow } from "../../drafting/preview.ts";
 import type { Desk } from "../../executor/bound-read.ts";
 import { siteOrigin, type createPublicLookup } from "../../executor/public-lookup.ts";
 import type { Site } from "../../investigation/intake.ts";
+import { reportChannel } from "../../drafting/report-channel.ts";
+import { reportFlow } from "../../write/report-flow.ts";
+import type { ReadLedger } from "../../executor/read-ledger.ts";
+import type { ResetSignal } from "../../write/send-write.ts";
+import { updateCard } from "../../card/update-card.ts";
 import { element } from "./panel.ts";
 
 export type DraftRuntime = {
   siteWindow: SiteWindow;
   issue?: Ports["issue"];
+  reportLimit?: number;
   suggest?: Ports["suggest"];
 };
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
@@ -36,6 +42,7 @@ const explain: Record<string, string> = {
   MISSING_FIELDS: "Waiting for the details below.",
   INVALID_FIELDS: "Check the highlighted field below.",
   CONFLICT: "Answers conflict. Review the details for this material.",
+  NUMBER_EXPIRED: "The number expired. Recheck this site for a new draft and approval.",
   NUMBER_UNAVAILABLE: "The form passed its checks. A request number is unavailable, so preparation is on hold.",
   DRAFT_PREPARED: "Draft ready for review. Nothing has been submitted.",
 };
@@ -52,19 +59,34 @@ function button(text: string, action: () => void) {
   return b;
 }
 
-export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, runtime?: DraftRuntime) {
+export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
+  resetSignal: () => ResetSignal, runtime?: DraftRuntime) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
   const checking = new Set<Site>();
+  const channel = runtime && !runtime.issue ? reportChannel(runtime.siteWindow) : undefined;
+  const approving = new Set<string>();
+  const stopped = new Set<string>();
+  function changed() { queueMicrotask(() => { if (!closed) draw(running); }); }
+  const reports = reportFlow({ remaining: runtime?.reportLimit ?? 12, usage: ledger.purposes,
+    availableMs: ledger.availableMs, resetSignal, changed });
   const book = draftBook(desk, {
+    number: channel && (async (view, signal) => {
+      if (reports.attempts().some(({attempt}) => attempt.account === view.account &&
+          attempt.target === view.service + "/" + view.postId)) return;
+      const action = { site: view.site, purpose: "REPORT" as const, requestId: "",
+        expires: Date.now() + ledger.availableMs(), valid: () => !signal.aborted && !view.signal.aborted };
+      if (!ledger.purposes.prepare(action, "session") || !ledger.purposes.prepare(action, "number")) return;
+      return channel.number(view, signal);
+    }),
     issue: runtime?.issue, suggest: runtime?.suggest,
     preview: async (where, signal) => {
       if (!runtime || !runtime.siteWindow(where.site)) return;
       return reads.reportContext(where.site, signal, (stop, life) => readPreview(runtime.siteWindow, where, stop, life));
     },
     refresh: reads.refreshVideo,
-    changed: () => queueMicrotask(() => draw(running)),
+    changed,
   });
 
   async function prepare(site: Site, retry = false) {
@@ -83,15 +105,32 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
   }
 
+  function showDeliveries() {
+    for (const {attempt, result} of reports.attempts()) {
+      const { caseId, site, requestId, target } = attempt;
+      const card = result && updateCard({ caseId, accountVerified: true, entries: [],
+        attempts: [attempt], sites: [site], waiting: [], ...result.outcome });
+      const entry = card && "entries" in card ? card.entries[0] : undefined;
+      const state = !result ? "Sending…" : entry?.code === "REJECTED" ? "Rejected · " + entry.rejectCode :
+        entry?.receiptId ? "Receipt confirmed · " + entry.code : "Outcome unknown. Check the original number. Do not resend.";
+      const line = node("article");
+      line.dataset.request = requestId;
+      line.append(node("strong", target + " · Demo report"), node("p", state), node("p", "Original number · " + requestId));
+      area.append(line);
+    }
+  }
+
   function draw(busy: boolean) {
     if (closed) return;
     running = busy;
     area.replaceChildren();
-    const { list, questions, report } = book.review();
-    area.hidden = !list.length;
+    const { list, questions } = book.review();
+    const attempts = reports.attempts();
+    area.hidden = !list.length && !attempts.length;
+    showDeliveries();
     if (area.hidden) return;
     area.append(node("h3", "Prepare reports"), node("p",
-      "Allow a site to check the current posts and preview references. No answers or images are sent. This does not approve submission."));
+      "Allow a site to check current posts and prepare temporary report numbers. No answers or images are sent. This does not approve submission."));
     for (const site of new Set(list.map(item => item.site))) {
       if (!book.allowed(site)) {
         const allow = button("Allow " + names[site] + " preparation", () => {
@@ -130,13 +169,17 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         area.append(exceptions);
       }
     }
-    const counts = report?.counts;
+    const counts: Record<string, number> = {};
+    for (const item of list) {
+      if (attempts.some(e => e.attempt.target === item.target)) continue;
+      counts[item.outcome] = (counts[item.outcome] ?? 0) + 1;
+    }
     area.append(node("p", "Ready: " + (counts?.READY ?? 0) + " · Waiting: " + (counts?.WAITING ?? 0) +
       " · On hold: " + (counts?.HELD ?? 0) + " · Guidance: " + (counts?.UNAVAILABLE ?? 0) +
       " · Excluded: " + (counts?.EXCLUDED ?? 0)));
     for (const item of list) {
       const { site, ref, target, version } = item;
-      if (!book.allowed(site)) continue;
+      if (!book.allowed(site) || attempts.some(e => e.attempt.target === target)) continue;
       const box = node("article");
       box.dataset.target = target;
       box.append(node("strong", names[site] + " · " + target + " · v" + version),
@@ -160,6 +203,35 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       }
       if (item.draft) box.append(node("p", "Form " + item.draft.formId + " · " + item.draft.category +
         " · Request " + item.draft.requestId));
+      const { draft, expiresAt, answerVersion } = item;
+      if (channel && draft && expiresAt && answerVersion !== undefined) {
+        const { requestId } = draft;
+        const send = button(approving.has(ref) ? "Checking this report…" : "Approve and send demo report", () => {
+          if (!send.isConnected || send.disabled || approving.has(ref)) return;
+          approving.add(ref);
+          send.disabled = true;
+          stopped.delete(ref);
+          function read() {
+            const active = book.approve(ref, draft!, answerVersion!);
+            if (!active) return;
+            const { once, binding, body, signal, grantRecord, expiresAt, preview } = active;
+            if ("kind" in body || !preview.peer || preview.peer.closed || runtime?.siteWindow(site) !== preview.peer) return;
+            return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview };
+          }
+          void reports.submit(read, async signal => {
+            const current = read();
+            return current && channel.open(current.preview, requestId, signal);
+          }).then(result => {
+            if (result.state === "STOP") { stopped.add(ref); book.discardNumber(ref, requestId); }
+          }).finally(() => { approving.delete(ref); changed(); });
+        });
+        send.disabled = busy || checking.has(site) || approving.has(ref) || !reports.remaining() || Date.now() >= expiresAt;
+        box.append(node("p", "Demo only. No real report is filed with a service or authority."),
+          node("p", "Account " + item.account + " · Sends only postId " + draft.postId + ", formId " + draft.formId +
+            ", category " + draft.category + ", requestId " + requestId),
+          node("p", "Photos, statements and answers stay on this device. Review by " + new Date(expiresAt).toLocaleTimeString() + "."),
+          send);
+      } else if (stopped.has(ref)) box.append(node("p", "Not sent. Recheck the site and approve a fresh draft."));
       const edits = item.editable.filter(name => !item.questions.includes(name));
       if (edits.length) {
         const details = node("details");

@@ -44,8 +44,136 @@ async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO') {
     assert.ok(view.headers.etag)
     return { cookie, 'if-match': view.headers.etag }
   }
-  return { send, context, db: ctx.db }
+  async function reportHeaders(postId = '51', service = 'VIDEO', login = cookie) {
+    const view = await send('work/context', undefined, { cookie: login })
+    assert.equal(view.status, 200)
+    const post = view.result.posts.find((p: { service: string; postId: string }) =>
+      p.service === service && p.postId === postId)
+    assert.match(post.reportTag, /^"[a-f0-9-]{36}"$/)
+    return { cookie: login, 'if-match': post.reportTag as string }
+  }
+  return { send, context, reportHeaders, db: ctx.db }
 }
+
+test('B05 issues only an opaque number and deadline for an empty viewer POST with a target tag', async t => {
+  const { send, context, reportHeaders } = await start(t)
+  const global = await context()
+  const h = await reportHeaders()
+  const { cookie } = h
+  const view = await send('work/context', undefined, { cookie })
+  assert.equal(view.result.alias, 'visitor')
+  assert.equal(view.headers['x-local-account'], 'U1')
+  assert.ok((await send('state', undefined, { cookie })).result.posts.every((p: object) => !('reportTag' in p)))
+  const issue = (headers: object, value = {}) => send('work/report-number', value, headers)
+  assert.equal((await issue({})).status, 403)
+  assert.equal((await issue({ ...h, origin: 'https://other.invalid' })).status, 403)
+  for (const bad of [global, { cookie }, await context('work/status-context'), { cookie, 'if-match': '*' }])
+    assert.equal((await issue(bad)).status, 412)
+  for (const invalid of [[], { postId: '51' }, { requestId: 'Q1' }, { approved: true }])
+    assert.equal((await issue(h, invalid)).status, 400)
+
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const issued = await issue(h)
+  assert.equal(issued.status, 200)
+  const { requestId } = issued.result
+  assert.match(requestId, /^RQ_[a-f0-9-]{36}$/)
+  assert.deepEqual(issued.result, { requestId, expiresAt: now + 120_000 })
+  const other = await send('session', {})
+  const second = await reportHeaders('51', 'VIDEO', other.headers['set-cookie'][0].split(';')[0])
+  assert.notEqual(second['if-match'], h['if-match'])
+  assert.equal((await issue({ ...h, cookie: second.cookie })).status, 412)
+  for (const headers of [global, second, { ...h, cookie: second.cookie }, await reportHeaders('52')])
+    assert.equal((await send('work/report', { ...data, requestId }, headers)).status, 412)
+  for (const headers of [global, h]) {
+    assert.equal((await send('work/report', { ...data, requestId: 'RQ_missing' }, headers)).status, 412)
+    assert.equal((await send('work/report', { ...data, requestId, approval: true }, headers)).status, 412)
+  }
+  assert.equal((await send('work/report', data, h)).status, 412)
+  const switched = await send('work/report-number', {}, h, async () => {
+    await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })
+  })
+  assert.equal(switched.status, 412)
+  const operator = await send('work/context', undefined, { cookie })
+  assert.ok(operator.result.posts.every((p: object) => !('reportTag' in p)))
+  assert.equal((await issue(h)).status, 403)
+  assert.deepEqual((await send('work/queue', undefined, { cookie })).result.queue, [])
+})
+
+test('B05 checks login and account again after upload and rejects inconsistent context', async t => {
+  const { send, reportHeaders, db } = await start(t)
+  const h = await reportHeaders()
+  const { cookie } = h
+  const { requestId } = (await send('work/report-number', {}, h)).result
+  const body = { ...data, requestId }
+  const reply = await send('work/report', body, h, async () => {
+    await send('role', { identity: 'GUEST', epoch: 1 }, { cookie })
+  })
+  assert.equal(reply.status, 412)
+  const guest = await send('work/context', undefined, { cookie })
+  assert.equal(guest.headers['x-local-account'], 'U2')
+  assert.equal(guest.result.alias, 'guest')
+  assert.equal((await send('work/report', body, await reportHeaders())).status, 412)
+  await send('role', { identity: 'VIEWER', epoch: 2 }, { cookie })
+  for (const headers of [h, await reportHeaders()])
+    assert.equal((await send('work/report', body, headers)).status, 412)
+  const state = db.state.bind(db)
+  t.mock.method(db, 'state', (session: Parameters<typeof state>[0]) => ({ ...state(session), alias: 'guest' }))
+  assert.equal((await send('work/context', undefined, { cookie })).status, 403)
+})
+
+test('B05 target tags survive unrelated edits, reject stale first writes and replay the original receipt', async t => {
+  const { send, reportHeaders, db, context } = await start(t)
+  const mod = { identity: 'OPERATOR', epoch: 1 } as const
+  const edit = (postId: string, version: number) =>
+    assert.ok(db.moderate(mod, { service: 'VIDEO', postId, version }, 'REVISE'))
+  const first = await reportHeaders()
+  const second = await reportHeaders('52')
+  const issue = async (h: typeof first) => (await send('work/report-number', {}, h)).result.requestId
+  const report = { ...data, requestId: await issue(first) }
+  const other = { ...data, postId: '52', requestId: await issue(second) }
+  const result = await send('work/report', report, first, async () => edit('52', 1))
+  assert.equal(result.result.code, 'PENDING')
+  assert.deepEqual(await reportHeaders(), first)
+  assert.notDeepEqual(await reportHeaders('52'), second)
+  assert.equal((await send('work/report-number', {}, second)).status, 412)
+  assert.equal((await send('work/report', other, second)).status, 412)
+  const current = await reportHeaders('52')
+  const pending = { ...other, requestId: await issue(current) }
+  const stale = await send('work/report', pending, current, async () => edit('52', 2))
+  assert.equal(stale.status, 412)
+  edit('51', 1)
+  assert.deepEqual((await send('work/report', report, first)).result, result.result)
+  assert.deepEqual((await send('work/report', { ...report, postId: '52' }, first)).result,
+    { code: 'CONFLICT', stored: 0 })
+  assert.deepEqual((await send('work/status', { requestId: report.requestId }, await context('work/status-context'))).result,
+    result.result)
+  assert.equal((await send('work/report', { ...data, postId: '52' }, await context())).result.code, 'PENDING')
+})
+
+test('B05 uses the server clock after the final byte, including the exact 120-second boundary', async t => {
+  const { send, reportHeaders } = await start(t)
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const h = await reportHeaders()
+  const issue = async () => (await send('work/report-number', {}, h)).result
+  const a = await issue(), b = await issue()
+  assert.notEqual(a.requestId, b.requestId)
+  now = a.expiresAt - 1
+  const late = await send('work/report', { ...data, requestId: a.requestId }, h, async () => { now++ })
+  assert.equal(late.status, 412)
+  now--
+  assert.equal((await send('work/report', { ...data, requestId: a.requestId }, h)).status, 412)
+  const c = await issue()
+  now = c.expiresAt - 1
+  const report = { ...data, requestId: c.requestId }
+  const [one, two] = await Promise.all([send('work/report', report, h), send('work/report', report, h)])
+  assert.equal(one.result.code, 'PENDING')
+  assert.deepEqual(two.result, one.result)
+  now++
+  assert.deepEqual((await send('work/report', report, h)).result, one.result)
+  assert.equal((await send('work/report', { ...data, requestId: b.requestId }, h)).status, 412)
+})
 
 test('concurrent deliveries reuse one receipt and block other numbers for the same open target', async t => {
   const { send, context } = await start(t)

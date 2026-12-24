@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/http.ts'
-import { exact } from '../common.ts'
+import { exact, record } from '../common.ts'
 import { report, requestNumber } from '../draft/index.ts'
-import { sameReport } from './index.ts'
+import { REPORT_PREFIX, sameReport } from './index.ts'
 import { Inbox } from './store.ts'
 
 // The local session route runs after createSite's host, origin and cookie checks.
@@ -33,9 +33,10 @@ export function attachInbox(db: Library) {
   const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
   return async (req: Req, res: Res, path: string, session: Session) => {
     if (req.method === 'GET' && path === '/work/context') {
+      const view = inbox.reportContext(session)
+      if (!view || res.getHeader('X-Local-Account') !== accounts[session.identity].account) return fail(res, 403)
       res.setHeader('ETag', tag(session))
-      const { site, alias, role, posts, epoch, revision } = db.state(session)
-      return json(res, 200, { site, alias, role, posts, epoch, revision })
+      return json(res, 200, view)
     }
     if (req.method === 'GET' && path === '/work/status-context') {
       const { alias, role } = accounts[session.identity]
@@ -67,13 +68,23 @@ export function attachInbox(db: Library) {
       if (expected !== tag(session)) return changed(res)
       return json(res, 200, inbox.change(session, data))
     }
-    if (req.method !== 'POST' || path !== '/work/report') return fail(res, 404)
+    if (req.method !== 'POST' || (path !== '/work/report' && path !== '/work/report-number')) return fail(res, 404)
     if (accounts[session.identity].role !== 'VIEWER') return fail(res, 403)
     const expected = req.headers['if-match']
     const epoch = session.epoch
     if (!expected) return changed(res)
     const data = await body(req)
     if (session.epoch !== epoch) return changed(res)
+    if (path === '/work/report-number') {
+      if (!exact(data, [])) return fail(res)
+      const issued = inbox.issueReportNumber(session, expected)
+      return issued ? json(res, 200, issued) : changed(res)
+    }
+    if (record(data) && typeof data.requestId === 'string' && data.requestId.startsWith(REPORT_PREFIX)) {
+      const result = inbox.submitIssued(session, data, expected)
+      if (!result) return changed(res)
+      return json(res, 200, 'reply' in result ? result.reply : result)
+    }
     const prior = delivered.get(session)
     const tags = prior?.epoch === epoch ? prior.tags : new Map<string, string>()
     if (expected !== tag(session)) {

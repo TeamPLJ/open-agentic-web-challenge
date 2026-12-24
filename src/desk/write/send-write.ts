@@ -394,6 +394,15 @@ function judgeSent(attempt: Attempt, response: unknown): WriteOutcome {
   return isInvalid(outcome) ? judgeAttempt(attempt, null) : outcome;
 }
 
+// Start the call in the reservation's turn, even for a port that throws before returning a promise.
+async function sendOnce(ports: WritePorts, body: WriteBody): Promise<unknown> {
+  try {
+    return await ports.send({ ...body });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * The R09 write seam for a single report. Reads the tab once, runs every check,
  * reserves quota, approval and the attempt together, and only then makes one call.
@@ -437,7 +446,7 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const reserved = ports.reserve({ attempt, approval: input.approval });
   if (reserved === null) return stop(input);
 
-  const sending = ports.send({ ...body }).catch((): null => null);
+  const sending = sendOnce(ports, body);
   const interrupted: Promise<typeof RESET> = ports.reset ? ports.reset.once.then((): typeof RESET => RESET) : new Promise(() => {});
   const settled = await Promise.race([sending, interrupted]);
 

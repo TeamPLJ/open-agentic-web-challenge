@@ -1,14 +1,17 @@
-import { record, validId, validSite, serviceAt, same } from '../common.ts'
+import { record, validId, validSite, serviceAt, same, type Versioned } from '../common.ts'
 import { report, identifier, requestNumber, type Report } from '../draft/index.ts'
 import { services } from '../forms/index.ts'
 import { baseReceipt, refused, type WriteResult } from '../receipts.ts'
+
+// Reserve the whole prefix, including malformed or never-issued numbers.
+export const REPORT_PREFIX = 'RQ_'
 
 export function sameReport(a: Report, b: Report) {
   return (
     a.postId === b.postId && a.formId === b.formId && a.category === b.category && a.requestId === b.requestId
   )
 }
-export function accept(x: unknown, issueReceipt: () => unknown): WriteResult {
+export function accept(x: unknown, issueReceipt: () => unknown, issuedTarget?: Versioned): WriteResult {
   if (
     !record(x) ||
     x.verified !== true ||
@@ -36,11 +39,10 @@ export function accept(x: unknown, issueReceipt: () => unknown): WriteResult {
     return { reply: receipt, stored: 0 }
   }
   const { postId, requestId } = body
-  if (
-    !Array.isArray(x.rows) ||
-    x.rows.filter((row) => record(row) && row.service === service && row.postId === postId).length !== 1
-  )
-    return refused('NOT_FOUND')
+  if (requestId.startsWith(REPORT_PREFIX) && (!issuedTarget || !same(issuedTarget, { service, postId }))) return refused()
+  if (!Array.isArray(x.rows)) return refused('NOT_FOUND')
+  const hits = x.rows.filter((row) => record(row) && row.service === service && row.postId === postId)
+  if (hits.length !== 1 || (issuedTarget && hits[0].version !== issuedTarget.version)) return refused('NOT_FOUND')
   if (
     Array.from(x.pendingTargets).some(
       (p) =>
