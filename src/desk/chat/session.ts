@@ -3,6 +3,7 @@ import { saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
 import { showReport } from "./session/show-report.ts";
 import { showState } from "./session/show-state.ts";
+import { resetOnAbort } from "../write/reset-signal.ts";
 import type { ChatDependencies, ChatSession, ChatStore } from "./types.ts";
 
 /** One open chat. Every action lives in its own file under `session/`. */
@@ -16,6 +17,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     moves: 0,
     keyVersion: 0,
     calls: new Set(),
+    connection: new AbortController(),
     view: emptyView(),
   };
   return {
@@ -25,6 +27,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     saveKey: (key) => saveKey(store, key),
     showReport: (input) => showReport(store, input),
     clear: () => clear(store),
+    resetSignal: () => resetOnAbort(store.connection.signal),
     view: () => structuredClone(store.view),
   };
 }
