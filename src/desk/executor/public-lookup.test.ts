@@ -49,7 +49,7 @@ function received(url: string, body: unknown, status = 200) {
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
-  markers?: string[]; onPeerChange?: () => void; impersonation?: boolean;
+  markers?: string[]; onPeerChange?: () => void; impersonation?: boolean; statement?: Record<string, unknown>;
 } = {}) {
   const calls: Call[] = [];
   const contexts = new Map<Site, Context>();
@@ -91,6 +91,7 @@ async function open(t: TestContext, options: {
   const desk = startInvestigation({ ...owner, type: options.impersonation ? "IMPERSONATION" : "NCII",
     types: options.impersonation ? ["IMPERSONATION"] : ["NCII", "SYNTHETIC"], intimate: true,
     subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
+    ...(options.statement && { statement: options.statement }),
     captures: [
       ...(options.aliases ?? []).map(edited => ({ site: "VIDEO", ocr: "review", edited, confirmed: true })),
       ...(options.socialAliases ?? []).map(edited => ({ site: "SOCIAL", ocr: "review", edited, confirmed: true })),
@@ -1722,3 +1723,47 @@ for (const [name, extra] of R02_REJECTS) {
     });
   });
 }
+
+test("R04's RESET discards a prepared report: neither it nor its approval can be used again (#111)", async t => {
+  const { reads, desk, allow, clues, perform } = await open(t,
+    { statement: { id: "E", revision: 1, material: "shared", targets: ["PROFILE/17"] } });
+  const { session, own, settled } = await resetting(reads);
+  let issued = 0;
+  const book = draftBook(desk, {
+    async preview(where) {
+      return { ...where, previewRef: `/preview/${where.service}/${where.postId}/${where.version}`,
+        account: "account-A", space: 1, session: "session-SOCIAL", signal: new AbortController().signal };
+    },
+    async refresh() { return false; },
+    issue() { return "Q" + ++issued; },
+  });
+  async function ready() {
+    allow("SOCIAL");
+    assert.equal(book.allow("SOCIAL"), true);
+    assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+    const { ref } = book.review().list.find(item => item.site === "SOCIAL")!;
+    await book.prepare(ref);
+    book.edit(ref, "ageAtCreation", "ADULT");
+    await book.prepare(ref);
+    book.edit(ref, "consent", false);
+    await book.prepare(ref);
+    const item = book.review().list.find(entry => entry.ref === ref)!;
+    assert.ok(item.draft, JSON.stringify(item));
+    return item;
+  }
+
+  const old = await ready();
+  const approval = book.approve(old.ref, old.draft!, old.answerVersion!);
+  assert.ok(approval);
+  await session.saveSettings({ ...own, model: "other" });
+  await settled();
+  // What was approved but not sent is dead, and the draft on the screen cannot be approved.
+  assert.equal(approval.signal.aborted, true);
+  assert.equal(book.approve(old.ref, old.draft!, old.answerVersion!), undefined);
+
+  // Consenting again prepares a new draft; the old one stays refused.
+  const next = await ready();
+  assert.notEqual(next.draft!.requestId, old.draft!.requestId);
+  assert.equal(book.approve(old.ref, old.draft!, old.answerVersion!), undefined);
+  assert.ok(book.approve(next.ref, next.draft!, next.answerVersion!));
+});
