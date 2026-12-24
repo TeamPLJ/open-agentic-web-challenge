@@ -201,11 +201,17 @@ export function createReadLedger(config: Limits, statusReads = 0) {
       purposes: purposes.report(),
       runningMs: runningMs(), decisions: structuredClone(decisions) };
   }
+  // Transport timeouts use a positive timer delay. A new number or submission
+  // needs actual time left, including an explicit executor deadline.
+  function remainingMs() {
+    return timedOut || !ok || restored ? 0 :
+      Math.max(0, Math.min(2_147_483_647, Math.floor(limits.seconds * 1000 - runningMs())));
+  }
   function availableMs() {
     return Math.max(1, Math.min(2_147_483_647, Math.ceil(limits.seconds * 1000 - runningMs())));
   }
   return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, obstacle, budget,
-    internal, remote, run, extension, extend, transfer, report, availableMs, deadline: () => { timedOut = true; } };
+    internal, remote, run, extension, extend, transfer, report, availableMs, remainingMs, deadline: () => { timedOut = true; } };
 }
 
 export type ReadLedger = ReturnType<typeof createReadLedger>;
