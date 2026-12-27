@@ -51,6 +51,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const provider = runtime?.provider;
   let model = runtime?.propose && runtime.choose;
   const photoConsent = new Set(photos ? permissions.keys() : []);
+  // A module installed later does not inherit consent for image transfers.
+  function refreshPhotos(available: boolean) {
+    if (ended) return;
+    if (!available) photoConsent.clear();
+    photos = available;
+    draw();
+  }
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); },
     photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: links?.disconnect,
     review: provider?.review,
@@ -326,5 +333,5 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     area.replaceChildren();
   }
 
-  return { advance, changeSettings, end, usage: ledger.purposes };
+  return { advance, changeSettings, refreshPhotos, end, usage: ledger.purposes };
 }

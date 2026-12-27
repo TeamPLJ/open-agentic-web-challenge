@@ -262,7 +262,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       }
       lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
         () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)));
-      if (kinds.length) photos = photoPanel(photoArea, desk, device, kinds, lookup.advance);
+      if (kinds.length) {
+        const active = lookup;
+        photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
+          active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
+          status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
+        });
+      }
       clearCapture();
       addresses.value = "";
       form.hidden = true;
