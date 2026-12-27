@@ -1,4 +1,5 @@
 import { sites, standalone } from "../../site-config.ts";
+import { optionsDefinition } from "../../runtime/public/desk-options.ts";
 import type { Site } from "../../platform/common.ts";
 import { checkPublicList } from "../../runtime/public/judge.mjs";
 import { checkPublicNetworks } from "../../runtime/network/index.mjs";
@@ -38,7 +39,10 @@ export async function loadDeskNetwork(origin: string, signal = AbortSignal.timeo
   const definition = await readPublic(origin + "/" + hocon, signal);
   signal.throwIfAborted();
   const [network] = checkPublicNetworks(list, { [hocon]: definition });
-  if (network?.output.start !== "Intake" || definition.tools.length !== names.length ||
+  const guide = !Boolean(standalone);
+  const published = definition.tools?.find((tool: {name: string}) => tool.name === optionsDefinition.name);
+  if (guide && JSON.stringify(published) !== JSON.stringify(optionsDefinition)) throw invalid();
+  if (network?.output.start !== "Intake" || definition.tools.length !== names.length + (guide ? 1 : 0) ||
       network.peerRefs.length !== peers.length) throw invalid();
   const start: "Intake" = network.output.start;
   // R02 aggregates all references. Keep the edges of each role separate and never
@@ -53,12 +57,13 @@ export async function loadDeskNetwork(origin: string, signal = AbortSignal.timeo
   const instructions = new Map<Role, string>();
   for (const name of names) {
     const role = definition.tools.find((tool: { name: string }) => tool.name === name);
-    const expected = name === "Planner" ? [...internal[name], ...references.values()] : internal[name];
+    const expected = name === "Planner" ? [...internal[name], ...references.values()] :
+      name === "Intake" && guide ? [...internal[name], optionsDefinition.name] : internal[name];
     if (!role || "class" in role || "toolbox" in role || typeof role.instructions !== "string" || !role.instructions.trim() ||
         !sameMembers(role.tools === undefined ? [] : role.tools, expected)) throw invalid();
     instructions.set(name, role.instructions);
   }
-  // The current R05 chat uses the published Intake prompt and its local no-tools guard.
+  // The tool cannot introduce an agent, peer reference or new instructions.
   if (instructions.get(start) !== INTAKE_INSTRUCTIONS) throw invalid();
 
   function delegate(agent: Role, target: string, candidate?: { publicRefs: string[]; candidateRef: string }) {
@@ -76,6 +81,13 @@ export async function loadDeskNetwork(origin: string, signal = AbortSignal.timeo
 
   return Object.freeze({
     start, delegate, allowedPeers, plannerInstructions: instructions.get("Planner")!,
+    ...(guide ? { publicOptions: () => ({
+      supported: peers.filter(site => allowedPeers(site, sites[site].origin).length).map(site => ({
+        name: site === "SOCIAL" ? "Weave" : "Frame", services: [...sites[site].services],
+      })),
+      investigation: "New case. Confirm public clues and connect each site separately. Review each demo report before sending.",
+      status: "Check an existing request. Open your saved case file and allow a status check on the original account.",
+    }) } : {}),
     accepts(site: Site, approvedOrigin: string, delegate: string, name: string, mcpUrl: string) {
       return allowedPeers(site, approvedOrigin).includes(delegate) &&
         name === front[site] && mcpUrl === approvedOrigin + "/mcp";

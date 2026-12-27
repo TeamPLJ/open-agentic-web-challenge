@@ -25,12 +25,25 @@ export async function checkByok(context, sites) {
     const headers = { "access-control-allow-origin": sites.DESK.origin,
       "access-control-allow-headers": "authorization,content-type" };
     if (request.method() === "OPTIONS") return handler.fulfill({ status: 204, headers });
-    const { messages, model } = request.postDataJSON();
+    const { messages, model, tools } = request.postDataJSON();
     const raw = JSON.stringify(messages);
     if (request.headers().authorization !== "Bearer " + key || request.headers().cookie ||
         request.headers().referer || model !== "fixture" || [privateText, key, "NCII", "caseId"].some(x => raw.includes(x)))
       leaks.push("model boundary");
     const input = messages.at(-1).content;
+    if (input === "Which sites can I check?") {
+      assert.deepEqual(tools.map(t => t.function.name), ["get_desk_options"]);
+      return handler.fulfill({ headers, json: { choices: [{ message: { content:null, tool_calls:[
+        {id:"opts_1", type:"function", function:{name:"get_desk_options", arguments:"{}"}}
+      ] } }] } });
+    }
+    if (messages.at(-1).role === "tool") {
+      assert.equal(tools, undefined);
+      assert.equal(messages.at(-1).tool_call_id, "opts_1");
+      assert.deepEqual(JSON.parse(input).supported.map(site => site.name), ["Weave", "Frame"]);
+      assert.doesNotMatch(input, /PROFILE\/17|VIDEO\/5|receipt|history/);
+      return handler.fulfill({ headers, json:{choices:[{ message:{content:"Weave and Frame."} }] } });
+    }
     const data = input.startsWith("{") ? JSON.parse(input) : {};
     calls.push(data);
     const reply = data.choices ? data.choices[0] : data.allowedRead ? data.allowedRead :
@@ -132,6 +145,15 @@ export async function checkByok(context, sites) {
     await click("Check my answers");
     await approve("VIDEO/52").click();
     await verify(3);
+    await page.fill('[data-testid="chat-input"]', "Which sites can I check?");
+    await page.click('[data-testid="chat-run"]');
+    await page.locator('[data-testid="chat-reply"]').getByText("Weave and Frame.").waitFor();
+    await click("Withdraw Weave permission");
+    await verify(2);
+    const partial = await page.locator("#case-report").innerText();
+    assert.match(partial, /Only currently verified sites/);
+    assert.doesNotMatch(partial, /PROFILE\/17/);
+    await area.getByRole("button", { name: "Save case file", exact: true }).waitFor();
     assert.deepEqual(leaks, []);
     assert.equal(reads.length, 4);
     console.log("BYOK fixture passed: published Intake and Planner, MCP 17/51/52, actual responses, 2 then 3 receipts.");

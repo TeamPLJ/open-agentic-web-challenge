@@ -57,7 +57,7 @@ export type RunAgent = (
 ) => Promise<unknown>;
 
 /** The one way to ask the model for a message. It holds the route and the key itself. */
-export type CallModel = (messages: readonly ModelMessage[]) => Promise<ModelCallResult>;
+export type CallModel = (messages: readonly ModelMessage[], guide?: "get_desk_options") => Promise<ModelCallResult>;
 
 export type ModelRoute = { route: string; ready: boolean; state?: string; provider?: string; model?: string };
 

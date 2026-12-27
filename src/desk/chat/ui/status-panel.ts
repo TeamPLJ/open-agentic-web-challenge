@@ -1,10 +1,10 @@
 import { connectionControl } from "./connection-control.ts";
+import { verifiedLogin, type LiveCase } from "./live-case.ts";
 import type { DemoConnections } from "../../executor/demo-connections.ts";
 import type { Site } from "../../../platform/common.ts";
 import { validSite } from "../../../platform/common.ts";
 import { reportReply, describeDelivery, originalReport, closed, type SentReport } from "../../card/report-delivery.ts";
 import { decideFollowup } from "../../followup/decide-followup.ts";
-import { siteOrigin } from "../../executor/public-lookup.ts";
 import type { purposeUsage } from "../../executor/purpose-usage.ts";
 import { reportStatus } from "../../restore/report-status.ts";
 import { saveCaseFile, type CaseRequest } from "../../restore/case-file.ts";
@@ -26,7 +26,7 @@ function note(text: string) {
 }
 
 type Options = {
-  summary?: import("./live-case.ts").LiveCase;
+  summary?: LiveCase;
   sessions: LoginMap;
   peer?: SiteWindow;
   usage: ReturnType<typeof purposeUsage>;
@@ -48,9 +48,8 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
   let generation = 0;
   let disposed = false;
   function current() {
-    const login = sessions.get(site);
-    if (disposed || !login || login.site !== site || login.origin !== siteOrigin(site) ||
-        !Number.isSafeInteger(login.expires) || login.expires <= Date.now() ||
+    const login = verifiedLogin(sessions, site);
+    if (disposed || !login ||
         (verifiedSpace !== undefined && verifiedSpace !== login.space) || (owner && login.account !== owner) || !peer || !peer(site) || peer(site)?.closed) return;
     return { caseId, site, requestId, session: login.session, account: login.account, space: login.space };
   }
@@ -103,11 +102,14 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     clearTimeout(timer);
     engine.stop();
   }
+  function value() {
+    const login = verifiedLogin(sessions, site);
+    if (!disposed && login && owner === login.account && verifiedSpace === login.space) return delivery;
+  }
   function render(line: HTMLElement) {
     const state = engine.view();
     const entry = delivery?.entry;
-    const login = sessions.get(site);
-    if (delivery && (!login || owner !== login.account || verifiedSpace !== login.space || login.expires <= Date.now())) {
+    if (delivery && !value()) {
       line.append(note("This result cannot be verified in the current account or space."));
       return;
     }
@@ -116,7 +118,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
         error || state.history === "LOOKUP_FAILED" || state.history === "NOT_FOUND" ? "FAILED" : undefined);
       options.summary?.refresh();
     }
-    if (delivery && !(delivery.progress && state.history === "NOT_FOUND") && (!owner || owner === sessions.get(site)?.account)) {
+    if (delivery && !(delivery.progress && state.history === "NOT_FOUND")) {
       line.append(note(describeDelivery(delivery)));
       const step = decideFollowup({ site, requestId, target: sent?.attempt.target, entry });
       if ("next" in step && step.next === "WAIT" && entry?.code === "PENDING")
@@ -153,7 +155,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (!restored && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
       line.append(button("Allow up to 3 checks, 15 seconds apart", () => void check("enable")));
   }
-  return { site, render, stop, value: () => delivery, dispose() { disposed = true; stop(); } };
+  return { site, render, stop, value, dispose() { disposed = true; stop(); } };
 }
 
 export function reportRows(options: Options) {
@@ -165,18 +167,42 @@ export function reportRows(options: Options) {
     rows.get(id)!.render(line);
   }
   function save(area: HTMLElement, attempts: SentReport[]) {
-    const first = attempts[0]?.attempt;
-    if (!first) return;
-    const entries = attempts.flatMap(row => {
-      const {caseId, account, site, requestId} = row.attempt;
-      if (!validSite(site) || caseId !== first.caseId || account !== first.account ||
-          row.attempt.purpose !== "REPORT" || !originalReport(row)) return [];
-      return [{ site, requestId }];
-    });
-    const saved = saveCaseFile({ caseId: first.caseId, entries });
-    if (!("file" in saved) || !entries.length) return;
-    area.append(note(CASE_FILE_COPY.saveNotice + " Save before closing the tab, ending the investigation or starting another one. These numbers cannot be recovered automatically."),
-      button(CASE_FILE_COPY.saveButton, () => downloadCaseFile(saved.file, window)));
+    const caseId = attempts[0]?.attempt.caseId;
+    if (!caseId || options.restored) return;
+    // A v1 file covers one case and account. Each site verifies its own login.
+    const groups = new Map<string, { entries: CaseRequest[]; checks: (() => boolean)[] }>();
+    for (const row of attempts) {
+      const { account, site, requestId } = row.attempt;
+      if (!validSite(site) || row.attempt.caseId !== caseId || !originalReport(row)) continue;
+      const login = verifiedLogin(options.sessions, site);
+      if (!login || login.account !== account || login.space !== row.space) continue;
+      const { tab, session, space } = login;
+      const scope = { site, caseId, account, space };
+      if (options.summary && !options.summary.book.matches(scope)) continue;
+      const group = groups.get(account) ?? { entries: [], checks: [] };
+      group.entries.push({ site, requestId });
+      group.checks.push(() => {
+        const current = verifiedLogin(options.sessions, site);
+        return current?.tab === tab && current.session === session && current.account === account &&
+          current.space === space && (!options.summary || options.summary.book.matches(scope));
+      });
+      groups.set(account, group);
+    }
+    if (!groups.size) return;
+    area.append(note(CASE_FILE_COPY.saveNotice + " Only reports from verified sites are included. Save before closing the tab, ending the investigation or starting another one. These numbers cannot be recovered automatically."));
+    if (groups.size > 1) area.append(note("You used different accounts. Save a separate file for each site."));
+    for (const { entries, checks } of groups.values()) {
+      const saved = saveCaseFile({ caseId, entries });
+      if (!("file" in saved)) {
+        area.append(note("These numbers could not be saved. Check the original reports."));
+        continue;
+      }
+      const label = CASE_FILE_COPY.saveButton + (groups.size > 1 ? " · " + (entries[0].site === "VIDEO" ? "Frame" : "Weave") : "");
+      area.append(button(label, () => {
+        if (!checks.every(check => check())) return options.changed();
+        downloadCaseFile(saved.file, window);
+      }));
+    }
   }
   return { draw, save, value: (pair: CaseRequest) => rows.get(key(pair))?.value(),
     stop(site?: Site) {
