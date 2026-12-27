@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 export async function checkByok(context, sites) {
   const page = await context.newPage();
   const provider = "https://model.example/v1";
-  const key = "fixture-key-B11";
+  let key = "fixture-key-B11";
   const privateText = "private-canary-629";
   const calls = [], reads = [], windows = [], leaks = [];
   const endpoint = provider + "/chat/completions";
@@ -101,12 +101,33 @@ export async function checkByok(context, sites) {
     await approve("VIDEO/51").click();
     await verify(2);
     assert.equal(await approve("VIDEO/52").count(), 0);
+    // Change the key in the same case. Previous attempts remain authoritative.
+    const before = calls.length;
+    key = "fixture-key-replacement";
+    await page.fill("#model-key", key);
+    await page.click('[data-agent-check="key-save"]');
+    await verify(2);
+    await click("Allow this provider and continue");
+    assert.equal(calls.length, before);
+    const popup = page.waitForEvent("popup");
+    await click("Reconnect Frame");
+    windows.push(await popup);
+    await page.getByText("Withdraw Frame permission", { exact: true }).waitFor();
+    assert.equal(calls.length, before);
+    await click("Allow model for this investigation");
+    await page.getByRole("button", { name: "Allow Frame preparation", exact: true }).waitFor();
+    assert.deepEqual(reads.slice(3), [{ service: "VIDEO", postId: "52" }]);
+    assert.deepEqual(calls[before].history, []);
+    assert.equal(calls[before].choices.length, 1);
+    await click("Allow Frame preparation");
+    await field("52", "medium").selectOption("IMAGE");
+    await field("52", "description").fill(privateText);
     await field("52", "timeRange").fill("00:35");
     await click("Check my answers");
     await approve("VIDEO/52").click();
     await verify(3);
     assert.deepEqual(leaks, []);
-    assert.equal(reads.length, 3);
+    assert.equal(reads.length, 4);
     console.log("BYOK fixture passed: published Intake and Planner, MCP 17/51/52, actual responses, 2 then 3 receipts.");
   } catch (error) {
     // Only fixed test assertions. Never log request bodies or key settings.

@@ -33,8 +33,9 @@ function panel(t: TestContext, device = photoDevice()) {
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
   const root = new Control();
-  const calls = { advance: 0 };
-  const ui = photoPanel(root as unknown as HTMLElement, desk, device, ["COPY", "FACE_PAST"], async () => { calls.advance++; });
+  const calls = { advance: 0, refresh: 0 };
+  const ui = photoPanel(root as unknown as HTMLElement, desk, device, ["COPY", "FACE_PAST"],
+    async () => { calls.advance++; }, () => { calls.refresh++; });
   function controls(i: number) {
     const [, label, , register, withdraw, status] = root.children[i].children;
     return { input: label.children[0], register, withdraw, status };
@@ -79,6 +80,7 @@ test("missing modules read no files, grant no comparison, and remain independent
   assert.equal(reads, 0);
   const { module, prepared } = mockModule();
   device.replace("COPY", module);
+  assert.equal(calls.refresh, 1);
   assert.equal(copy.input.disabled, false);
   assert.ok(face.input.disabled);
   assert.equal(prepared.length, 0);
@@ -110,7 +112,9 @@ test("face needs a live site, two images and direct action. Copy remains separat
   assert.deepEqual([a.prepared[0].kind, b.prepared[0].kind], ["COPY", "FACE_PAST"]);
   assert.notEqual(a.prepared[0].material, b.prepared[0].material);
   assert.doesNotMatch(JSON.stringify([a.prepared, b.prepared]), /private-name|test-image/);
+  const before = calls.refresh;
   face.withdraw.onclick();
+  assert.equal(calls.refresh, before + 1);
   assert.equal(a.destroyed.length, 0);
   assert.equal(b.destroyed.length, 1);
   assert.equal(calls.advance, 2);

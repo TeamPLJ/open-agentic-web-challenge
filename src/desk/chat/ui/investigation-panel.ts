@@ -276,7 +276,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)),
         () => !session.pendingChange());
       requestedKinds = kinds;
-      if (kinds.length) photos = photoPanel(photoArea, desk, device, kinds, lookup.advance);
+      if (kinds.length) {
+        const active = lookup;
+        photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
+          active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
+          status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
+        });
+      }
       clearCapture();
       addresses.value = "";
       form.hidden = true;
@@ -299,7 +305,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
             allow.remove();
             const area = document.createElement("div");
             photoArea.append(area);
-            const panel = photoPanel(area, desk, device, [kind], lookup.advance);
+            const active = lookup;
+            const panel = photoPanel(area, desk, device, [kind], active.advance,
+              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))));
             const previous = photos;
             photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
           };
