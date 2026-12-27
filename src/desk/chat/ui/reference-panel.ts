@@ -34,7 +34,7 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
   const history = node("div");
   history.setAttribute("aria-live", "polite");
   const deliveries = new Map<string, ReturnType<typeof referenceDelivery>>();
-  const resetters: (() => void)[] = [];
+  const resetters: ((site?: "SOCIAL" | "VIDEO") => void)[] = [];
   let closed = false;
   function showResults() {
     if (closed) return;
@@ -153,13 +153,15 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
       if (consent.checked) prepare.disabled = false;
       else clear("Permission withdrawn. Check any attempted request below.");
     };
-    resetters.push(() => clear("Previous permission ended."));
+    resetters.push(site => {
+      if (!site || choices[select.selectedIndex]?.site === site) clear("Previous permission ended.");
+    });
     box.append(field, allow, prepare, cancel, result);
   }
   root.append(history);
-  function reset() {
-    for (const clear of resetters) clear();
-    for (const delivery of deliveries.values()) delivery.stop();
+  function reset(site?: "SOCIAL" | "VIDEO") {
+    for (const clear of resetters) clear(site);
+    for (const [key, delivery] of deliveries) if (!site || JSON.parse(key)[0] === site) delivery.stop();
     showResults();
   }
   return { reset, close() {

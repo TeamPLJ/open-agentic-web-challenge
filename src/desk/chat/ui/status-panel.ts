@@ -1,3 +1,6 @@
+import { connectionControl } from "./connection-control.ts";
+import type { DemoConnections } from "../../executor/demo-connections.ts";
+import type { Site } from "../../../platform/common.ts";
 import { validSite } from "../../../platform/common.ts";
 import { reportReply, describeDelivery, originalReport, closed, type SentReport } from "../../card/report-delivery.ts";
 import { decideFollowup } from "../../followup/decide-followup.ts";
@@ -150,7 +153,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (!restored && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
       line.append(button("Allow up to 3 checks, 15 seconds apart", () => void check("enable")));
   }
-  return { render, stop, value: () => delivery, dispose() { disposed = true; stop(); } };
+  return { site, render, stop, value: () => delivery, dispose() { disposed = true; stop(); } };
 }
 
 export function reportRows(options: Options) {
@@ -176,11 +179,21 @@ export function reportRows(options: Options) {
       button(CASE_FILE_COPY.saveButton, () => downloadCaseFile(saved.file, window)));
   }
   return { draw, save, value: (pair: CaseRequest) => rows.get(key(pair))?.value(),
-    stop() { for (const row of rows.values()) row.stop(); },
+    stop(site?: Site) {
+      for (const [id, row] of rows) {
+        if (site && row.site !== site) continue;
+        if (options.restored) {
+          // Keep the imported pair and the tab's spent-check ledger only.
+          // Reopening a window cannot reveal an earlier private response.
+          row.dispose();
+          rows.delete(id);
+        } else row.stop();
+      }
+    },
     close() { for (const row of rows.values()) row.dispose(); rows.clear(); } };
 }
 
-export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Options["usage"], peer?: SiteWindow) {
+export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Options["usage"], peer?: SiteWindow, links?: DemoConnections) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json,application/json";
@@ -191,9 +204,16 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
   let ended = false;
   function changed() { queueMicrotask(draw); }
   const rows = reportRows({sessions, peer, restored:true, usage, changed});
+  const unsubscribe = links?.subscribe((site, state) => {
+    if (state === "ended") rows.stop(site);
+    draw();
+  });
   function draw() {
     if (ended || !file) return;
     output.replaceChildren();
+    if (links) for (const site of new Set(file.requests.map(pair => pair.site))) {
+      output.append(connectionControl(links, site));
+    }
     for (const pair of file.requests) {
       const line = document.createElement("article");
       line.append(note((pair.site === "VIDEO" ? "Frame" : "Weave") + " · " + pair.requestId));
@@ -219,5 +239,5 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
     file = restored;
     draw();
   };
-  return { stop: rows.stop, close() { ended = true; rows.close(); area.replaceChildren(); area.hidden = true; } };
+  return { stop: rows.stop, close() { ended = true; unsubscribe?.(); rows.close(); area.replaceChildren(); area.hidden = true; } };
 }

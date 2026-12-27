@@ -22,7 +22,7 @@ let state,
   stream,
   eventTimer,
   waiting = false
-const invalidateDrafts = watchDrafts(() => waiting ? undefined : state)
+const invalidateDrafts = watchDrafts(() => waiting ? undefined : state, () => stream?.group)
 const latest = { epoch: 0, revision: 0 }
 const superseded = (next) => next.epoch < latest.epoch || next.revision < latest.revision
 function observe({ epoch, revision }) {
@@ -32,9 +32,22 @@ function observe({ epoch, revision }) {
 const key = (p) => p.service + '/' + p.postId
 const find = (k) => state.posts.find((p) => key(p) === k)
 const privatePost = (id) => state.privatePosts?.find(p => key(p) === id)
-// Resolve a shared canonical path through the same live visibility check as a feed link.
-if (!location.hash && /^\/(PROFILE|PHOTO|VIDEO)\/(0|[1-9]\d{0,17})$/.test(location.pathname))
-  history.replaceState(null, '', '/#post' + location.pathname)
+// Do not render a shared address from an earlier feed or an example row.
+// Keep the address through re-login until this visitor's live read succeeds.
+const direct = /^\/(PROFILE|PHOTO|VIDEO)\/(0|[1-9]\d{0,17})$/.exec(location.pathname)
+let shared = direct && (direct[1] === 'VIDEO') === video ? direct[1] + '/' + direct[2] : null
+const visibility = new WeakMap()
+async function checkShared(data, id) {
+  const res = await fetch(localPath('/visibility/' + id), {
+    cache: 'no-store', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(5000),
+  })
+  if (res.status !== 200) throw Error()
+  const { status, version } = await res.json()
+  const post = data.posts.find(p => key(p) === id)
+  if (![null, 'PUBLIC', 'PRIVATE', 'DELETED'].includes(status) || (status === 'PUBLIC') !== !!post ||
+      (post && version !== undefined && version !== post.version)) throw Error()
+  visibility.set(data, { id, status })
+}
 const route = () => location.hash.slice(1) || 'home'
 function navigate(hash) {
   if (hash === route()) render()
@@ -186,7 +199,9 @@ async function explainLink(id) {
   label.textContent = 'Checking ' + subject + '…'
   try {
     let status = 'PRIVATE'
-    if (!item) {
+    const checked = visibility.get(state)
+    if (checked?.id === id) status = checked.status
+    else if (!item) {
       const res = await fetch(localPath('/visibility/' + id), {
         cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
       })
@@ -232,6 +247,13 @@ function render(keepStatus = false) {
   root.dataset.page = page
   root.dataset.role = state.role
   root.dataset.alias = state.alias
+  if (page === 'connect') {
+    root.innerHTML = '<main class="empty">' + brand() + '<button ' + accountAttrs() + '>@' + esc(state.alias) +
+      ' · ' + roles[state.role] + '</button><p>' + (state.role === 'VIEWER'
+        ? 'Return to the desk to check the connection. Keep this window open. No request has been submitted.'
+        : 'Choose a viewer account to connect to the desk.') + '</p></main>'
+    return
+  }
   if (page === 'prepare') {
     root.innerHTML = '<main class="empty">' + brand() +
       '<p>Report preparation · Keep this window open to check post versions. No report has been sent.</p></main>'
@@ -340,7 +362,7 @@ function showGuide() {
       intro +
       '</p><p>To switch accounts, open ' + where + '.</p><ol>' +
       steps +
-      '</ol><p>Select @mod (Moderator) to manage posts. Select Make private to hide a post from feeds and search. Find it under Private posts in your account menu to make it public again. Delete post cannot be undone. Restarting the server resets the demo.</p></div>',
+      '</ol><p>Select @mod (Moderator) to manage posts. Select Make private to hide a post from feeds and search. Find it under Private posts in your account menu to make it public again. Delete post cannot be undone. Use Reset this demo in your account menu to clear your records.</p></div>',
   )
 }
 function showLinks(id) {
@@ -512,6 +534,12 @@ async function refresh() {
     })
     if (!res.ok) throw Error()
     const data = await siteResponse(res, document.body.dataset.site)
+    if (shared && seq === generation && !superseded(data)) {
+      await checkShared(data, shared)
+      if (seq !== generation) return
+      history.replaceState({ inSiteBack: false }, '', '/#post/' + shared)
+      shared = null
+    }
     if (seq !== generation || apply(data)) return
     // A tab changed accounts during conflict recovery. Only repeat the read,
     // and only when a newer event actually arrived during this request.
@@ -527,6 +555,11 @@ function listen() {
   // a former operator's controls or media after they were withdrawn in another tab.
   const source = watchSession()
   stream = source
+  source.addEventListener('role-change', () => {
+    if (stream !== source) return
+    disconnected()
+    listen()
+  })
   for (const type of ['login', 'ended']) source.addEventListener(type, () => {
     if (stream !== source) return
     disconnected()
@@ -546,6 +579,7 @@ function listen() {
     observe(event)
     if (state && event.epoch === state.epoch && event.revision === state.revision) return
     if (state && !waiting && event.epoch === state.epoch) rememberView()
+    if (state && state.epoch !== event.epoch) invalidateDrafts()
     if (state) suspend(state.role === 'VIEWER' && event.epoch === state.epoch)
     if (!state || !busy) refresh()
   }
@@ -560,6 +594,7 @@ async function mutate(path, data, after) {
   const epoch = state.epoch
   const page = visit
   if (path === 'moderate') rememberView()
+  if (path === 'role') invalidateDrafts()
   suspend()
   root.setAttribute('inert', '')
   try {

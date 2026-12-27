@@ -11,7 +11,7 @@ import { Library, accounts } from '../fixtures/catalog.ts'
 import { exact, serviceAt, validId, type Site } from '../common.ts'
 import { serve, body, json, fail, protect, type Req, type Res } from './http.ts'
 
-export type Context = { site: Site; origin: string; desk: string; db: Library }
+export type Context = { site: Site; origin: string; desk: string; db: Library; current?: () => boolean }
 export type Extension = (req: Req, res: Res, path: string, ctx: Context) => Promise<boolean>
 const asset = (file: string) => new URL('../web/' + file, import.meta.url)
 
@@ -37,10 +37,22 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     const route = (req.url ?? '').split('?')[0]
     const get = req.method === 'GET'
     if (secure && route !== req.url) return fail(res, 404)
+    if (req.headers['x-compare-scope'] !== undefined && !route.startsWith('/compare/')) return fail(res, 403)
+    const view = req.headers['x-demo-view']
+    if (view !== undefined) {
+      if (route !== '/mcp' || req.method !== 'POST' || !desk || req.headers.origin !== desk ||
+          typeof view !== 'string' || req.headers.cookie !== undefined || req.headers.authorization !== undefined ||
+          req.headers['x-compare-scope'] !== undefined) return fail(res, 403)
+      const visitor = pool.lookup(view)
+      if (!visitor || !extend) return fail(res, 403)
+      const current = () => pool.lookup(view) === visitor
+      if (!await extend(req, res, route, { ...ctx, db: visitor.db, current })) return fail(res, 403)
+      return
+    }
     if (secure && route === '/mcp') {
       const h = req.headers
       if (h.cookie !== undefined || h.authorization !== undefined || h['x-compare-scope'] !== undefined ||
-          h['x-demo-view'] !== undefined || (h.origin !== undefined && h.origin !== desk)) return fail(res, 403)
+          (h.origin !== undefined && h.origin !== desk)) return fail(res, 403)
       if (req.method === 'OPTIONS' && (h.origin !== desk || h['access-control-request-method'] !== 'POST' ||
           String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').filter(Boolean).some(name =>
             !['content-type', 'mcp-protocol-version', 'accept', 'x-demo-view'].includes(name.trim()))))
@@ -136,15 +148,25 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
           for await (const chunk of req) yield chunk
           if (!live()) throw Error('Stale upload')
         } }
-      let changed = false
+      let changed = false, committed = false
+      const signal = () => {
+        for (const r of watchers) r.write('event: registrations-changed\ndata: {}\n\n')
+      }
+      function registration(owner: string) {
+        if (owner !== accounts[session.identity].account || !pool.valid(space!)) return
+        // HTTP P01 may release an unclaimed reservation on a later timer.
+        if (committed) signal()
+        else changed = true
+      }
       try {
-        await space.route(input, reply, path, session, owner => { changed = owner === accounts[session.identity].account })
+        await space.route(input, reply, path, session, registration)
       } catch (err) {
         if (live()) throw err
       }
       if (!live()) return fail(res, 412)
       pool.save(space)
-      if (changed) for (const r of watchers) r.write('event: registrations-changed\ndata: {}\n\n')
+      committed = true
+      if (changed) signal()
       reply.headers.forEach((v, k) => res.setHeader(k, v))
       res.writeHead(reply.status)
       return res.end(reply.data)
@@ -185,10 +207,12 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       res.writeHead(204)
       return res.end()
     }
-    if (path === '/compare-scope') {
-      if (!desk || !exact(x, ['epoch', 'consented']) || x.epoch !== session.epoch || x.consented !== true)
+    if (path === '/demo-view' || path === '/compare-scope') {
+      if (!desk || accounts[session.identity].role !== 'VIEWER' || !exact(x, ['epoch', 'consented']) || x.epoch !== session.epoch || x.consented !== true)
         return fail(res, 403)
-      const reply = pool.authorize(space)
+      res.setHeader('X-Local-Session', space.stream + '.' + session.epoch)
+      res.setHeader('X-Local-Account', accounts[session.identity].account)
+      const reply = path === '/demo-view' ? pool.issueView(space) : pool.authorize(space)
       if (!reply) return fail(res, 429)
       return json(res, 200, reply)
     }

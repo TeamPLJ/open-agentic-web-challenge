@@ -1,3 +1,4 @@
+import { connectionControl } from "./connection-control.ts";
 import { readReceipt, type Entry } from "../../card/entry.ts";
 import { updateCard } from "../../card/update-card.ts";
 import type { Site } from "../../../platform/common.ts";
@@ -38,6 +39,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   const alerts = document.createElement("div");
   const notices = noticePanel(alerts, status, summary);
   let selection: AbortController | undefined;
+  let selectedSite: Site | undefined;
   let reserve: ReturnType<typeof protectionPort>["reserve"] | undefined;
   let sequence = 0;
   const flow = cancelFlow({ usage, resetSignal, remaining: 12, restored: false,
@@ -65,6 +67,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   function clearSelection() {
     selection?.abort();
     selection = undefined;
+    selectedSite = undefined;
     reserve = undefined;
     flow.withdraw();
     show("Select a registration again. Previous permissions have ended.");
@@ -84,6 +87,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const saved = { ...login };
     const { account, session, space } = saved;
     const resetAtStart = resetSignal();
+    selectedSite = site;
     selection = new AbortController();
     const { signal } = selection;
     const liveLogin = () => {
@@ -233,8 +237,24 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   }
   const sites = (["SOCIAL", "VIDEO"] as const).map(site => button("Choose on " + names[site] + " (" + siteOrigin(site) + ")",
     () => { void select(site).catch(() => { notices.prune(); clearSelection(); }); }));
+  const connections = document.createElement("div");
+  const links = runtime?.links;
+  function drawConnections() {
+    connections.replaceChildren();
+    if (!links) return;
+    for (const site of ["SOCIAL", "VIDEO"] as const) {
+      const row = note("");
+      row.append(connectionControl(links, site));
+      connections.append(row);
+    }
+  }
+  const unsubscribe = links?.subscribe(drawConnections);
+  drawConnections();
   root.hidden = false;
   root.replaceChildren(note("Manage demo protection. Connect to one fictional site to select your registration. No real report or cancellation."),
-    ...sites, area, alerts);
-  return { reset, close() { reset(); root.replaceChildren(); root.hidden = true; } };
+    connections, ...sites, area, alerts);
+  return { reset, lost(site: Site) {
+    notices.prune();
+    if (site === selectedSite) clearSelection();
+  }, close() { unsubscribe?.(); reset(); root.replaceChildren(); root.hidden = true; } };
 }

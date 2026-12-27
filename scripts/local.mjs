@@ -1,4 +1,4 @@
-import { checkSpaces } from "./space-browser.mjs";
+import { checkSpaces, checkViews, checkRestore, checkConnectionControls } from "./space-browser.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -135,7 +135,7 @@ try {
   await visit(b,desk);
   await visit(a,desk);
   assert.equal(await page.locator("#model-provider").count(),1);
-  await checkFlow(page, sites);
+  const receipt = await checkFlow(page, sites);
   const broken = await b.newPage();
   await broken.route(desk + "/desk.network.json", route =>
     route.fulfill({contentType:"text/html", body:"<html></html>"}));
@@ -153,6 +153,9 @@ try {
     assert.equal(second.length,2);
     assert.ok(first.every(value => !second.includes(value)));
   }
+  await checkRestore(a,sites,receipt);
+  await checkConnectionControls(b,sites);
+  await checkViews(a,b,sites);
   await checkSpaces(browser, sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");

@@ -1,6 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
+import { encode } from 'jpeg-js'
+import { digest } from '../compare/manifest.ts'
 import { DatabaseSync } from 'node:sqlite'
 import worker, { PlatformSpace } from './index.ts'
 import type { Storage } from './storage.ts'
@@ -10,6 +12,11 @@ const desk = 'https://desk.test'
 const video = { service: 'VIDEO', postId: '51', version: 1 }
 const play = '/private/play/VIDEO/51/1'
 const frames = new Uint8Array([1, 2, 3, 4, 5, 6])
+
+// The Fetch adapter supplies one real JPEG in memory. check-worker exercises
+// the packaged manifest and files through workerd's ASSETS binding.
+const jpeg = encode({ width: 8, height: 8, data: Buffer.alloc(8 * 8 * 4, 100) }).data
+const jpegId = digest(jpeg)
 
 function database() {
   const sql = new DatabaseSync(':memory:')
@@ -57,7 +64,7 @@ function platform(site: Env['SITE'] = 'VIDEO') {
         assets.push(path)
         assert.equal(request.url, origin + path)
         assert.equal(request.method, 'GET')
-        for (const name of ['range', 'cookie', 'authorization', 'origin', 'x-compare-scope'])
+        for (const name of ['range', 'cookie', 'authorization', 'origin', 'x-compare-scope', 'x-demo-view'])
           assert(!request.headers.has(name))
         if (path === '/') return new Response('shared', { headers: { 'Content-Type': 'text/html' } })
         if (path === '/_internal/media/harbour.mp4') return new Response(frames)
@@ -65,8 +72,9 @@ function platform(site: Env['SITE'] = 'VIDEO') {
         const base = site.toLowerCase()
         if (path === '/' + base + '.network.json')
           return new Response(await readFile(new URL('../' + base + '-agent' + path, import.meta.url), 'utf8'))
-        if (/^\/_internal\/compare\/(manifest\.json|[a-f0-9]{64}\.jpg)$/.test(path))
-          return new Response(new Uint8Array(await readFile(new URL('../../../dist/' + path.slice(11), import.meta.url))))
+        if (path === '/_internal/compare/manifest.json')
+          return Response.json({ 'harbour.SMALL': { id: jpegId, length: jpeg.length } })
+        if (path === '/_internal/compare/' + jpegId + '.jpg') return new Response(new Uint8Array(jpeg))
         throw Error('unexpected asset')
       },
     },
@@ -79,6 +87,7 @@ function platform(site: Env['SITE'] = 'VIDEO') {
     const response = await post('/private/session', undefined)
     assert.equal(response.status, 204)
     assert(response.headers.get('x-local-stream'))
+    assert.equal(response.headers.get('x-demo-events'), 'websocket')
     const cookies = response.headers.getSetCookie()
     assert.equal(cookies.length, 2)
     for (const cookie of cookies) {
@@ -220,7 +229,7 @@ test('Worker handles a complete asset, single ranges, HEAD and visibility change
 })
 
 test('comparison requires distinct consent, a current scope and a single-use ticket', async () => {
-  const { login, post, assets } = platform()
+  const { login, post, assets, objects } = platform()
   const user = await login()
   const grant = await post('/private/compare-scope', { epoch: 1, consented: true }, user)
   const h = { origin: desk, 'x-compare-scope': (await grant.json()).scope }
@@ -228,13 +237,14 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   assert.equal((await post('/compare/ticket', input, { ...user, ...h })).status, 403)
   assert.equal((await post('/compare/ticket', input, { origin: desk })).status, 403)
   assert.equal(assets.length, 0)
+  objects.clear()
   const issued = await post('/compare/ticket', input, h)
   assert.equal(issued.status, 200)
   const ticket = { ticket: (await issued.json()).ticket }
   const image = await post('/compare/image', ticket, h)
   assert.equal(image.headers.get('content-type'), 'image/jpeg')
   assert.equal(image.headers.get('access-control-allow-origin'), desk)
-  assert((await image.arrayBuffer()).byteLength > 100)
+  assert.deepEqual(Buffer.from(await image.arrayBuffer()), jpeg)
   assert.equal((await post('/compare/image', ticket, h)).status, 403)
   assert.equal((await post('/private/role', { identity: 'GUEST', epoch: 1 }, user)).status, 200)
   assert.equal((await post('/compare/ticket', input, h)).status, 403)
@@ -432,4 +442,211 @@ test('failed SQL transaction rolls back memory, and reset during a read suppress
   }
   assert.equal((await send(play, user)).status, 404)
   assert.equal((await post('/private/session', undefined, user)).status, 410)
+})
+
+const consent = { epoch: 1, consented: true }
+const rpc = (service: string, postId: string) => ({
+  jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'get_post_public', arguments: { service, postId } },
+})
+
+test('viewer consent yields separate, durable, credential-free grants bound to the current login', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { post, send, login, calls, databases, assets, objects } = platform()
+  const user = await login()
+  for (const data of [{}, { ...consent, epoch: 2 }, { ...consent, consented: 1 }, { ...consent, account: 'U1' }])
+    assert.equal((await post('/private/demo-view', data, user)).status, 403)
+  const context = await send('/private/work/context', user)
+  const grant = await post('/private/demo-view', consent, user)
+  const compare = await post('/private/compare-scope', consent, user)
+  for (const response of [grant, compare]) {
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    for (const name of ['x-local-space', 'x-local-account', 'x-local-session'])
+      assert.equal(response.headers.get(name), context.headers.get(name))
+  }
+  const permit = await grant.json()
+  assert.deepEqual(Object.keys(permit).sort(), ['expiresAt', 'view'])
+  const { view, expiresAt } = permit
+  assert.ok(/^view_[\w-]{43}$/.test(view))
+  assert.ok(expiresAt > now && expiresAt <= now + 300_000)
+  const { scope } = await compare.json()
+  const { sql } = databases.get(calls[0])!
+  const saved = String(sql.prepare('SELECT data FROM space').get()!.data)
+  assert.ok(!saved.includes(view) && !saved.includes(scope))
+  const headers = { origin: desk, 'x-demo-view': view }
+  const input = rpc('VIDEO', '51')
+  const count = calls.length
+  const invalid: Record<string, string>[] = [{ origin: 'null' }, { origin: 'https://frame.test' }, user, { authorization: 'secret' },
+    { 'x-compare-scope': scope }, ...['', scope, scope.replace('cmp_', 'view_'), view + ',' + view,
+      view.slice(0, -1) + (view.endsWith('A') ? 'B' : 'A')].map(value => ({ 'x-demo-view': value }))]
+  for (const extra of invalid) {
+    assert.equal((await post('/mcp', input, { ...headers, ...extra })).status, 403)
+  }
+  assert.equal((await send('/mcp', { 'x-demo-view': view }, 'POST', JSON.stringify(input))).status, 403)
+  assert.equal((await send('/private/state', { ...user, 'x-demo-view': view })).status, 403)
+  assert.equal((await post('/compare/ticket', {}, { origin: desk, 'x-compare-scope': view.replace('view_', 'cmp_') })).status, 403)
+  const other = platform('SOCIAL')
+  assert.equal((await other.post('/mcp', input, headers)).status, 403)
+  assert.equal(other.calls.length, 0)
+  assert.equal(calls.length, count)
+  assert.equal(assets.length, 0)
+  objects.clear()
+  const result = await post('/mcp', input, headers)
+  assert.equal(result.status, 200)
+  assert.equal(result.headers.get('cache-control'), 'no-store')
+  assert.equal(result.headers.get('access-control-allow-origin'), desk)
+  for (const name of ['set-cookie', 'x-local-space', 'x-local-account', 'x-local-session', 'access-control-allow-credentials'])
+    assert.ok(!result.headers.has(name))
+  assert.equal((await result.json()).result.structuredContent.code, 'MATCH')
+  now = expiresAt
+  const before = calls.length
+  assert.equal((await post('/mcp', input, headers)).status, 403)
+  assert.equal(calls.length, before)
+})
+
+test('private moderation is visible only to the same visitor with a new viewer grant after restart', async () => {
+  for (const site of ['SOCIAL', 'VIDEO'] as const) {
+    const { post, login, objects, send } = platform(site)
+    const target = site === 'VIDEO' ? video : { service: 'PROFILE', postId: '17', version: 2 }
+    const a = await login(), b = await login()
+    const issue = async (user: typeof a, epoch: number) =>
+      (await (await post('/private/demo-view', { ...consent, epoch }, user)).json()).view
+    const lookup = (view?: string) => post('/mcp', rpc(target.service, target.postId),
+      { origin: desk, ...(view ? { 'x-demo-view': view } : {}) })
+    const stale = await issue(a, 1), neighbor = await issue(b, 1)
+    assert.equal((await post('/private/role', { identity: 'OPERATOR', epoch: 1 }, a)).status, 200)
+    assert.equal((await post('/private/demo-view', { ...consent, epoch: 2 }, a)).status, 403)
+    assert.equal((await post('/private/moderate', { ...target, operation: 'PRIVATE', epoch: 2 }, a)).status, 200)
+    assert.equal((await post('/private/role', { identity: 'VIEWER', epoch: 2 }, a)).status, 200)
+    const current = await issue(a, 3)
+    objects.clear()
+    assert.equal((await lookup(stale)).status, 403)
+    assert.equal((await (await lookup(current)).json()).result.structuredContent.code, 'EMPTY')
+    for (const view of [neighbor, undefined])
+      assert.equal((await (await lookup(view)).json()).result.structuredContent.code, 'MATCH')
+    const path = '/private/visibility/' + target.service + '/' + target.postId
+    assert.equal((await (await send(path, a)).json()).status, 'PRIVATE')
+    assert.equal((await (await send(path, b)).json()).status, 'PUBLIC')
+    assert.equal((await post('/private/logout', { epoch: 3 }, a)).status, 204)
+    objects.clear()
+    assert.equal((await lookup(current)).status, 403)
+  }
+})
+
+test('MCP discards in-flight reads on expiry, role change and reset, without returning an example', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (const action of ['expiry', 'role', 'reset']) {
+    const { post, login, env } = platform()
+    const user = await login()
+    const { view, expiresAt } = await (await post('/private/demo-view', consent, user)).json()
+    const fetch = env.ASSETS.fetch
+    env.ASSETS.fetch = async request => {
+      if (action === 'expiry') now = expiresAt
+      else {
+        const data = action === 'role' ? { epoch: 1, identity: 'GUEST' } : { epoch: 1 }
+        assert.ok((await post('/private/' + action, data, user)).ok)
+      }
+      return fetch(request)
+    }
+    const response = await post('/mcp', rpc('VIDEO', '51'), { origin: desk, 'x-demo-view': view })
+    assert.equal(response.status, 403)
+    assert.deepEqual(await response.json(), { error: 'DENIED' })
+  }
+})
+
+test('events require a same-origin upgrade and a login before opening the object', async () => {
+  const { login, send, calls, env } = platform()
+  const a = await login()
+  const count = calls.length
+  const headers = { ...a, upgrade: 'websocket', origin: env.SITE_ORIGIN }
+  for (const h of [a, { ...a, upgrade: 'websocket' }, { ...headers, origin: desk },
+    { ...headers, 'sec-fetch-site': 'cross-site' }, { ...headers, cookie: '' }, { ...headers, 'x-demo-view': 'bad' }])
+    assert.equal((await send('/private/events', h)).status, 403)
+  assert.equal((await send('/private/events', headers, 'POST')).status, 403)
+  assert.equal((await send('/private/state', headers)).status, 403)
+  assert.equal(calls.length, count)
+})
+
+test('hibernation revalidates attachments and closes stale tabs before sending any signals', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { env, calls, databases, login, objects, post, send } = platform()
+  const user = await login()
+  const id = calls[0], { storage, sql } = databases.get(id)!
+  const saved = JSON.parse(String(sql.prepare('SELECT data FROM space').get()!.data))
+  const current = { generation: saved.generation, login: saved.login.hash, epoch: 1, revision: 1 }
+  function socket(binding: typeof current | null) {
+    const messages: unknown[] = []
+    return {
+      messages, closed: false,
+      close() { this.closed = true },
+      send(data: string) { messages.push(JSON.parse(data)) },
+      serializeAttachment(data: typeof current) { binding = data },
+      deserializeAttachment() { return binding },
+    }
+  }
+  const live = socket(current)
+  const stale = [null, { ...current, epoch: 2 }, { ...current, generation: 0 }, { ...current, login: 'old' }].map(socket)
+  const state = { storage, getWebSockets: () => [live, ...stale], acceptWebSocket() { assert.fail() } }
+  objects.set(id, new PlatformSpace(state, env))
+  assert.equal((await send('/private/state', user)).status, 200)
+  assert.ok(stale.every(tab => tab.closed && !tab.messages.length))
+  assert.ok(!live.closed)
+  const context = await send('/private/work/protect-context', user)
+  const headers = { ...user, 'if-match': context.headers.get('etag')! }
+  await post('/private/work/protect', { kind: 'PROTECT', ref: 'T1', requestId: 'QP' }, headers)
+  assert.deepEqual(live.messages, [{ type: 'registrations-changed' }])
+  assert.ok(stale.every(tab => !tab.messages.length))
+  now = saved.login.expires
+  const wake = new PlatformSpace(state, env)
+  await wake.alarm()
+  assert.ok(live.closed)
+  assert.equal(live.messages.length, 1)
+})
+
+test('reset can interrupt either the comparison manifest or the image transfer', async () => {
+  for (const step of ['ticket', 'image']) {
+    const { env, post, login } = platform()
+    const user = await login()
+    const { scope } = await (await post('/private/compare-scope', consent, user)).json()
+    const headers = { origin: desk, 'x-compare-scope': scope }
+    const input = { ...video, purpose: 'COMPARE', quality: 'SMALL' }
+    const data = step === 'ticket' ? input :
+      { ticket: (await (await post('/compare/ticket', input, headers)).json()).ticket }
+    const fetch = env.ASSETS.fetch
+    env.ASSETS.fetch = async request => {
+      assert.equal((await post('/private/reset', { epoch: 1 }, user)).status, 204)
+      return fetch(request)
+    }
+    const response = await post('/compare/' + step, data, headers)
+    assert.equal(response.status, 403)
+    assert.deepEqual(await response.json(), { error: 'DENIED' })
+  }
+})
+
+test('parallel tabs retain separate grants capped by login expiry, even across eviction', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { post, login, objects, calls } = platform()
+  const user = await login()
+  const end = now + 3_600_000
+  now = end - 60_000
+  const grants = await Promise.all([1, 2].map(async () => {
+    const response = await post('/private/demo-view', consent, user)
+    assert.equal(response.status, 200)
+    return response.json()
+  }))
+  assert.ok(grants[0].view !== grants[1].view)
+  objects.clear()
+  const read = (view: string) => post('/mcp', rpc('VIDEO', '51'), { origin: desk, 'x-demo-view': view })
+  for (const { view, expiresAt } of grants) {
+    assert.ok(expiresAt > now && expiresAt <= end)
+    assert.equal((await read(view)).status, 200)
+  }
+  now = end
+  const before = calls.length
+  for (const { view } of grants) assert.equal((await read(view)).status, 403)
+  assert.equal(calls.length, before)
 })

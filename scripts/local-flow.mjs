@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 // Run in a fresh HTTPS desk tab. Success uses the browser's own CORS implementation,
 // the emitted modules and both MCP endpoints. Only the local demo site receives
-// a report. The test supplies the model answers and binds the signed-in window.
+// a report. The test supplies the model answers. Real site windows bind both visitor sessions.
 export async function checkFlow(page, sites) {
   const requests = [];
   function observe(request) {
@@ -14,7 +14,7 @@ export async function checkFlow(page, sites) {
   page.on("request", observe);
   const definition = sites.VIDEO.origin + "/video.network.json";
   // Reuse the browser response. Node does not inherit Chromium's local host mappings.
-  let original;
+  let original, receipt;
   function capture(response) {
     if (response.url() === definition && !original) original = response;
   }
@@ -35,13 +35,22 @@ export async function checkFlow(page, sites) {
         await route.fulfill({ status: scenario === "missing" ? 404 : 200, headers, json });
       };
       if (fault) await page.route(definition, replace);
-      let frame;
+      let frame, weave, links;
       try {
-        if (scenario === "success") frame = await openFrame(page, sites.VIDEO.origin);
-        await page.evaluate(runCase, { sites, scenario, peer: frame?.peer, login: frame?.login });
-        if (frame) await frame.verify();
+        if (scenario === "success") {
+          links = await createLinks(page);
+          weave = await openSite(page, links, "SOCIAL");
+          frame = await openSite(page, links, "VIDEO");
+        }
+        await page.evaluate(runCase, { sites, scenario, links });
+        if (frame) receipt = await frame.verify();
       } finally {
-        if (frame) await frame.close();
+        if (frame) await frame.tab.close();
+        if (weave) await weave.tab.close();
+        if (links) {
+          await page.waitForFunction(l => !l.sessions.has("VIDEO") && !l.sessions.has("SOCIAL"), links);
+          await links.dispose();
+        }
         if (fault) await page.unroute(definition, replace);
       }
       if (scenario === "withdraw") assert.deepEqual(requests, []);
@@ -62,24 +71,24 @@ export async function checkFlow(page, sites) {
     page.off("response", capture);
     page.off("request", observe);
   }
-  console.log("HTTPS reads and one Frame demo report passed. Model answers and login handoff supplied by the test.");
+  console.log("HTTPS reads and one Frame demo report passed. Both windows connected. Only model answers supplied by the test.");
+  return receipt;
 }
 
-// Simulate consenting to open Frame and use the actual viewer login. Only the
-// public session label and account are bound to the desk, never the cookie or ETag.
-async function openFrame(page, origin) {
+export function createLinks(page) {
+  return page.evaluateHandle(async () =>
+    (await import("/desk/executor/demo-connections.js")).createDemoConnections());
+}
+export async function openSite(page, links, site, purpose = "lookup", photo = false) {
   const popup = page.waitForEvent("popup");
-  const peer = await page.evaluateHandle(url => window.open(url + "/#prepare", "_blank"), origin);
+  await page.evaluate(({ links, site, purpose, photo }) => links.open(site, purpose, photo),
+    { links, site, purpose, photo });
   const tab = await popup;
-  await tab.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
+  await tab.locator('#root[data-page="connect"][data-role="VIEWER"]').waitFor();
   assert.equal(await tab.opener(), page);
-  assert.equal(new URL(tab.url()).origin, origin);
-  const login = await tab.evaluate(async () => {
-    const response = await fetch("/private/work/context", { credentials: "same-origin", cache: "no-store", redirect: "error" });
-    if (!response.ok) throw Error("Frame viewer not ready");
-    return { space: Number(response.headers.get("X-Local-Space")), account: response.headers.get("X-Local-Account"), session: response.headers.get("X-Local-Session") };
-  });
-  assert.ok(login.account && login.session && Number.isSafeInteger(login.space) && login.space > 0);
+  const origin = new URL(tab.url()).origin;
+  await page.waitForFunction(({links, site}) => links.state(site) === "connected", {links, site});
+  assert.equal(await page.evaluate(({links,site}) => links.sessions.get(site).origin, {links,site}), origin);
   const posts = [], replies = [];
   tab.on("request", request => {
     if (request.method() === "POST") posts.push(request);
@@ -88,7 +97,7 @@ async function openFrame(page, origin) {
     if (response.request().method() === "POST") replies.push(response);
   });
   return {
-    peer, login,
+    tab,
     async verify() {
       const work = origin + "/private/work/";
       assert.deepEqual(posts.map(request => request.url()), [work + "report-number", work + "report"]);
@@ -101,15 +110,13 @@ async function openFrame(page, origin) {
       const receipt = await replies[1].json();
       assert.ok(ticket.requestId && ticket.requestId === body.requestId && receipt.requestId === ticket.requestId);
       assert.ok(receipt.site === "VIDEO" && receipt.receiptId && receipt.code === "PENDING");
-    },
-    async close() {
-      await peer.dispose();
-      await tab.close();
+      return receipt;
     },
   };
 }
 
-async function runCase({ sites, scenario, peer, login }) {
+async function runCase({ sites, scenario, links }) {
+  const peer = links?.siteWindow("VIDEO");
   function check(ok, stage) {
     if (!ok) throw Error("Local flow failed at " + scenario + " / " + stage);
   }
@@ -129,10 +136,10 @@ async function runCase({ sites, scenario, peer, login }) {
     statement: { id: "E", revision: 1, material: "shared", targets: ["VIDEO/51"],
       ageAtCreation: "ADULT", denied: true, private: true },
   }, site => ({ ...owner, site, origin: sites[site].origin, account: "U1", session: "S",
-    ...(site === "VIDEO" && login ? login : { space: Number.MAX_SAFE_INTEGER }), tab: "T", expires }), network);
+    tab: "T", expires, ...(links ? links.sessions.get(site) : { space: 1 }) }), network);
   check("authorize" in desk, "desk intake");
   let proposals = 0;
-  const reads = createPublicLookup(desk, { propose: async ({ target }) => {
+  const reads = createPublicLookup(desk, { demoView: links?.demoView, propose: async ({ target }) => {
     proposals++;
     return { action: "get_post_public", args: target };
   } });
@@ -168,7 +175,7 @@ async function runCase({ sites, scenario, peer, login }) {
     const { purposeUsage } = await import("/desk/executor/purpose-usage.js");
     const { readPreview } = await import("/desk/drafting/preview.js");
     const { reportChannel } = await import("/desk/drafting/report-channel.js");
-    const siteWindow = site => site === "VIDEO" ? peer : null;
+    const siteWindow = links.siteWindow;
     const channel = reportChannel(siteWindow);
     const usage = purposeUsage(false, site => site === "VIDEO", 1);
     const flow = reportFlow({ remaining: 2, usage, availableMs: () => 10_000,

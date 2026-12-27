@@ -1,9 +1,6 @@
 import { serviceAt, validId, validSite } from '../common.ts'
-import { scopePattern } from '../compare/contracts.ts'
 import { Library } from '../fixtures/catalog.ts'
-import { mcp, publicTools } from '../server/mcp-rpc.ts'
-import { socialOptions } from '../social-mcp/options.ts'
-import { videoOptions } from '../video-mcp/options.ts'
+import { publicRead } from './public-read.ts'
 import { Reply, incoming, asset, type Env } from './transport.ts'
 import { address, clearCookies, createHeader, endAt } from './routing.ts'
 export { PlatformSpace } from './space.ts'
@@ -18,7 +15,6 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) 
     : ['Content-Type', 'MCP-Protocol-Version', 'Accept', 'X-Demo-View']
   res.setHeader('Vary', 'Origin')
   if (h.has('cookie') || h.has('authorization') ||
-      (compare ? h.has('x-demo-view') : h.has('x-compare-scope')) ||
       (source !== env.DESK_ORIGIN && (compare || source !== null || request.method === 'OPTIONS'))) return res.deny()
   if (source) {
     res.setHeader('Access-Control-Allow-Origin', env.DESK_ORIGIN)
@@ -32,19 +28,6 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) 
     return res.writeHead(204).response()
   }
   if (request.method !== 'POST') return res.deny(405)
-  if (compare && !scopePattern.test(h.get('x-compare-scope') ?? '')) return res.deny()
-  if (h.has('x-demo-view')) return res.deny() // B10 issues and authenticates personal views.
-}
-
-async function publicRead(request: Request, env: Env, res: Reply) {
-  const options = env.SITE === 'SOCIAL' ? socialOptions : videoOptions
-  const network = await asset(env, '/' + env.SITE.toLowerCase() + '.network.json')
-  const definition = await network.json()
-  const tools = publicTools(options, definition.tools[0].function.parameters.properties)
-  await mcp(incoming(request), res, {
-    site: env.SITE, db: examples[env.SITE], origin: env.SITE_ORIGIN, desk: env.DESK_ORIGIN,
-  }, options, tools)
-  return res.response()
 }
 
 async function route(request: Request, env: Env, res: Reply) {
@@ -56,6 +39,11 @@ async function route(request: Request, env: Env, res: Reply) {
       env.DESK_ORIGIN === env.SITE_ORIGIN || (h.has('host') && h.get('host') !== url.host) ||
       request.url !== env.SITE_ORIGIN + path || path.includes('%') || path.includes('//')) return res.deny()
 
+  const events = path === '/private/events'
+  const compare = path === '/compare/ticket' || path === '/compare/image'
+  if (h.has(createHeader) || (h.has('x-demo-view') && path !== '/mcp') || (h.has('x-compare-scope') && !compare) ||
+      (h.has('upgrade') && !events) || (events && (request.method !== 'GET' ||
+        h.get('upgrade')?.toLowerCase() !== 'websocket' || h.get('origin') !== env.SITE_ORIGIN))) return res.deny()
   const share = /^\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(path)
   if (share && serviceAt(env.SITE, share[1]) && validId(share[2]) && ['GET', 'HEAD'].includes(request.method)) {
     const html = await asset(env, '/')
@@ -65,23 +53,24 @@ async function route(request: Request, env: Env, res: Reply) {
     return res.response(request.method === 'HEAD' ? null : html.body)
   }
 
-  const compare = path === '/compare/ticket' || path === '/compare/image'
-  if (path === '/mcp' || compare) {
+  const external = path === '/mcp' || compare
+  if (external) {
     const response = publicAccess(request, env, res, compare)
     if (response) return response
-    if (!compare) return publicRead(request, env, res)
+    if (!compare && !h.has('x-demo-view')) {
+      const read = await publicRead(env)
+      return read(incoming(request), res, examples[env.SITE])
+    }
   } else {
     // No fall-through to the asset binding, including for internal files.
     if (!path.startsWith('/private/')) return res.deny(404)
     if (!['GET', 'HEAD', 'POST'].includes(request.method) ||
         (h.has('origin') || request.method === 'POST') && h.get('origin') !== env.SITE_ORIGIN ||
-        (h.has('sec-fetch-site') && h.get('sec-fetch-site') !== 'same-origin') ||
-        h.has('x-demo-view') || h.has('x-compare-scope')) return res.deny()
+        (h.has('sec-fetch-site') && h.get('sec-fetch-site') !== 'same-origin')) return res.deny()
   }
-  if (h.has(createHeader)) return res.deny()
   const access = address(request, env, path)
   if (typeof access === 'number') {
-    if (!compare && access === 410) clearCookies(res.headers, true)
+    if (!external && access === 410) clearCookies(res.headers, true)
     return res.deny(access)
   }
   // Reject non-empty opening requests before allocating an object. workerd
@@ -96,10 +85,11 @@ async function route(request: Request, env: Env, res: Reply) {
   const id = env.SPACES.idFromName(env.SITE_ORIGIN + '/' + access.id)
   const result = await env.SPACES.get(id).fetch(request)
   if (Date.now() >= endAt(env)) {
-    if (!compare) clearCookies(res.headers, true)
+    if (!external) clearCookies(res.headers, true)
     return res.deny(410)
   }
-  if (!compare) return result
+  if (!external) return result
+  if (access.grant && Date.now() >= access.grant.expires) return res.deny()
   const headers = new Headers(result.headers)
   res.headers.forEach((value, name) => headers.set(name, value))
   return new Response(result.body, { status: result.status, headers })

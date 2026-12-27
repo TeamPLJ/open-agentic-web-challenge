@@ -29,11 +29,7 @@ let ports = 4810;
 async function launch(t: TestContext, site: Site) {
   for (let attempt = 0; attempt < 24; attempt++) {
     const port = ports++;
-    // These tests control a single visitor's catalog, including edits during
-    // image transfers. Anonymous MCP now intentionally has a different catalog.
-    const serve = site === "SOCIAL" ? socialMcp : videoMcp;
-    const app = createSite(site, port, deskOrigin, (req, res, path, ctx) =>
-      serve(req, res, path, { ...ctx, db: app.ctx.db }));
+    const app = createSite(site, port, deskOrigin, site === "SOCIAL" ? socialMcp : videoMcp);
     try {
       app.server.listen(port, "127.0.0.1");
       await once(app.server, "listening");
@@ -50,7 +46,11 @@ async function launch(t: TestContext, site: Site) {
       headers: { origin, cookie, "Content-Type": "application/json" }, body: JSON.stringify({ epoch: 1, consented: true }) });
     assert.equal(permission.status, 200);
     const scope = await permission.json() as { scope: string; expiresAt: number };
-    return { origin, db, scope };
+    const viewReply = await fetch(local + "/demo-view", { method: "POST",
+      headers: { origin, cookie, "Content-Type": "application/json" }, body: JSON.stringify({ epoch: 1, consented: true }) });
+    assert.equal(viewReply.status, 200);
+    const demo = await viewReply.json() as { view: string; expiresAt: number };
+    return { origin, db, scope, view: { ...demo, site, origin: siteOrigin(site) } };
   }
   throw Error("no free site port");
 }
@@ -88,7 +88,7 @@ async function scene(t: TestContext, options: Settings = {}) {
   const q = createPublicLookup(desk, { config, propose: async ({ target }) => {
     counts.model++;
     return { action: "get_post_public", args: target };
-  }, photoScope: key => ({ ...context(key), ...server(key).scope,
+  }, demoView: key => server(key).view, photoScope: key => ({ ...context(key), ...server(key).scope,
     grant: options.badScope ? "different" : desk.access(key)?.grant.grant ?? "" }) });
   t.after(() => { q.finish("STOP"); });
   const choice = options.noLocation ? { lookup: true, scope: "LIST", explore: true } as const :
@@ -105,7 +105,7 @@ async function scene(t: TestContext, options: Settings = {}) {
     if (init.credentials !== "omit" || init.cache !== "no-store" || init.referrerPolicy !== "no-referrer" ||
         init.redirect !== (picture ? "error" : "manual")) invalid.push("policy");
     const headers = new Headers(init.headers);
-    if (headers.has("cookie") || headers.has("x-demo-view") ||
+    if (headers.has("cookie") || headers.get("x-demo-view") !== (path === "/mcp" ? peer.view.view : null) ||
         headers.get("x-compare-scope") !== (picture ? peer.scope.scope : null)) invalid.push("header");
     headers.set("Origin", deskOrigin);
     const args = JSON.parse(String(init.body ?? "{}"));

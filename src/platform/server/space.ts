@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite'
-import { randomInt, randomUUID } from 'node:crypto'
+import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { type Site, positive } from '../common.ts'
 import { digest } from '../compare/manifest.ts'
 import { Library, type Session } from '../fixtures/catalog.ts'
@@ -30,7 +30,7 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
   if (!positive(end)) throw Error('Invalid demo end')
   const sql = options && new DatabaseSync(options.file ?? '')
   const live = new Map<string, Space>()
-  const grants = new Map<string, { space: Space; epoch: number; expires: number }>()
+  const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' }>()
   let timer: NodeJS.Timeout | undefined
   let stopped = false
   sql?.exec(`
@@ -156,16 +156,33 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     if (s.login && now() >= s.loginUntil) logout(s)
     if (login === undefined || (valid(s) && s.login === digest(login))) return s
   }
+  function prune() {
+    for (const [k, g] of grants) if (g.expires <= now() || g.epoch !== g.space.session.epoch) grants.delete(k)
+  }
+  function issueView(s: Space) {
+    if (!valid(s)) return
+    prune()
+    if ([...grants.values()].filter(g => g.space === s && g.purpose === 'view').length >= 32) return
+    const view = 'view_' + randomBytes(32).toString('base64url')
+    const expiresAt = Math.min(now() + 300_000, s.loginUntil, end)
+    grants.set(digest(view), { space: s, epoch: s.session.epoch, expires: expiresAt, purpose: 'view' })
+    return { view, expiresAt }
+  }
+  function lookup(raw: string) {
+    if (!/^view_[A-Za-z0-9_-]{43}$/.test(raw)) return
+    const g = grants.get(digest(raw))
+    if (g?.purpose === 'view' && g.expires > now() && g.epoch === g.space.session.epoch && valid(g.space)) return g.space
+  }
   function authorize(s: Space) {
     if (!valid(s)) return
-    for (const [k, g] of grants) if (g.expires <= now() || g.epoch !== g.space.session.epoch) grants.delete(k)
+    prune()
     const reply = s.comparison.authorize(s.session)
-    if (reply) grants.set(digest(reply.scope), { space: s, epoch: s.session.epoch, expires: reply.expiresAt })
+    if (reply) grants.set(digest(reply.scope), { space: s, epoch: s.session.epoch, expires: reply.expiresAt, purpose: 'photo' })
     return reply
   }
   function comparison(raw: string) {
     const g = grants.get(digest(raw))
-    if (g && g.expires > now() && g.epoch === g.space.session.epoch && valid(g.space)) return g.space.comparison
+    if (g?.purpose === 'photo' && g.expires > now() && g.epoch === g.space.session.epoch && valid(g.space)) return g.space.comparison
   }
 
   function arm(retry = false) {
@@ -208,6 +225,6 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     sql?.close()
   }
   runDue()
-  return { create, valid, find, reset, logout, signIn, save, comparison, authorize, runDue, close, end,
+  return { create, valid, find, reset, logout, signIn, save, issueView, lookup, comparison, authorize, runDue, close, end,
     ended: () => now() >= end, sockets: () => { for (const s of live.values()) disconnect(s) } }
 }
