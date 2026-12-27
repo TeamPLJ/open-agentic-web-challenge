@@ -77,9 +77,9 @@ async function openFrame(page, origin) {
   const login = await tab.evaluate(async () => {
     const response = await fetch("/private/work/context", { credentials: "same-origin", cache: "no-store", redirect: "error" });
     if (!response.ok) throw Error("Frame viewer not ready");
-    return { account: response.headers.get("X-Local-Account"), session: response.headers.get("X-Local-Session") };
+    return { space: Number(response.headers.get("X-Local-Space")), account: response.headers.get("X-Local-Account"), session: response.headers.get("X-Local-Session") };
   });
-  assert.ok(login.account && login.session);
+  assert.ok(login.account && login.session && Number.isSafeInteger(login.space) && login.space > 0);
   const posts = [], replies = [];
   tab.on("request", request => {
     if (request.method() === "POST") posts.push(request);
@@ -129,7 +129,7 @@ async function runCase({ sites, scenario, peer, login }) {
     statement: { id: "E", revision: 1, material: "shared", targets: ["VIDEO/51"],
       ageAtCreation: "ADULT", denied: true, private: true },
   }, site => ({ ...owner, site, origin: sites[site].origin, account: "U1", session: "S",
-    ...(site === "VIDEO" && login), space: 1, tab: "T", expires }), network);
+    ...(site === "VIDEO" && login ? login : { space: Number.MAX_SAFE_INTEGER }), tab: "T", expires }), network);
   check("authorize" in desk, "desk intake");
   let proposals = 0;
   const reads = createPublicLookup(desk, { propose: async ({ target }) => {

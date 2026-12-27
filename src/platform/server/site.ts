@@ -3,8 +3,11 @@ import { createServer } from 'node:http'
 import { createServer as httpsServer, type ServerOptions } from 'node:https'
 import { sites } from '../../site-config.ts'
 import { compareEndpoint } from './compare.ts'
-import { randomUUID } from 'node:crypto'
-import { Library, accounts, type Session } from '../fixtures/catalog.ts'
+import { spaces, type LocalOptions } from './space.ts'
+import type { attachInbox } from '../inbox/http.ts'
+import type { Req as JsonReq } from './json.ts'
+import { Reply } from '../worker/transport.ts'
+import { Library, accounts } from '../fixtures/catalog.ts'
 import { exact, serviceAt, validId, type Site } from '../common.ts'
 import { serve, body, json, fail, protect, type Req, type Res } from './http.ts'
 
@@ -12,44 +15,21 @@ export type Context = { site: Site; origin: string; desk: string; db: Library }
 export type Extension = (req: Req, res: Res, path: string, ctx: Context) => Promise<boolean>
 const asset = (file: string) => new URL('../web/' + file, import.meta.url)
 
-type PrivateRoute = (req: Req, res: Res, path: string, session: Session, changed: (account: string) => void) => Promise<void>
-
-export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: (db: Library) => PrivateRoute, secure?: { origin: string; tls: ServerOptions }) {
+export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: typeof attachInbox, secure?: { origin: string; tls: ServerOptions } & LocalOptions) {
   const { origin, host } = new URL(secure?.origin ?? 'http://127.0.0.1:' + port)
   const db = new Library(site)
-  const comparison = compareEndpoint(db, desk)
   const ctx = { site, origin, desk, db }
-  const privateRoute = attach?.(db)
-  const sessions = new Map<string, Session>()
-  // Independent, non-authorizing label for invalidation channels. Never accepted as a cookie.
-  const streams = new WeakMap<Session, string>()
+  const pool = spaces(site, desk, attach, secure, secure ? undefined : db)
+  const anonymous = new Library(site)
+  const preflight = compareEndpoint(anonymous, desk)
+  let started = false
   const cookie = 'plj_' + site + '_' + port
   const scope = secure ? '/private' : '/local/' + port
-  const watchers = new Map<Res, Session>()
-  const broadcast = (owner?: Session) => {
-    for (const [res, session] of watchers)
-      if (!owner || session === owner)
-        res.write('data: ' + JSON.stringify({ epoch: session.epoch, revision: db.revision }) + '\n\n')
-  }
-  function changed(account: string) {
-    // A cache invalidation only. No automatic status lookup, owner, reference or notification content.
-    for (const [res, session] of watchers)
-      if (accounts[session.identity].account === account)
-        res.write('event: registrations-changed\ndata: {}\n\n')
-  }
-  function open(req: Req, res: Res, create = false) {
-    const id = req.headers.cookie
-      ?.split(/;\s*/)
-      .find((v) => v.startsWith(cookie + '='))
-      ?.slice(cookie.length + 1)
-    if (id && sessions.has(id)) return sessions.get(id)
-    if (!create) return
-    const fresh = randomUUID()
-    const session: Session = { identity: 'VIEWER', epoch: 1 }
-    sessions.set(fresh, session)
-    streams.set(session, randomUUID())
-    res.setHeader('Set-Cookie', cookie + '=' + fresh + '; Path=' + scope + '/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : ''))
-    return session
+  const flags = '; Path=' + scope + '/; HttpOnly; SameSite=Strict' + (secure ? '; Secure' : '')
+  function read(req: Req, name: string) {
+    const list = req.headers.cookie?.split(/;\s*/).filter(v => v.startsWith(name + '=')) ?? []
+    if (list.length > 1) throw Error('Ambiguous cookie')
+    return list[0]?.slice(name.length + 1) ?? ''
   }
   async function handle(req: Req, res: Res) {
     protect(res)
@@ -66,9 +46,14 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
             !['content-type', 'mcp-protocol-version', 'accept', 'x-demo-view'].includes(name.trim()))))
         return fail(res, 403)
     }
-    if (route.startsWith('/compare/')) return comparison.handle(req, res)
+    if (route.startsWith('/compare/')) {
+      const value = req.headers['x-compare-scope']
+      const handler = req.method === 'OPTIONS' ? preflight : typeof value === 'string' && pool.comparison(value)
+      if (!handler) return fail(res, 403)
+      return handler.handle(req, res)
+    }
     // Public definitions and the read-only MCP never open or forward a login.
-    if (extend && (await extend(req, res, route, ctx))) return
+    if (extend && (await extend(req, res, route, started ? { ...ctx, db: anonymous } : ctx))) return
     if (req.headers.origin && req.headers.origin !== origin) return fail(res, 403)
     if (req.method === 'POST' && req.headers.origin !== origin) return fail(res, 403)
     const post = /^\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(route)
@@ -92,25 +77,82 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     if (secure && ((req.headers['sec-fetch-site'] && req.headers['sec-fetch-site'] !== 'same-origin') ||
         req.headers['x-demo-view'] !== undefined || req.headers['x-compare-scope'] !== undefined)) return fail(res, 403)
     const path = route.slice(scope.length)
-    if (path === '/session' && req.method === 'POST') {
-      const entry = open(req, res, true)
-      const group = entry && streams.get(entry)
-      if (!group) return fail(res, 403)
-      res.writeHead(204, { 'X-Local-Stream': group })
-      res.end()
-      return
+    const raw = read(req, cookie)
+    const [key, login] = secure ? [read(req, cookie + '_space'), raw] : raw.split('.')
+    if (pool.ended()) {
+      res.setHeader('Set-Cookie', [cookie, cookie + '_space'].map(name => name + '=' + flags + '; Max-Age=0'))
+      return fail(res, 410)
     }
-    const session = open(req, res)
-    if (!session) return fail(res, 403)
-    if (contextHeaders(req.method, path)) {
-      res.setHeader('X-Local-Session', streams.get(session) + '.' + session.epoch)
-      res.setHeader('X-Local-Account', accounts[session.identity].account)
+    if ((path === '/session' || path === '/continue') && req.method === 'POST') {
+      let bytes = ''
+      for await (const chunk of req) {
+        bytes += chunk
+        if (bytes.length > 2) return fail(res)
+      }
+      if (bytes && bytes !== '{}') return fail(res)
+      let current = key && login ? pool.find(key, login) : undefined
+      if (path === '/continue') {
+        if (current || !key) return fail(res, 403)
+        current = pool.find(key)
+        if (!current || (login && current.login)) return fail(res, 403)
+        const next = pool.signIn(current)
+        res.setHeader('Set-Cookie', cookie + '=' + (secure ? '' : key + '.') + next + flags)
+      } else if (!current) {
+        // A returning visitor explicitly selects U1. Never recreate an old space.
+        if (key && pool.find(key)) return fail(res, 401)
+        if (secure && (key || raw)) {
+          res.setHeader('Set-Cookie', [cookie, cookie + '_space'].map(name => name + '=' + flags + '; Max-Age=0'))
+          return fail(res, 410)
+        }
+        const created = pool.create()
+        if (!created) return fail(res, 410)
+        started = true
+        current = created.space
+        const { key: id, login: token } = created
+        res.setHeader('Set-Cookie', secure ? [
+          cookie + '=' + token + flags,
+          cookie + '_space=' + id + flags + '; Expires=' + new Date(pool.end).toUTCString(),
+        ] : cookie + '=' + id + '.' + token + flags)
+      }
+      res.writeHead(204, { 'X-Local-Stream': current.stream, 'X-Demo-End': String(pool.end) })
+      return res.end()
     }
-    if (privateRoute && path.startsWith('/work/')) return privateRoute(req, res, path, session, changed)
+    const space = key && login ? pool.find(key, login) : undefined
+    if (!space) return fail(res, 403)
+    const { session, db, watchers } = space
+    const epoch = session.epoch
+    const live = () => pool.valid(space) && session.epoch === epoch
+    res.setHeader('X-Local-Space', space.generation)
+    if (space.route && path.startsWith('/work/')) {
+      // Hold the response until the receipt and pending jobs are committed.
+      const reply = new Reply()
+      if (contextHeaders(req.method, path)) {
+        reply.setHeader('X-Local-Space', space.generation)
+        reply.setHeader('X-Local-Session', space.stream + '.' + session.epoch)
+        reply.setHeader('X-Local-Account', accounts[session.identity].account)
+      }
+      const input: JsonReq = { method: req.method, headers: req.headers,
+        async *[Symbol.asyncIterator]() {
+          for await (const chunk of req) yield chunk
+          if (!live()) throw Error('Stale upload')
+        } }
+      let changed = false
+      try {
+        await space.route(input, reply, path, session, owner => { changed = owner === accounts[session.identity].account })
+      } catch (err) {
+        if (live()) throw err
+      }
+      if (!live()) return fail(res, 412)
+      pool.save(space)
+      if (changed) for (const r of watchers) r.write('event: registrations-changed\ndata: {}\n\n')
+      reply.headers.forEach((v, k) => res.setHeader(k, v))
+      res.writeHead(reply.status)
+      return res.end(reply.data)
+    }
     if (get && path === '/state') return json(res, 200, db.state(session))
     if (get && path === '/events') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', Connection: 'keep-alive' })
-      watchers.set(res, session)
+      watchers.add(res)
       res.write('data: ' + JSON.stringify({ epoch: session.epoch, revision: db.revision }) + '\n\n')
       res.once('close', () => watchers.delete(res))
       return
@@ -129,17 +171,32 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     }
     if (req.method !== 'POST') return fail(res, 404)
     const x = await body(req)
+    if (!live()) return fail(res, 412)
+    if (path === '/reset' || path === '/logout') {
+      if (!exact(x, ['epoch']) || x.epoch !== epoch) return fail(res, 409)
+      const clear = (name: string) => name + '=' + flags + '; Max-Age=0'
+      if (path === '/reset') {
+        pool.reset(space)
+        res.setHeader('Set-Cookie', [clear(cookie), clear(cookie + '_space')])
+      } else {
+        pool.logout(space)
+        res.setHeader('Set-Cookie', secure ? clear(cookie) : cookie + '=' + key + '.' + flags)
+      }
+      res.writeHead(204)
+      return res.end()
+    }
     if (path === '/compare-scope') {
       if (!desk || !exact(x, ['epoch', 'consented']) || x.epoch !== session.epoch || x.consented !== true)
         return fail(res, 403)
-      const reply = comparison.authorize(session)
+      const reply = pool.authorize(space)
       if (!reply) return fail(res, 429)
       return json(res, 200, reply)
     }
     const result = change(db, session, path, x)
     if (result.error) return json(res, result.status, { error: result.error })
     if (result.status !== 200) return fail(res, result.status)
-    broadcast(path === '/role' ? session : undefined)
+    pool.save(space)
+    for (const r of watchers) r.write('data: ' + JSON.stringify({ epoch: session.epoch, revision: db.revision }) + '\n\n')
     json(res, 200, db.state(session))
   }
   const listener = (req: Req, res: Res) => {
@@ -149,13 +206,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     })
   }
   const server = secure ? httpsServer(secure.tls, listener) : createServer(listener)
-  server.on('close', () => sessions.clear())
-  server.on('close', comparison.close)
+  server.on('close', pool.close)
+  server.on('close', preflight.close)
   return {
     server,
     ctx,
     disconnect: () => {
-      for (const r of watchers.keys()) r.end()
+      pool.sockets()
       server.closeAllConnections()
     },
   }

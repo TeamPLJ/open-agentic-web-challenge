@@ -1,5 +1,5 @@
 import type { Site, Service, Row, Versioned, Position, PublicPost } from '../common.ts'
-import { key, publicPost, same, validAlias } from '../common.ts'
+import { exact, key, positive, publicPost, same, validAlias } from '../common.ts'
 import { solve } from './index.ts'
 
 export const accounts = {
@@ -201,6 +201,46 @@ export class Library {
     this.site = site
     this.#rows = initial[site].map(row)
     for (const e of initial[site]) this.#info.set(key(e), e)
+  }
+  // Persist only the ordered fixture keys and user changes. The edition pins
+  // the immutable source of captions/media. Never republish while loading.
+  snapshot(): unknown {
+    const rows = this.#rows.map(r => {
+      const id = key(r)
+      return { id, version: r.version, hidden: this.#private.has(id),
+        edited: this.#info.get(id)!.caption.endsWith(' · Edited') }
+    })
+    return { site: this.site, edition: 1, revision: this.revision, rows, deleted: [...this.#deleted] }
+  }
+
+  restore(data: unknown): void {
+    const invalid = Error('Invalid catalog snapshot')
+    if (!exact(data, ['site', 'edition', 'revision', 'rows', 'deleted']) || data.site !== this.site ||
+        data.edition !== 1 || !positive(data.revision) || !Array.isArray(data.rows) || !Array.isArray(data.deleted))
+      throw invalid
+    const source = new Map([...initial[this.site], ...choices[this.site]].map(e => [key(e), e]))
+    const rows: Row[] = [], info = new Map<string, Entry>(), hidden = new Set<string>(), deleted = new Map<string, number>()
+    for (const pair of data.deleted) {
+      if (!Array.isArray(pair) || pair.length !== 2 || !source.has(pair[0]) || deleted.has(pair[0]) ||
+          !positive(pair[1]) || pair[1] < 2) throw invalid
+      deleted.set(pair[0], pair[1])
+    }
+    for (const item of data.rows) {
+      if (!exact(item, ['id', 'version', 'hidden', 'edited']) || typeof item.id !== 'string' ||
+          !positive(item.version) || typeof item.hidden !== 'boolean' || typeof item.edited !== 'boolean') throw invalid
+      const { id, version } = item
+      const e = source.get(id)
+      if (!e || deleted.has(id) || info.has(id)) throw invalid
+      rows.push({ ...row(e), version })
+      info.set(id, item.edited ? { ...e, caption: e.caption + ' · Edited' } : e)
+      if (item.hidden) hidden.add(id)
+    }
+    if (initial[this.site].some(e => !info.has(key(e)) && !deleted.has(key(e)))) throw invalid
+    this.#rows = rows
+    this.#info = info
+    this.#private = hidden
+    this.#deleted = deleted
+    this.revision = data.revision
   }
   // Private rows remain available for restoration. Only public rows leave the catalog.
   rows() {

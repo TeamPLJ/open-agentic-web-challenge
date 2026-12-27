@@ -1,3 +1,4 @@
+import { checkSpaces } from "./space-browser.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, X509Certificate } from "node:crypto";
@@ -79,7 +80,7 @@ async function routes() {
   const open = await probe(row, "/private/session", "POST", {Origin:row.origin});
   const cookie = open.headers["set-cookie"][0];
   assert.match(cookie, /Path=\/private\/; HttpOnly; SameSite=Strict; Secure/);
-  const get = (method, range) => probe(row, url, method, {Cookie:cookie.split(";")[0], ...(range && {Range:range})});
+  const get = (method, range) => probe(row, url, method, {Cookie:open.headers["set-cookie"].map(v => v.split(";")[0]).join("; "), ...(range && {Range:range})});
   const full = await get("GET"), size = full.body.length;
   assert.equal(full.code, 200);
   assert.equal((await get("HEAD")).body.length, 0);
@@ -148,10 +149,11 @@ try {
     await visit(b,link);
     const session = async context => (await context.cookies(row.origin + "/private/state")).map(c => c.value);
     const first = await session(a), second = await session(b);
-    assert.equal(first.length,1);
-    assert.equal(second.length,1);
-    assert.ok(first[0] !== second[0]);
+    assert.equal(first.length,2);
+    assert.equal(second.length,2);
+    assert.ok(first.every(value => !second.includes(value)));
   }
+  await checkSpaces(browser, sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");
 } finally {

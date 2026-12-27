@@ -158,8 +158,16 @@ try {
   const req = mod.request
   await req.post(base + '/session', { headers: { Origin: frame.ctx.origin } })
   assert.equal(await write(req, 'role', { epoch: 1, identity: 'OPERATOR' }), 200)
+  // A separate profile is an independent demo, even when it selects Moderator.
+  assert.equal((await req.head(base + '/play/VIDEO/53/1')).status(), 404)
+  assert.equal(await write(req, 'moderate', { epoch: 2, service: 'VIDEO', postId: '51', operation: 'REVISE', version: 1 }), 200)
+  assert.equal((await read()).posts.find(p => p.postId === '51').version, 1)
+  assert.equal(await write(ctx.request, 'moderate', { epoch, service: 'VIDEO', postId: '51', operation: 'PRIVATE', version: 1 }), 403)
+  await choose(a, 'OPERATOR')
+  await active(a, 'OPERATOR')
+  const moderatorEpoch = (await read()).epoch
   const moderate = (postId, operation, version = 1) =>
-    write(req, 'moderate', { epoch: 2, service: 'VIDEO', postId, operation, version })
+    write(ctx.request, 'moderate', { epoch: moderatorEpoch, service: 'VIDEO', postId, operation, version })
   const play = async () => (await ctx.request.head(base + '/play/VIDEO/53/1')).status()
   assert.equal(await play(), 200)
   await a.goto(frame.ctx.origin + '/#post/VIDEO/53')
@@ -167,11 +175,11 @@ try {
   await a.waitForFunction(() => document.querySelector('video')?.currentTime >= 11.9)
   const old = await a.locator('video').elementHandle()
   assert.equal(await moderate('51', 'REVISE'), 200)
-  const stale = { epoch: 2, service: 'VIDEO', postId: '51', version: 1, operation: 'PRIVATE' }
-  const conflict = await req.post(base + '/moderate', { data: stale, headers: { Origin: frame.ctx.origin } })
+  const stale = { epoch: moderatorEpoch, service: 'VIDEO', postId: '51', version: 1, operation: 'PRIVATE' }
+  const conflict = await ctx.request.post(base + '/moderate', { data: stale, headers: { Origin: frame.ctx.origin } })
   assert.equal(conflict.status(), 409)
   assert.deepEqual(await conflict.json(), { error: 'POST_CHANGED' })
-  assert.equal(await write(ctx.request, 'moderate', { ...stale, epoch }), 403)
+  assert.equal(await write(ctx.request, 'moderate', { ...stale, epoch }), 409)
   await old.waitForElementState('hidden', { timeout: 3000 })
   const resumed = await a.locator('video').evaluate(async v => {
     if (!v.readyState) await new Promise(resolve => v.addEventListener('loadedmetadata', resolve, { once: true }))
@@ -199,12 +207,11 @@ try {
   await mod.close()
   console.log({resumed, composer})
   assert.ok(Math.abs(resumed - 12) < 0.1)
-  assert.equal(composer, 1)
+  assert.equal(composer, 0) // Only an author can retain a draft.
   await a.locator('.player video').waitFor()
   await a.locator('main [data-act=share]').click()
   await a.locator('dialog').getByText(/site search/).waitFor()
   await a.keyboard.press('Escape')
-  await choose(a, 'OPERATOR')
   await active(a, 'OPERATOR')
   const video = a.locator('video')
   await video.evaluate(v => { v.currentTime = 12 })
@@ -216,7 +223,7 @@ try {
   const sameTab = await video.evaluate(v => v.currentTime)
   console.log({following, composerAfterEdit, sameTab})
   assert.equal(following, 1)
-  assert.equal(composerAfterEdit, 1)
+  assert.equal(composerAfterEdit, 0)
   assert.ok(Math.abs(sameTab - 12) < 0.1)
   const pending = Promise.withResolvers()
   const finish = Promise.withResolvers()
@@ -242,8 +249,13 @@ try {
     [weave, 'PROFILE/17', 2, 'PHOTO/17', 'This post has been deleted.'],
   ]) {
     const origin = app.ctx.origin
-    const reader = await browser.newPage({ viewport: { width: 390, height: 844 } })
-    const reviewer = await browser.newPage({ viewport: { width: 320, height: 720 } })
+    const reader = await ctx.newPage()
+    const reviewer = await ctx.newPage()
+    await reader.setViewportSize({ width: 390, height: 844 })
+    await reviewer.setViewportSize({ width: 320, height: 720 })
+    await reader.goto(origin)
+    await reader.locator('#root[data-role]').waitFor()
+    if (await reader.locator('#root').getAttribute('data-alias') !== 'visitor') await choose(reader, 'VIEWER')
     const link = origin + '/#post/' + id
     const media = origin + '/local/' + new URL(origin).port
     const status = async (kind, v = version) => (await reader.request.head(media + '/' + kind + '/' + id + '/' + v)).status()
@@ -268,7 +280,7 @@ try {
       for (const hash of ['home', 'search/' + encodeURIComponent(id), 'channel/demo']) {
         await reader.goto(origin + '/#' + hash)
         await reader.reload()
-        await active(reader, 'VIEWER')
+        await active(reader, 'OPERATOR')
         assert.equal(await reader.locator('[data-post="' + id + '"], a[href="#post/' + id + '"]').count(), 0)
       }
     }
@@ -328,7 +340,7 @@ try {
     await reader.getByText('No results found', { exact: true }).waitFor()
     await reader.close()
     await reviewer.close()
-    console.log('Private, public again, deletion, cancellation, second session, search, links and retained neighbour OK', id)
+    console.log('Private, public again, deletion, cancellation, shared tabs, search, links and retained neighbour OK', id)
   }
 } finally {
   await browser?.close()

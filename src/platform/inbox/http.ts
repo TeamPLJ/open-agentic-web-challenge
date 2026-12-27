@@ -1,38 +1,30 @@
-import { randomUUID } from 'node:crypto'
+import { verifier } from './login.ts'
 import { accounts, type Library, type Session } from '../fixtures/catalog.ts'
 import { body, fail, json, type Req, type Res } from '../server/json.ts'
 import { validRegistration, exact, record } from '../common.ts'
 import { readArgs, readCancelPair } from '../registry/index.ts'
 import { report, requestNumber } from '../draft/index.ts'
-import { REPORT_PREFIX, sameReport } from './index.ts'
+import { REPORT_PREFIX } from './index.ts'
 import { Inbox, type InboxOptions } from './store.ts'
 
 // The local session route runs after createSite's host, origin and cookie checks.
 // A tag identifies a view of the account and catalog. It never substitutes for R09 approval.
 export function attachInbox(db: Library, options?: InboxOptions) {
   const inbox = new Inbox(db, options)
-  const views = new WeakMap<Session, { epoch: number; revision: number; tag: string }>()
   function tag(session: Session) {
-    const last = views.get(session)
-    if (last && last.epoch === session.epoch && last.revision === db.revision) return last.tag
-    const value = '"' + randomUUID() + '"'
-    views.set(session, { epoch: session.epoch, revision: db.revision, tag: value })
-    return value
+    const login = inbox.logins.get(session)
+    login.forget(scope => scope.kind === 'view' && scope.revision !== db.revision)
+    return login.issue({ kind: 'view', revision: db.revision })
   }
-  // Reading an existing receipt depends on this login, not on unrelated posts.
-  const statusViews = new WeakMap<Session, { epoch: number; tag: string }>()
-  function statusTag(session: Session) {
-    const last = statusViews.get(session)
-    if (last?.epoch === session.epoch) return last.tag
-    const tag = '"' + randomUUID() + '"'
-    statusViews.set(session, { epoch: session.epoch, tag })
-    return tag
+  function current(session: Session, expected?: string) {
+    const scope = inbox.logins.get(session).get(expected)
+    return scope?.kind === 'view' && scope.revision === db.revision
   }
-  // A stale tag may only retrieve an acknowledgement for an identical delivery
-  // previously accepted under that tag in this login. It can never reach submit.
-  const delivered = new WeakMap<Session, { epoch: number; tags: Map<string, string> }>()
+  const validStatus = (session: Session, expected?: string) => inbox.logins.get(session).get(expected)?.kind === 'status'
   const changed = (res: Res) => json(res, 412, { error: 'CHANGED' })
   async function route(req: Req, res: Res, path: string, session: Session, changedRegistration?: (owner: string) => void) {
+    const label = res.getHeader('X-Local-Session')
+    if (typeof label === 'string') inbox.logins.get(session).label = label
     const prepare = req.method === 'GET' && (path === '/work/hash-context' || path === '/work/protect-context')
     const submit = req.method === 'POST' && (path === '/work/hash' || path === '/work/protect')
     if (prepare || submit) {
@@ -67,7 +59,7 @@ export function attachInbox(db: Library, options?: InboxOptions) {
     if (req.method === 'GET' && path === '/work/status-context') {
       const { alias, role } = accounts[session.identity]
       if (role !== 'VIEWER') return fail(res, 403)
-      res.setHeader('ETag', statusTag(session))
+      res.setHeader('ETag', inbox.logins.get(session).issue({ kind: 'status' }))
       return json(res, 200, { site: db.site, alias, role, epoch: session.epoch })
     }
     if (req.method === 'POST' && ['/work/notice-claim', '/work/notice-show', '/work/notice-ack', '/work/notice-withdraw'].includes(path)) {
@@ -77,7 +69,7 @@ export function attachInbox(db: Library, options?: InboxOptions) {
       const withdraw = path === '/work/notice-withdraw'
       const claimed = path === '/work/notice-show' || path === '/work/notice-ack'
       const valid = () => accounts[session.identity].account === account && expected &&
-        (withdraw ? expected === statusTag(session) : inbox.hasCancelTag(session, expected, false))
+        (withdraw ? validStatus(session, expected) : inbox.hasCancelTag(session, expected, false))
       if (!expected || !valid()) return changed(res)
       const data = await body(req)
       if (!valid()) return changed(res)
@@ -104,9 +96,9 @@ export function attachInbox(db: Library, options?: InboxOptions) {
       const { role, account } = accounts[session.identity]
       if (role !== 'VIEWER') return fail(res, 403)
       const expected = req.headers['if-match']
-      if (expected !== statusTag(session)) return changed(res)
+      if (!validStatus(session, expected)) return changed(res)
       const data = await body(req)
-      if (expected !== statusTag(session) || accounts[session.identity].account !== account) return changed(res)
+      if (!validStatus(session, expected) || accounts[session.identity].account !== account) return changed(res)
       if (!exact(data, ['requestId']) || !requestNumber(data.requestId)) return fail(res)
       if (path === '/work/cancel-context') {
         const context = inbox.cancelContext(session, data.requestId)
@@ -164,9 +156,9 @@ export function attachInbox(db: Library, options?: InboxOptions) {
     if (req.method === 'POST' && path === '/work/transition') {
       if (accounts[session.identity].role !== 'OPERATOR') return fail(res, 403)
       const expected = req.headers['if-match']
-      if (expected !== tag(session)) return changed(res)
+      if (!current(session, expected)) return changed(res)
       const data = await body(req)
-      if (expected !== tag(session)) return changed(res)
+      if (!current(session, expected)) return changed(res)
       return json(res, 200, inbox.change(session, data))
     }
     if (req.method !== 'POST' || (path !== '/work/report' && path !== '/work/report-number')) return fail(res, 404)
@@ -187,20 +179,21 @@ export function attachInbox(db: Library, options?: InboxOptions) {
       if ('code' in result && result.code === 'RECEIVING') return json(res, 202, result)
       return json(res, 200, 'reply' in result ? result.reply : result)
     }
-    const prior = delivered.get(session)
-    const tags = prior?.epoch === epoch ? prior.tags : new Map<string, string>()
-    if (expected !== tag(session)) {
-      if (!report(data) || tags.get(data.requestId) !== expected) return changed(res)
-      const entry = inbox.original(accounts[session.identity].account, data.requestId)
-      if (!entry || !sameReport(entry.body, data)) return changed(res)
-      return json(res, 200, entry.reply)
+    const { deliveries, account } = inbox.logins.get(session)
+    if (!current(session, expected)) {
+      if (!report(data) || deliveries.get(data.requestId) !== verifier(expected)) return changed(res)
+      const reply = inbox.replay(account, data)
+      return reply ? json(res, 200, reply) : changed(res)
     }
     const result = inbox.submit(session, data)
-    if (result.stored === 1) {
-      tags.set(result.reply.requestId, expected)
-      delivered.set(session, { epoch, tags })
-    }
+    if (result.stored === 1) deliveries.set(result.reply.requestId, verifier(expected))
     return json(res, 200, 'reply' in result ? result.reply : result)
   }
-  return Object.assign(route, { inbox })
+  return Object.assign(route, {
+    inbox,
+    snapshot: (session: Session): unknown => inbox.snapshot(session),
+    restore: (data: unknown, session: Session): void => inbox.restore(data, session),
+    jobs: () => inbox.jobs(),
+    runDue: (): void => inbox.runDue(),
+  })
 }

@@ -72,14 +72,15 @@ export function watchDrafts(current) {
       if (!response.ok || !response.headers.get('ETag')) throw Error()
       const data = checkView(await response.json(), site, false)
       const { epoch, alias } = data
+      const space = Number(response.headers.get('X-Local-Space'))
       const session = response.headers.get('X-Local-Session')
       const account = response.headers.get('X-Local-Account')
       const previewRef = '/preview/' + service + '/' + postId + '/' + version
       const item = { port, service, postId, version, previewRef, epoch, alias }
-      if (!session || !account || !valid(view, item) || !valid(data, item) || !valid(current(), item) ||
+      if (!Number.isSafeInteger(space) || space < 1 || !session || !account || !valid(view, item) || !valid(data, item) || !valid(current(), item) ||
           controller.signal.aborted) throw Error()
       pending.set(id, item)
-      port.postMessage({ id, type: 'preview', site, service, postId, version, previewRef, account, session, space: 1 })
+      port.postMessage({ id, type: 'preview', site, service, postId, version, previewRef, account, session, space })
     } catch {
       port.postMessage({ type: 'expired', id })
       port.close()

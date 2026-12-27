@@ -21,7 +21,7 @@ export type DeliveryOptions = {
   canClose?: (alarm: DeliveryAlarm) => boolean
 }
 // Target metadata and the four fields exist only until first receipt or closure.
-export type ReportTarget = Versioned & { formRevision: number; reportTag: string }
+export type ReportTarget = Versioned & { formRevision: number }
 type Receiving = { target: ReportTarget; phase: 'RECEIVING'; body: Report; alarm: DeliveryAlarm | null }
 export type Delivery =
   | { phase: 'ISSUED'; target: ReportTarget; alarm: DeliveryAlarm; expired?: boolean }

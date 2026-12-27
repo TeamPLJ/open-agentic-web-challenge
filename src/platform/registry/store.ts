@@ -21,11 +21,12 @@ type Material = {
   version: number; expiresAt: number
 }
 type Reservation = {
-  registration: string; generation: number; expiresAt: number
-  phase: 'RESERVED' | 'RECEIVING' | 'FINAL' | 'RELEASED'
-  previousCancel?: string
+  phase: 'RESERVED'; registration: string; generation: number; expiresAt: number; previousCancel?: string
 }
-type Entry = Reservation | ({ fingerprint: string } & ({ reply: Reply } | { code: Refused }))
+type Receiving = { phase: 'RECEIVING' }
+type Entry = Reservation | Receiving | { phase: 'RELEASED' } |
+  { phase: 'FINAL'; registration: string; generation: number } |
+  ({ fingerprint: string } & ({ reply: Reply } | { code: Refused }))
 type Registration = Current & {
   events?: NoticeEvents; generation: number; target?: string; reason?: string; requestId: string; receiptId: string
   pending: boolean; cancelRequestId?: string
@@ -54,6 +55,57 @@ export class Registry {
     this.#now = now
     this.#materials = catalog.filter(row => row.site === site).map(row => ({ ...row, version: 0, expiresAt: 0 }))
     for (const row of this.#materials) this.#used.add(row.ref)
+  }
+
+  snapshot(session: Session) {
+    // Fictional source material lives in catalog. Never persist a second copy
+    // of its matching data alongside a cancelled registration.
+    const materials = this.#materials.map(({ ref, version, expiresAt }) => ({ ref, version, expiresAt }))
+    const states = [...this.#states.values()].map(({ events, ...state }) =>
+      ({ ...state, events: events?.snapshot(session) }))
+    return { materials, used: [...this.#used], editions: [...this.#editions], history: [...this.#history], states }
+  }
+
+  restore(data: ReturnType<Registry['snapshot']>, session?: Session) {
+    if (data.materials.length !== this.#materials.length) throw Error('Invalid material edition')
+    data.materials.forEach(({ ref, version, expiresAt }, i) => {
+      const material = this.#materials[i]
+      if (!validReference(material.kind, ref) || !data.used.includes(ref) || !validTime(expiresAt) ||
+          (version !== 0 && !positive(version))) throw Error('Invalid material')
+      Object.assign(material, { ref, version, expiresAt })
+    })
+    this.#used.clear()
+    for (const ref of data.used) this.#used.add(ref)
+    this.#editions.clear()
+    for (const [id, edition] of data.editions) this.#editions.set(id, edition)
+    this.#history.clear()
+    for (const [id, item] of data.history) this.#history.set(id, item)
+    this.#states.clear()
+    for (const { events, ...state } of data.states) {
+      if (state.site !== this.#site || !positive(state.generation) || state.enabled !== !!events ||
+          state.enabled !== !!state.target || state.enabled !== !!state.reason || (!state.enabled && state.pending) ||
+          this.#states.has(state.registration)) throw Error('Invalid registration')
+      this.#states.set(state.registration, { ...state, events: events && NoticeEvents.restore(events, session) })
+    }
+    for (const [id, item] of this.#history) {
+      if (!('phase' in item) || item.phase !== 'RESERVED') continue
+      const state = this.#states.get(item.registration)
+      if (!state?.pending || !state.cancelRequestId || key(state.owner, state.cancelRequestId) !== id ||
+          item.generation !== state.generation || !positive(item.expiresAt) || item.expiresAt < reservationLifetime)
+        throw Error('Invalid cancellation reservation')
+    }
+  }
+
+  reservations() {
+    const active = []
+    for (const { owner, cancelRequestId, registration, pending, generation } of this.#states.values()) {
+      if (!pending || !cancelRequestId) continue
+      const item = this.#history.get(key(owner, cancelRequestId))
+      if (item && 'phase' in item && item.phase === 'RESERVED' && item.registration === registration &&
+          item.generation === generation)
+        active.push({ owner, requestId: cancelRequestId, generation, dueAt: item.expiresAt })
+    }
+    return active
   }
 
   #issue(rows: Material[], now: number) {
@@ -100,16 +152,16 @@ export class Registry {
   }
   // RESERVED is the only state that proves no work was received. The same ledger
   // key excludes every other write, including after a release or a final refusal.
-  expireCancel(account: string, requestId: string) {
+  expireCancel(account: string, requestId: string, now = this.#now()) {
     const item = this.#history.get(key(account, requestId))
     if (!item || !('phase' in item) || item.phase !== 'RESERVED') return false
-    const now = this.#now()
     if (!validTime(now) || now < item.expiresAt) return false
     const state = this.#states.get(item.registration)
     if (!state || state.owner !== account || !state.pending || state.cancelRequestId !== requestId ||
         state.generation !== item.generation) return false
-    item.phase = 'FINAL'
-    delete item.previousCancel
+    this.#history.set(key(account, requestId), {
+      phase: 'FINAL', generation: item.generation, registration: item.registration,
+    })
     state.generation++
     return true
   }
@@ -207,11 +259,10 @@ export class Registry {
     const reserved = args && this.#reservation(account, args, generation)
     if (!reserved) return false
     const { item, state } = reserved
-    item.phase = 'RELEASED'
+    this.#history.set(key(account, args.requestId), { phase: 'RELEASED' })
     state.pending = false
     // A pre-send STOP must not conceal the preceding completed attempt.
     state.cancelRequestId = item.previousCancel
-    delete item.previousCancel
     state.generation++
     return true
   }
@@ -226,16 +277,16 @@ export class Registry {
     if (!reserved) return null
     // There is no retry job. An exception after this point keeps the hold
     // indefinitely. Neither a late timer nor a release may erase reception.
-    const { item, state } = reserved
-    item.phase = 'RECEIVING'
-    delete item.previousCancel
+    const { state } = reserved
+    const item: Receiving = { phase: 'RECEIVING' }
+    this.#history.set(key(account, args.requestId), item)
     const fault = beforeStore?.()
     if (fault === 'UNKNOWN' || !state.pending || !state.enabled || state.generation !== generation ||
         state.cancelRequestId !== args.requestId || this.#history.get(key(account, args.requestId)) !== item)
       return null
     const result = fault === 'REJECT' ? refused() : this.#commit(account, args, undefined, item)
     if ('code' in result) {
-      item.phase = 'FINAL'
+      this.#history.set(key(account, args.requestId), { phase: 'FINAL', registration: args.ref, generation })
       state.generation++
     }
     return result
@@ -274,7 +325,7 @@ export class Registry {
     return this.#commit(account, args, edition)
   }
 
-  #commit(account: string, args: Args, edition?: number, received?: Reservation) {
+  #commit(account: string, args: Args, edition?: number, received?: Receiving) {
     const site = this.#site, { kind, ref, requestId } = args
     const id = key(account, requestId)
     const digest = fingerprint(args)
