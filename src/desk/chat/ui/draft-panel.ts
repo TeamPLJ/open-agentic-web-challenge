@@ -267,7 +267,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         allow.disabled = running;
         area.append(allow);
       } else {
-        area.append(button("Withdraw " + names[site] + " preparation", () => { statuses.stop(); book.withdraw(site); draw(running); }));
+        area.append(button("Withdraw " + names[site] + " preparation", () => { statuses.stop(site); book.withdraw(site); draw(running); }));
         const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site, true));
         again.disabled = checking.has(site) || busy;
         area.append(again);

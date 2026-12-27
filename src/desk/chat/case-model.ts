@@ -12,6 +12,9 @@ const invalid = () => new Error("Unusable model response");
  * flat choices and the peer's single nested args object. */
 export function proposal(raw: string): unknown {
   if (raw.length > 8192) throw invalid();
+  // Unwrap only a single complete block. Never extract a proposal from prose.
+  const block = /^\x60{3}(?:json)?[ \t]*\r?\n([\s\S]+)\r?\n\x60{3}$/i.exec(raw.trim());
+  if (block) raw = block[1];
   const parsed: unknown = JSON.parse(raw);
   const members = raw.replace(/"(?:[^"\\]|\\.)*"/g, '""').split(":").length - 1;
   let count = 0;

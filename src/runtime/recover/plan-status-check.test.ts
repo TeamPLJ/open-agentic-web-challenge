@@ -108,6 +108,7 @@ const oneBrokenCondition: Array<[string, Record<string, unknown>]> = [
   ["the grant is inactive", { newGrant: grant({ active: false }) }],
   ["the grant is for another case", { newGrant: grant({ caseId: "C7" }) }],
   ["the grant lacks the STATUS purpose", { newGrant: grant({ purposes: ["PUBLIC"] }) }],
+  ["the grant mixes PUBLIC and STATUS", { newGrant: grant({ purposes: ["PUBLIC", "STATUS"] }) }],
   ["the pair is not a listed attempt", { requests: [{ site: "VIDEO", requestId: "QV2" }] }],
   ["the listed attempt is on another site", { requests: [{ site: "SOCIAL", requestId: "QV1" }] }],
   ["the grant is for another site", { newGrant: grant({ sites: ["SOCIAL"] }) }],

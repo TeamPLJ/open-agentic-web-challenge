@@ -58,6 +58,16 @@ function saveSpy() {
   return { save, saves };
 }
 
+test("public reads reject a status grant even when it also names the public purpose", async () => {
+  const input = baseInput();
+  input.grantRecord.sites = ["VIDEO"];
+  input.grantRecord.purposes = ["ACCOUNT", "STATUS"];
+  input.grantRecord.requestIds = ["Q1"];
+  const { callRemote, calls } = remoteStub();
+  assert.deepEqual(await runRead(input, { callRemote }), { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+});
+
 // Fixed spec test (R08 issue body, case 1).
 
 test("1: a lookup inside the granted case, site and purpose returns args, remaining 4 and calls 1", async () => {

@@ -52,7 +52,7 @@ function meetsCommonConditions(input: PlanInput): boolean {
     if (input.manualRecheck && input.history !== "NOT_FOUND") return false;
   } else if (!sent || input.attempt?.purpose === "CANCEL") return false;
   if (newGrant.active !== true || newGrant.caseId !== input.caseId) return false;
-  if (!newGrant.purposes.includes("STATUS")) return false;
+  if (newGrant.purposes.length !== 1 || newGrant.purposes[0] !== "STATUS") return false;
   if (newGrant.sites.length !== 1 || newGrant.sites[0] !== site) return false;
   if (newGrant.requestIds.length !== 1 || newGrant.requestIds[0] !== requestId) return false;
   return !input.spent.includes(newGrant.grant);

@@ -24,7 +24,8 @@ const withdraw = process.argv.includes("--withdraw");
 const closed = withdraw || process.argv.includes("--closed");
 let alarmTime;
 const supplement = process.argv.includes("--supplement");
-const caseReport = process.argv.includes("--case-report");
+const caseWithdraw = process.argv.includes("--case-withdraw");
+const caseReport = caseWithdraw || process.argv.includes("--case-report");
 const delivery = caseReport || references || supplement || closed || lost || process.argv.includes("--report");
 const caseTargets = [
   { origin: weave, postId: "17", formId: "F1" },
@@ -175,7 +176,7 @@ async function forward(route) {
     }
     else {
       assert.equal(pathname, "/private/work/report");
-      const expected = caseReport ? caseTargets[reports.length] : caseTargets[1];
+      const expected = caseReport && !caseWithdraw ? caseTargets[reports.length] : caseTargets[1];
       assert.ok(expected, "Unexpected extra report");
       assert.equal(origin, expected.origin);
       assert.deepEqual(payload, { postId: expected.postId, formId: expected.formId, category: "NCII", requestId: payload.requestId });
@@ -743,6 +744,36 @@ async function runReports(page, click, social, video) {
     await first.getByText(/Form Y1 · NCII/).waitFor();
     assert.equal(await approve(second).count(), 0);
     assert.equal(reports.length, 0);
+    if (caseWithdraw) {
+      // Leave PROFILE/17 and VIDEO/52 unsent so both preparation controls remain available.
+      await approve(first).click();
+      const row = area.locator("[data-request]").filter({ hasText: "VIDEO/51" });
+      await row.getByText(/Receipt confirmed/).waitFor();
+      const enable = row.getByRole("button", { name: "Allow up to 3 checks, 15 seconds apart" });
+      const enabled = row.getByText("Automatic checks enabled for this number.");
+      await enable.click();
+      await enabled.waitFor();
+      await click("Withdraw Weave preparation");
+      await area.getByRole("button", { name: "Allow Weave preparation" }).waitFor();
+      assert.equal(await enabled.count(), 1);
+      const read = { path: "/private/work/status", id: reports[0].requestId };
+      assert.deepEqual(statusReads, [read]);
+      // Observe the next scheduled check on the wire, not just the enabled label.
+      await page.context().waitForEvent("response", { timeout: 23000, predicate: response =>
+        response.url() === frame + read.path && response.request().method() === "POST" });
+      await enabled.waitFor();
+      assert.deepEqual(statusReads, [read, read]);
+      await click("Withdraw Frame preparation");
+      await enable.waitFor();
+      assert.equal(await enabled.count(), 0);
+      assert.deepEqual(errors, []);
+      assert.equal(reports.length, 1);
+      assert.deepEqual(statusReads, [read, read]);
+      assert.equal(peers.get(weave).inbox.size, 0);
+      assert.equal(peers.get(frame).inbox.size, 1);
+      console.log("PASS Frame 51 automatic checks survive Weave withdrawal and stop on Frame withdrawal, no resends.");
+      return;
+    }
     await approve(profile).click();
     await area.locator("[data-request]").filter({ hasText: "PROFILE/17" }).getByText(/Receipt confirmed/).waitFor();
     assert.equal(reports.length, 1);

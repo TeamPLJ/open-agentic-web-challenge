@@ -33,6 +33,21 @@ test("only the public guide can accept a single empty-argument call, never a cas
   }
 });
 
+test("empty public guide arguments and provider IDs with dots or colons stay scoped", async () => {
+  const name = "get_desk_options";
+  for (const [id, args, ok] of [
+    ["call:0.1", "", true], ["call:0.1", " { } ", true],
+    ["call\n2", "", false], ["call:0.1", "null", false], ["call:0.1", "[]", false],
+    ["call:0.1", '{"site":"VIDEO"}', false], ["x".repeat(129), "", false],
+  ] as const) {
+    const one = { id, type: "function", function: { name, arguments: args } };
+    const { fetch } = fakeFetch(() => Response.json({ choices: [{ message: { tool_calls: [one] } }] }));
+    const actual = await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, undefined, undefined, name);
+    assert.deepEqual(actual, ok ? { reply: "", guideCall: id } : { state: "STOP", calls: 0 });
+    assert.deepEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), { state: "STOP", calls: 0 });
+  }
+});
+
 /** How a browser reports a response that CORS does not let the page read. */
 const corsFailure = () => {
   throw new TypeError("Failed to fetch");

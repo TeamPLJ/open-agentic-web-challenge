@@ -34,22 +34,24 @@ export async function checkByok(context, sites) {
     if (input === "Which sites can I check?") {
       assert.deepEqual(tools.map(t => t.function.name), ["get_desk_options"]);
       return handler.fulfill({ headers, json: { choices: [{ message: { content:null, tool_calls:[
-        {id:"opts_1", type:"function", function:{name:"get_desk_options", arguments:"{}"}}
+        {id:"opts:1.0", type:"function", function:{name:"get_desk_options", arguments:""}}
       ] } }] } });
     }
     if (messages.at(-1).role === "tool") {
       assert.equal(tools, undefined);
-      assert.equal(messages.at(-1).tool_call_id, "opts_1");
+      assert.equal(messages.at(-1).tool_call_id, "opts:1.0");
+      assert.equal(messages.at(-2).tool_calls[0].function.arguments, "{}");
       assert.deepEqual(JSON.parse(input).supported.map(site => site.name), ["Weave", "Frame"]);
       assert.doesNotMatch(input, /PROFILE\/17|VIDEO\/5|receipt|history/);
-      return handler.fulfill({ headers, json:{choices:[{ message:{content:"Weave and Frame."} }] } });
+      return handler.fulfill({ headers, json:{choices:[{ message:{content:"Choose `New case` [Weave and Frame]."} }] } });
     }
     const data = input.startsWith("{") ? JSON.parse(input) : {};
     calls.push(data);
     const reply = data.choices ? data.choices[0] : data.allowedRead ? data.allowedRead :
       data.status === "MATCH" ? { delegate: "Normalizer" } :
       calls.length === 1 ? { delegate: "Planner" } : { reply: "Start a new case." };
-    return handler.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(reply) } }] } });
+    const content = data.choices || data.allowedRead ? "```json\n" + JSON.stringify(reply) + "\n```" : JSON.stringify(reply);
+    return handler.fulfill({ headers, json: { choices: [{ message: { content } }] } });
   };
   await page.route(endpoint, route);
   try {
@@ -147,7 +149,7 @@ export async function checkByok(context, sites) {
     await verify(3);
     await page.fill('[data-testid="chat-input"]', "Which sites can I check?");
     await page.click('[data-testid="chat-run"]');
-    await page.locator('[data-testid="chat-reply"]').getByText("Weave and Frame.").waitFor();
+    await page.locator('[data-testid="chat-reply"]').getByText("Choose `New case` [Weave and Frame].").waitFor();
     await click("Withdraw Weave permission");
     await verify(2);
     const partial = await page.locator("#case-report").innerText();

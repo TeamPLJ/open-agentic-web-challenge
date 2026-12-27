@@ -100,7 +100,7 @@ export function checkBeforeSend(input: ReadInput): boolean {
 
   if (!Object.hasOwn(PUBLIC_ACTIONS, input.action)) return false;
   const rule = PUBLIC_ACTIONS[input.action]!;
-  if (!grant.purposes.includes(rule.purpose)) return false;
+  if (grant.purposes.includes("STATUS") || !grant.purposes.includes(rule.purpose)) return false;
   if (!sameKeys(input.args, rule.allowedArgs)) return false;
 
   if (input.action === pageTool) {

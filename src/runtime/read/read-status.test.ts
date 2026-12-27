@@ -79,6 +79,17 @@ test("5: a grant without the STATUS purpose returns STOP with calls 0", async ()
   assert.equal(calls.length, 0);
 });
 
+test("a mixed status grant cannot reach the status endpoint or spend a check", async () => {
+  const input = statusInput();
+  const { callRemote, calls } = remoteStub();
+  const tab = createStatusTab(1, []);
+  input.grantRecord.purposes = ["STATUS", "PUBLIC"];
+  assert.deepEqual(await runStatusRead(input, { callRemote }, tab), { state: "STOP", calls: 0 });
+  assert.equal(calls.length, 0);
+  input.grantRecord.purposes = ["STATUS"];
+  assert.equal((await runStatusRead(input, { callRemote }, tab)).calls, 1);
+});
+
 // A grant already in spent is never sent again (spec test 7).
 test("7: a grant already listed in spent returns STOP with calls 0", async () => {
   const { callRemote, calls } = remoteStub();
