@@ -10,12 +10,14 @@ import { checkAddress } from "../../address/check-address.ts";
 import { startInvestigation, type Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
-import { Device } from "../../investigation/device.ts";
+import { canRegister, photoDevice, photoPanel } from "./photo-panel.ts";
+import type { Device, Kind } from "../../investigation/device.ts";
 import { onEveryReset } from "../../write/reset-signal.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
-export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime): Panel {
+export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap,
+  runtime?: Runtime & { photoDevice?: Device }): Panel {
   return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
@@ -34,7 +36,11 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       if (!adult) denial.checked = false;
     }
     creation.addEventListener("change", updateDeclaration);
-    const device = new Device();
+    const device = runtime?.photoDevice ?? photoDevice();
+    const photoArea = document.createElement("div");
+    photoArea.id = "photo-checks";
+    element("#site-access").after(photoArea);
+    let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
     let report: LiveCase | undefined;
     let desk: ReturnType<typeof startInvestigation> | undefined;
@@ -60,7 +66,14 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     });
 
     // R04 answers RESET only for a real change: a first key or the same values again keep them.
-    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); links?.reset(); });
+    onEveryReset(() => session.resetSignal(), () => {
+      photos?.close();
+      photos = undefined;
+      lookup?.changeSettings();
+      restore?.stop();
+      protection?.reset();
+      links?.reset();
+    });
 
     function clearCapture() {
       reading?.abort();
@@ -73,6 +86,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     function discard() {
+      photos?.close();
+      photos = undefined;
       creation.value = "";
       updateDeclaration();
       clearCapture();
@@ -214,7 +229,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         addresses: addresses.value.split(/\r?\n/), captures }, key => {
           const session = sessions.get(key);
           return session && { ...session, ...owner };
-        }, network);
+        }, network, device);
       if ("state" in desk) {
         status.textContent = desk.state === "GUIDANCE" ? "This route is for adults in the US acting for themselves. No lookup started."
           : "Check your answers. No lookup started.";
@@ -236,13 +251,20 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection = undefined;
       links?.reset();
       report ??= liveCase(caseId, sessions);
-      const photos = data.has("copy") || data.has("face");
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report, photos);
+      const kinds: Kind[] = [];
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
-        desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
-        notes.push(label + (device.installed(kind) ? " check pending: reference material required."
-          : " check not performed: module unavailable."));
+        kinds.push(kind);
+        if (!canRegister(device, kind)) notes.push(label + " check not performed: module unavailable.");
+      }
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
+        () => session.resetSignal(), sessions, runtime, report, kinds.some(kind => canRegister(device, kind)));
+      if (kinds.length) {
+        const active = lookup;
+        photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
+          active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
+          status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
+        });
       }
       clearCapture();
       addresses.value = "";

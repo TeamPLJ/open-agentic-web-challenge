@@ -13,7 +13,7 @@ import { planNextAction, planPage, type Plan } from "../planner/plan-next-action
 import { validPage, type PageRequest } from "../../platform/public-page.ts";
 import type { BudgetInput } from "../../runtime/engine/check-budget.ts";
 import { expireAt, localChecks, retire, type Budget } from "./checks.ts";
-import type { Choice, Kind } from "./device.ts";
+import type { Choice, Device, Kind } from "./device.ts";
 import { bindIntake, invalid, type Clue, type Intake, type Site } from "./intake.ts";
 import { publicResponse } from "./public-response.ts";
 
@@ -93,21 +93,22 @@ function mergeFacts(history: History | undefined, post: PublicPost, order: numbe
 
 /** 'read' and 'receive' are desk/executor interfaces. Only plan, match proposals and a redacted
  * view may cross the Planner boundary. No public tool is called by this module. */
-export function startInvestigation(input: unknown, read: (site: Site) => Context | undefined, network?: DeskNetwork) {
+export function startInvestigation(input: unknown, read: (site: Site) => Context | undefined, network?: DeskNetwork, device?: Device) {
   const intake = bindIntake(input);
   if ("state" in intake) return intake;
   if (network ? !network.delegate(network.start, "Planner") : !standalone) return invalid;
-  return investigation(intake, read, network);
+  return investigation(intake, read, network, device);
 }
 
-function investigation(record: Intake, read: (site: Site) => Context | undefined, network?: DeskNetwork) {
+function investigation(record: Intake, read: (site: Site) => Context | undefined, network?: DeskNetwork, device?: Device) {
   const caseId = record.eligible.caseId;
   const sources = new Map<Site, Authority>();
   // Only the site and reason survive loss of access, never the target, reference or account.
   const gaps = new Map<Site, Gap>();
   const candidates = new Map<string, Candidate>();
   const plans = new WeakMap<PublicPlan, Ticket>();
-  const checks = localChecks(caseId, current, invalidate);
+  const checks = localChecks(caseId, current, invalidate, device);
+  const lifetime = new AbortController();
   let order = 0;
   let closed = false;
 
@@ -763,7 +764,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       const { account, session, expires } = context;
       return [{ site, account, session, expires, valid: () => stillCurrent(site, context) }];
     });
-    checks.request(kind, choice, bindings);
+    return checks.request(kind, choice, bindings);
   }
 
   function match(proposal: unknown, budget: Budget, receivePhoto?: ReceivePhoto) {
@@ -853,6 +854,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   function close() {
     closed = true;
+    lifetime.abort();
     for (const site of sources.keys()) withdraw(site);
     checks.close();
     gaps.clear();
@@ -874,5 +876,6 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     changedClue: (site: Site, ref: string) => live(site)?.outcomes.get(ref)?.reason === "CHANGED",
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
-    prepareCopy: checks.prepareCopy, revoke: checks.withdraw, close };
+    prepareCopy: checks.prepareCopy, prepareFaces: checks.prepareFaces,
+    revoke: checks.withdraw, closed: lifetime.signal, close };
 }

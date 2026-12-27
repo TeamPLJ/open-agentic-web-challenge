@@ -7,15 +7,15 @@ import { withdrawGrant } from "../revoke/withdraw-grant.ts";
 import { planNextAction } from "../planner/plan-next-action.ts";
 import { discardWork, nextPhoto, type Finding, type ReceivePhoto, type Work } from "./photographs.ts";
 import {
-  Device, usable, verdict, type Choice, type DeviceModule, type Kind, type LocalScope, type Receipt,
+  Device, usable, verdict, type Choice, type DeviceModule, type Kind, type LocalScope, type Progress, type Receipt,
 } from "./device.ts";
 
 export type Budget = Omit<BudgetInput, "remoteStep"> & { extendable?: (keyof Usage)[] };
 type Source = { site: string; account: string; session: string; expires: number; valid: () => boolean };
 type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
 type Permission = {
-  preparing?: boolean;
-  scope: LocalScope; face?: Map<string, FaceAccess>; owner?: DeviceModule;
+  lifetime: AbortController; preparing?: boolean; registered?: string; progress?: Progress;
+  scope: LocalScope; face?: Map<string, FaceAccess>; owner: DeviceModule;
   expiry?: { at: number; cancel: () => void };
 };
 type Done = "MATCH" | "NO_MATCH" | "NO_FACE";
@@ -56,12 +56,14 @@ export function retire(grant: Grant) {
 
 /** One instance per intake. A candidate id is issued once, by this tab. */
 export function localChecks(caseId: string, current: (ref: string) => Row | undefined,
-  invalidate: (candidate: string, kind: Kind) => void) {
-  const device = new Device();
+  invalidate: (candidate: string, kind: Kind) => void, device = new Device()) {
   const requested = new Set<Kind>();
   const waiting = new Map<Kind, "MATERIAL" | "NOT_READY">();
   const permissions = new Map<Kind, Permission>();
   const jobs = new Map<Kind, Map<string, Job>>([["COPY", new Map()], ["FACE_PAST", new Map()]]);
+  const unsubscribe = device.onChange(kind => {
+    if (permissions.has(kind) || waiting.has(kind)) unavailable(kind, device.installed(kind) ? "MATERIAL" : "NOT_READY");
+  });
 
   function drop(ref: string, kind: Kind) {
     const group = jobs.get(kind)!;
@@ -80,13 +82,14 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     old?.expiry?.cancel();
     for (const ref of jobs.get(kind)!.keys()) drop(ref, kind);
     if (!old) return;
+    old.lifetime.abort();
     for (const access of old.face?.values() ?? []) {
       access.cancel();
       retire(access.grant);
     }
     old.face?.clear();
     // Deny any further use before asking the core to stop outstanding work.
-    try { (old.owner ?? device.installed(kind))?.destroy({ ...old.scope }); } catch { /* remain revoked */ }
+    try { old.owner.destroy({ ...old.scope }); } catch { /* remain revoked */ }
   }
 
   // A lookup may be withdrawn independently. The original account and session must still be
@@ -116,16 +119,18 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.add(kind);
     if (choice?.consented !== true || (kind === "COPY" ? choice.source !== "COPY" :
       choice.source !== "SELF" || choice.direct !== true)) return;
-    if (!isExactText(choice.material)) {
+    const owner = device.installed(kind);
+    if (!owner || !isExactText(choice.material)) {
       // The user can choose the check before a module exists. A choice by itself is not a grant.
-      waiting.set(kind, device.installed(kind) ? "MATERIAL" : "NOT_READY");
+      waiting.set(kind, owner ? "MATERIAL" : "NOT_READY");
       return;
     }
     const scope = { caseId, grant: crypto.randomUUID(), material: choice.material, kind };
+    const lifetime = new AbortController();
     if (kind === "COPY") {
       // A tab-only copyScope belongs to the case and material. Each candidate must independently
       // pass current() for its own site. Losing a source cancels its jobs, not this consent.
-      permissions.set(kind, { scope });
+      permissions.set(kind, { scope, lifetime, owner });
     } else {
       const face = new Map<string, FaceAccess>();
       for (const { site, account, session, valid, expires } of sources) {
@@ -135,8 +140,21 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         if (!grant.active) continue;
         face.set(site, { grant, valid, cancel: expireAt(expires, refreshFace) });
       }
-      if (face.size) permissions.set(kind, { scope, face });
+      if (!face.size) return;
+      permissions.set(kind, { scope, face, lifetime, owner });
     }
+    return lifetime.signal;
+  }
+
+  function identity(receipt: Receipt) {
+    return JSON.stringify([receipt.revision, receipt.reference.ref, receipt.evaluation.modelVersion,
+      receipt.expiresAt, receipt.requiresSSCD, receipt.reference.case_id ?? receipt.reference.toolResults?.created.case_id]);
+  }
+
+  function setDeadline(permission: Permission, at: number) {
+    if (at >= (permission.expiry?.at ?? Infinity)) return;
+    permission.expiry?.cancel();
+    permission.expiry = { at, cancel: expireAt(at, () => unavailable(permission.scope.kind, "MATERIAL")) };
   }
 
   function inspect(kind: Kind, row: Row): Ready | Reason {
@@ -146,32 +164,24 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const permission = permissions.get(kind);
     if (!permission || (kind === "FACE_PAST" && !permission.face?.get(row.key[1])?.grant.active)) return "NO_CONSENT";
     const { scope } = permission;
+    if (permission.preparing) return "RUNNING";
     const deadline = permission.expiry?.at ?? Infinity;
     if (deadline <= Date.now()) return unavailable(kind, "MATERIAL");
     try {
       const module = device.installed(kind);
-      if (permission.owner && module !== permission.owner) {
-        return unavailable(kind, "NOT_READY");
-      }
-      if (!module) return "NOT_READY";
-      permission.owner = module;
+      if (module !== permission.owner) return unavailable(kind, "NOT_READY");
       const receipt = structuredClone(module.current({ ...scope }));
-      if (!receipt) return "MATERIAL";
+      if (!receipt) return permission.registered ? unavailable(kind, "MATERIAL") : "MATERIAL";
       const now = Date.now();
       if (deadline <= now || receipt.expiresAt <= now) return unavailable(kind, "MATERIAL");
-      if (!usable(scope, receipt, now)) return "NOT_READY";
-      // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
-      if (receipt.expiresAt < deadline) {
-        permission.expiry?.cancel();
-        permission.expiry = {
-          at: receipt.expiresAt, cancel: expireAt(receipt.expiresAt, () => unavailable(kind, "MATERIAL")),
-        };
+      if (!usable(scope, receipt, now) || (permission.registered && identity(receipt) !== permission.registered)) {
+        return unavailable(kind, "NOT_READY");
       }
-      const stamp = JSON.stringify([row.key, row.version, scope.grant, scope.material, receipt.revision,
-        receipt.reference.ref, receipt.evaluation.modelVersion, receipt.expiresAt, receipt.requiresSSCD,
-        receipt.reference.case_id ?? receipt.reference.toolResults?.created.case_id]);
+      // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
+      setDeadline(permission, receipt.expiresAt);
+      const stamp = JSON.stringify([row.key, row.version, scope.grant, scope.material, identity(receipt)]);
       return { module, receipt, stamp, permission };
-    } catch { return "UNKNOWN"; }
+    } catch { return permission.registered ? unavailable(kind, "NOT_READY") : "UNKNOWN"; }
   }
 
   function stage(ref: string, kind: Kind, budget: Budget): Reason | "PHOTO_BUDGET" | Job | (Ready & { row: Row }) {
@@ -225,6 +235,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         };
         if (module.photos && job.work) {
           if (!receive || !valid()) return;
+          state.permission.progress?.("COMPARE");
           const checked = await receive({ row: structuredClone(row), receipt: structuredClone(receipt),
             current: valid, signal, engine: module.photos, work: job.work });
           if (!valid()) {
@@ -252,6 +263,9 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         if (job.work && !job.paused) discardWork(job.work);
         job.failed = !job.result && !job.paused;
         resolve(job.result);
+        // A changed post cancels just this job, not the registered reference.
+        if (!state.permission.lifetime.signal.aborted && (!group.has(ref) || group.get(ref) === job))
+          state.permission.progress?.("READY");
       }
     })();
     return promise;
@@ -289,22 +303,44 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     return { state, performed, skipped };
   }
 
-  async function prepareCopy(bytes: Uint8Array) {
-    const permission = permissions.get("COPY");
-    let started = false;
+  async function prepare(kind: Kind, photos: Uint8Array[], progress?: Progress) {
+    const permission = permissions.get(kind);
+    const clear = () => { for (const photo of photos) photo.fill(0); };
+    let cancel: (() => void) | undefined;
+    let ready = false;
     try {
-      const module = device.installed("COPY");
-      if (!permission || permission.preparing || !module?.prepareCopy ||
-          (permission.owner && permission.owner !== module) || module.current({ ...permission.scope })) return false;
+      if (kind === "FACE_PAST") refreshFace();
+      const module = device.installed(kind);
+      if (!permission || permission !== permissions.get(kind) || permission.preparing || permission.registered ||
+          !module || module !== permission.owner || module.current({ ...permission.scope })) return false;
+      const { signal } = permission.lifetime;
       permission.preparing = true;
-      started = true;
-      permission.owner = module;
-      const prepared = await module.prepareCopy({ ...permission.scope }, bytes);
-      return prepared && permissions.get("COPY") === permission && device.installed("COPY") === module;
+      // A stalled worker must not keep the UI waiting for cancellation.
+      const stopped = new Promise<false>(resolve => {
+        cancel = () => { clear(); resolve(false); };
+        signal.addEventListener("abort", cancel, { once: true });
+      });
+      const scope = { ...permission.scope };
+      const work = kind === "COPY" ? module.prepareCopy?.(scope, photos[0], progress)
+        : photos.length >= 2 && module.prepareFaces?.(scope, photos, progress);
+      const prepared = await Promise.race([work, stopped]);
+      if (kind === "FACE_PAST") refreshFace();
+      if (prepared !== true || signal.aborted || device.installed(kind) !== module) return false;
+      const receipt = module.current({ ...permission.scope });
+      if (!receipt || !usable(permission.scope, receipt, Date.now()) || signal.aborted) return false;
+      permission.registered = identity(receipt);
+      permission.progress = progress;
+      setDeadline(permission, receipt.expiresAt);
+      ready = true;
+      return true;
     } catch { return false; }
     finally {
-      if (permission && started) permission.preparing = false;
-      bytes.fill(0);
+      if (permission && cancel) {
+        permission.lifetime.signal.removeEventListener("abort", cancel);
+        permission.preparing = false;
+        if (!ready && permissions.get(kind) === permission) unavailable(kind, "MATERIAL");
+      }
+      clear();
     }
   }
 
@@ -326,9 +362,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   function close() {
+    unsubscribe();
     for (const kind of requested) withdraw(kind);
     requested.clear();
   }
 
-  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent, prepareCopy };
+  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent,
+    prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),
+    prepareFaces: (photos: Uint8Array[], progress?: Progress) => prepare("FACE_PAST", photos, progress) };
 }

@@ -35,8 +35,25 @@ function harness(requiresSSCD = false, silent = false) {
     async compareCopy() { results.compare++; return { verdict: "MATCH", performed: ["pdq"], basis: "pdq" }; },
     dispose: () => { results.disposed++; if (!silent) resolve(false); },
   };
-  return { adapter: copyAdapter(core), results, resolve, started };
+  return { adapter: copyAdapter(core), results, resolve, started, core };
 }
+
+test("K01 reports tile counts only and rejects a completion flag in place of a tile promise", async () => {
+  const { adapter, core, results } = harness();
+  const original = core.prepareCopy;
+  core.prepareCopy = async (...args) => {
+    const prepared = await original(...args);
+    args[4]?.({ done: -1, total: 3 });
+    args[4]?.({ done: 1, total: 3 });
+    return { ...prepared, tiles_pending: true as unknown as Promise<boolean> };
+  };
+  const progress: unknown[] = [];
+  assert.equal(await adapter.prepareCopy(scope, source(), (...args) => progress.push(args)), false);
+  assert.deepEqual(progress, [["REGISTER"], ["TILES", 1, 3]]);
+  assert.equal(adapter.current(scope), undefined);
+  assert.equal(results.freed, 1);
+  assert.equal(results.disposed, 1);
+});
 
 test("a missing local SSCD model permits a verified PDQ clue but never a complete negative", async () => {
   const { adapter, resolve } = harness(true);
