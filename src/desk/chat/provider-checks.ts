@@ -23,3 +23,7 @@ export function providerNote(provider: string): string {
   if (hostname !== "anthropic.com" && !hostname.endsWith(".anthropic.com")) return "";
   return "Anthropic needs direct browser access to be allowed. Your organization's settings may block it.";
 }
+
+/** Add a pair only after a real browser call and reply have been verified. */
+export type ProviderPreset = Readonly<{ name: string; provider: string; model: string }>;
+export const verifiedPresets: readonly ProviderPreset[] = [];

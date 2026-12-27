@@ -1,9 +1,7 @@
 import { createDemoConnections } from "../../executor/demo-connections.ts";
 import { pageNetwork } from "../../executor/desk-network.ts";
-import { connectRouter } from "../connect-router.ts";
-import { canCallDirectly } from "../provider-checks.ts";
+import { createByokChat } from "../byok.ts";
 import { runAgent } from "../run-agent.ts";
-import { createChatSession } from "../session.ts";
 import { chatPanel } from "./chat-panel.ts";
 import { errorPanel } from "./error-panel.ts";
 import { lifecycle } from "./lifecycle.ts";
@@ -11,10 +9,9 @@ import { investigationPanel } from "./investigation-panel.ts";
 import { reportPanel } from "./report-panel.ts";
 import { settingsPanel } from "./settings-panel.ts";
 
-// No default endpoint is deployed, so there is none to use. `direct` is judged from the address
-// alone: whether the provider allows the call is not known until the first message.
-const configureModel = connectRouter({ defaultAvailable: false, direct: canCallDirectly });
-const session = createChatSession({ runAgent, configureModel });
+const chat = createByokChat(runAgent);
+const { session } = chat;
+
 function investigationScreen(connected: boolean) {
   if (connected) {
     const links = createDemoConnections();
@@ -32,7 +29,7 @@ if (network === null) {
   const end = document.querySelector<HTMLTimeElement>("#demo-end")!;
   end.textContent = new Date(end.dateTime).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" });
   const investigation = investigationScreen(!!network);
-  const draws = [chatPanel, errorPanel, settingsPanel, reportPanel, investigation, lifecycle]
+  const draws = [chatPanel, errorPanel, settingsPanel(chat), reportPanel, investigation, lifecycle]
     .map(panel => panel(session, redraw, network));
 
   function redraw(): void {

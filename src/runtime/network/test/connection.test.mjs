@@ -85,7 +85,7 @@ const deskFiles = (definition = virtualDeskDefinition()) => ({
 });
 
 describe("R01이 게시한 정의 → start와 available", () => {
-  test("게시용 DESK 매니페스트(llm_router·allowed_peers 포함)와 desk.network.json", async () => {
+  test("게시용 DESK 매니페스트(allowed_peers 포함)와 desk.network.json", async () => {
     const read = (name) => JSON.parse(readFileSync(new URL(`../../public/site/desk/${name}`, import.meta.url), "utf8"));
     const manifest = read("agent-manifest.json");
     const files = { "/agent-manifest.json": manifest, "/desk.network.json": read("desk.network.json") };

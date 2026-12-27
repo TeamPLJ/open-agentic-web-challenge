@@ -10,8 +10,8 @@ import { namesUser } from "./names-user.ts";
 export type RouterInput = {
   /** "DEFAULT" or "BYOK". Anything else stops. */
   mode: string;
-  /** Whether the default inference service was checked to be usable. */
-  defaultAvailable: boolean;
+  /** Only legacy callers opt in. The desk has no default inference service. */
+  defaultAvailable?: boolean;
   /** Whether a key is held for BYOK. */
   keyReady: boolean;
   provider: string;
@@ -40,7 +40,7 @@ export function decideModelRoute(input: RouterInput): RouterResult {
   }
   if (input.peerChange) return halt("STOP");
   // The visitor's own provider and key play no part on the default route.
-  if (mode === "DEFAULT") return defaultAvailable ? { route: "DEFAULT", ready: true } : halt("SETUP");
+  if (mode === "DEFAULT") return defaultAvailable === true ? { route: "DEFAULT", ready: true } : halt("SETUP");
   if (mode !== "BYOK" || namesUser(provider)) return halt("STOP");
   if (!keyReady || !direct || !provider.trim() || !model.trim()) return halt("SETUP");
   return { route: "BYOK", provider, model, ready: true };

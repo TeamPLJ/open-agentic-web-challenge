@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { settings, publicFiles, names } from "../scripts/sites.ts";
 import { bindingHost } from "./desk/address/check-address.ts";
@@ -17,6 +18,7 @@ test("B09 builds the three public lists, references and MCP endpoints from one t
       const manifest = files["agent-manifest.json"];
       const definition = files[manifest.networks[0].hocon];
       assert.doesNotMatch(JSON.stringify(files), /\.example|127\.0\.0\.1|localhost|publisher_funded/);
+      assert.doesNotMatch(JSON.stringify(files), /llm_router|llm_config|\/llm\b|authorization/i);
       assert.equal(manifest.networks[0].front_man, definition.tools[0].name);
       if (name === "DESK") {
         assert.deepEqual(manifest.allowed_peers, peers);
@@ -24,6 +26,11 @@ test("B09 builds the three public lists, references and MCP endpoints from one t
       } else assert.equal(definition.tools[0].tools[0].url, row.origin + "/mcp");
     }
   }
+});
+
+test("the source manifest offers no fictitious publisher router or visitor settings", () => {
+  const source = JSON.parse(readFileSync(new URL("runtime/public/site/desk/agent-manifest.json", import.meta.url), "utf8"));
+  assert.deepEqual(Object.keys(source).sort(), ["allowed_peers", "networks"]);
 });
 
 test("B09 deploy rejects untrusted input without echoing it", () => {
