@@ -460,7 +460,15 @@ export function createPublicLookup(desk: Desk, options: Options) {
       const name = job.plan.purpose === "ACCOUNT" ? "lookup_profile" : "get_post_public";
       if (!connection.available.includes(name)) return failure(job, "UNSUPPORTED");
       project(job);
-      const chosen = await select(bound, options.propose, connection);
+      let chosen;
+      try { chosen = await select(bound, options.propose, connection); }
+      catch (error) {
+        if (error instanceof Blocked || error instanceof PeerError || !bound.ready()) throw error;
+        // A failed provider selection has no ambiguous MCP outcome. Remove only
+        // the unsent proposal, leaving accepted evidence and other sites usable.
+        refuse(job);
+        return { ...held, plannerFailed: true } as const;
+      }
       if (!bound.ready()) return refuse(job);
       if ("code" in chosen) {
         if (chosen.code === "OVER_BUDGET") return pause(job, { state: "OVER_BUDGET", limit: "remote" });
@@ -533,11 +541,18 @@ export function createPublicLookup(desk: Desk, options: Options) {
           (status === "MATCH" || status === "CHANGED" || status === "EMPTY")) {
         const count = reply.state === "MATCH" && "rows" in reply ? reply.rows.length : 0;
         try {
-          await ledger.run(channel.signal, () => bounded(channel.signal, ledger, signal => {
-            if (!live(channel)) throw new PeerError("WITHDRAWN");
-            ledger.internal("planning");
-            return review({ site: channel.site, status, count }, signal);
-          }));
+          await ledger.run(channel.signal, () => {
+            // Keep at least half the remaining runtime available for review and
+            // submission, even if the optional final model response stalls.
+            const ms = Math.min(15_000, Math.floor(ledger.remainingMs() / 2));
+            if (!ms) throw new PeerError("WITHDRAWN");
+            const lifetime = AbortSignal.any([channel.signal, AbortSignal.timeout(ms)]);
+            return bounded(lifetime, ledger, signal => {
+              if (!live(channel)) throw new PeerError("WITHDRAWN");
+              ledger.internal("planning");
+              return review({ site: channel.site, status, count }, signal);
+            }, false);
+          });
           if (!live(channel)) return held;
         } catch {
           return { ...held, plannerFailed: true } as const;
@@ -740,7 +755,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   // One R05 proposal at a time. A resumed job already has a choice and never pays
   // for a second planner call. Only this redacted view is passed to the planner.
-  async function step(choose: (context: ReturnType<typeof view>, signal: AbortSignal) => Promise<unknown>) {
+  async function step(choose?: (context: ReturnType<typeof view>, signal: AbortSignal) => Promise<unknown>) {
     if (closed || planning || unresolved()) return held;
     if (concluding) return progress();
     if (continuation()) return { state: "CONTINUE" } as const;
@@ -750,6 +765,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
       const { kind, candidateRef } = picture.check;
       await match({ kind, candidateRef });
       return { state: "REPLAN" } as const;
+    }
+    if (!choose) {
+      // Without provider consent only follow the executor's own page cursor or photo queue.
+      const page = pendingPages()[0];
+      return page ? list(page.site) : stop;
     }
     const queued = unfinished().pending.find(job => job.status === "NEW");
     if (queued) return plannedRun(queued.handle);
@@ -902,6 +922,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
   return { refreshVideo, reportContext, approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
     // Public pagination uses an executor-owned cursor and needs no model proposal.
     nextList: () => pendingPages()[0]?.site,
+    hasPhotoCheck: () => !!pendingPhoto(),
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

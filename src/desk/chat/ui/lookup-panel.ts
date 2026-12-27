@@ -216,7 +216,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const item = reads.continuation();
     // A paused plan is not a request for more allowance. Reuse the live
     // permissions and recheck them on click, including after a site is lost.
-    if ((model || reads.nextList()) && !running && report.state === "REPLAN" && !item) {
+    if ((model || reads.hasPhotoCheck() || reads.nextList()) && !running && report.state === "REPLAN" && !item) {
       if (!message) notes.push("Investigation paused. You can resume the remaining checks.");
       area.append(button("Resume investigation", () => {
         if (ended || running || reads.progress().state !== "REPLAN") return draw();
@@ -271,9 +271,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         }
       }
       while (valid() && reads.progress().state === "REPLAN") {
-        const page = model ? undefined : reads.nextList();
-        const step = model ? reads.step(model) : page && reads.list(page);
-        if (!step) break;
+        const photo = !model && reads.hasPhotoCheck();
+        const page = model || photo ? undefined : reads.nextList();
+        if (!model && !photo && !page) break;
+        const step = reads.step(model);
         draw();
         const reply = await step;
         if (!valid()) break;
