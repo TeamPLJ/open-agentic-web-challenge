@@ -5,7 +5,7 @@ import type { SiteWindow } from "../drafting/preview.ts";
 import type { Context } from "../investigation/investigation.ts";
 
 export type StatusLogin = Omit<Context, "caseId" | "person">;
-export type LoginMap = ReadonlyMap<Site, StatusLogin>;
+export type LoginMap = Pick<ReadonlyMap<Site, StatusLogin>, "get" | "has">;
 
 // No private status tool on public MCP. Only consult the approved site's public definition.
 type Prepare = (stage: "manifest" | "definition") => boolean;

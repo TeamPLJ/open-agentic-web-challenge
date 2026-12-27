@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 
+import { defaultEnd } from "../src/platform/worker/routing.ts";
 import { names, publicFiles, settings } from "./sites.ts";
 
 const flag = process.argv[2];
@@ -16,7 +17,11 @@ if (!out || flag === "--production" && !/^dist\/release-[a-zA-Z0-9]+\/desk\/publ
   throw Error("INVALID_BUILD_DIRECTORY");
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", "tsconfig.chat.json", "--removeComments", "--outDir", out], { stdio: "inherit" });
-for (const file of ["index.html", "chat.css"]) copyFileSync(`src/desk/chat/ui/${file}`, out + "/" + file);
+copyFileSync("src/desk/chat/ui/chat.css", out + "/chat.css");
+const end = process.env.DEMO_END_AT ?? defaultEnd;
+if (!end.endsWith("Z") || !Number.isSafeInteger(Date.parse(end))) throw Error("INVALID_DEMO_END_AT");
+const html = readFileSync("src/desk/chat/ui/index.html", "utf8");
+writeFileSync(out + "/index.html", html.replace("DEMO_CUTOFF", new Date(end).toISOString()));
 // Use the package's browser implementation with a module-local export object.
 const resolve = createRequire(import.meta.url).resolve;
 const codec = ["decoder", "encoder"].map(name =>

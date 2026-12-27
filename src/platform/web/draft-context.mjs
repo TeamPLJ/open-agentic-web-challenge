@@ -2,19 +2,22 @@ import { compatible } from './write-version.mjs'
 import { protection } from './protection.mjs'
 import { prepareReference } from './reference-context.mjs'
 import { checkView, demoAccounts } from './view.mjs'
-import { localPath } from './session.mjs'
+import { localPath, watchDesk } from './session.mjs'
 import { deskOrigin } from './desk-origin.mjs'
 
 // Only the opener at the configured origin may request a single logical preview.
 // The local session label is not a cookie. It changes with the login or role.
-export function watchDrafts(current) {
+export function watchDrafts(read, stream) {
   const site = document.body.dataset.site
+  const connection = watchDesk(deskOrigin, site, read, stream, demoAccounts)
+  const current = () => connection.allowed() ? read() : undefined
   const pending = new Map()
   const seen = new Set()
   const valid = (state, entry) => state?.role === 'VIEWER' && state.epoch === entry.epoch &&
     state.alias === entry.alias && state.posts.some(p => p.service === entry.service &&
       p.postId === entry.postId && p.version === entry.version && p.previewRef === entry.previewRef)
   function invalidate(state) {
+    connection.update(state)
     for (const [id, item] of pending) {
       if (valid(state, item)) continue
       item.port.postMessage({ type: 'expired', id })
@@ -25,7 +28,7 @@ export function watchDrafts(current) {
   window.addEventListener('pagehide', () => invalidate())
   window.addEventListener('message', async event => {
     const x = compatible(event.data, deskOrigin.startsWith('https://'))
-    if (!x) return
+    if (!x || !connection.allowed()) return
     if (x?.type === 'protection' && deskOrigin && window.opener && event.source === window.opener &&
         event.origin === deskOrigin && event.ports.length === 1 && x.site === site &&
         typeof x.id === 'string' && /^[a-f0-9-]{36}$/.test(x.id) && Object.keys(x).length === 6 &&

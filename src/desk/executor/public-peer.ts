@@ -5,6 +5,9 @@ import { changesModel, createPeerSession } from "../../runtime/peer/session.mjs"
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
 import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../platform/public-page.ts";
 
+export type DemoView = Readonly<{ site: Site; origin: string; view: string; expiresAt: number }>;
+export type DemoViewReader = (site: Site) => DemoView | undefined;
+
 export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | "PAGE_REJECTED" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
@@ -177,7 +180,8 @@ export async function bounded<T>(lifetime: AbortSignal, ledger: ReadLedger,
 /** One peer belongs to one live D05 authority. The approved origin is the only
  * source of addresses. Returned URLs and tool names never decide where to send. */
 export function createPublicPeer(site: Site, origin: string, signal: AbortSignal, ledger: ReadLedger,
-  authorized: () => boolean, canStart: () => boolean) {
+  authorized: () => boolean, canStart: () => boolean, demoView?: DemoViewReader,
+  onViewRejected?: (site: Site) => void) {
   const definition = approvedDefinition(site, origin, signal);
   const delegate = origin + "/" + site;
   const mcpUrl = origin + "/mcp";
@@ -186,8 +190,20 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   let completed = 0;
   let preparing: Promise<void> | undefined;
 
+  // Anonymous tool inspection explicitly omits the reader. A supplied reader must
+  // keep returning the same live capability for the whole delegation.
+  let pinned = structuredClone(demoView?.(site));
+  function authorizedView() {
+    if (!demoView) return true;
+    const live = demoView(site);
+    return !!live && !!pinned && live.site === site && live.origin === origin &&
+      live.view === pinned.view && live.expiresAt === pinned.expiresAt &&
+      Number.isSafeInteger(live.expiresAt) && live.expiresAt > Date.now() &&
+      typeof live.view === "string" && /^view_[A-Za-z0-9_-]{43}$/.test(live.view);
+  }
+
   function check() {
-    if (!definition.active() || !authorized()) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
+    if (!definition.active() || !authorized() || !authorizedView()) throw new PeerError("WITHDRAWN", "This site’s permission is no longer active.");
   }
 
   async function exchange(phase: Setup | "tools/call", url: string, body?: string) {
@@ -200,6 +216,10 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       let pending!: Promise<Response>;
       const send = () => {
         check();
+        if (body && demoView) {
+          if (url !== mcpUrl) throw invalid();
+          init.headers = { ...init.headers, "X-Demo-View": pinned!.view };
+        }
         pending = fetch(url, init);
         if (body) ledger.transfer(new TextEncoder().encode(body).length, 0);
       };
@@ -210,6 +230,12 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
       }
       const response = await pending;
       const checked = checkResponse(response, url, init.mode);
+      check();
+      if (body && demoView && [401, 403, 410].includes(response.status)) {
+        pinned = undefined;
+        onViewRejected?.(site);
+        throw new PeerError("WITHDRAWN");
+      }
       if (response.status === 429) throw new PeerError("RATE_LIMIT", "This site has limited requests. Try again later.");
       if (response.status === 403) throw new PeerError("SITE_DENIED", "This site declined the request.");
       const notification = phase === "notifications/initialized";
@@ -272,7 +298,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
 
   // Only invoked inside runWithdrawableRead's synchronous send callback.
   function accepts(name: string, args: Record<string, unknown>) {
-    if (!known(name) || !available?.includes(name) || !definition.active() || !authorized()) return false;
+    if (!known(name) || !available?.includes(name) || !definition.active() || !authorized() || !authorizedView()) return false;
     if (name === pageTool) return pageRequest(args);
     return name === "lookup_profile" ? exact(args, ["alias"]) && validAlias(args.alias) :
       exact(args, ["service", "postId"]) && serviceAt(site, args.service) && validId(args.postId);
@@ -292,6 +318,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     next: (): Setup | "tools/call" => phases[completed] ?? "tools/call",
     discard: (settings: boolean) => {
       definition.discard(settings);
+      pinned = undefined;
       agent = available = undefined;
       completed = 0;
     } };

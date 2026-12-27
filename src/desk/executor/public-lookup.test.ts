@@ -16,6 +16,7 @@ import { createChatSession } from "../chat/session.ts";
 import { draftBook } from "../drafting/book.ts";
 import { onEveryReset } from "../write/reset-signal.ts";
 import { localLimits, type Limits } from "./read-ledger.ts";
+import type { DemoViewReader } from "./public-peer.ts";
 import type { Propose } from "./bound-read.ts";
 
 const video = siteOrigin("VIDEO");
@@ -50,6 +51,7 @@ function received(url: string, body: unknown, status = 200) {
 // In tests only, route the two D04 fixture names to ephemeral loopback servers.
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
+  demoView?: DemoViewReader;
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
   markers?: string[]; onPeerChange?: () => void; impersonation?: boolean; statement?: Record<string, unknown>;
 } = {}) {
@@ -109,7 +111,7 @@ async function open(t: TestContext, options: {
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
   const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool,
-    config: options.config, privateMarkers: options.markers, onPeerChange: options.onPeerChange });
+    demoView: options.demoView, config: options.config, privateMarkers: options.markers, onPeerChange: options.onPeerChange });
   const { request, run } = deskReads;
   const allow = (site: Site) => deskReads.approve(site, siteOrigin(site), consent);
   const clues = (site: Site) => deskReads.view().clues.filter(c => c.site === site)
@@ -1792,4 +1794,41 @@ test("R04's RESET discards a prepared report: neither it nor its approval can be
   assert.notEqual(next.draft!.requestId, old.draft!.requestId);
   assert.equal(book.approve(old.ref, old.draft!, old.answerVersion!), undefined);
   assert.ok(book.approve(next.ref, next.draft!, next.answerVersion!));
+});
+
+test("personalized DESK routes each site separately and keeps a missing site out of the planner", async t => {
+  const tokens = { SOCIAL: "view_" + "a".repeat(43), VIDEO: "view_" + "b".repeat(43) };
+  const expiresAt = Date.now() + 60000;
+  const ready = new Set<Site>(["VIDEO"]);
+  const { reads, contexts, calls, clues, perform, allow, desk } = await open(t, {
+    addresses: [social + "/PROFILE/17", video + "/VIDEO/51"],
+    demoView: site => ready.has(site) ? { site, origin: siteOrigin(site), view: tokens[site], expiresAt } : undefined,
+    propose(input, signal) {
+      assert.ok(!JSON.stringify(input).includes("view_"));
+      return exactTool(input, signal);
+    },
+  });
+  const weave = contexts.get("SOCIAL")!;
+  contexts.delete("SOCIAL");
+  assert.ok(!allow("SOCIAL"));
+  assert.ok(allow("VIDEO"));
+  assert.equal(clues("SOCIAL").length, 0);
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.ok(calls.every(c => c.site === "VIDEO"));
+  contexts.set("SOCIAL", weave);
+  ready.add("SOCIAL");
+  assert.ok(reads.approve("SOCIAL", social, explore));
+  assert.equal(reads.nextList(), "SOCIAL");
+  assert.equal((await reads.list("SOCIAL")).state, "MATCH");
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  assert.ok(!JSON.stringify([reads.view(), reads.report(), reads.progress()]).includes("view_"));
+  for (const { site, init, body } of calls) {
+    assert.equal(init.credentials, "omit");
+    assert.equal(new Headers(init.headers).get("X-Demo-View"), body ? tokens[site] : null);
+    assert.ok(!String(init.body).includes("view_"));
+  }
+  contexts.delete("VIDEO");
+  assert.equal(desk.publicScope("VIDEO"), undefined);
+  assert.ok(reads.view().candidates.every(c => c.site === "SOCIAL"));
+  assert.equal(desk.publicScope("SOCIAL"), "LIST");
 });

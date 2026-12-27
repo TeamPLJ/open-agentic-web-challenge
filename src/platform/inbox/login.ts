@@ -13,8 +13,10 @@ type Scope =
 export const verifier = (value: string) => createHash('sha256').update(value).digest('hex')
 
 // A live HTTP context supplies the same server-side session label after eviction.
-// It is never copied into the snapshot. Only previously issued verifiers authorize
-// a POST. A direct caller without a label may still present any live prior tag.
+// The enclosing login record preserves stream + epoch. With the saved salt
+// they reproduce a tag, so treat that record as sensitive. A POST also
+// requires the current login cookie and a matching issued verifier.
+// A direct caller without a label may still present any live prior tag.
 class Login {
   readonly identity: Session['identity']
   readonly epoch: number

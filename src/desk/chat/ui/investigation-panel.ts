@@ -7,7 +7,7 @@ import { decideRoute } from "../../start/decide-route.ts";
 import { readCapture, type OpenCapture } from "../../capture/read-capture.ts";
 import { builtPaths, recognizeText } from "../../capture/recognize-text.ts";
 import { checkAddress } from "../../address/check-address.ts";
-import { startInvestigation, type Consent, type Context } from "../../investigation/investigation.ts";
+import { startInvestigation, type Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
 import { Device } from "../../investigation/device.ts";
@@ -15,7 +15,7 @@ import { onEveryReset } from "../../write/reset-signal.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
-export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "caseId" | "person">>, runtime?: Runtime): Panel {
+export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime): Panel {
   return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
@@ -53,8 +53,14 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
     };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
+    const links = runtime?.links;
+    links?.subscribe((site, state) => {
+      if (state === "ended") protection?.lost(site);
+      report?.refresh();
+    });
+
     // R04 answers RESET only for a real change: a first key or the same values again keep them.
-    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); });
+    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); links?.reset(); });
 
     function clearCapture() {
       reading?.abort();
@@ -77,6 +83,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       restore = undefined;
       lookup?.end();
       lookup = undefined;
+      links?.reset();
       desk = undefined;
       report?.close();
       report = undefined;
@@ -94,7 +101,7 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
       manage.disabled = route.route === "RESTORE";
-      if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow);
+      if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow, links);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
         return;
@@ -227,8 +234,10 @@ export function investigationPanel(sessions: ReadonlyMap<Site, Omit<Context, "ca
       }
       protection?.close();
       protection = undefined;
+      links?.reset();
       report ??= liveCase(caseId, sessions);
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report);
+      const photos = data.has("copy") || data.has("face");
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report, photos);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });

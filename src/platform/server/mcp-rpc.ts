@@ -15,10 +15,11 @@ export type McpOptions = {
   prepare: (name: unknown, args: unknown) => ((rows: Row[]) => Outcome) | undefined
 }
 
-export async function mcp(req: Req, res: Res, { origin, desk, db }: Context, options: McpOptions, tools: unknown[]) {
+export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Context, options: McpOptions, tools: unknown[]) {
   const source = req.headers.origin
   if (source !== undefined && source !== origin && (!desk || source !== desk)) return fail(res, 403)
-  res.setHeader('Vary', 'Origin')
+  res.setHeader('Vary', current ? 'Origin, X-Demo-View' : 'Origin')
+  res.setHeader('Cache-Control', 'no-store')
   if (source) {
     res.setHeader('Access-Control-Allow-Origin', source)
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
@@ -42,6 +43,7 @@ export async function mcp(req: Req, res: Res, { origin, desk, db }: Context, opt
   } catch {
     return error(null, -32700, 'Parse error', 400)
   }
+  if (current && !current()) return fail(res, 403)
   if (!record(request) || request.jsonrpc !== '2.0' || typeof request.method !== 'string')
     return error(null, -32600, 'Invalid request', 400)
   const { id, method, params } = request
@@ -82,6 +84,7 @@ export async function mcp(req: Req, res: Res, { origin, desk, db }: Context, opt
   } catch {
     value = { code: 'LOOKUP_FAILED' }
   }
+  if (current && !current()) return fail(res, 403)
   return answer({
     content: [{ type: 'text', text: JSON.stringify(value) }],
     structuredContent: value,

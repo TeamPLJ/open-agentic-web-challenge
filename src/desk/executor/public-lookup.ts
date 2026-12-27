@@ -14,7 +14,7 @@ import type { Consent, PublicPlan } from "../investigation/investigation.ts";
 import { replanAfterFailure } from "../replan/replan-after-failure.ts";
 import type { Binding } from "./action-binding.ts";
 import { dispatch, select, type Attempt, type Desk, type Peer, type Propose } from "./bound-read.ts";
-import { bounded, createPublicPeer, PeerError } from "./public-peer.ts";
+import { bounded, createPublicPeer, PeerError, type DemoViewReader } from "./public-peer.ts";
 import { Blocked, createReadLedger, localLimits, type Extension, type Limits, type ReadLedger } from "./read-ledger.ts";
 
 type Channel = {
@@ -33,6 +33,8 @@ type Offer = { change: Extension; site: Site; next: string; completed: string[];
 type Options = {
   propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
   photoScope?: ScopeReader;
+  demoView?: DemoViewReader;
+  onViewRejected?: (site: Site) => void;
   /** A peer's public file named a model setting. The owner of the settings passes it to R04. */
   onPeerChange?: () => void;
 };
@@ -129,14 +131,15 @@ export function createPublicLookup(desk: Desk, options: Options) {
     desk.authorize(site, consent);
     const access = desk.access(site);
     if (!access || access.context.origin !== origin) return false;
-    if (tabId && access.context.tab !== tabId) {
+    if ((options.demoView && !options.demoView(site)) || (tabId && access.context.tab !== tabId)) {
       withdraw(site);
       return false;
     }
     tabId = access.context.tab;
     const { signal } = access;
     const grant = access.grant.grant;
-    const peer = createPublicPeer(site, origin, signal, ledger, () => !!live(channel), () => permitted(channel));
+    const peer = createPublicPeer(site, origin, signal, ledger, () => !!live(channel), () => permitted(channel),
+      options.demoView, options.onViewRejected);
     const channel: Channel = { site, grant, signal, peer, latest: new Map(), tried: new Set() };
     if (!ledger.allows(site)) {
       channel.blocked = "RATE_LIMIT";
@@ -875,6 +878,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   return { refreshVideo, reportContext, approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
+    // Public pagination uses an executor-owned cursor and needs no model proposal.
+    nextList: () => pendingPages()[0]?.site,
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

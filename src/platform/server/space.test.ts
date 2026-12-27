@@ -105,3 +105,71 @@ test('SQLite restart keeps the original tag and expiry job. At the end only clea
   for (const table of ['spaces', 'jobs']) assert.equal(db.prepare('SELECT * FROM ' + table).all().length, 0)
   db.close()
 })
+
+test('demo views are site, purpose, login and epoch scoped, including the expiry instant', t => {
+  let time = 1_000
+  const start = (site: 'VIDEO' | 'SOCIAL') => spaces(site, 'https://desk.example', undefined,
+    { now: () => time, endAt: 500_000 })
+  const video = start('VIDEO'), social = start('SOCIAL')
+  t.after(() => { video.close(); social.close() })
+  const a = video.create()!.space, b = video.create()!.space
+  const grant = video.issueView(a)!
+  assert.equal(video.lookup(grant.view), a)
+  assert.equal(social.lookup(grant.view), undefined)
+  assert.equal(video.comparison(grant.view), undefined)
+  assert.equal(video.lookup(video.authorize(a)!.scope), undefined)
+  time = grant.expiresAt
+  assert.equal(video.lookup(grant.view), undefined)
+  const v = video.issueView(a)!.view
+  a.session.epoch++
+  assert.equal(video.lookup(v), undefined)
+  const next = video.issueView(a)!.view
+  video.logout(a)
+  assert.equal(video.lookup(next), undefined)
+  assert.equal(video.issueView(a), undefined)
+  video.signIn(a)
+  const last = video.issueView(a)!.view, peer = video.issueView(b)!
+  video.reset(a)
+  assert.equal(video.lookup(last), undefined)
+  assert.equal(video.lookup(peer.view), b)
+  assert.equal(peer.expiresAt, 500_000)
+  time = 500_000
+  assert.equal(video.lookup(peer.view), undefined)
+})
+
+test('U1 registrations, notice delivery, holds, timer events and cleanup never cross spaces', async t => {
+  let clock = 5_000
+  const store = spaces('SOCIAL', '', attachInbox, { now: () => clock, endAt: 1_000_000 })
+  t.after(store.close)
+  const a = store.create()!.space, b = store.create()!.space
+  const events = [0,0]
+  const enroll = async (s: Space, i: number) => {
+    s.watchers.add({ write() { events[i]++ }, end() {} } as unknown as import('./http.ts').Res)
+    const input = { kind: 'PROTECT', ref: 'T1', requestId: 'QP' }
+    const ref = (await request(s, 'protect', input, (await request(s, 'protect-context')).tag)).result.registration
+    assert.ok(ref)
+    const status = (await request(s,'status-context')).tag
+    const tag = (await request(s,'cancel-context',{requestId:'QP'},status)).tag
+    return { ref, tag, claim: async () => (await request(s,'notice-claim',{ref},tag)).result.events }
+  }
+  const first = await enroll(a,0)
+  assert.deepEqual(b.route!.inbox.myRegistrations(b.session)?.rows, [])
+  const other = await enroll(b,1)
+  assert.ok(a.db.publish({identity:'AUTHOR',epoch:1},{service:'PHOTO',postId:'20'}))
+  assert.equal((await first.claim()).length,1)
+  assert.deepEqual(await other.claim(),[])
+  const pair = {ref:first.ref,requestId:'QC'}
+  const hold = await request(a,'cancel-reservation',pair,first.tag)
+  assert.equal(hold.status,200)
+  assert.equal(a.route!.inbox.cancelContext(a.session,'QP')?.view.pending,true)
+  assert.equal(b.route!.inbox.cancelContext(b.session,'QP')?.view.pending,false)
+  store.save(a)
+  store.save(b)
+  clock += 125_000
+  store.runDue()
+  assert.deepEqual(events,[1,0])
+  store.reset(a)
+  assert.equal(store.valid(b),true)
+  assert.equal(b.route!.inbox.myRegistrations(b.session)?.rows.length,1)
+  assert.deepEqual(events,[1,0])
+})

@@ -1,5 +1,6 @@
 import { Buffer } from 'node:buffer'
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
+import { digest } from '../compare/manifest.ts'
 import type { Env } from './transport.ts'
 
 const spaceCookie = '__Secure-plj-space='
@@ -45,28 +46,38 @@ export function clearCookies(headers: Headers, both: boolean) {
     headers.append('Set-Cookie', name + attributes + '; Max-Age=0')
 }
 
-// Keep the existing 32-byte scope. The 96-bit address alone grants nothing.
-// The DO additionally checks issuance, consent and login epoch in memory.
-export function issueScope(env: Env, id: string, expires: number) {
+// Compact routing proof. The address alone grants nothing. The DO also
+// checks the digest against grants of the current login and role epoch.
+export type Purpose = 'compare' | 'view'
+export type Grant = { purpose: Purpose; hash: string; expires: number }
+export function issueScope(env: Env, id: string, expires: number, purpose: Purpose) {
+  // 12-byte address, 4-byte UTC deadline in seconds, 4 random bytes,
+  // then a 12-byte MAC. Several tabs may share the same login deadline.
   const payload = randomBytes(20)
   Buffer.from(id, 'base64url').copy(payload)
-  payload.writeUIntBE(expires, 12, 6)
-  const tag = mac(env, 'compare', payload.toString('base64url')).subarray(0, 12)
-  return 'cmp_' + Buffer.concat([payload, tag]).toString('base64url')
+  payload.writeUInt32BE(expires / 1000, 12)
+  const tag = mac(env, purpose, payload.toString('base64url')).subarray(0, 12)
+  return (purpose === 'compare' ? 'cmp_' : 'view_') + Buffer.concat([payload, tag]).toString('base64url')
 }
 
-export type Access = { id: string; create?: boolean; login?: string; compareUntil?: number }
+export type Access = { id: string; create?: boolean; login?: string; grant?: Grant }
 export function address(request: Request, env: Env, path: string): Access | number {
   if (Date.now() >= endAt(env)) return 410
   const headers = request.headers
-  if (path.startsWith('/compare/')) {
-    const raw = headers.get('x-compare-scope')!.slice(4)
+  if (path === '/mcp' || path.startsWith('/compare/')) {
+    const view = path === '/mcp'
+    const purpose = view ? 'view' : 'compare'
+    const token = headers.get(view ? 'x-demo-view' : 'x-compare-scope') ?? ''
+    if (request.method !== 'POST' || headers.get('origin') !== env.DESK_ORIGIN ||
+        headers.has('cookie') || headers.has('authorization') || headers.has(view ? 'x-compare-scope' : 'x-demo-view') ||
+        !(view ? /^view_[\w-]{43}$/ : /^cmp_[\w-]{43}$/).test(token)) return 403
+    const raw = token.slice(view ? 5 : 4)
     const value = Buffer.from(raw, 'base64url')
     if (value.length !== 32 || value.toString('base64url') !== raw) return 403
-    const tag = mac(env, 'compare', value.subarray(0, 20).toString('base64url')).subarray(0, 12)
-    const compareUntil = value.readUIntBE(12, 6)
-    if (!timingSafeEqual(tag, value.subarray(20)) || compareUntil <= Date.now()) return 403
-    return { id: value.subarray(0, 12).toString('base64url'), compareUntil }
+    const tag = mac(env, purpose, value.subarray(0, 20).toString('base64url')).subarray(0, 12)
+    const expires = value.readUInt32BE(12) * 1000
+    if (!timingSafeEqual(tag, value.subarray(20)) || expires <= Date.now()) return 403
+    return { id: value.subarray(0, 12).toString('base64url'), grant: { purpose, expires, hash: digest(token) } }
   }
 
   const pairs = headers.get('cookie')?.split(/;\s*/) ?? []

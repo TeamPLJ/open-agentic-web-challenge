@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { createLinks, openSite } from "./local-flow.mjs";
 import assert from "node:assert/strict";
 
 async function account(page, action) {
@@ -69,6 +71,17 @@ export async function checkSpaces(browser, sites) {
           return page;
         };
         const [first, same, other] = await Promise.all([open(a),open(a),open(b)]);
+        if (issued) {
+          await first.locator("[data-act=compose]:visible").first().click();
+          await first.locator("dialog [data-act=become]").click();
+          await same.locator("#root[data-alias=demo]").waitFor();
+          await first.locator("dialog[open] [data-act=swap]").waitFor();
+          await first.keyboard.press("Escape");
+          await switchRole(first,"VIEWER");
+          await first.locator('[data-act=accounts]:focus').waitFor();
+          await first.locator("#toast.show").filter({hasText:"@visitor"}).waitFor();
+          await same.locator("#root[data-alias=visitor]").waitFor();
+        }
         const left = await report(first, site === "VIDEO", issued);
         assert.equal(left.code,"PENDING");
         await status(same,left.requestId,left.receiptId);
@@ -106,4 +119,158 @@ export async function checkSpaces(browser, sites) {
     } finally { await a.close(); await b.close(); }
   }
   console.log("Visitor isolation, concurrent tabs, moderation, logout, return and reset passed");
+}
+
+
+export async function checkViews(a, b, sites) {
+  const open = async (context, url) => {
+    const p = await context.newPage();
+    await p.goto(url);
+    await p.locator(url === sites.DESK.origin ? "main:not([inert])" : "#root[data-alias=visitor]").waitFor();
+    return p;
+  };
+  const one = await open(a,sites.DESK.origin), two = await open(b,sites.DESK.origin);
+  const first = await createLinks(one), second = await createLinks(two);
+  const calls = [];
+  const watch = async r => {
+    const path = new URL(r.url()).pathname;
+    if (path === "/mcp") {
+      const h = await r.allHeaders();
+      calls.push(!h.cookie && !!h["x-demo-view"] && !r.postData().includes("view_"));
+    }
+  };
+  for (const p of [one,two]) p.on("request", watch);
+  for (const [site, service, postId] of [["SOCIAL","PROFILE","17"],["VIDEO","VIDEO","51"]]) {
+    const {origin} = sites[site], url = origin + "/" + service + "/" + postId;
+    const original = await open(a,url);
+    await switchRole(original,"OPERATOR");
+    await original.locator('[data-op=PRIVATE][data-id="'+service+'/'+postId+'"]').click();
+    const notice = site === "VIDEO" ? "This video is private." : "This post is private.";
+    await original.getByText(notice).waitFor();
+    await switchRole(original,"VIEWER");
+    const hidden = await open(a,url), visible = await open(b,url);
+    await hidden.getByText(notice).waitFor();
+    await visible.locator('[data-post="'+service+'/'+postId+'"]').first().waitFor();
+    const x = await openSite(one,first,site), y = await openSite(two,second,site);
+    async function query(p,links) {
+      return p.evaluate(async ({links,site,origin,service,postId}) => {
+        const permit = links.demoView(site);
+        if (!permit || links.photoScope(site)) throw Error("Unexpected permission");
+        const res = await fetch(origin+"/mcp",{method:"POST",credentials:"omit",cache:"no-store",redirect:"error",
+          headers:{"Content-Type":"application/json","X-Demo-View":permit.view},
+          body:JSON.stringify({jsonrpc:"2.0",id:1,method:"tools/call",
+            params:{name:"get_post_public",arguments:{service,postId}}})});
+        return (await res.json()).result.structuredContent.code;
+      },{links,site,origin,service,postId});
+    }
+    assert.equal(await query(one,first),"EMPTY");
+    assert.equal(await query(two,second),"MATCH");
+    await x.tab.close();
+    await one.waitForFunction(({first,site}) => !first.demoView(site) && !first.siteWindow(site), {first,site});
+    const again = await openSite(one,first,site,"lookup",true);
+    assert.ok(await one.evaluate(({first,site}) => {
+      const approval = new AbortController();
+      first.bindPhoto(site,"grant",approval.signal);
+      const active = first.photoScope(site)?.grant === "grant";
+      approval.abort();
+      return active && !first.photoScope(site);
+    },{first,site}));
+    await switchRole(original,"OPERATOR");
+    await one.waitForFunction(({first,site}) => !first.sessions.has(site),{first,site});
+    await again.tab.close();
+    assert.equal(await query(two,second),"MATCH");
+    await y.tab.close();
+  }
+  assert.deepEqual(calls,Array(6).fill(true));
+  await one.close();
+  await two.close();
+  console.log("Private direct links, personalized MCP and independent consent in two profiles passed");
+}
+
+export async function checkRestore(context, sites, receipt) {
+  const open = async () => {
+    const page = await context.newPage();
+    await page.goto(sites.DESK.origin);
+    await page.locator("main:not([inert])").waitFor();
+    return page;
+  };
+  const before = await open();
+  const downloaded = before.waitForEvent("download");
+  await before.evaluate(async requestId => {
+    const { saveCaseFile } = await import("/desk/restore/case-file.js");
+    const { downloadCaseFile } = await import("/desk/restore/case-file-adapter.js");
+    const { file } = saveCaseFile({caseId:"case",entries:[{site:"VIDEO", requestId}]});
+    downloadCaseFile(file,window);
+  }, receipt.requestId);
+  const file = await readFile(await (await downloaded).path());
+  await before.close();
+  const origin = sites.VIDEO.origin;
+  const login = (await context.cookies(origin + "/private/state")).find(c => c.expires === -1);
+  await context.clearCookies({name:login.name,domain:login.domain});
+  const desk = await open();
+  const writes = [];
+  function observe(r) {
+    if (r.method() === "POST" && r.url().startsWith(origin+"/private/work/")) writes.push(new URL(r.url()).pathname);
+  }
+  context.on("request", observe);
+  await desk.locator("#restore-intake").click();
+  await desk.getByLabel("Open a case file").setInputFiles({name:"case-file.json",mimeType:"application/json",buffer:file});
+  const popup = desk.waitForEvent("popup");
+  await desk.getByRole("button",{name:"Connect Frame",exact:true}).click();
+  const frame = await popup;
+  await frame.locator("[data-act=continue]").click();
+  const allow = desk.getByRole("button",{name:"Allow one status check"});
+  await allow.waitFor();
+  assert.deepEqual(writes,[]);
+  await allow.click();
+  await desk.getByText(/The demo site is reviewing/).waitFor();
+  assert.deepEqual(writes,["/private/work/restore-status"]);
+  context.off("request",observe);
+  await frame.close();
+  await desk.close();
+  console.log("Downloaded D15, closed desk, login and fresh STATUS passed with no repeat submission");
+}
+
+// No model or test adapter. Use the actual entry point and ask for public
+// page exploration on both sites, then connect only Weave.
+export async function checkConnectionControls(context, sites) {
+  const p = await context.newPage();
+  const contact = [];
+  function watch(r) {
+    const url = new URL(r.url());
+    if (url.origin !== sites.DESK.origin && ["/mcp","/private/demo-view","/private/compare-scope"].includes(url.pathname))
+      contact.push(url);
+  }
+  context.on("request",watch);
+  try {
+    await p.goto(sites.DESK.origin);
+    await p.locator("#start-intake").click();
+    assert.ok(await p.locator("#demo-end").evaluate(el =>
+      Number.isFinite(Date.parse(el.dateTime)) && el.textContent.length > 0));
+    await p.selectOption("[name=subject]","SELF_ADULT");
+    await p.selectOption("[name=region]","US");
+    await p.check("[name=reason][value=NCII]");
+    await p.selectOption("[name=intimate]","yes");
+    for (const site of ["SOCIAL","VIDEO"]) await p.check("#lookup-options [name="+site+"]");
+    await p.locator("#intake button[type=submit]").click();
+    const control = name => p.locator("#site-access").getByRole("button",{name,exact:true});
+    await control("Connect Frame").waitFor();
+    assert.deepEqual(contact,[]);
+    const response = p.waitForResponse(r => r.url() === sites.SOCIAL.origin+"/mcp" &&
+      r.request().method() === "POST" && r.request().postDataJSON().method === "tools/call");
+    const window = p.waitForEvent("popup");
+    await control("Connect Weave").click();
+    const tab = await window;
+    const result = await response;
+    assert.ok(result.ok() && (await result.json()).result.structuredContent);
+    assert.ok(contact.every(u => u.origin === sites.SOCIAL.origin && u.pathname !== "/private/compare-scope"));
+    await control("Withdraw Weave permission").click();
+    await control("Reconnect Weave").waitFor();
+    await control("Connect Frame").waitFor();
+    await tab.close();
+  } finally {
+    context.off("request",watch);
+    await p.close();
+  }
+  console.log("Desk controls: one consented site opened, public list read and withdrawn, other site untouched");
 }

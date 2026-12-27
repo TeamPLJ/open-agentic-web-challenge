@@ -8,7 +8,9 @@ import { body, json, type Req } from '../server/json.ts'
 import { change, mediaKey, contextHeaders } from '../server/private.ts'
 import { byteRange } from '../server/range.ts'
 import { asset, incoming, Reply, type Env } from './transport.ts'
-import { address, clearCookies, createHeader, endAt, issueScope, setLogin, setSpace, type Access } from './routing.ts'
+import { address, clearCookies, createHeader, endAt, issueScope, setLogin, setSpace, type Access, type Grant } from './routing.ts'
+import { closeSocket, connect, synchronize, type Socket, type Sockets } from './events.ts'
+import { publicRead } from './public-read.ts'
 import { Store, type Snapshot, type Storage } from './storage.ts'
 
 function visitor(site: Site, resolve: Resolve, owner: string, saved?: Snapshot) {
@@ -54,16 +56,35 @@ async function buffered(request: Request): Promise<Req> {
 export class PlatformSpace {
   readonly #env: Env
   readonly #store: Store
+  readonly #sockets?: Sockets
   #visitor?: Visitor
   #resolve?: Resolve
   #tail = Promise.resolve()
 
-  constructor(state: { storage: Storage }, env: Env) {
+  constructor(state: { storage: Storage } | ({ storage: Storage } & Sockets), env: Env) {
     this.#store = new Store(state.storage)
     this.#env = env
+    if ('getWebSockets' in state) {
+      this.#sockets = state
+      // Hibernation can end on a socket event alone, before any HTTP read.
+      if (state.getWebSockets().length) void this.#serial(async () => {
+        synchronize(state, this.#binding(await this.#load()))
+      })
+    }
+  }
+
+  // This stream is strictly one-way. No client frame invokes an action.
+  webSocketMessage(socket: Socket) { closeSocket(socket) }
+  webSocketClose(socket: Socket) { closeSocket(socket, 1000) }
+  webSocketError(socket: Socket) { closeSocket(socket, 4002) }
+
+  #binding(v?: Visitor) {
+    if (v?.login && this.#current(v.session, v.session.epoch))
+      return { generation: v.generation, login: v.login.hash, epoch: v.session.epoch, revision: v.db.revision }
   }
 
   #forget() {
+    synchronize(this.#sockets)
     const v = this.#visitor
     this.#visitor = undefined
     if (v) {
@@ -85,6 +106,14 @@ export class PlatformSpace {
     const v = this.#visitor
     return v?.session === session && session.epoch === epoch && !!v.login &&
       Date.now() < v.login.expires && Date.now() < endAt(this.#env)
+  }
+
+  #authorized(v: Visitor, grant: Grant) {
+    const { session, login } = v
+    return this.#current(session, session.epoch) && Date.now() < grant.expires &&
+      accounts[session.identity].role === 'VIEWER' && login?.grants?.some(g =>
+        g.generation === v.generation && g.epoch === session.epoch && g.purpose === grant.purpose &&
+        g.expires === grant.expires && g.hash === grant.hash)
   }
 
   async #clear() {
@@ -110,12 +139,17 @@ export class PlatformSpace {
       return
     }
     if (access && (digest(access.id) !== v.owner || (access.create && v.login))) return
-    if (v.login && Date.now() >= v.login.expires) logout(v)
+    if (v.login && Date.now() >= v.login.expires) {
+      logout(v)
+      synchronize(this.#sockets)
+    }
     return v
   }
 
-  async #save(v: Visitor) {
+  async #save(v: Visitor, registrations = false) {
     const { owner, generation, db, inbox, auth, session, login } = v
+    if (login?.grants) login.grants = login.grants.filter(g =>
+      g.generation === generation && g.epoch === session.epoch && Date.now() < g.expires)
     const jobs = inbox.jobs()
     jobs.push({ kind: 'end', key: '', generation, dueAt: endAt(this.#env), attempt: 0 })
     if (login) jobs.push({ kind: 'login', key: '', generation, dueAt: login.expires, attempt: 0 })
@@ -126,6 +160,7 @@ export class PlatformSpace {
       if (this.#visitor !== v || Date.now() >= endAt(this.#env) || (login && Date.now() >= login.expires))
         throw Error('Expired during commit')
     })
+    synchronize(this.#sockets, this.#binding(v), registrations)
   }
 
   alarm() {
@@ -137,8 +172,11 @@ export class PlatformSpace {
       const v = await this.#load()
       if (!v) return this.#store.storage.deleteAlarm()
       if (Date.now() >= endAt(this.#env)) return this.#clear()
+      const account = accounts[v.session.identity].account
+      const registrations = v.inbox.jobs().some(job => job.kind === 'cancel' &&
+        job.dueAt <= Date.now() && JSON.parse(job.key)[0] === account)
       v.inbox.runDue()
-      await this.#save(v)
+      await this.#save(v, registrations)
       const storage = this.#store.storage
       const [row] = storage.sql.exec('SELECT MIN(dueAt) AS due FROM jobs')
       if (await storage.getAlarm() === guard && Number(row.due) > guard)
@@ -161,12 +199,15 @@ export class PlatformSpace {
         const cold = !this.#visitor
         const v = await this.#load(access)
         if (!v) {
-          if (!access.compareUntil) clearCookies(res.headers, true)
+          if (!access.grant) clearCookies(res.headers, true)
           return res.deny(410)
         }
+        let registrations = false
         let output: Output
         try {
-          output = await this.#route(request, req, res, path, v, access)
+          output = await this.#route(request, req, res, path, v, access, owner => {
+            if (owner === accounts[v.session.identity].account) registrations = true
+          })
         } catch (error) {
           if (error instanceof SyntaxError || (error instanceof Error && ['type', 'body'].includes(error.message)))
             return new Reply().deny(400)
@@ -174,8 +215,8 @@ export class PlatformSpace {
         }
         // Reconcile on activation. A warm read of state or a video range
         // has no side effects. Work contexts, however, can issue new tags.
-        if (this.#visitor === v && (cold || req.method === 'POST' || path.startsWith('/private/work/')))
-          await this.#save(v)
+        if (this.#visitor === v && (cold || (req.method === 'POST' && !access.grant) || path.startsWith('/private/work/')))
+          await this.#save(v, registrations)
         return output
       })
       return typeof response === 'function' ? await response() : response
@@ -184,12 +225,24 @@ export class PlatformSpace {
     }
   }
 
-  async #route(request: Request, req: Req, res: Reply, full: string, v: Visitor, access: Access): Promise<Output> {
-    const { db, session, auth, inbox } = v
+  async #route(request: Request, req: Req, res: Reply, full: string, v: Visitor, access: Access,
+    changed: (owner: string) => void): Promise<Output> {
+    const { db, session, inbox } = v
     const { method } = request
-    if (access.compareUntil !== undefined) {
-      if (!v.login || Date.now() >= access.compareUntil) return res.deny()
-      return this.#compare(request, req, res, v, full === '/compare/ticket' ? 'ticket' : 'image', access.compareUntil)
+    const { grant } = access
+    if (grant) {
+      if (!this.#authorized(v, grant)) return res.deny()
+      if (grant.purpose === 'view') return async () => {
+        const read = await publicRead(this.#env)
+        return this.#serial(async () => {
+          if (!this.#authorized(v, grant)) return res.deny()
+          const result = await read(req, res, db)
+          return this.#authorized(v, grant) ? result : res.deny()
+        })
+      }
+      const data = await body(req)
+      const scope = request.headers.get('x-compare-scope')!
+      return () => this.#compare(scope, data, res, v, full === '/compare/ticket' ? 'ticket' : 'image', grant)
     }
     const path = full.slice('/private'.length)
     const valid = access.login && v.login?.hash === digest(access.login)
@@ -206,16 +259,25 @@ export class PlatformSpace {
         const hash = digest(setLogin(res.headers, this.#env, access.id, expires))
         v.login = { hash, expires, stream: crypto.randomUUID() }
       }
-      return res.writeHead(204, { 'X-Local-Stream': v.login!.stream, 'X-Demo-End': String(endAt(this.#env)) }).response()
+      return res.writeHead(204, { 'X-Local-Stream': v.login!.stream, 'X-Demo-End': String(endAt(this.#env)),
+        'X-Demo-Events': 'websocket' }).response()
     }
     if (!valid || !v.login) return res.deny(401)
     res.setHeader('X-Local-Space', v.generation)
+    if (path === '/events') {
+      if (method !== 'GET' || request.headers.get('origin') !== this.#env.SITE_ORIGIN ||
+          request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return res.deny()
+      const binding = this.#binding(v)
+      if (!binding || !this.#sockets) return res.deny()
+      return connect(this.#sockets, binding)
+    }
+    const actor = accounts[session.identity]
+    if (contextHeaders(method, path) || path === '/demo-view' || path === '/compare-scope') {
+      res.setHeader('X-Local-Session', v.login.stream + '.' + session.epoch)
+      res.setHeader('X-Local-Account', actor.account)
+    }
     if (path.startsWith('/work/')) {
-      if (contextHeaders(method, path)) {
-        res.setHeader('X-Local-Session', v.login.stream + '.' + session.epoch)
-        res.setHeader('X-Local-Account', accounts[session.identity].account)
-      }
-      await inbox(req, res, path, session)
+      await inbox(req, res, path, session, changed)
       return res.response()
     }
     const link = /^\/visibility\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(path)
@@ -235,12 +297,20 @@ export class PlatformSpace {
         clearCookies(res.headers, path === '/reset')
         return res.writeHead(204).response()
       }
-      if (path === '/compare-scope') {
-        if (!exact(data, ['epoch', 'consented']) || data.epoch !== session.epoch || data.consented !== true) return res.deny()
-        const expiresAt = Math.min(v.login.expires, Date.now() + 300_000)
-        const permit = auth.authorize(session, issueScope(this.#env, access.id, expiresAt))
-        if (!permit) return res.deny(429)
-        json(res, 200, { scope: permit.scope, expiresAt })
+      if (path === '/compare-scope' || path === '/demo-view') {
+        if (actor.role !== 'VIEWER' || !exact(data, ['epoch', 'consented']) ||
+            data.epoch !== session.epoch || data.consented !== true) return res.deny()
+        const purpose = path === '/demo-view' ? 'view' : 'compare'
+        const until = Math.min(endAt(this.#env), v.login.expires, Date.now() + 300_000)
+        const expiresAt = Math.floor(until / 1000) * 1000
+        if (expiresAt <= Date.now()) return res.deny()
+        const grants = v.login.grants ??= []
+        if (grants.filter(g => g.purpose === purpose && g.expires > Date.now()).length >= 128) return res.deny(429)
+        const token = issueScope(this.#env, access.id, expiresAt, purpose)
+        const hash = digest(token)
+        if (grants.some(g => g.hash === hash)) return res.deny(429)
+        grants.push({ purpose, hash, expires: expiresAt, generation: v.generation, epoch: session.epoch })
+        json(res, 200, purpose === 'view' ? { view: token, expiresAt } : { scope: token, expiresAt })
       } else {
         const result = change(db, session, path, data)
         if (result.error) json(res, result.status, { error: result.error })
@@ -251,9 +321,8 @@ export class PlatformSpace {
     return res.response()
   }
 
-  async #compare(request: Request, req: Req, res: Reply, v: Visitor, action: 'ticket' | 'image', until: number) {
-    const scope = request.headers.get('x-compare-scope')!
-    const data = await body(req)
+  async #compare(scope: string, data: unknown, res: Reply, v: Visitor, action: 'ticket' | 'image', grant: Grant) {
+    // Neither manifest lookup nor image transfer may block a reset.
     if (!this.#resolve) {
       const manifest = await asset(this.#env, '/_internal/compare/manifest.json')
       this.#resolve = comparisonAssets(await manifest.json(), async id => {
@@ -261,28 +330,32 @@ export class PlatformSpace {
         return new Uint8Array(await file.arrayBuffer())
       })
     }
-    const { session, auth } = v
-    const epoch = session.epoch
-    if (!this.#current(session, epoch) || Date.now() >= until) return res.deny()
-    // Consumption and charging are synchronous. Persist those changes before
-    // sending anything, and let reset/role changes interrupt image loading.
-    const pending = auth.request(action, scope, data)
-    return async () => {
-      const result = await pending
-      if (!(await this.#serial(() => this.#current(session, epoch) && Date.now() < until))) {
-        if ('bytes' in result) result.bytes?.fill(0)
-        return res.deny()
-      }
-      if ('value' in result && result.value) json(res, 200, { ...result.value, expiresAt: Math.min(result.value.expiresAt, until) })
-      else if ('bytes' in result && result.bytes) {
-        res.setHeader('Content-Type', 'image/jpeg')
-        res.setHeader('Content-Length', result.bytes.byteLength)
-        const response = res.response(result.bytes.slice())
-        result.bytes.fill(0)
-        return response
-      } else return res.deny(result.status)
+    const pending = await this.#serial(async () => {
+      if (!this.#authorized(v, grant)) return
+      // Reattach a verified scope after eviction. Duplicate authorization
+      // leaves the existing scope and its one-use tickets untouched.
+      v.auth.authorize(v.session, scope)
+      // Consumption and charging happen synchronously before the image load.
+      const result = v.auth.request(action, scope, data)
+      await this.#save(v)
+      return { result }
+    })
+    if (!pending) return res.deny()
+    const result = await pending.result
+    if (!(await this.#serial(() => this.#authorized(v, grant)))) {
+      if ('bytes' in result) result.bytes?.fill(0)
+      return res.deny()
+    }
+    if ('value' in result && result.value) {
+      json(res, 200, { ...result.value, expiresAt: Math.min(result.value.expiresAt, grant.expires) })
       return res.response()
     }
+    if (!('bytes' in result) || !result.bytes) return res.deny(result.status)
+    res.setHeader('Content-Type', 'image/jpeg')
+    res.setHeader('Content-Length', result.bytes.byteLength)
+    const response = res.response(result.bytes.slice())
+    result.bytes.fill(0)
+    return response
   }
 
   async #media(request: Request, res: Reply, { db, session }: Visitor, path: string) {

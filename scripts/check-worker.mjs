@@ -7,6 +7,30 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
 
+// Node 24 lets this loopback client supply the site's Origin and session
+// cookies. Attach listeners before the upgrade can deliver the first frame.
+function watch(origin, headers) {
+  const ws = new WebSocket(origin.replace(/^http:/, "ws:") + "/private/events", {headers});
+  const messages = [];
+  ws.onmessage = event => messages.push(event.data);
+  async function until(test, description) {
+    for (let i = 0; i < 250 && !test(); ++i) await delay(20);
+    assert.ok(test(), description);
+  }
+  return {
+    async expect(value) {
+      await until(() => messages.length || ws.readyState === WebSocket.CLOSED, "missing change frame");
+      assert.ok(messages.length, "event stream closed early");
+      assert.deepEqual(JSON.parse(messages.shift()),value);
+    },
+    async closed() {
+      // A remote close frame enters CLOSING before the local dev proxy releases TCP.
+      await until(() => ws.readyState >= WebSocket.CLOSING, "old event stream still connected");
+      assert.equal(messages.length,0);
+    },
+  };
+}
+
 // Run the generated asset routing table and real SQLite DO in local workerd.
 // --local-upstream sets the origin seen by the Worker. All probes use loopback.
 export async function checkWorker(config, row, desk, env) {
@@ -47,6 +71,7 @@ async function run(config, row, desk, env, dir, secret, saved) {
     const open = async () => {
       const result = await probe("/private/session",{method:"POST", headers:{Origin:row.origin}});
       assert.equal(result.status,204,"local DO session");
+      assert.equal(result.headers.get("x-demo-events"),"websocket");
       const cookies = result.headers.getSetCookie();
       assert.equal(cookies.length,2);
       for (const cookie of cookies) assert.match(cookie,/; Path=\/private\/; HttpOnly; Secure; SameSite=Strict/);
@@ -62,6 +87,28 @@ async function run(config, row, desk, env, dir, secret, saved) {
       assert.equal(result.status,200);
       return result.json();
     };
+    const video = row.site === "VIDEO";
+    const location = video ? {service:"VIDEO",postId:"51"} : {service:"PROFILE",postId:"17"};
+    const grant = async (headers, epoch) => {
+      const result = await write("demo-view",headers,{epoch,consented:true});
+      assert.equal(result.status,200);
+      assert.equal(result.headers.get("x-local-account"),"U1");
+      assert.ok(Number(result.headers.get("x-local-space")) > 0);
+      assert.ok(result.headers.get("x-local-session")?.endsWith("." + epoch));
+      const permit = await result.json();
+      assert.ok(/^view_[\w-]{43}$/.test(permit.view) && permit.expiresAt > Date.now());
+      return permit.view;
+    };
+    const lookup = async (view, expected, status = 200) => {
+      const result = await probe("/mcp",{method:"POST",credentials:"omit",
+        headers:{Origin:desk,"Content-Type":"application/json",...(view === undefined ? {} : {"X-Demo-View":view})},
+        body:JSON.stringify({jsonrpc:"2.0",id:2,method:"tools/call",params:{name:"get_post_public",arguments:location}})});
+      assert.equal(result.status,status);
+      assert.equal(result.headers.get("access-control-allow-origin"),desk);
+      assert.equal(result.headers.get("cache-control"),"no-store");
+      assert.ok(!result.headers.has("set-cookie") && !result.headers.has("access-control-allow-credentials"));
+      if (status === 200) assert.equal((await result.json()).result.structuredContent.code,expected);
+    };
     if (saved) {
       const {headers, neighbor, target, receipt, label, generation} = saved;
       const view = await probe("/private/work/context",{headers});
@@ -70,9 +117,49 @@ async function run(config, row, desk, env, dir, secret, saved) {
       assert.equal((await view.json()).posts[0].reportTag,target);
       assert.deepEqual(await status(headers, receipt.requestId),receipt);
       assert.equal((await status(neighbor, receipt.requestId)).code,"NOT_FOUND");
-      assert.equal((await write("reset",headers,{epoch:1})).status,204);
-      assert.equal((await write("session",headers)).status,410);
+      await lookup(saved.personal,"MATCH");
+      const compare = (path, data) => probe("/compare/" + path,{method:"POST",credentials:"omit",
+        headers:{Origin:desk,"Content-Type":"application/json","X-Compare-Scope":saved.scope},body:JSON.stringify(data)});
+      const issued = await compare("ticket",{...location,version:video ? 1 : 2,purpose:"COMPARE",quality:"SMALL"});
+      assert.equal(issued.status,200);
+      const {ticket} = await issued.json();
+      const image = await compare("image",{ticket});
+      assert.equal(image.headers.get("content-type"),"image/jpeg");
+      assert.ok((await image.arrayBuffer()).byteLength > 100);
+      assert.equal((await compare("image",{ticket})).status,403);
+      await lookup("",null,403);
+      const other = watch(origin,neighbor);
+      await other.expect({epoch:1,revision:1});
+      const first = watch(origin,headers);
+      await first.expect({epoch:1,revision:1});
+      const context = await probe("/private/work/protect-context",{headers});
+      const protectedPost = await write("work/protect",{...headers,"If-Match":context.headers.get("etag")},
+        {kind:"PROTECT",ref:"T1",requestId:"QP"});
+      assert.equal((await protectedPost.json()).code,"RESOLVED");
+      await first.expect({type:"registrations-changed"});
+      assert.equal((await write("role",headers,{epoch:1,identity:"OPERATOR"})).status,200);
+      await first.closed();
+      await lookup(saved.personal,null,403);
+      const tabs = [watch(origin,headers), watch(origin,headers)];
+      for (const tab of tabs) await tab.expect({epoch:2,revision:1});
+      assert.equal((await write("moderate",headers,{...location,version:video ? 1 : 2,epoch:2,operation:"PRIVATE"})).status,200);
+      for (const tab of tabs) await tab.expect({epoch:2,revision:2});
+      assert.equal((await write("role",headers,{epoch:2,identity:"VIEWER"})).status,200);
+      for (const tab of tabs) await tab.closed();
+      const current = watch(origin,headers);
+      await current.expect({epoch:3,revision:2});
+      const personal = await grant(headers,3);
+      await lookup(personal,"EMPTY");
+      await lookup(saved.other,"MATCH");
+      await lookup(undefined,"MATCH");
+      assert.equal((await write("reset",headers,{epoch:3})).status,204);
+      await current.closed();
+      await lookup(personal,null,410);
+      await lookup(saved.other,"MATCH");
       assert.equal((await probe("/private/state",{headers:neighbor})).status,200);
+      assert.equal((await write("logout",neighbor,{epoch:1})).status,204);
+      await other.closed();
+      assert.equal((await write("session",headers)).status,410);
       return;
     }
     for (const path of ["/agent-manifest.json","/" + row.site.toLowerCase() + ".network.json"]) {
@@ -97,7 +184,6 @@ async function run(config, row, desk, env, dir, secret, saved) {
         assert.ok([400,403,404].includes(result.status),path + " " + result.status);
         await result.body?.cancel();
       }
-    const video = row.site === "VIDEO";
     const post = video ? "/VIDEO/51" : "/PROFILE/17";
     assert.equal((await probe(post)).status,200);
     assert.equal((await probe("/private/session",{method:"POST",headers:{Origin:desk}})).status,403);
@@ -125,7 +211,16 @@ async function run(config, row, desk, env, dir, secret, saved) {
     assert.equal(sent.status,200);
     const receipt = await sent.json();
     assert.equal(receipt.code,"PENDING");
-    return {headers,neighbor,target,receipt,label,generation};
+    const preflight = await probe("/mcp",{method:"OPTIONS",headers:{Origin:desk,
+      "Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"Content-Type, X-Demo-View"}});
+    assert.equal(preflight.status,204);
+    assert.match(preflight.headers.get("access-control-allow-headers"),/x-demo-view/i);
+    const comparison = await write("compare-scope",headers,{epoch:1,consented:true});
+    assert.equal(comparison.headers.get("x-local-session"),label);
+    assert.equal(comparison.headers.get("x-local-space"),generation);
+    assert.equal(comparison.headers.get("x-local-account"),"U1");
+    const {scope} = await comparison.json();
+    return {headers,neighbor,target,receipt,label,generation,scope,personal:await grant(headers,1),other:await grant(neighbor,1)};
   } finally {
     if (child.exitCode === null) child.kill();
     await exit;
