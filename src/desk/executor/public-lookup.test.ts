@@ -1910,6 +1910,40 @@ for (const late of [true, false]) test("B11 changing the key keeps 51 " + (late 
   assert.deepEqual(book.snapshot(), saved);
 });
 
+test("B11 reconnecting a finished site consumes no lookup and a final negative releases only its target", async t => {
+  const { reads, desk, clues, perform, sent } = await open(t, { addresses: urls.slice(0, 3) });
+  const occupied = new Set<string>();
+  const taken = (target: string) => occupied.has(target);
+  assert.ok(reads.approve("SOCIAL", social, consent, taken));
+  assert.ok(reads.approve("VIDEO", video, consent, taken));
+  const [old] = clues("VIDEO");
+  occupied.add("PROFILE/17");
+  occupied.add("VIDEO/51");
+  reads.changeSettings();
+  assert.ok(!reads.progress().unchecked.some(item => item.site === "SOCIAL"));
+  assert.ok(reads.approve("SOCIAL", social, consent, taken));
+  assert.equal(desk.publicScope("SOCIAL"), "TARGETS");
+  assert.deepEqual(clues("SOCIAL"), []);
+  assert.ok(reads.approve("VIDEO", video, consent, taken));
+  reads.reopenTarget("VIDEO", "VIDEO/51");
+  assert.equal(clues("VIDEO").length, 1);
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.deepEqual(reads.progress().unchecked, []);
+  occupied.delete("VIDEO/51");
+  reads.reopenTarget("VIDEO", "VIDEO/51");
+  reads.reopenTarget("VIDEO", "VIDEO/51");
+  const available = clues("VIDEO");
+  assert.equal(available.length, 1);
+  assert.notEqual(available[0].clueRef, old.clueRef);
+  assert.equal((await perform(available[0])).state, "MATCH");
+  assert.deepEqual(sent().map(c => c.body!.params.arguments.postId), ["52", "51"]);
+  reads.withdraw("SOCIAL");
+  occupied.delete("PROFILE/17");
+  reads.reopenTarget("SOCIAL", "PROFILE/17");
+  assert.equal(desk.publicScope("SOCIAL"), undefined);
+  assert.ok(reads.progress().unchecked.some(item => item.site === "SOCIAL"));
+});
+
 test("a selection failure before dispatch preserves existing evidence and allows manual retry", async t => {
   let fail = false;
   const { allow, clues, reads, perform, sent } = await open(t, {

@@ -925,6 +925,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // Public pagination uses an executor-owned cursor and needs no model proposal.
     nextList: () => pendingPages()[0]?.site,
     hasPhotoCheck: () => !!pendingPhoto(),
+    reopenTarget(site: Site, target: string) {
+      if (!closed && desk.reopenTarget(site, target)) concluding = false;
+    },
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

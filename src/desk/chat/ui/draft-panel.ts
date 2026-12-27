@@ -82,7 +82,8 @@ function answerControl(field: Field) {
 }
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
-  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase) {
+  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase,
+  refreshLookup?: () => void) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
@@ -226,6 +227,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
           line.append(button("Review a new draft", () => {
             if (closed || !line.isConnected || statuses.value(pair) !== latest) return;
             reports.release(row.attempt, latest.entry);
+            if (reports.occupied(target)) return;
+            reads.reopenTarget(site, target);
+            refreshLookup?.();
             const ref = book.review().list.find(i => i.target === target)?.ref;
             if (ref) book.discardNumber(ref, requestId);
             if (book.allowed(site) && !running && !checking.has(site)) void prepare(site, true);

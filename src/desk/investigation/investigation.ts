@@ -140,7 +140,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const authority = sources.get(site);
     if (!authority) return;
     sources.delete(site);
-    if (!closed) gaps.set(site, reason);
+    if (!closed && (authority.scope !== "TARGETS" || !covered(site, authority.occupied))) gaps.set(site, reason);
     authority.cancel();
     authority.lifetime.abort();
     authority.listing = undefined;
@@ -188,6 +188,26 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return [...candidates.keys()].flatMap(ref => current(ref) ?? []);
   }
 
+  function covered(site: Site, occupied?: (target: string) => boolean) {
+    const targets = record.clues.filter(clue => clue.site === site);
+    return targets.length > 0 && targets.every(clue => clue.clue === "URL" && occupied?.(clue.service + "/" + clue.postId));
+  }
+
+  // A final negative status permits a fresh lookup, never a repeat submission.
+  function reopenTarget(site: Site, target: string) {
+    if (closed) return false;
+    const clue = record.clues.find(item => item.site === site && item.clue === "URL" && item.service + "/" + item.postId === target);
+    if (!clue) return false;
+    const authority = live(site);
+    if (!authority) {
+      if (!gaps.has(site)) gaps.set(site, "WITHDRAWN");
+      return false;
+    }
+    if (!authority.occupied || authority.occupied(target) || [...authority.clues.values()].includes(clue)) return false;
+    authority.clues.set(crypto.randomUUID(), clue);
+    return true;
+  }
+
   function authorize(site: Site, choice: Consent, occupied?: (target: string) => boolean) {
     checks.refreshFace();
     withdraw(site);
@@ -200,7 +220,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       if (clue.site !== site || (clue.clue === "URL" && occupied?.(clue.service + "/" + clue.postId))) continue;
       clues.set(crypto.randomUUID(), clue);
     }
-    if (!clues.size && choice.scope !== "LIST") return [];
+    if (!clues.size && choice.scope !== "LIST" && !covered(site, occupied)) return [];
     let ctx: Context | undefined;
     try { ctx = read(site); } catch { /* no verified session */ }
     if (!validContext(ctx, site, record) || (network && !network.allowedPeers(site, ctx.origin).length)) {
@@ -875,7 +895,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   return { network, eligibility: () => closed ? undefined : structuredClone(record.eligible),
-    authorize, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
+    authorize, reopenTarget, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
     formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),
     candidate: (ref: string) => structuredClone(current(ref)),

@@ -68,7 +68,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }) });
   summary?.track(ledger.purposes);
   for (const site of permissions.keys()) summary?.bind(site);
-  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary);
+  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary, () => {
+    viewing = false;
+    queueMicrotask(draw);
+  });
   const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
     runtime?.drafts?.siteWindow, runtime?.references, summary);
   let consentPending = !canResume();
