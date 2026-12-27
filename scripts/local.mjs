@@ -15,6 +15,7 @@ import { socialMcp } from "../src/platform/social-mcp/server.ts";
 import { videoMcp } from "../src/platform/video-mcp/server.ts";
 import { attachInbox } from "../src/platform/inbox/http.ts";
 import { checkFlow } from "./local-flow.mjs";
+import { checkByok } from "./byok-flow.mjs";
 
 const sites = settings("local");
 const rows = Object.values(sites);
@@ -157,6 +158,7 @@ try {
   await checkConnectionControls(b,sites);
   await checkViews(a,b,sites);
   await checkSpaces(browser, sites);
+  await checkByok(b, sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");
 } finally {

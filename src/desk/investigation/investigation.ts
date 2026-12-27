@@ -310,7 +310,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       budgetAllowed: allowance.allowed,
       // R06 includes the proposed last hop. R05 compares it with the already active path.
       publicRefs: candidate ? rows().map(row => row.candidate) : [],
-      modelAnswer: { delegate, clue, candidateRef: candidate?.candidate },
+      clueRefs: [...authority.clues.keys()],
+      modelAnswer: { delegate, clue, ...(candidate ? { candidateRef: candidate.candidate } : { clueRef: id }) },
       chain: budget.chain.at(-1) === delegate ? budget.chain.slice(0, -1) : budget.chain });
     if (!("delegate" in decision) || decision.delegate !== delegate || decision.clue !== clue) return invalid;
     const result = planNextAction({ ...target, caseId, sites: grant.sites, available: [site], active: grant.active,

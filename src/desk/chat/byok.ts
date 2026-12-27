@@ -95,6 +95,14 @@ export function createByokChat(runAgent: RunAgent) {
       if (failure) view.modelFailure = { ...failure };
       return view;
     },
+    async askForLookup(messages, signal) {
+      if (!approved) return { state: "SETUP", calls: 0 };
+      const current = approved;
+      failure = undefined;
+      const result = await chat.askForLookup(messages, signal);
+      if (current === approved && requiresSetup(failure)) approved = address = undefined;
+      return result;
+    },
     async send(message) {
       const { model, keyHeld } = chat.view();
       if (!approved || model?.route !== "BYOK" || !model.ready || !keyHeld) {

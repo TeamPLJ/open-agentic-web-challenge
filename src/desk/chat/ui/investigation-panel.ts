@@ -1,4 +1,5 @@
 import { liveCase, type LiveCase } from "./live-case.ts";
+import { caseModel } from "../case-model.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
 import { protectionPanel } from "./protection-panel.ts";
 import { restoreReports } from "./status-panel.ts";
@@ -251,6 +252,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection = undefined;
       links?.reset();
       report ??= liveCase(caseId, sessions);
+      const run = network && runtime?.useProvider ? { ...runtime,
+        provider: caseModel(network, session, redraw), ready: () => session.view().model?.ready === true } : runtime;
       const kinds: Kind[] = [];
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
@@ -258,7 +261,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         if (!canRegister(device, kind)) notes.push(label + " check not performed: module unavailable.");
       }
       lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
-        () => session.resetSignal(), sessions, runtime, report, kinds.some(kind => canRegister(device, kind)));
+        () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)));
       if (kinds.length) {
         const active = lookup;
         photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
