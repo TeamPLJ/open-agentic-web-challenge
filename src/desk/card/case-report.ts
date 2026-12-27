@@ -33,8 +33,7 @@ export function caseReport(caseId: string, owner: (site: Site) => Owner | undefi
   const owners = new Map<Site, Owner>();
   const rows = new Map<string, Row>();
   const protections = new Map<string, Protection>();
-  const items = new Map<string, Item>();
-  const reasons = new Map<string, Set<string>>();
+  const items = new Map<string, { site: Site; item: Item; reasons: Set<string> }>();
   let ended = false;
   let invalid = false;
 
@@ -54,18 +53,18 @@ export function caseReport(caseId: string, owner: (site: Site) => Owner | undefi
 
   // Replace the draft book's snapshot, never accumulate the same post across renders.
   function review(list: Finding[]) {
-    if (ended || ![...owners.keys()].every(bind)) return;
+    if (ended) return;
+    const visible = new Set([...owners.keys()].filter(bind));
     items.clear();
-    reasons.clear();
     for (const { site, target, outcome, reasonCode, reasons: evidence, draft } of list) {
       if (!owners.has(site) || !isTarget(target) || !serviceAt(site, target.split("/")[0])) return fail();
+      if (!visible.has(site)) continue;
       const item: Item = outcome === "READY" && !draft
         ? { target, outcome: "HELD", reasonCode: "DRAFT_NOT_READY" } : { target, outcome, reasonCode };
       // The book supplies a representative first. Never upgrade a held item from a secondary reason.
-      if (!items.has(target)) items.set(target, item);
-      const set = reasons.get(target) ?? new Set<string>();
-      for (const reason of evidence ?? []) if (isHarmType(reason)) set.add(reason);
-      reasons.set(target, set);
+      const finding = items.get(target) ?? { site, item, reasons: new Set<string>() };
+      for (const reason of evidence ?? []) if (isHarmType(reason)) finding.reasons.add(reason);
+      items.set(target, finding);
     }
   }
 
@@ -132,18 +131,31 @@ export function caseReport(caseId: string, owner: (site: Site) => Owner | undefi
     protections.set(id, state === "CANCELLED" ? { ...identity, state } : { ...identity, version: value.version, state });
   }
 
-  function snapshot(): Snapshot | { state: "INVALID" | "HIDDEN" } {
-    if (ended || ![...owners.keys()].every(bind)) return { state: "HIDDEN" };
+  function build(visible: ReadonlySet<Site>): Snapshot | { state: "INVALID" } {
     if (invalid) return { state: "INVALID" };
-    const all = [...rows.values()];
-    const output = updateCard({ caseId, investigation: [...items.values()],
+    const all = [...rows.values()].filter(row => visible.has(row.detail.site));
+    const findings = [...items.values()].filter(row => visible.has(row.site));
+    const output = updateCard({ caseId, investigation: findings.map(row => row.item),
       attempts: all.map(row => row.detail), entries: all.map(row => row.entry) });
     if (!("report" in output)) return { state: "INVALID" };
     return { ...output, details: structuredClone({ rows: all.map(row => row.detail),
-      protections: [...protections.values()], reasons: [...reasons].map(([target, set]) => ({ target, reasons: [...set] })) }) };
+      protections: [...protections.values()].filter(row => visible.has(row.site)),
+      reasons: findings.map(({ item, reasons }) => ({ target: item.target, reasons: [...reasons] })) }) };
   }
-  return { bind, review, observe, markFailed, protection, snapshot, end() {
+  function snapshot(): Snapshot | { state: "INVALID" | "HIDDEN" } {
+    if (ended || ![...owners.keys()].every(bind)) return { state: "HIDDEN" };
+    return build(new Set(owners.keys()));
+  }
+  // Only the live panel can use a subset. Recompute totals before rendering,
+  // without forgetting the disconnected site's original account or space.
+  function screenSnapshot(): (Snapshot & { partial: boolean }) | { state: "INVALID" | "HIDDEN" } {
+    const visible = new Set([...owners.keys()].filter(bind));
+    if (ended || (owners.size && !visible.size)) return { state: "HIDDEN" };
+    const result = build(visible);
+    return "state" in result ? result : { ...result, partial: visible.size !== owners.size };
+  }
+  return { bind, matches, review, observe, markFailed, protection, snapshot, screenSnapshot, end() {
     ended = true;
-    owners.clear(); rows.clear(); protections.clear(); items.clear(); reasons.clear();
+    owners.clear(); rows.clear(); protections.clear(); items.clear();
   } };
 }

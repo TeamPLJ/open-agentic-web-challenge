@@ -37,10 +37,10 @@
         </label>
         <label>Post addresses, one per line (optional)<textarea rows="2" name="addresses" spellcheck="false"></textarea></label>
         <details>
-          <summary>Statement about the posts above (optional)</summary>
-          <p>Use only facts that apply to the posts listed above. Leave uncertain details blank.
+          <summary>Statement about the posts, shared image or impersonation (optional)</summary>
+          <p>Use facts that apply to all listed addresses. You can also apply this statement to a confirmed account or exact copies of an image below. Leave uncertain details blank.
             These details stay on this device.</p>
-          <label>When the material in these posts was created
+          <label>When the material was created
             <select name="creationStatement">
               <option value="">Leave unspecified</option>
               <option value="ADULT">I was an adult</option>
@@ -48,7 +48,7 @@
             </select>
           </label>
           <div id="publication-statement" hidden>
-            <label><input type="checkbox" name="denial" disabled> I did not allow publication in any of these posts.</label>
+            <label><input type="checkbox" name="denial" disabled> I did not allow publication of this material within the selected scope.</label>
           </div>
           <label>What was altered? <input name="change" maxlength="300"></label>
           <label>Name used to impersonate you <input name="identity" maxlength="64"></label>
@@ -61,6 +61,8 @@
           <label>Site<select name="captureSite"><option value="">Choose</option><option value="SOCIAL">Weave</option><option value="VIDEO">Frame</option></select></label>
           <label>Confirm or correct the name<input name="alias" spellcheck="false"></label>
           <label><input type="checkbox" name="confirmed"> I confirm this name and site</label>
+          <label><input type="checkbox" name="captureOther" disabled> This account is not mine.
+            Someone else is impersonating me without permission using the name in my statement.</label>
         </fieldset>
         <fieldset><legend>Optional investigation permissions</legend>
           <p>You may check just your confirmed names and addresses or also search public pages.
@@ -109,7 +111,9 @@
           <label for="model-key">API key</label>
           <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice" autocomplete="off" required>
           <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab’s memory.
-            Decline browser offers to save it. Use a key with a low spending limit.</p>
+            Decline browser offers to save it. Use a key with a low spending limit.
+            Editing pauses model access. Save the settings and key to use the model again.
+            Changing the saved settings or key ends the old permissions.</p>
           <p id="destination" role="status"></p>
           <p id="billing">Confirm that you trust this destination with your key and messages.
             Your provider may charge your account and keep records. Saving sends nothing.</p>

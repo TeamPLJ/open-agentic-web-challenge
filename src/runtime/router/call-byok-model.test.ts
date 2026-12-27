@@ -19,6 +19,20 @@ function fakeFetch(answer: () => Response) {
   return { fetch, requests };
 }
 
+test("only the public guide can accept a single empty-argument call, never a case action", async () => {
+  const name = "get_desk_options";
+  const one = { id:"call_1", type:"function", function:{name, arguments:"{}"} };
+  for (const list of [[one], [one, one], [{...one, id:readKey()}], [{...one, id:""}],
+    [{...one, function:{name:"submit", arguments:"{}"}}], [{...one, function:{name, arguments:'{"site":"VIDEO"}'}}]]) {
+    const { fetch, requests } = fakeFetch(() => Response.json({ choices:[{ message:{content:null,tool_calls:list} }] }));
+    const result = await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, undefined, undefined, name);
+    assert.deepEqual(result, list.length === 1 && list[0] === one
+      ? { reply:"", guideCall:"call_1" } : {state:"STOP",calls:0});
+    assert.deepEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), {state:"STOP",calls:0});
+    assert.equal(JSON.parse(String(requests[1].init.body)).tools, undefined);
+  }
+});
+
 /** How a browser reports a response that CORS does not let the page read. */
 const corsFailure = () => {
   throw new TypeError("Failed to fetch");

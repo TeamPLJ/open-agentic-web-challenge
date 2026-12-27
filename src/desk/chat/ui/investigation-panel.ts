@@ -27,6 +27,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     const review = element<HTMLFieldSetElement>("#account-review");
     const alias = element<HTMLInputElement>('[name="alias"]');
     const site = element<HTMLSelectElement>('[name="captureSite"]');
+    const captureOther = element<HTMLInputElement>('[name="captureOther"]');
     const confirmed = element<HTMLInputElement>('[name="confirmed"]');
     const addresses = element<HTMLTextAreaElement>('[name="addresses"]');
     const creation = element<HTMLSelectElement>('[name="creationStatement"]');
@@ -42,6 +43,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     photoArea.id = "photo-checks";
     element("#site-access").after(photoArea);
     let requestedKinds: Kind[] = [];
+    let copySites: Site[] = [];
     let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
     let report: LiveCase | undefined;
@@ -91,11 +93,14 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       pending = undefined;
       capture.value = alias.value = site.value = "";
       confirmed.checked = false;
+      captureOther.checked = false;
+      captureOther.disabled = true;
       review.hidden = true;
     }
 
     function discard() {
       requestedKinds = [];
+      copySites = [];
       photoArea.replaceChildren();
       photos?.close();
       photos = undefined;
@@ -176,9 +181,14 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     addresses.addEventListener("input", drawOptions);
-    confirmed.addEventListener("change", drawOptions);
+    confirmed.addEventListener("change", () => {
+      captureOther.checked = false;
+      captureOther.disabled = !confirmed.checked;
+      drawOptions();
+    });
     for (const input of [alias, site]) input.addEventListener("input", () => {
-      confirmed.checked = false;
+      confirmed.checked = captureOther.checked = false;
+      captureOther.disabled = true;
       drawOptions();
     });
     capture.addEventListener("change", async () => {
@@ -216,24 +226,29 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         return;
       }
       const captures = [];
+      const accounts = [];
       if (pending && confirmed.checked) {
         const ocr = pending.candidate;
-        if (!site.value || !pending.confirm(alias.value).released) {
+        const account = site.value ? pending.confirm(alias.value) : undefined;
+        if (!account?.released) {
           status.textContent = "Check the site and account name.";
           return;
         }
         captures.push({ site: site.value, ocr, edited: alias.value, confirmed: true });
+        if (types.includes("IMPERSONATION") && data.has("captureOther")) {
+          accounts.push({ site: site.value, alias: account.alias, own: false, allowed: false, takenOver: false });
+        }
       }
       const intimate = data.get("intimate");
       const owner = { caseId, person: crypto.randomUUID() };
       const targets = locations().flatMap(item => "site" in item ? [item.service + "/" + item.postId] : []);
-      const ageAtCreation = targets.length ? creation.value || undefined : undefined;
+      const ageAtCreation = targets.length || data.has("copy") ? creation.value || undefined : undefined;
       const statement = { id: crypto.randomUUID(), revision: 1, targets,
         ageAtCreation, denied: ageAtCreation === "ADULT" && data.has("denial") ? true : undefined,
         private: intimate === "unknown" ? undefined : intimate === "yes",
         change: String(data.get("change") ?? "").trim() || undefined,
         identity: String(data.get("identity") ?? "").trim() || undefined,
-        unauthorized: data.has("unauthorized"), otherOperator: data.has("unauthorized") };
+        accounts, unauthorized: data.has("unauthorized") || accounts.length > 0, otherOperator: data.has("unauthorized") };
       creation.value = "";
       updateDeclaration();
       for (const name of ["change", "identity"]) element<HTMLInputElement>('[name="' + name + '"]').value = "";
@@ -276,12 +291,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)),
         () => !session.pendingChange());
       requestedKinds = kinds;
+      copySites = [...permissions.keys()];
       if (kinds.length) {
         const active = lookup;
         photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
           active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
           status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
-        });
+        }, copySites);
       }
       clearCapture();
       addresses.value = "";
@@ -307,7 +323,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
             photoArea.append(area);
             const active = lookup;
             const panel = photoPanel(area, desk, device, [kind], active.advance,
-              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))));
+              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))), copySites);
             const previous = photos;
             photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
           };

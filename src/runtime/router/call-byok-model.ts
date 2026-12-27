@@ -11,15 +11,19 @@
  */
 
 import type { RouterResult } from "./decide-model-route.ts";
+import { deskOptions } from "../public/desk-options.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
 export type ByokRoute = Extract<RouterResult, { route: "BYOK" }>;
 
-export type ModelMessage = { readonly role: string; readonly content: string };
+export type ModelMessage = { readonly role: string; readonly content: string;
+  readonly tool_call_id?: string; readonly tool_calls?: readonly {
+    id: string; type: "function"; function: { name: typeof deskOptions.name; arguments: string };
+  }[] };
 
 /** As in the router's result, `calls` is 0 on a stop: no model answered and none is called next. */
-export type ModelCallResult = { reply: string } | { state: "SETUP" | "STOP"; calls: 0 };
+export type ModelCallResult = { reply: string; guideCall?: string } | { state: "SETUP" | "STOP"; calls: 0 };
 
 /** Local diagnostics only. A fetch attempt does not establish delivery or billing. */
 export type ModelFailure = {
@@ -77,6 +81,7 @@ export async function callByokModel(
   /** Aborts when nothing more may be sent for this message (D17). */
   signal?: AbortSignal,
   onFailure?: (failure: ModelFailure) => void,
+  guide?: typeof deskOptions.name,
 ): Promise<ModelCallResult> {
   const fail = (state: "SETUP" | "STOP", kind: ModelFailure["kind"], attempted = false) => {
     if (!signal?.aborted) onFailure?.({ kind, attempted });
@@ -102,7 +107,8 @@ export async function callByokModel(
   if (!(await mayReceiveKey(address, destination))) return fail("STOP", "SETTINGS");
   let body: string;
   try {
-    body = JSON.stringify({ model, messages });
+    const tools = guide === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
+    body = JSON.stringify({ model, messages, tools });
   } catch {
     return fail("STOP", "SETTINGS");
   }
@@ -134,7 +140,17 @@ export async function callByokModel(
   try {
     const data = await response.json();
     if (signal?.aborted) return halt("STOP");
-    const reply = Array.isArray(data?.choices) && data.choices[0]?.message?.content;
+    const message = Array.isArray(data?.choices) && data.choices[0]?.message;
+    const calls = message?.tool_calls;
+    if (calls != null && !(Array.isArray(calls) && !calls.length)) {
+      const one = Array.isArray(calls) && calls.length === 1 && calls[0];
+      if (guide !== deskOptions.name || one?.type !== "function" ||
+          typeof one.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(one.id) || one.id.includes(key) ||
+          one.function?.name !== deskOptions.name || typeof one.function.arguments !== "string" ||
+          !/^\s*\{\s*\}\s*$/.test(one.function.arguments)) return fail("STOP", "RESPONSE", true);
+      return { reply: "", guideCall: one.id };
+    }
+    const reply = message?.content;
     return typeof reply === "string" && reply.trim() && !reply.includes(key)
       ? { reply } : fail("STOP", "RESPONSE", true);
   } catch {

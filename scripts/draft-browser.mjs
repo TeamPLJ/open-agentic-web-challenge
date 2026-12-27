@@ -759,7 +759,12 @@ async function runReports(page, click, social, video) {
     await verify(3);
     assert.doesNotMatch(await panel.innerText(), /Private image in clip|00:35|submitted/);
     await page.evaluate(() => globalThis.changeOwner("U2"));
-    assert.doesNotMatch(await panel.innerText(), /RQ_|VIDEO\/51|Reports: 3/);
+    const partial = await panel.innerText();
+    assert.match(partial, /Only currently verified sites/);
+    assert.match(partial, /Reports: 1 sent, 1 confirmed, 0 rejected, 0 unknown/);
+    assert.ok(partial.includes(reports[0].requestId));
+    assert.doesNotMatch(partial, /Frame|VIDEO\/5[12]/);
+    for (const report of reports.slice(1)) assert.ok(!partial.includes(report.requestId));
     await page.evaluate(() => globalThis.changeOwner("U1"));
     await verify(3);
     await click("New case");

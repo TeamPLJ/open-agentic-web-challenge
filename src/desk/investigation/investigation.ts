@@ -676,6 +676,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return true;
   }
 
+  // A declaration belongs to a single file registration and the original statement.
+  // It cannot outlive withdrawal, a file replacement or a revision of the statement.
+  let declared: { claim: object; material: string; sites: Site[]; signal: AbortSignal } | undefined;
+  function scopedClaim(claim: Record<string, unknown>) {
+    if (!declared || declared.signal.aborted || declared.claim !== claim) return claim;
+    return { ...claim, copies: { material: declared.material, sites: declared.sites,
+      denied: claim.denied, change: claim.change } };
+  }
+
   // Only for the in-tab form controller. Never part of plannerView, a tool or a restored case.
   function formSource(ref: string) {
     if (network && !network.delegate("Planner", "Drafter")) return;
@@ -685,7 +694,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { post } = candidates.get(ref)!;
     const { service, postId, site, alias } = post;
     const target = service + "/" + postId;
-    const claim = statement?.claim;
+    const claim = statement && scopedClaim(statement.claim);
     const scope = claim?.copies;
     const same = checks.sameContent(ref);
     if (current(ref) !== row || record.statement !== statement) return;
@@ -721,7 +730,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { post } = candidates.get(ref)!;
     const { person } = statement;
     const revision = candidates.get(ref)!.evidenceVersion;
-    let claim = revision ? { ...statement.claim, revision } : statement.claim;
+    let claim = scopedClaim(statement.claim);
+    if (revision) claim = { ...claim, revision };
     if (answers) {
       const source = formSource(ref);
       if (!source || current(ref) !== row) return hold;
@@ -786,7 +796,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     candidates.get(ref)!.disposals.add(dispose);
   }
 
-  function request(kind: Kind, choice: Choice) {
+  function request(kind: Kind, choice: Choice, sites: readonly Site[] = []) {
     if (closed) return;
     const bindings = [...sources.keys()].flatMap(site => {
       const context = live(site)?.context;
@@ -794,7 +804,15 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       const { account, session, expires } = context;
       return [{ site, account, session, expires, valid: () => stillCurrent(site, context) }];
     });
-    return checks.request(kind, choice, bindings);
+    const signal = checks.request(kind, choice, bindings);
+    if (signal && kind === "COPY" && record.statement && choice.material && sites.length &&
+        sites.every(site => site === "SOCIAL" || site === "VIDEO")) {
+      declared = { claim: record.statement.claim, material: choice.material, sites: [...sites], signal };
+      signal.addEventListener("abort", () => {
+        if (declared?.signal === signal) declared = undefined;
+      }, { once: true });
+    }
+    return signal;
   }
 
   function match(proposal: unknown, budget: Budget, receivePhoto?: ReceivePhoto) {

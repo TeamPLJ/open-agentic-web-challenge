@@ -20,14 +20,14 @@ export function modelCaller(store: ChatStore, call: AbortController): CallModel 
   const readKey = () => over() ? undefined : store.key;
   // After one stop, nothing else is tried for this message.
   let stopped: ModelCallResult | undefined;
-  return async messages => {
+  return async (messages, guide) => {
     if (over()) return halt("STOP");
     if (stopped) return { ...stopped };
     const { provider, model } = route ?? {};
     if (route?.route !== "BYOK" || !provider || !model || !address) return halt("SETUP");
     const result = await callByokModel({ route: "BYOK", ready: true, provider, model }, messages, readKey,
       (url, init) => globalThis.fetch(url, init),
-      address, call.signal, failure => { if (!over()) onModelFailure?.(failure); });
+      address, call.signal, failure => { if (!over()) onModelFailure?.(failure); }, guide);
     if (over()) return halt("STOP");
     if ("state" in result) stopped = result;
     return result;

@@ -11,6 +11,34 @@ async function hash(data: ArrayBuffer) {
   return Array.from(bytes, n => n.toString(16).padStart(2, "0")).join("");
 }
 
+// HTTP/2 and HTTP/3 responses can omit Content-Length. Never allocate according
+// to the server's header, and stop on the first byte beyond the manifest size.
+export async function readModelPart(response: Response, expected: number) {
+  const declared = response.headers.get("content-length");
+  if (!response.body || !Number.isSafeInteger(expected) || expected <= 0 || expected > partSize ||
+      (declared !== null && declared !== String(expected))) {
+    await response.body?.cancel();
+    throw Error("Unexpected model part length");
+  }
+  const reader = response.body.getReader();
+  const bytes = new Uint8Array(expected);
+  let offset = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value.byteLength > expected - offset) {
+        await reader.cancel();
+        throw Error("Oversized model part");
+      }
+      bytes.set(value, offset);
+      offset += value.byteLength;
+    }
+    if (offset !== expected) throw Error("Incomplete model part");
+    return bytes.buffer;
+  } finally { reader.releaseLock(); }
+}
+
 async function modelDirectory() {
   try {
     const root = await navigator.storage.getDirectory();
@@ -66,12 +94,11 @@ export async function preparePublicModels(permit: Permit, load: Load) {
           check();
           const response = await fetch(url, { signal, credentials: "omit", redirect: "error", cache: "no-store",
             referrerPolicy: "no-referrer" });
-          if (response.url !== url.href || response.redirected || response.status !== 200 ||
-              response.headers.get("content-length") !== String(length)) {
+          if (response.url !== url.href || response.redirected || response.status !== 200) {
             await response.body?.cancel();
             throw Error("Missing model part");
           }
-          bytes = await response.arrayBuffer();
+          bytes = await readModelPart(response, length);
           if (bytes.byteLength !== length || await hash(bytes) !== digest) throw Error("Damaged model part");
           check();
           if (dir) await remember(dir, key, bytes);

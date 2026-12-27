@@ -57,7 +57,7 @@ function control(text: string) {
 
 /** Separate from intake, OCR, the model prompt and the submission form. */
 export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds: Kind[], advance: () => Promise<void>,
-  refresh: () => void = () => {}) {
+  refresh: () => void = () => {}, copySites: readonly ("SOCIAL" | "VIDEO")[] = []) {
   const clear: (() => void)[] = [];
   let closed = false;
   function close() {
@@ -93,12 +93,24 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     const status = document.createElement("p");
     status.setAttribute("role", "status");
     box.append(legend, label, limits, register, stop, status);
+    const apply = document.createElement("input");
+    apply.type = "checkbox";
+    apply.name = "copyStatement";
+    if (!face && copySites.length) {
+      const scope = document.createElement("label");
+      const names = copySites.map(site => site === "SOCIAL" ? "Weave" : "Frame").join(" and ");
+      scope.append(apply, " Apply my statement to exact copies of this image on " + names +
+        ". Similar images and faces alone do not qualify. I can exclude authorized posts before approval.");
+      box.insertBefore(scope, register);
+      input.onchange = () => { apply.checked = false; };
+    }
     root.append(box);
     let revision = 0;
     function reset(message: string) {
       revision++;
       input.value = "";
-      register.disabled = input.disabled = !canRegister(device, kind);
+      apply.checked = false;
+      apply.disabled = register.disabled = input.disabled = !canRegister(device, kind);
       stop.hidden = true;
       status.textContent = input.disabled ? name + " check not performed: module unavailable." : message;
     }
@@ -129,7 +141,8 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         return;
       }
       const active = ++revision;
-      const signal = desk.request(kind, { source, direct: face, consented: true, material: crypto.randomUUID() });
+      const sites = !face && apply.checked ? copySites : [];
+      const signal = desk.request(kind, { source, direct: face, consented: true, material: crypto.randomUUID() }, sites);
       if (!signal) {
         reset(face ? "Connect a site before allowing face comparison." : "Permission unavailable.");
         return;
@@ -141,7 +154,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         // The owner may still be removing a permission during its abort event.
         queueMicrotask(() => { if (!closed) refresh(); });
       }, { once: true });
-      register.disabled = input.disabled = true;
+      apply.disabled = register.disabled = input.disabled = true;
       stop.hidden = false;
       stop.textContent = "Cancel " + name.toLowerCase() + " check";
       status.textContent = "Reading photos on this device…";

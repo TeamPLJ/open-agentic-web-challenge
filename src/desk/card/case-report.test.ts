@@ -127,3 +127,54 @@ test("a failed check does not replace the last result", () => {
   assert.equal(read().report.sends?.REPORT?.confirmed, 1);
   assert.equal(read().details.rows[0].check, "FAILED");
 });
+
+test("the screen scopes assessments, reasons, protection and counts before and after a redraw", () => {
+  const frame = { account, space };
+  const weave = { account: "U2", space: 2 };
+  let login: typeof weave | undefined = weave;
+  const book = caseReport(caseId, site => site === "VIDEO" ? frame : login);
+  assert.ok(book.bind("VIDEO") && book.bind("SOCIAL"));
+  const scope = { ...weave, caseId, site: "SOCIAL" as const };
+  const hidden = { site: scope.site, target: "PROFILE/17", outcome: "HELD" as const, reasonCode: "NO_EVIDENCE", reasons: ["NCII"] };
+  const active = { site: "VIDEO", target: "VIDEO/51", outcome: "WAITING", reasonCode: "MISSING_FIELDS" } as const;
+  book.review([hidden, active]);
+  book.protection(scope, { site: scope.site, registration: "Z1", requestId: "QP", receiptId: "RP", state: "ACTIVE", version: 1 });
+  const attempt = { ...scope, purpose: "PROTECT", target: "Z1", requestId: "QP" };
+  assert.ok(book.observe({ attempt, space: weave.space }));
+  assert.ok(book.observe(sent(1), { entry: receipt(1) }));
+  login = undefined;
+  assert.deepEqual(book.snapshot(), { state: "HIDDEN" });
+  const view = book.screenSnapshot();
+  assert.ok("report" in view && view.partial);
+  assert.deepEqual(view.report.items, [{ target: "VIDEO/51", outcome: "WAITING", reasonCode: "MISSING_FIELDS" }]);
+  assert.deepEqual(view.report.counts, { WAITING: 1 });
+  assert.deepEqual(view.report.sends, { REPORT: { sent: 1, confirmed: 1, rejected: 0, unknown: 0 } });
+  assert.deepEqual(view.details.protections, []);
+  assert.deepEqual(view.details.reasons, [{ target: active.target, reasons: [] }]);
+  assert.doesNotMatch(JSON.stringify(view), /SOCIAL|PROFILE|NCII|QP|RP|Z1/);
+  book.review([hidden, { ...active, outcome: "HELD", reasonCode: "DRAFT_NOT_READY" }]);
+  const changed = book.screenSnapshot();
+  assert.ok("report" in changed);
+  assert.deepEqual(changed.report.counts, { HELD: 1 });
+  assert.equal(book.observe({ attempt, space: weave.space }), false);
+  login = weave;
+  const back = book.snapshot();
+  assert.ok("report" in back);
+  assert.equal(back.report.sends?.PROTECT?.sent, 1);
+  assert.equal(back.details.protections.length, 1);
+  assert.doesNotMatch(JSON.stringify(back), /PROFILE|NCII/);
+  book.end();
+  assert.deepEqual(book.screenSnapshot(), { state: "HIDDEN" });
+});
+
+test("partial display cannot bypass conflicting attempts or reveal data with no verified owner", () => {
+  let frame = true, weave = true;
+  const book = caseReport(caseId, site => (site === "VIDEO" ? frame : weave) ? { account, space } : undefined);
+  assert.ok(book.bind("VIDEO") && book.bind("SOCIAL"));
+  book.observe(sent(1));
+  book.observe(sent(1, "HASH"));
+  frame = false;
+  assert.deepEqual(book.screenSnapshot(), { state: "INVALID" });
+  weave = false;
+  assert.deepEqual(book.screenSnapshot(), { state: "HIDDEN" });
+});

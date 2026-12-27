@@ -2,7 +2,7 @@ import { caseReport } from "../../card/case-report.ts";
 import { siteOrigin, type createPublicLookup } from "../../executor/public-lookup.ts";
 import type { purposeUsage } from "../../executor/purpose-usage.ts";
 import type { LoginMap } from "../../restore/status-channel.ts";
-import type { Site } from "../../../platform/common.ts";
+import { positive, type Site } from "../../../platform/common.ts";
 import { reportView } from "../session/show-report.ts";
 import { drawReport } from "./report-panel.ts";
 import { element } from "./panel.ts";
@@ -11,14 +11,16 @@ type Reads = ReturnType<typeof createPublicLookup>;
 type Ledger = ReturnType<typeof purposeUsage>;
 export type LiveCase = ReturnType<typeof liveCase>;
 
+export function verifiedLogin(sessions: LoginMap, site: Site) {
+  const login = sessions.get(site);
+  if (login?.site === site && login.origin === siteOrigin(site) && login.session && login.tab &&
+      login.account && positive(login.space) && positive(login.expires) && login.expires > Date.now()) return login;
+}
+
 /** One renderer per intake. Inputs are local observations, never callbacks into the model or a site. */
 export function liveCase(caseId: string, sessions: LoginMap) {
   const section = element("#case-report");
-  const owner = (site: Site) => {
-    const login = sessions.get(site);
-    if (login?.site === site && login.origin === siteOrigin(site) && login.session && login.tab &&
-        Number.isSafeInteger(login.expires) && login.expires > Date.now()) return login;
-  };
+  const owner = (site: Site) => verifiedLogin(sessions, site);
   const book = caseReport(caseId, owner);
   const ledgers = new Set<Ledger>();
   const sites = new Set<Site>();
@@ -37,7 +39,7 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     if (stopped) return;
     clearTimeout(timer);
     section.dataset.live = "";
-    const result = book.snapshot();
+    const result = book.screenSnapshot();
     if ("state" in result) {
       section.textContent = result.state === "HIDDEN" ?
         "This case cannot be verified in the current account or demo space." :
@@ -51,10 +53,15 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     if (Number.isFinite(next)) timer = setTimeout(draw, Math.min(2147483647, next - now + 1));
     const report = reportView(result.report);
     if (!report) { section.textContent = "Report unavailable."; return; }
-    const reads = [...ledgers].reduce((n, ledger) =>
-      n + ledger.report().entries.filter(e => e.stage === "status").length, 0);
     const summary = document.createElement("p");
-    summary.textContent = previous + (scope || "No investigation started.") + " Status checks: " + reads + ".";
+    if (result.partial) {
+      // The progress strings and cumulative ledger cover the entire case.
+      summary.textContent = "Only currently verified sites are included in these totals. Reconnect with the original account and demo space to see other results.";
+    } else {
+      const reads = [...ledgers].reduce((n, ledger) =>
+        n + ledger.report().entries.filter(e => e.stage === "status").length, 0);
+      summary.textContent = previous + (scope || "No investigation started.") + " Status checks: " + reads + ".";
+    }
     const nodes = drawReport(report, result.details);
     section.replaceChildren(...nodes.slice(0, 2), summary, ...nodes.slice(2));
   }
