@@ -5,6 +5,7 @@ export const chatPanel: Panel = (session, redraw) => {
   const input = element<HTMLTextAreaElement>('[data-testid="chat-input"]');
   const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
   const log = element('[data-testid="chat-reply"]');
+  element('[data-agent-check="start"]').addEventListener("click", () => input.focus());
 
   // A message sent before a clear changes nothing on the screen when it comes back.
   let cleared = 0;
@@ -15,6 +16,7 @@ export const chatPanel: Panel = (session, redraw) => {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (button.disabled) return;
     const message = input.value;
     const startedAt = cleared;
     button.disabled = true;

@@ -35,6 +35,7 @@ test("an address the visitor typed is used without asking", async () => {
 
 for (const [name, origin] of [
   ["a shared link", "LINK"],
+  ["a provider preset", "PRESET"],
   ["a peer definition", "PEER"],
   ["a query string", "QUERY"],
   ["no stated origin", undefined],

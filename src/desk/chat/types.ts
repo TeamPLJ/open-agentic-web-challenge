@@ -1,4 +1,4 @@
-import type { ModelCallResult, ModelMessage } from "../../runtime/router/call-byok-model.ts";
+import type { ModelCallResult, ModelFailure, ModelMessage, ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 /** Names shared by the chat contract, the session and the screen (D17). */
 
 import type { ReportOutput } from "../card/report.ts";
@@ -77,7 +77,13 @@ export type ConfigureModel = (input: {
   peerChange: boolean;
 }) => ModelRoute | Promise<ModelRoute>;
 
-export type ChatDependencies = { runAgent: RunAgent; configureModel: ConfigureModel };
+export type ChatDependencies = {
+  runAgent: RunAgent;
+  configureModel: ConfigureModel;
+  /** The desk binds this address to one confirmed provider, model and save. */
+  modelAddress?: (route: CallerRoute) => ProviderAddress | undefined;
+  onModelFailure?: (failure: ModelFailure) => void;
+};
 
 /** Why the last action stopped: the code value and the English text for it. */
 export type StopNotice = { display: string; code?: string; text: string };
@@ -90,6 +96,7 @@ export type ChatView = {
   /** `route` and `ready` as R04 last answered them. */
   model: Pick<ModelRoute, "route" | "ready"> | null;
   keyHeld: boolean;
+  modelFailure?: ModelFailure;
 };
 
 /** What the session actions share. */
