@@ -49,7 +49,6 @@ try {
       const text = await response.text();
       // This is the only change to the actual compiled screen.
       const inject = `
-        import { localLimits } from "/desk/executor/read-ledger.js";
         const config = localLimits();
         config.limits.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 6};
         config.maximum.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 8};
@@ -76,7 +75,8 @@ try {
           openPeer: () => false
         });`;
       assert.ok(text.includes("const investigation = investigationPanel(new Map());"));
-      return route.fulfill({ response, body: text.replace("const investigation = investigationPanel(new Map());", inject) });
+      return route.fulfill({ response, body: 'import { localLimits } from "/desk/executor/read-ledger.js";\n' +
+        text.replace("const investigation = investigationPanel(new Map());", inject) });
     }
     if (url.origin === origin) return route.continue();
     if (!peers.has(url.origin)) {
@@ -121,14 +121,11 @@ try {
     await page.goto(origin);
     if (connect) {
       // R04 resets an existing connection on a key change. Clearing an empty field is a no-op.
-      await page.evaluate(() => {
-        document.querySelector("#model-provider").value = "https://provider.example/v1";
-        document.querySelector("#model-name").value = "fixture";
-        document.querySelector("#model-key").value = "fixture-only";
-        document.querySelector("#key-form").requestSubmit();
-        document.querySelector("#settings-form").requestSubmit();
-      });
-      await page.waitForFunction(() => document.querySelector("#model-status").textContent.includes("Model ready"));
+      await page.fill("#model-provider", "https://provider.example/v1");
+      await page.fill("#model-name", "fixture");
+      await page.fill("#model-key", "fixture-only");
+      await page.click('[data-agent-check="key-save"]');
+      await page.locator("#model-status").filter({hasText: "Settings saved"}).waitFor();
     }
     await click("New case");
     const form = page.locator("#intake");
@@ -174,10 +171,8 @@ try {
   await see("Used 6 of 6 remote calls");
   assert.ok(sent.slice(7).every(s => s.origin === "https://social.example"));
   assert.equal(sent.length, 13);
-  await page.evaluate(() => {
-    document.querySelector("#model-key").value = "fixture-replacement";
-    document.querySelector("#key-form").requestSubmit();
-  });
+  await page.fill("#model-key", "fixture-replacement");
+  await page.click('[data-agent-check="key-save"]');
   await page.locator("#lookup-error").filter({hasText: "Settings changed"}).waitFor();
   assert.equal(await checks.locator("button").count(), 0);
   assert.equal(sent.length, 13);
