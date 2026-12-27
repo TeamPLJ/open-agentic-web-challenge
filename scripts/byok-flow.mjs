@@ -109,6 +109,12 @@ export async function checkByok(context, sites) {
     await verify(2);
     await click("Allow this provider and continue");
     assert.equal(calls.length, before);
+    const completed = page.waitForEvent("popup");
+    await click("Reconnect Weave");
+    windows.push(await completed);
+    await page.getByText("Withdraw Weave permission", { exact: true }).waitFor();
+    assert.equal(calls.length, before);
+    assert.equal(reads.length, 3);
     const popup = page.waitForEvent("popup");
     await click("Reconnect Frame");
     windows.push(await popup);
