@@ -21,10 +21,9 @@ function publicChoice(raw: string, allowText: boolean) {
   // Only public display text may fall back to plain prose. Never reinterpret a
   // malformed object or any case-model output as a delegation or tool request.
   const value = raw.trim();
-  const block = /^\x60{3}(?:json)?\s*\n([^\x60]+)\n\x60{3}$/i.exec(value);
-  try { return proposal(block?.[1] ?? value); }
+  try { return proposal(value); }
   catch {
-    if (allowText && text(value, 4000) && !/[{}\[\]\x60]/.test(value)) return { reply: value };
+    if (allowText && text(value, 4000) && !/[{}]|\x60{3}|~{3}/.test(value)) return { reply: value };
     return undefined;
   }
 }

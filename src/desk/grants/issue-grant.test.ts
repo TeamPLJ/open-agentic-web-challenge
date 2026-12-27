@@ -214,6 +214,15 @@ test("a STATUS grant over two sites is rejected: it is issued for one original s
   assert.deepStrictEqual(issueGrant(input), rejected);
 });
 
+test("a status check cannot share a grant with another consented purpose", () => {
+  for (const purposes of [["PUBLIC", "STATUS"], ["STATUS", "REPORT"], ["STATUS", "STATUS"]] as const) {
+    assert.deepEqual(issueGrant(baseInput({
+      sites: ["VIDEO"], purposes: [...purposes], requestIds: ["Q1"],
+      consents: { lookup: true, statusCheck: true, report: true },
+    })), rejected);
+  }
+});
+
 test("spec example 6: request ids mixed into a general grant are rejected", () => {
   const input = baseInput({ requestIds: ["Q1"] });
   assert.deepStrictEqual(issueGrant(input), rejected);

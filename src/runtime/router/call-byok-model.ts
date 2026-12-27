@@ -145,9 +145,10 @@ export async function callByokModel(
     if (calls != null && !(Array.isArray(calls) && !calls.length)) {
       const one = Array.isArray(calls) && calls.length === 1 && calls[0];
       if (guide !== deskOptions.name || one?.type !== "function" ||
-          typeof one.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(one.id) || one.id.includes(key) ||
+          typeof one.id !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(one.id) || one.id.includes(key) ||
           one.function?.name !== deskOptions.name || typeof one.function.arguments !== "string" ||
-          !/^\s*\{\s*\}\s*$/.test(one.function.arguments)) return fail("STOP", "RESPONSE", true);
+          (one.function.arguments !== "" && !/^\s*\{\s*\}\s*$/.test(one.function.arguments)))
+        return fail("STOP", "RESPONSE", true);
       return { reply: "", guideCall: one.id };
     }
     const reply = message?.content;

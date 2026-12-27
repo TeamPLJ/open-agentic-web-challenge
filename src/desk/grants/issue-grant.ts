@@ -152,7 +152,7 @@ function issuedScope(input: IssueInput, requestIds: string[]): IssuedScope | und
 }
 
 /**
- * The STATUS request-id rule. A STATUS grant needs exactly one non-blank request id
+ * After consent filtering, STATUS must stand alone with exactly one non-blank request id
  * and exactly one original site. Any other grant must carry no request ids.
  * Returns null when the grant must be rejected.
  */
@@ -164,7 +164,7 @@ function requestIdsFor(input: IssueInput, purposes: Purpose[]): string[] | null 
     return ids.length === 0 ? [] : null;
   }
 
-  if (input.sites.length !== 1 || ids.length !== 1) return null;
+  if (purposes.length !== 1 || input.sites.length !== 1 || ids.length !== 1) return null;
   const [id] = ids;
   if (typeof id !== "string" || id.trim() === "") return null;
   return [id];

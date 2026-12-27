@@ -131,7 +131,7 @@ export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boole
   if (!grant.sites.includes(input.site)) return false;
 
   if (input.action !== "report_status") return false;
-  if (!grant.purposes.includes("STATUS")) return false;
+  if (grant.purposes.length !== 1 || grant.purposes[0] !== "STATUS") return false;
   if (!sameKeys(input.args, ["requestId"])) return false;
 
   const requestId = input.args.requestId;
@@ -142,7 +142,7 @@ export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boole
   if (input.cancel !== undefined) {
     const { cancel } = input;
     if (!matchesCancelRead(cancel, requestId) || input.restored || !grant.grant.trim() ||
-        grant.sites.length !== 1 || grant.purposes.length !== 1 || grant.requestIds.length !== 1 ||
+        grant.sites.length !== 1 || grant.requestIds.length !== 1 ||
         grant.account !== input.account || grant.session !== input.session ||
         ("sessionScope" in input && input.sessionScope !== undefined) ||
         ("sessionScope" in grant && grant.sessionScope !== undefined) || input.spent.includes(grant.grant)) return false;

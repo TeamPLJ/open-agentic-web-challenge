@@ -65,7 +65,29 @@ test("the last verified result cannot direct a write or impersonate the next sit
   await model({ reply: "hold" }).review({ ...item, count: 0, status: "EMPTY" }, signal);
 });
 
-test("reject duplicate keys, markdown and multiple answers", () => {
+test("one JSON fence is transport formatting, never authority for an unlisted action", async () => {
+  const wrap = (s: string) => "\x60\x60\x60JSON\r\n" + s + "\r\n\x60\x60\x60";
+  const ok = wrap(JSON.stringify(choice));
+  const choose = (reply: string) => caseModel(network, {
+    askForLookup: async () => ({ reply }), showState() { assert.fail(); },
+  }, () => {}).choose(context, signal);
+  assert.deepEqual(await choose(ok), { site: "VIDEO", clueRef: "c1", clue: "URL", type: "NCII" });
+  for (const raw of ["text " + ok, ok + " text", ok + "\n" + ok, wrap('{"clue":"URL","clue":"URL"}'),
+    wrap(JSON.stringify({ ...choice, clueRef: "c2" })), wrap(JSON.stringify({ ...choice, action: "submit" }))])
+    await assert.rejects(choose(raw));
+});
+
+test("connected public guidance displays inline markup as text without delegating", async () => {
+  const agent = publicAgent({ ...network, publicOptions: () => ({ supported: [], investigation: "", status: "" }) });
+  const show = (reply: string) => agent({ agent: "Intake", message: "help" },
+    { signal, callModel: async () => ({ reply }) });
+  const reply = "Choose `New case` [Weave or Frame].";
+  assert.deepEqual(await show(reply), { reply });
+  for (const invalid of ['{"delegate":"Planner"', '{"reply":"hello"}{}', "```json\nbad\n```"])
+    assert.deepEqual(await show(invalid), { state: "STOP", calls: 0 });
+});
+
+test("reject duplicate keys, unsupported fences and multiple answers", () => {
   for (const value of ['{"delegate":"x","delegate":"y"}', '{"reply":"hi"}{}', '~~~json{}~~~',
     '{"args":{"postId":"51","postId":"52"}}']) assert.throws(() => proposal(value));
   assert.deepEqual(proposal('{"reply":"Note: a:b"}'), { reply: "Note: a:b" });

@@ -59,8 +59,9 @@ test('D06 public investigation does not submit a copy', () => {
 test('a grant carrying STATUS or existing request numbers cannot reserve a draft number', () => {
   const eligible = checkEligibility({ ...person, type: 'NCII' })
   assert.ok('types' in eligible)
-  const mixed = issueGrant({ caseId: 'C6', sites: ['SOCIAL'], grant: 'G3', purposes: ['HASH', 'STATUS'],
-    requestIds: ['Q1'], consents: { fingerprint: true, statusCheck: true } })
+  const mixed: typeof grant = { ...grant, grant: 'G3', purposes: ['HASH', 'STATUS'], requestIds: ['Q1'] }
+  assert.equal(issueGrant({ ...mixed, consents: { fingerprint: true, statusCheck: true } }).active, false)
+  // Still challenge P11 independently with an active mixed grant from an older caller.
   assert.ok(mixed.active)
   let calls = 0
   for (const scoped of [mixed, { ...mixed, requestIds: [] }, { ...grant, requestIds: ['Q1'] }]) {
