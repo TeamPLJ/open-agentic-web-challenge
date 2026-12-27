@@ -34,13 +34,14 @@ function button(label: string, act: () => void) {
   const control = document.createElement("button");
   control.textContent = label;
   control.type = "button";
-  control.addEventListener("click", act, { once: true });
+  control.addEventListener("click", () => { if (control.isConnected) act(); }, { once: true });
   return control;
 }
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
 export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerChange: () => void,
-  resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime, summary?: LiveCase, photos = false) {
+  resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime, summary?: LiveCase, photos = false,
+  canResume: () => boolean = () => true) {
   const area = element("#site-access");
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
@@ -55,6 +56,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary);
   const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
     runtime?.drafts?.siteWindow, runtime?.references, summary);
+  let consentPending = !canResume();
   let revision = 0;
   let ended = false;
   let message = "";
@@ -64,15 +66,16 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const waiting = new Set<Site>();
 
   function approve(site: Site, choice: Consent) {
-    if (links && sessions.has(site)) {
-      if (!links.demoView(site)) return false;
+    if (!canResume()) return false;
+    if (sessions.has(site)) {
+      if (links && !links.demoView(site)) return false;
       if (summary && !summary.bind(site)) {
         message = "Return to the original account and demo space, or start a new case.";
-        links.disconnect(site);
+        links?.disconnect(site);
         return false;
       }
     }
-    const accepted = reads.approve(site, siteOrigin(site), choice);
+    const accepted = reads.approve(site, siteOrigin(site), choice, forms.occupied);
     if (accepted) {
       summary?.bind(site);
       waiting.delete(site);
@@ -100,7 +103,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   });
 
   function open(site: Site) {
-    if (!links || ended) return;
+    if (!links || ended || !canResume()) return;
     const delegate = siteOrigin(site) + "/" + site;
     message = "";
     links.open(site, "lookup", photoConsent.has(site), send => {
@@ -122,6 +125,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   function draw() {
     if (ended) return;
+    consentPending = !canResume();
     const stats = reads.report();
     forms.draw(running);
     area.replaceChildren();
@@ -133,7 +137,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const source = purpose(site, choice.scope);
       const line = document.createElement("p");
       line.textContent = source + " ";
-      if (active) {
+      if (consentPending) {
+        line.append("Confirm the new model before allowing further lookup. ");
+        if (links && !sessions.has(site)) line.append(connectionControl(links, site));
+      } else if (active) {
         if (links) line.append(names[site] + " connected as " + sessions.get(site)?.account + ". ");
         line.append(button("Withdraw " + names[site] + " permission", () => {
           if (links) links.disconnect(site);
@@ -221,9 +228,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }
     const active = revision;
     if (!item) draw();
-    if (!runtime || ended || viewing) return;
+    if (!runtime || ended || viewing || !canResume()) return;
     running = true;
-    const valid = () => active === revision && !ended && !viewing;
+    const valid = () => active === revision && !ended && !viewing && canResume();
     try {
       if (item) {
         // Consume the tab's one-use decision before drawing. A second click
@@ -263,9 +270,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
     } finally {
-      running = false;
+      if (active === revision) running = false;
       if (valid()) draw();
-      if (rerun && !ended && !viewing) {
+      if (rerun && valid()) {
         rerun = false;
         void advance();
       }
@@ -275,12 +282,14 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function changeSettings() {
     if (ended) return;
     revision++;
+    running = false;
     rerun = false;
     waiting.clear();
     photos = false;
     photoConsent.clear();
+    summary?.pause(reads.progress());
     references.reset();
-    forms.stop();
+    forms.reset();
     reads.changeSettings();
     message = "Settings changed. Previous permissions have ended. Completed calls are still counted.";
     draw();
@@ -299,5 +308,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     area.replaceChildren();
   }
 
-  return { advance, changeSettings, end, usage: ledger.purposes };
+  function refreshConsent() {
+    const pending = !canResume();
+    if (consentPending !== pending) draw();
+  }
+
+  return { advance, changeSettings, refreshConsent, end, usage: ledger.purposes };
 }

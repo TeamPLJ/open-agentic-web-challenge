@@ -41,6 +41,14 @@ export function createDemoConnections(host: Window = window) {
     for (const site of links.keys()) disconnect(site);
     states.clear();
   }
+  // Keep the verified login for the case report and separately consented STATUS.
+  // Drop pending handshakes and all capability tokens issued for lookup or comparison.
+  function changeSettings() {
+    for (const [site, link] of links) {
+      if (!live(site)) disconnect(site);
+      else link.view = link.photo = undefined;
+    }
+  }
   host.addEventListener("pagehide", reset);
 
   function open(site: Site, purpose: Purpose, photo = false, reserve?: (send: () => void) => boolean) {
@@ -137,7 +145,7 @@ export function createDemoConnections(host: Window = window) {
     const { space, session, origin } = link.login;
     return { ...photo, site, origin, space, session, grant: photo.grant };
   }
-  return { open, disconnect, reset, bindPhoto, photoScope,
+  return { open, disconnect, reset, changeSettings, bindPhoto, photoScope,
     sessions: { get: (site: Site) => live(site)?.login, has: (site: Site) => !!live(site) },
     siteWindow: (site: Site) => live(site)?.target ?? null,
     demoView: (site: Site) => live(site)?.view,

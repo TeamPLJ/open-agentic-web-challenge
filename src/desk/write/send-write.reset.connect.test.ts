@@ -101,3 +101,15 @@ test("a write approved after the change goes out over the new connection", async
   assert.strictEqual((await result).state, "SENT");
   assert.deepStrictEqual(log, ["reserve", "send"]);
 });
+
+test("a same-turn site response cannot override an already fired setting reset", async () => {
+  const session = await open();
+  const { result, log } = report(session.resetSignal(), {
+    site: "VIDEO", requestId: "QV1", receiptId: "RV1", code: "PENDING", revision: 1,
+  });
+  await session.saveKey("sk-next");
+  const settled = await result;
+  assert.ok(settled.state === "UNRESOLVED");
+  assert.equal(settled.requestId, "QV1");
+  assert.deepEqual(log, ["reserve", "send", "cancel:QV1", "invalidate"]);
+});

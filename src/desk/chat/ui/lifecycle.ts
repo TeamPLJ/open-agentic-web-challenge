@@ -2,19 +2,24 @@ import { element, type Panel } from "./panel.ts";
 
 const CLEARED = "Cleared from this tab. Copies held by your model provider are not deleted.";
 
+export function clearTab(session: Parameters<Panel>[0], redraw: () => void) {
+  session.clear();
+  // Form resets also dispose the investigation, site connections and restore view.
+  document.querySelectorAll("form").forEach(form => form.reset());
+  redraw();
+}
+
 /** Clears the tab on withdrawal, at the end of a session, and when going back restores the page. */
 export const lifecycle: Panel = (session, redraw) => {
   const status = element("#clear-status");
 
   function clear(): void {
-    session.clear();
-    // What was typed is not in the view; each panel also hears the reset.
-    document.querySelectorAll("form").forEach((form) => form.reset());
-    redraw();
+    clearTab(session, redraw);
     status.textContent = CLEARED;
   }
 
   for (const id of ["#withdraw", "#end-session"]) element(id).addEventListener("click", clear);
+  window.addEventListener("pagehide", clear, { capture: true });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) clear();
   });

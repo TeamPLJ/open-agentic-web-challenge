@@ -33,6 +33,7 @@ type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
 type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
 type Authority = {
+  occupied?: (target: string) => boolean;
   listing?: {
     cursor: string | null; seen: Set<string>; limit?: number; done: boolean; empty?: boolean;
     failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED";
@@ -186,13 +187,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return [...candidates.keys()].flatMap(ref => current(ref) ?? []);
   }
 
-  function authorize(site: Site, choice: Consent) {
+  function authorize(site: Site, choice: Consent, occupied?: (target: string) => boolean) {
     checks.refreshFace();
     withdraw(site);
     if (closed || choice?.lookup !== true || (choice.scope !== "TARGETS" && choice.scope !== "LIST") ||
         (choice.scope === "LIST" && choice.explore !== true)) return [];
     const clues = new Map<string, Clue>();
-    for (const clue of record.clues) if (clue.site === site) clues.set(crypto.randomUUID(), clue);
+    // A request already in the same case ledger can only be checked by its original
+    // number. Never mint a planner reference for its location on reauthorization.
+    for (const clue of record.clues) {
+      if (clue.site !== site || (clue.clue === "URL" && occupied?.(clue.service + "/" + clue.postId))) continue;
+      clues.set(crypto.randomUUID(), clue);
+    }
     if (!clues.size && choice.scope !== "LIST") return [];
     let ctx: Context | undefined;
     try { ctx = read(site); } catch { /* no verified session */ }
@@ -205,7 +211,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!grant.active) return [];
     gaps.delete(site);
     const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
-    sources.set(site, { grant, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
+    sources.set(site, { grant, occupied, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
       history: new Map(), outcomes: new Map(), listing: choice.scope === "LIST"
         ? { cursor: null, seen: new Set(), done: false } : undefined });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
@@ -244,6 +250,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const checked = { authority, generation: authority.grant.grant, order: page.order, clueRef: page.ref };
     for (const post of body.posts) {
       if (live(site) !== authority) return;
+      if (authority.occupied?.(post.service + "/" + post.postId)) continue;
       const row = applyPost(checked, { site, purpose: "LIST" }, { ...post, site, code: "MATCH", public: true });
       if (!row) return;
       result.push(row);
@@ -434,14 +441,16 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     }
     const accepted: Row[] = [];
     const locations = new Set<string>();
+    let occupied = 0;
     for (const [index, post] of posts.entries()) {
       if (live(plan.site as Site) !== authority) return [];
+      if (authority.occupied?.(post.service + "/" + post.postId)) { occupied++; continue; }
       locations.add(JSON.stringify([caseId, post.site, post.service, post.postId]));
       const row = applyPost(checked, plan, post, { previous, before, result: batch.results[index] });
       if (row) accepted.push(row);
     }
     if (live(plan.site as Site) !== authority || (previous && previous.order > order)) return [];
-    let incomplete = accepted.length !== posts.length;
+    let incomplete = accepted.length + occupied !== posts.length;
     const addresses = new Set([...authority.clues.values()].flatMap(clue => clue.clue === "URL"
       ? [JSON.stringify([caseId, clue.site, clue.service, clue.postId])] : []));
     for (const previousLocation of previous?.locations ?? []) {

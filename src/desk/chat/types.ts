@@ -106,16 +106,16 @@ export type ChatStore = {
   key?: string;
   /** The provider last saved. The key is not carried to another one. */
   provider?: string;
-  /** How many times the provider changed. A reader given before a change is spent. */
+  /** Key readers belong to a single generation, including during configuration. */
   moves: number;
   /** How many times the settings changed. An answer to a message sent before is not used. */
   changes: number;
   /** The settings last given to R04. */
   settings?: Settings;
-  /** How many times a different key was entered. */
-  keyVersion: number;
+  /** An earlier connection ended. Only explicit confirmation may enable the new one. */
+  pending: boolean;
   /** What R04 last answered ready for. Without it there is nothing a change could end. */
-  setUp?: { settings: Settings; keyVersion?: number };
+  setUp?: { keyed: boolean };
   /** The route of the settings in use, as R04 answered it. */
   route?: CallerRoute;
   /** One for each call to R05 still on its way. */
@@ -128,7 +128,11 @@ export type ChatSession = {
   /** Whether a reply was shown. If not, the message is still the visitor's to send. */
   send(message: string): Promise<boolean>;
   showState(result: { state: unknown; code?: unknown }): void;
-  saveSettings(settings: unknown): Promise<void>;
+  saveSettings(settings: unknown, key?: string): Promise<void>;
+  pendingChange(): { version: number; provider?: string; model?: string; canConfirm: boolean } | undefined;
+  confirmChange(version: number): Promise<boolean>;
+  /** Synchronous revocation, including before queued model or site responses can run. */
+  onReset(discard: () => void): void;
   saveKey(key: string): Promise<void>;
   showReport(input: unknown): void;
   clear(): void;

@@ -223,3 +223,25 @@ test("expiry blocks a suspended tab synchronously before periodic cleanup, and l
     b.start();
     assert.equal(b.calls.length, 2);
   });
+
+test("changing model retires pending windows, public and photo capabilities but preserves the verified viewer", async t => {
+  const b = bridge(t, "lookup", true);
+  const connected = b.next("SOCIAL", "connected");
+  b.start();
+  await connected;
+  const login = b.links.sessions.get("SOCIAL");
+  assert.ok(login);
+  b.links.bindPhoto("SOCIAL", "old", new AbortController().signal);
+  assert.ok(b.links.photoScope("SOCIAL"));
+  b.links.open("VIDEO", "lookup");
+  assert.equal(b.links.state("VIDEO"), "waiting");
+  b.links.changeSettings();
+  assert.equal(b.links.state("VIDEO"), "ended");
+  assert.equal(b.links.sessions.get("SOCIAL"), login);
+  assert.equal(b.links.demoView("SOCIAL"), undefined);
+  b.links.bindPhoto("SOCIAL", "new", new AbortController().signal);
+  assert.equal(b.links.photoScope("SOCIAL"), undefined);
+  assert.equal(b.calls.length, 2);
+  b.links.reset();
+  assert.equal(b.links.sessions.get("SOCIAL"), undefined);
+});

@@ -1,3 +1,4 @@
+import { completionsUrl } from "../../../runtime/router/call-byok-model.ts";
 import { element, type Panel } from "./panel.ts";
 
 export const chatPanel: Panel = (session, redraw) => {
@@ -6,8 +7,18 @@ export const chatPanel: Panel = (session, redraw) => {
   const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
   const log = element('[data-testid="chat-reply"]');
 
-  // A message sent before a clear changes nothing on the screen when it comes back.
+  const review = document.createElement("div");
+  review.setAttribute("role", "status");
+  review.style.overflowWrap = "anywhere";
+  form.before(review);
+
   let cleared = 0;
+  // An unanswered message may contain context intended for the old provider.
+  session.onReset(() => {
+    cleared++;
+    input.value = "";
+    button.disabled = false;
+  });
   form.addEventListener("reset", () => {
     cleared += 1;
     button.disabled = false;
@@ -29,6 +40,32 @@ export const chatPanel: Panel = (session, redraw) => {
   });
 
   return (view) => {
+    const change = session.pendingChange();
+    review.replaceChildren();
+    if (change) {
+      const description = document.createElement("p");
+      let destination: string | undefined;
+      try { if (change.provider) destination = completionsUrl(change.provider); } catch { /* Incomplete address. */ }
+      description.textContent = (destination && change.model
+        ? "Continue with " + change.model + " at " + destination + "? This provider may charge you and retain requests. "
+        : "Save the new model and provider first. ") +
+        "Previous messages, reports and request numbers stay here. Only new public messages and, after fresh site permission, " +
+        "the types of harm, remaining public targets and check results may be shared. Reconnect each site to resume. Nothing is submitted automatically.";
+      review.append(description);
+      if (change.canConfirm && destination) {
+        const confirm = document.createElement("button");
+        confirm.type = "button";
+        confirm.textContent = "Allow this provider and continue";
+        confirm.onclick = async () => {
+          if (confirm.disabled || !confirm.isConnected) return;
+          confirm.disabled = true;
+          const current = cleared;
+          await session.confirmChange(change.version);
+          if (current === cleared) redraw();
+        };
+        review.append(confirm);
+      } else if (!view.keyHeld) review.append(" Enter a key for these settings.");
+    }
     // Only new replies are added, so a screen reader reads each one once.
     if (view.replies.length < log.childElementCount) log.replaceChildren();
     for (const reply of view.replies.slice(log.childElementCount)) {

@@ -38,14 +38,17 @@ test("R04 gets the settings and a reader of the key, never the key itself", asyn
   assert.ok(!JSON.stringify(session.view()).includes("sk-marker"));
 });
 
-test("the reader gives the key saved last, and none for a blank one", async () => {
+test("only the new reader gives the key saved last, and none for a blank one", async () => {
   const { session, configured } = open();
   await session.saveSettings({ ...BYOK });
   const readKey = configured[0]!.readKey;
   assert.strictEqual(readKey(), undefined);
   session.saveKey(" sk-second \n");
-  assert.strictEqual(readKey(), "sk-second");
+  assert.strictEqual(readKey(), undefined);
+  const current = configured.at(-1)!.readKey;
+  assert.strictEqual(current(), "sk-second");
   session.saveKey("  ");
+  assert.strictEqual(current(), undefined);
   assert.strictEqual(readKey(), undefined);
 });
 
@@ -211,28 +214,34 @@ test("another provider drops the key, and no earlier reader gives the next one",
   assert.strictEqual(session.view().keyHeld, false);
   assert.strictEqual(configured.at(-1)!.readKey(), undefined);
   await session.saveKey("sk-second");
+  assert.strictEqual(configured.at(-1)!.readKey(), undefined);
+  assert.ok(await session.confirmChange(session.pendingChange()!.version));
   assert.strictEqual(configured.at(-1)!.readKey(), "sk-second");
   for (const { readKey, settings } of configured) {
     if (settings.provider === BYOK.provider) assert.strictEqual(readKey(), undefined);
   }
 });
 
-test("a provider saved again keeps the key", async () => {
+test("a model change invalidates old readers even when explicitly saving the same key", async () => {
   const { session, configured } = open();
   await session.saveSettings({ ...BYOK });
   await session.saveKey("sk-marker");
-  await session.saveSettings({ ...BYOK, model: "other" });
-  assert.strictEqual(configured[0]!.readKey(), "sk-marker");
+  const before = configured.at(-1)!.readKey;
+  await session.saveSettings({ ...BYOK, model: "other" }, "sk-marker");
+  assert.strictEqual(configured[0]!.readKey(), undefined);
+  assert.strictEqual(before(), undefined);
+  assert.ok(await session.confirmChange(session.pendingChange()!.version));
+  assert.strictEqual(configured.at(-1)!.readKey(), "sk-marker");
   assert.strictEqual(session.view().keyHeld, true);
 });
 
-test("the key stays with its provider through a save that names none", async () => {
+test("a mode change cannot silently reuse the key at either provider", async () => {
   const { session, configured } = open();
   await session.saveSettings({ ...BYOK });
   await session.saveKey("sk-marker");
   await session.saveSettings({ mode: "DEFAULT" });
   await session.saveSettings({ ...BYOK });
-  assert.strictEqual(configured.at(-1)!.readKey(), "sk-marker");
+  assert.strictEqual(configured.at(-1)!.readKey(), undefined);
   await session.saveSettings({ mode: "DEFAULT" });
   await session.saveSettings(ELSEWHERE);
   assert.strictEqual(configured.at(-1)!.readKey(), undefined);

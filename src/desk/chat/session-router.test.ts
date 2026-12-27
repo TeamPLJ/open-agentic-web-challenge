@@ -84,14 +84,16 @@ for (const [name, change] of [
   ["key", (s) => s.saveKey("sk-second")],
   ["key, taken away", (s) => s.saveKey("")],
 ] as [string, (session: ReturnType<typeof open>) => Promise<void>][]) {
-  test(`a change of ${name} resets: no key, no conversation, no report, nothing sent`, async () => {
+  test(`a change of ${name} revokes the route, keeps replies and report, sends nothing`, async () => {
     const session = await ready();
     await session.send("hello");
     session.showReport({ report: { counts: {}, items: [], receipts: [] }, deletionVerified: false });
+    const { report } = session.view();
+    assert.ok(report);
     await change(session);
     assert.deepStrictEqual(session.view(), {
-      replies: [],
-      report: null,
+      replies: ["ok"],
+      report,
       // Only the key just entered in place of the old one stays.
       keyHeld: name === "key",
       model: { route: "none", ready: false },
@@ -101,19 +103,23 @@ for (const [name, change] of [
   });
 }
 
-test("a replaced key is entered once: saving the settings again sets it up", async () => {
+test("a replaced key is entered once: only fresh consent sets it up", async () => {
   const session = await ready();
   await session.saveKey("sk-second");
   await session.saveSettings({ ...BYOK });
+  assert.strictEqual(await session.send("again"), false);
+  assert.ok(await session.confirmChange(session.pendingChange()!.version));
   assert.deepStrictEqual(session.view().model, { route: "BYOK", ready: true });
   assert.strictEqual(session.view().keyHeld, true);
   assert.strictEqual(await session.send("again"), true);
 });
 
-test("after a reset, saving a key or the settings sets the new ones up", async () => {
+test("after a reset, a new key needs consent for the changed model", async () => {
   const session = await ready();
   await session.saveSettings({ ...BYOK, model: "other" });
   await session.saveKey("sk-second");
+  assert.strictEqual(await session.send("again"), false);
+  assert.ok(await session.confirmChange(session.pendingChange()!.version));
   assert.deepStrictEqual(session.view().model, { route: "BYOK", ready: true });
   assert.strictEqual(session.view().keyHeld, true);
 
@@ -188,14 +194,17 @@ test("saving what is already set up does not cancel the call on its way", async 
 
 // "demo" is the model's name and "model" is in the provider's address.
 for (const key of ["demo", "model"]) {
-  test(`replacing the key in use with one the settings hold ends the conversation: ${key}`, async () => {
+  test(`replacing the key in use with one the settings hold revokes the route and hides those settings: ${key}`, async () => {
     const session = await ready();
     await session.send("hello");
     session.showReport({ report: { counts: {}, items: [], receipts: [] }, deletionVerified: false });
+    const { report } = session.view();
+    assert.ok(report);
     await session.saveKey(key);
+    assert.strictEqual(session.pendingChange()?.model, undefined);
     assert.deepStrictEqual(session.view(), {
-      replies: [],
-      report: null,
+      replies: ["ok"],
+      report,
       keyHeld: true,
       model: { route: "none", ready: false },
       error: { display: "RESET", text: RESET_TEXT },

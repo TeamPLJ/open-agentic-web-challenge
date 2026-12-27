@@ -14,6 +14,11 @@ import { createPublicLookup, siteOrigin } from "./public-lookup.ts";
 import { connectRouter } from "../chat/connect-router.ts";
 import { createChatSession } from "../chat/session.ts";
 import { draftBook } from "../drafting/book.ts";
+import { reportFlow } from "../write/report-flow.ts";
+import { issueGrant } from "../grants/issue-grant.ts";
+import { originalReport } from "../card/report-delivery.ts";
+import { caseReport } from "../card/case-report.ts";
+import { purposeUsage } from "./purpose-usage.ts";
 import { onEveryReset } from "../write/reset-signal.ts";
 import { localLimits, type Limits } from "./read-ledger.ts";
 import type { DemoViewReader } from "./public-peer.ts";
@@ -1831,4 +1836,72 @@ test("personalized DESK routes each site separately and keeps a missing site out
   assert.equal(desk.publicScope("VIDEO"), undefined);
   assert.ok(reads.view().candidates.every(c => c.site === "SOCIAL"));
   assert.equal(desk.publicScope("SOCIAL"), "LIST");
+});
+
+for (const late of [true, false]) test("B11 changing the key keeps 51 " + (late ? "unconfirmed" : "received") +
+    " and resumes only 52 with a fresh grant", { timeout: 5000 }, async t => {
+  const { reads, desk, allow, calls, clues, perform, sent, contexts } = await open(t, { addresses: urls.slice(0, 2) });
+  const session = createChatSession({ configureModel: connectRouter({ defaultAvailable: false, direct: true }),
+    runAgent: async () => { throw new Error("No chat required"); } });
+  await session.saveSettings({ mode: "BYOK", provider: "https://model.example/v1", model: "demo" }, "sk-test");
+  session.onReset(reads.changeSettings);
+  assert.ok(allow("VIDEO"));
+  const [first, second] = clues("VIDEO");
+  assert.equal((await perform(first)).state, "MATCH");
+  const access = desk.access("VIDEO")!;
+  const { caseId, account, session: login, space } = access.context;
+  const book = caseReport(caseId, site => contexts.get(site));
+  assert.ok(book.bind("VIDEO"));
+  const usage = purposeUsage(false, () => true, 2);
+  const reports = reportFlow({ remaining: 2, usage, resetSignal: session.resetSignal, availableMs: () => 30_000 });
+  const grantRecord = issueGrant({ caseId, sites: ["VIDEO"], grant: "G1", purposes: ["REPORT"], account,
+    session: login, consents: { report: true } });
+  const binding = { caseId, account, session: login, site: "VIDEO", origin: "video.example", reason: "NCII",
+    grant: "G1", purpose: "REPORT", action: "report", target: "VIDEO/51", version: 1, answerVersion: 1 };
+  const body = { postId: "51", formId: "Y1", category: "NCII", requestId: "QV1" };
+  const read = () => ({ approval: { once: true, binding, body }, grantRecord, space,
+    signal: access.signal, expiresAt: access.context.expires });
+  const sending = deferred();
+  const answer = deferred();
+  const writes: string[] = [];
+  const result = reports.submit(read, async () => async request => {
+    writes.push(request.postId);
+    sending.release();
+    if (late) await answer.ready;
+    return { site: "VIDEO", requestId: request.requestId, receiptId: "RV1", code: "PENDING", revision: 1 };
+  });
+  await sending.ready;
+  if (!late) assert.equal((await result).state, "SENT");
+  const before = reads.report();
+  const count = calls.length;
+  const saving = session.saveKey("sk-replacement");
+  assert.equal(access.signal.aborted, true);
+  assert.equal(desk.access("VIDEO"), undefined);
+  answer.release();
+  await saving;
+  assert.equal((await result).state, late ? "UNRESOLVED" : "SENT");
+  const attempt = reports.attempts()[0];
+  assert.equal(attempt.attempt.requestId, "QV1");
+  assert.ok(book.observe(attempt, originalReport(attempt)));
+  const saved = book.snapshot();
+  assert.ok("report" in saved);
+  assert.equal(saved.report.receipts[0].code, late ? "UNKNOWN_OUTCOME" : "PENDING");
+  assert.deepEqual(reads.report().attempts, before.attempts);
+  assert.equal(reads.report().used.remote, before.used.remote);
+  assert.deepEqual(reads.view().clues, []);
+  assert.equal((await perform(second)).state, "STOP");
+  assert.ok(await session.confirmChange(session.pendingChange()!.version));
+  assert.equal(calls.length, count);
+  assert.equal(desk.access("VIDEO"), undefined);
+  assert.ok(reads.approve("VIDEO", video, consent, reports.occupied));
+  const next = clues("VIDEO");
+  assert.equal(next.length, 1);
+  assert.notEqual(next[0].clueRef, second.clueRef);
+  assert.equal((await perform(first)).state, "STOP");
+  assert.equal((await perform(next[0])).state, "MATCH");
+  assert.deepEqual(sent().map(c => c.body!.params.arguments.postId), ["51", "52"]);
+  assert.deepEqual(writes, ["51"]);
+  assert.equal(reports.remaining(), 1);
+  assert.deepEqual(usage.report().entries.map(e => e.stage), ["session", "submission"]);
+  assert.deepEqual(book.snapshot(), saved);
 });

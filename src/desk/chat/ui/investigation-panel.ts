@@ -11,7 +11,7 @@ import { startInvestigation, type Consent } from "../../investigation/investigat
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
 import { Device } from "../../investigation/device.ts";
-import { onEveryReset } from "../../write/reset-signal.ts";
+import { clearTab } from "./lifecycle.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
@@ -59,8 +59,19 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       report?.refresh();
     });
 
-    // R04 answers RESET only for a real change: a first key or the same values again keep them.
-    onEveryReset(() => session.resetSignal(), () => { lookup?.changeSettings(); restore?.stop(); protection?.reset(); links?.reset(); });
+    // Invalidate all active permissions synchronously with the tab’s RESET signal.
+    session.onReset(() => {
+      lookup?.changeSettings();
+      restore?.stop();
+      protection?.reset();
+      links?.changeSettings();
+      if (!form.hidden) {
+        clearCapture();
+        drawOptions();
+        for (const field of Array.from(form.querySelectorAll<HTMLInputElement>('[name="copy"], [name="face"]'))) field.checked = false;
+        status.textContent = "Settings changed. Review the permissions before continuing.";
+      }
+    });
 
     function clearCapture() {
       reading?.abort();
@@ -79,6 +90,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection?.close();
       protection = undefined;
       manage.disabled = false;
+      element("#model-settings").inert = element("#chat-form").inert = false;
       restore?.close();
       restore = undefined;
       lookup?.end();
@@ -95,12 +107,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     form.addEventListener("reset", discard);
-    window.addEventListener("pagehide", () => form.reset());
 
     function open(resume: boolean) {
-      form.reset();
+      if (caseId || restore || resume) clearTab(session, redraw);
+      else form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
       manage.disabled = route.route === "RESTORE";
+      element("#model-settings").inert = element("#chat-form").inert = manage.disabled;
       if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow, links);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
@@ -237,7 +250,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       links?.reset();
       report ??= liveCase(caseId, sessions);
       const photos = data.has("copy") || data.has("face");
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report, photos);
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
+        () => session.resetSignal(), sessions, runtime, report, photos, () => !session.pendingChange());
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
@@ -251,6 +265,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       void lookup.advance();
     });
 
-    return () => report?.refresh();
+    return () => {
+      lookup?.refreshConsent();
+      report?.refresh();
+    };
   };
 }

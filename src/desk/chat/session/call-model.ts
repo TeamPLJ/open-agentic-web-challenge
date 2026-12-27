@@ -11,13 +11,14 @@ export function modelCaller(store: ChatStore, call: AbortController): CallModel 
   const { epoch, moves } = store;
   const route = store.route && { ...store.route };
   // The key saved now, for as long as this message is on its way.
-  const readKey = () => (store.epoch === epoch && store.moves === moves ? store.key : undefined);
-  const over = () => call.signal.aborted || !store.calls.has(call);
+  const over = () => call.signal.aborted || !store.calls.has(call) ||
+    store.epoch !== epoch || store.moves !== moves || store.pending;
+  const readKey = () => over() ? undefined : store.key;
   // After one stop, nothing else is tried for this message.
   let stopped: ModelCallResult | undefined;
   return async messages => {
-    if (stopped) return { ...stopped };
     if (over()) return halt("STOP");
+    if (stopped) return { ...stopped };
     const { provider, model } = route ?? {};
     if (route?.route !== "BYOK" || !provider || !model) return halt("SETUP");
     const result = await callByokModel({ route: "BYOK", ready: true, provider, model }, messages, readKey,
