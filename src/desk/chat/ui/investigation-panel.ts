@@ -229,8 +229,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       const accounts = [];
       if (pending && confirmed.checked) {
         const ocr = pending.candidate;
-        const account = pending.confirm(alias.value);
-        if (!site.value || !account.released) {
+        const account = site.value ? pending.confirm(alias.value) : undefined;
+        if (!account?.released) {
           status.textContent = "Check the site and account name.";
           return;
         }

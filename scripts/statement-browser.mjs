@@ -70,6 +70,10 @@ export async function checkStatements(browser, sites) {
       if (account) {
         await page.fill("[name=identity]", "Gaon Workshop");
         await page.setInputFiles("#capture", "src/desk/capture/fixtures/virtual-capture.png");
+        await page.fill("[name=alias]", "demo");
+        await page.check("[name=confirmed]");
+        await click("Review investigation");
+        await page.getByText("Check the site and account name.", { exact: true }).waitFor();
         await page.selectOption("[name=captureSite]", "SOCIAL");
         await page.fill("[name=alias]", "@demo");
         await page.check("[name=confirmed]");
