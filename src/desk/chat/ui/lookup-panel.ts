@@ -16,6 +16,9 @@ export type Runtime = {
   references?: import("../../write/reference-flow.ts").Device;
   photoScope?: import("../../executor/receive-photo.ts").ScopeReader;
   links?: import("../../executor/demo-connections.ts").DemoConnections;
+  useProvider?: boolean;
+  provider?: ReturnType<typeof import("../case-model.ts").caseModel>;
+  ready?: () => boolean;
   choose?: Parameters<Reads["step"]>[0];
   propose?: Propose;
   config?: Limits;
@@ -45,11 +48,16 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const warning = element("#lookup-error");
   const ledger = createReadLedger(runtime?.config ?? localLimits(), 12);
   const links = runtime?.links;
-  const model = runtime?.propose && runtime.choose;
+  const provider = runtime?.provider;
+  let model = runtime?.propose && runtime.choose;
   const photoConsent = new Set(photos ? permissions.keys() : []);
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); },
     photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: links?.disconnect,
-    propose: runtime?.propose ?? (async () => { throw new Error("Model connection required"); }) });
+    review: provider?.review,
+    propose: runtime?.propose ?? (async (request, signal) => {
+      if (!model || !provider) throw new Error("Model connection required");
+      return provider.propose(request, signal);
+    }) });
   summary?.track(ledger.purposes);
   for (const site of permissions.keys()) summary?.bind(site);
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary);
@@ -180,6 +188,24 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const report = reads.progress();
     if (!model && report.unchecked.some(row => row.reason === "PENDING" || row.reason === "LIST_ONLY"))
       notes.push("Individual post and account checks are waiting for a verified model connection.");
+    if (provider && !model && !running && report.state === "REPLAN") {
+      const notice = document.createElement("p");
+      notice.textContent = "Allow your selected model to plan the remaining checks for this case. " +
+        "It receives site names, temporary clue references, confirmed public handles or post identifiers, " +
+        "and lookup outcomes. No photos or private statements. Provider charges may apply.";
+      area.append(notice, button("Allow model for this investigation", () => {
+        if (ended || running || model) return;
+        if (!runtime?.ready?.()) {
+          message = "Set up your model and key, then allow the remaining checks.";
+          draw();
+          return;
+        }
+        model = provider.choose;
+        viewing = false;
+        message = "";
+        void advance();
+      }));
+    }
     const item = reads.continuation();
     // A paused plan is not a request for more allowance. Reuse the live
     // permissions and recheck them on click, including after a site is lost.
@@ -277,6 +303,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     revision++;
     rerun = false;
     waiting.clear();
+    if (provider) model = undefined;
     photos = false;
     photoConsent.clear();
     references.reset();

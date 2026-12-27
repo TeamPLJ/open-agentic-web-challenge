@@ -68,12 +68,15 @@ export interface NextActionInput extends EstimateFields {
   browser: boolean;
   allowed: string[];
   publicRefs?: string[];
+  /** Original clues offered for this decision only. */
+  clueRefs?: readonly string[];
   authorizedAgent?: string;
   toolCode?: ToolCode | string;
   modelAnswer?: {
     delegate?: string;
     clue?: string;
     candidateRef?: string;
+    clueRef?: string;
     reply?: string;
   };
 }
@@ -81,7 +84,7 @@ export interface NextActionInput extends EstimateFields {
 export type NextActionOutcome =
   | { state: StopState; calls: 0; code?: LookupFailure }
   | { reply: string }
-  | { delegate: string; clue?: string; candidateRef?: string };
+  | { delegate: string; clue?: string; clueRef?: string; candidateRef?: string };
 
 export type NextActionResult = NextActionOutcome & EstimateFields;
 
@@ -179,6 +182,8 @@ function judge(input: NextActionInput): NextActionOutcome {
   if (answer.clue !== undefined && !SUPPORTED_CLUES.includes(answer.clue)) {
     return invalid();
   }
+  if (answer.clueRef !== undefined && (!answer.delegate || !answer.clue || !answer.clueRef ||
+      answer.candidateRef !== undefined || !input.clueRefs?.includes(answer.clueRef))) return invalid();
   if (answer.candidateRef !== undefined) {
     const refs = input.publicRefs;
     if (refs === undefined || !refs.includes(answer.candidateRef)) {
@@ -201,11 +206,12 @@ function judge(input: NextActionInput): NextActionOutcome {
     return { reply: answer.reply };
   }
   if (answer.delegate !== undefined) {
-    const result: { delegate: string; clue?: string; candidateRef?: string } = {
+    const result: { delegate: string; clue?: string; clueRef?: string; candidateRef?: string } = {
       delegate: answer.delegate,
     };
     if (answer.clue !== undefined) result.clue = answer.clue;
     if (answer.candidateRef !== undefined) result.candidateRef = answer.candidateRef;
+    if (answer.clueRef !== undefined) result.clueRef = answer.clueRef;
     return result;
   }
   return invalid();

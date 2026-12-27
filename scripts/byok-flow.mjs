@@ -1,0 +1,120 @@
+import assert from "node:assert/strict";
+
+// Exercise the shipped entry point. Intercept the provider only. The three
+// HTTPS origins, login windows, MCP reads and receipt channels are real.
+export async function checkByok(context, sites) {
+  const page = await context.newPage();
+  const provider = "https://model.example/v1";
+  const key = "fixture-key-B11";
+  const privateText = "private-canary-629";
+  const calls = [], reads = [], windows = [], leaks = [];
+  const endpoint = provider + "/chat/completions";
+  const observe = request => {
+    if (request.url() === endpoint) return;
+    if (request.headers().authorization || (request.postData() ?? "").includes(key) || request.url().includes(key))
+      leaks.push(new URL(request.url()).pathname);
+    if (request.url().endsWith("/mcp") && request.method() === "POST") {
+      const body = request.postDataJSON();
+      if (body.method === "tools/call") reads.push(body.params.arguments);
+    }
+  };
+  context.on("request", observe);
+  const click = name => page.getByRole("button", { name, exact: true }).click();
+  const route = async handler => {
+    const request = handler.request();
+    const headers = { "access-control-allow-origin": sites.DESK.origin,
+      "access-control-allow-headers": "authorization,content-type" };
+    if (request.method() === "OPTIONS") return handler.fulfill({ status: 204, headers });
+    const { messages, model } = request.postDataJSON();
+    const raw = JSON.stringify(messages);
+    if (request.headers().authorization !== "Bearer " + key || request.headers().cookie ||
+        request.headers().referer || model !== "fixture" || [privateText, key, "NCII", "caseId"].some(x => raw.includes(x)))
+      leaks.push("model boundary");
+    const input = messages.at(-1).content;
+    const data = input.startsWith("{") ? JSON.parse(input) : {};
+    calls.push(data);
+    const reply = data.choices ? data.choices[0] : data.allowedRead ? data.allowedRead :
+      data.status === "MATCH" ? { delegate: "Normalizer" } :
+      calls.length === 1 ? { delegate: "Planner" } : { reply: "Start a new case." };
+    return handler.fulfill({ headers, json: { choices: [{ message: { content: JSON.stringify(reply) } }] } });
+  };
+  await page.route(endpoint, route);
+  try {
+    await page.goto(sites.DESK.origin);
+    await page.fill("#model-provider", provider);
+    await page.fill("#model-name", "fixture");
+    await page.fill('[data-agent-check="key"]', key);
+    await page.click('[data-agent-check="key-save"]');
+    await page.getByText("Key held in this tab.", { exact: true }).waitFor();
+    assert.equal(calls.length, 0);
+    await page.fill('[data-testid="chat-input"]', "How do I start?");
+    await page.click('[data-testid="chat-run"]');
+    await page.locator('[data-testid="chat-reply"]').getByText("Start a new case.").waitFor();
+    assert.equal(calls.length, 2);
+    await click("New case");
+    await page.selectOption("[name=subject]", "SELF_ADULT");
+    await page.selectOption("[name=region]", "US");
+    await page.check("[name=reason][value=NCII]");
+    await page.selectOption("[name=intimate]", "yes");
+    await page.fill("[name=addresses]", [sites.SOCIAL.origin + "/PROFILE/17",
+      sites.VIDEO.origin + "/VIDEO/51?t=12", sites.VIDEO.origin + "/VIDEO/52"].join("\n"));
+    await page.locator("#intake details").first().evaluate(el => { el.open = true; });
+    await page.selectOption("[name=creationStatement]", "ADULT");
+    await page.check("[name=denial]");
+    for (const site of ["SOCIAL", "VIDEO"]) await page.check("#lookup-options [name=" + site + "]");
+    await click("Review investigation");
+    for (const site of ["Weave", "Frame"]) {
+      const popup = page.waitForEvent("popup");
+      await click("Connect " + site);
+      windows.push(await popup);
+      await page.getByText("Withdraw " + site + " permission", { exact: true }).waitFor();
+    }
+    assert.equal(calls.length, 2);
+    assert.deepEqual(reads, []);
+    await click("Allow model for this investigation");
+    await page.locator("#checks").getByText(/Public posts checked: 3/).first().waitFor();
+    assert.deepEqual(reads, [{ service: "PROFILE", postId: "17" },
+      { service: "VIDEO", postId: "51" }, { service: "VIDEO", postId: "52" }]);
+    assert.ok(calls.some(c => c.history?.some(h => h.status === "MATCH")));
+    assert.equal(calls.at(-1).status, "MATCH");
+    assert.equal(calls.at(-1).count, 1);
+    const area = page.locator("#drafts");
+    const field = (id, name) => area.locator("form label").filter({ hasText: "VIDEO/" + id + " — " })
+      .locator('[name="' + name + '"]');
+    const approve = target => area.locator('article[data-target="' + target + '"]')
+      .getByRole("button", { name: "Approve and send demo report", exact: true });
+    const verify = total => page.locator("#case-report").filter({
+      hasText: "Reports: " + total + " sent, " + total + " confirmed, 0 rejected, 0 unknown" }).waitFor();
+    await click("Allow Weave preparation");
+    await area.getByText(/Form F1 · NCII/).first().waitFor();
+    await click("Allow Frame preparation");
+    for (const id of ["51", "52"]) {
+      await field(id, "medium").selectOption("IMAGE");
+      await field(id, "description").fill(privateText);
+    }
+    await field("51", "timeRange").fill("00:12");
+    await click("Check my answers");
+    await approve("VIDEO/51").waitFor();
+    assert.equal(await approve("VIDEO/52").count(), 0);
+    await approve("PROFILE/17").click();
+    await verify(1);
+    await approve("VIDEO/51").click();
+    await verify(2);
+    assert.equal(await approve("VIDEO/52").count(), 0);
+    await field("52", "timeRange").fill("00:35");
+    await click("Check my answers");
+    await approve("VIDEO/52").click();
+    await verify(3);
+    assert.deepEqual(leaks, []);
+    assert.equal(reads.length, 3);
+    console.log("BYOK fixture passed: published Intake and Planner, MCP 17/51/52, actual responses, 2 then 3 receipts.");
+  } catch (error) {
+    // Only fixed test assertions. Never log request bodies or key settings.
+    console.error("BYOK fixture failed at model call", calls.length, "public read", reads.length);
+    throw error;
+  } finally {
+    context.off("request", observe);
+    for (const tab of windows) await tab.close();
+    await page.close();
+  }
+}

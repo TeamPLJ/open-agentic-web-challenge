@@ -5,6 +5,7 @@
  */
 import { callByokModel, type ModelCallResult } from "../../../runtime/router/call-byok-model.ts";
 import { halt } from "../../../runtime/router/halt.ts";
+import { inheritModelRoute } from "../../../runtime/router/inherit-model-route.ts";
 import type { CallModel, ChatStore } from "../types.ts";
 
 export function modelCaller(store: ChatStore, call: AbortController): CallModel {
@@ -20,7 +21,7 @@ export function modelCaller(store: ChatStore, call: AbortController): CallModel 
     if (over()) return halt("STOP");
     const { provider, model } = route ?? {};
     if (route?.route !== "BYOK" || !provider || !model) return halt("SETUP");
-    const result = await callByokModel({ route: "BYOK", ready: true, provider, model }, messages, readKey,
+    const result = await callByokModel(inheritModelRoute({ route: "BYOK", ready: true, provider, model }), messages, readKey,
       (url, init) => globalThis.fetch(url, init),
       // Every address of this screen is one the visitor typed into the settings form.
       { origin: "TYPED" }, call.signal);

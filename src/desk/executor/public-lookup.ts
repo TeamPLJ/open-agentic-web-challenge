@@ -30,7 +30,9 @@ type Job = {
 };
 type Event = { site: Site; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
 type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
+export type ReadOutcome = { site: Site; status: "MATCH" | "CHANGED" | "EMPTY"; count: number };
 type Options = {
+  review?: (outcome: ReadOutcome, signal: AbortSignal) => Promise<void>;
   propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
   photoScope?: ScopeReader;
   demoView?: DemoViewReader;
@@ -521,6 +523,26 @@ export function createPublicLookup(desk: Desk, options: Options) {
         try { return await execute(job); }
         catch (error) { return failed(job, error); }
       });
+      // A single-clue investigation has no further selection prompt. Hand the
+      // verified outcome to Planner too, without reclassifying a finished read
+      // as a transport failure if that model request fails.
+      const { channel } = job;
+      const review = options.review;
+      const status = job.status as Status;
+      if (review && job.sent && live(channel) && !routes().length &&
+          (status === "MATCH" || status === "CHANGED" || status === "EMPTY")) {
+        const count = reply.state === "MATCH" && "rows" in reply ? reply.rows.length : 0;
+        try {
+          await ledger.run(channel.signal, () => bounded(channel.signal, ledger, signal => {
+            if (!live(channel)) throw new PeerError("WITHDRAWN");
+            ledger.internal("planning");
+            return review({ site: channel.site, status, count }, signal);
+          }));
+          if (!live(channel)) return held;
+        } catch {
+          return { ...held, plannerFailed: true } as const;
+        }
+      }
       return reply.state === "END_CLUE" && continuation() ? { state: "CONTINUE", code: reply.code } as const : reply;
     } catch (error) {
       return failed(job, error);

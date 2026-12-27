@@ -1,4 +1,5 @@
 import { liveCase, type LiveCase } from "./live-case.ts";
+import { caseModel } from "../case-model.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
 import { protectionPanel } from "./protection-panel.ts";
 import { restoreReports } from "./status-panel.ts";
@@ -237,7 +238,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       links?.reset();
       report ??= liveCase(caseId, sessions);
       const photos = data.has("copy") || data.has("face");
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, runtime, report, photos);
+      const run = network && runtime?.useProvider ? { ...runtime,
+        provider: caseModel(network, session, redraw), ready: () => session.view().model?.ready === true } : runtime;
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); }, () => session.resetSignal(), sessions, run, report, photos);
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });

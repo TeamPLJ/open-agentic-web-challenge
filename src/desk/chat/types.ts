@@ -127,6 +127,8 @@ export type ChatStore = {
 export type ChatSession = {
   /** Whether a reply was shown. If not, the message is still the visitor's to send. */
   send(message: string): Promise<boolean>;
+  /** One bounded R05 call, isolated from chat history. */
+  askForLookup(messages: readonly ModelMessage[], signal: AbortSignal): Promise<ModelCallResult>;
   showState(result: { state: unknown; code?: unknown }): void;
   saveSettings(settings: unknown): Promise<void>;
   saveKey(key: string): Promise<void>;
