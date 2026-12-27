@@ -5,6 +5,7 @@ import { mcp, publicTools } from '../server/mcp-rpc.ts'
 import { socialOptions } from '../social-mcp/options.ts'
 import { videoOptions } from '../video-mcp/options.ts'
 import { Reply, incoming, asset, type Env } from './transport.ts'
+import { address, clearCookies, createHeader, endAt } from './routing.ts'
 export { PlatformSpace } from './space.ts'
 
 // Only the immutable examples and their short-lived page cursors are anonymous.
@@ -77,8 +78,27 @@ async function route(request: Request, env: Env, res: Reply) {
         (h.has('sec-fetch-site') && h.get('sec-fetch-site') !== 'same-origin') ||
         h.has('x-demo-view') || h.has('x-compare-scope')) return res.deny()
   }
-  const id = env.SPACES.idFromName(env.SITE_ORIGIN)
+  if (h.has(createHeader)) return res.deny()
+  const access = address(request, env, path)
+  if (typeof access === 'number') {
+    if (!compare && access === 410) clearCookies(res.headers, true)
+    return res.deny(access)
+  }
+  // Reject non-empty opening requests before allocating an object. workerd
+  // may represent even an empty POST as a stream.
+  if (request.method === 'POST' && (path === '/private/session' || path === '/private/continue')) {
+    for await (const bytes of incoming(request)) if (bytes.byteLength) return res.deny(400)
+    const headers = new Headers(h)
+    headers.delete('content-length')
+    if (access.create) headers.set(createHeader, access.id)
+    request = new Request(request.url, { method: 'POST', headers })
+  }
+  const id = env.SPACES.idFromName(env.SITE_ORIGIN + '/' + access.id)
   const result = await env.SPACES.get(id).fetch(request)
+  if (Date.now() >= endAt(env)) {
+    if (!compare) clearCookies(res.headers, true)
+    return res.deny(410)
+  }
   if (!compare) return result
   const headers = new Headers(result.headers)
   res.headers.forEach((value, name) => headers.set(name, value))

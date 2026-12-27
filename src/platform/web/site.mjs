@@ -3,7 +3,7 @@ import { watchDrafts } from './draft-context.mjs'
 import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
 import { demoAccounts, readChange, siteResponse } from './view.mjs'
-import { localPath, watchSession } from './session.mjs'
+import { localPath, watchSession, continueSession } from './session.mjs'
 import { icon, logo, avatar, esc } from './icons.mjs'
 import { socialPage } from './social.mjs'
 import { videoPage } from './video.mjs'
@@ -87,8 +87,30 @@ function showAccounts() {
     ? '<button data-act="reports" class="report-link">' + icon('right', 18) + 'Review reports</button>'
     : state.role === 'VIEWER'
       ? '<button data-act="status" class="report-link">' + icon('right', 18) + 'Check report status</button>' : ''
+  const cutoff = new Date(Number(document.body.dataset.demoEnd) || Date.parse('2027-01-19T01:00:00Z'))
+  const until = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' }).format(cutoff)
   popup('Switch account', '<div class="account-list">' + review + choices.join('') + privateLinks +
-    '<p>Switching accounts changes all open tabs on this site and clears local activity. Posts stay until the demo restarts.</p></div>')
+    `<p>Switching accounts affects all tabs on this site. Sign out to end this login.
+      Reset before sharing this browser. Demo records expire on reset or by ${esc(until)}.</p>
+      <button data-act="logout">Sign out</button><button data-act="reset">Reset this demo…</button></div>`)
+}
+async function endSession(path) {
+  const epoch = state.epoch
+  busy = true
+  stopListening()
+  suspend()
+  invalidateDrafts()
+  generation++
+  state = undefined
+  local = stored()
+  try {
+    const response = await fetch(localPath('/' + path), {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({epoch}),
+      redirect: 'error', signal: AbortSignal.timeout(6000),
+    })
+    if (response.status !== 204) throw Error()
+    location.replace('/')
+  } catch { disconnected() }
 }
 function accountButton() {
   return [...root.querySelectorAll('[data-act=accounts]')].find(el => el.getClientRects().length)
@@ -505,6 +527,13 @@ function listen() {
   // a former operator's controls or media after they were withdrawn in another tab.
   const source = watchSession()
   stream = source
+  for (const type of ['login', 'ended']) source.addEventListener(type, () => {
+    if (stream !== source) return
+    disconnected()
+    root.innerHTML = type === 'login'
+      ? '<div class="lost"><p>Your demo is saved on this browser. Sign in to check previous requests.</p><button data-act="continue">Continue as @visitor (U1)</button></div>'
+      : '<div class="lost"><p>This demo has ended or was reset. Previous requests are unavailable.</p></div>'
+  })
   eventTimer = setTimeout(() => {
     if (stream === source) disconnected()
   }, 5500)
@@ -610,7 +639,18 @@ document.addEventListener('click', async (event) => {
     location.reload()
     return
   }
+  if (act === 'continue') {
+    b.disabled = true
+    try { await continueSession(); location.reload() } catch { disconnected() }
+    return
+  }
   if (!state) return
+  if (act === 'logout' || act === 'confirm-reset') return endSession(act === 'logout' ? 'logout' : 'reset')
+  if (act === 'reset') return popup('Reset this demo?', `<div class="dialog-body">
+    <p>This clears all accounts’ demo posts, reports, receipts, pending work, protections and alerts
+    in this browser on ${video ? 'Frame' : 'Weave'}. All tabs on this site will disconnect.
+    Saved files and the other site are unchanged. This cannot be undone.</p>
+    <button class="primary" data-act="confirm-reset">Reset this demo</button></div>`)
   if (act === 'status' && state.role === 'VIEWER') {
     popup('Check report status', '<div class="report-status"></div>')
     return openStatus(modal.querySelector('.report-status'), state)

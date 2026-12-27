@@ -72,8 +72,8 @@ const referenceDevice = `
 const fixture = `
   const sessions = new Map(), windows = new Map(), issued = [];
   globalThis.openSite = origin => { windows.set(origin, window.open(origin + "/#prepare", "_blank")); };
-  globalThis.bindSite = ({site, origin, session}) => {
-    sessions.set(site, { site, origin, session, tab: "T", space: 1, account: "U1", expires: Date.now() + 120000 });
+  globalThis.bindSite = ({site, origin, session, space}) => {
+    sessions.set(site, { site, origin, session, tab: "T", space, account: "U1", expires: Date.now() + 120000 });
   };
   globalThis.changeOwner = account => {
     sessions.get("VIDEO").account = account;
@@ -240,6 +240,7 @@ async function forward(route) {
     assert.equal(role, "VIEWER");
     assert.ok(Number.isSafeInteger(epoch) && epoch > 0);
     peer.session = peer.stream + "." + epoch;
+    peer.space = Number(returned["x-local-space"]);
   }
   if (pathname.endsWith("/work/context")) {
     assert.equal(returned["x-local-account"], "U1");
@@ -270,7 +271,7 @@ try {
       inbox = route.inbox;
       return route;
     });
-    peer.inbox = inbox;
+    Object.defineProperty(peer, "inbox", { get: () => inbox });
     peer.ctx.origin = origin; // Advertise the same virtual /mcp URL the desk pins.
     peers.set(origin, peer);
     peer.server.listen(0, "127.0.0.1");
@@ -297,7 +298,7 @@ try {
     assert.equal(await tab.opener(), page);
     const peer = peers.get(origin);
     await page.evaluate(data => globalThis.bindSite(data),
-      { site: peer.ctx.site, origin, session: peer.session });
+      { site: peer.ctx.site, origin, session: peer.session, space: peer.space });
     return tab;
   }
   const social = await connect(weave);

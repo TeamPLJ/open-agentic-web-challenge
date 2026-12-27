@@ -6,10 +6,13 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdir
 import { join, relative, dirname } from "node:path";
 import { files, digest } from "../src/platform/compare/manifest.ts";
 import { models, publicPart } from "../src/desk/investigation/model-versions.ts";
+import { defaultEnd } from "../src/platform/worker/routing.ts";
 import { checkWorker } from "./check-worker.mjs";
 import { names, publicFiles, settings, workers } from "./sites.ts";
 
 const sites = settings("production");
+const end = process.env.DEMO_END_AT ?? defaultEnd;
+if (!end.endsWith("Z") || !Number.isSafeInteger(Date.parse(end))) throw Error("INVALID_DEMO_END_AT");
 const publish = process.argv[2] === "--publish";
 if (!publish && process.argv[2] !== "--check") throw Error("MODE_REQUIRED");
 const git = (...args) => execFileSync("git", args, {encoding:"utf8"}).trim();
@@ -84,7 +87,11 @@ function platform(name, folder) {
   return {
     main: relative(dirname(folder), "src/platform/worker/index.ts"),
     compatibility_flags:["nodejs_compat"],
-    vars:{SITE:name, SITE_ORIGIN:sites[name].origin, DESK_ORIGIN:sites.DESK.origin},
+    // Each public platform must already have its own persistent SPACE_SECRET
+    // Worker secret (at least 32 random bytes, base64 encoded). Do not put
+    // its value in vars, build logs or assets. Keep it across redeployments.
+    secrets:{required:["SPACE_SECRET"]},
+    vars:{SITE:name, SITE_ORIGIN:sites[name].origin, DESK_ORIGIN:sites.DESK.origin, DEMO_END_AT:end},
     assets:{directory:"./public", binding:"ASSETS", not_found_handling:"none",
       run_worker_first:["/*","!/", ...visible]},
     durable_objects:{bindings:[{name:"SPACES",class_name:"PlatformSpace"}]},

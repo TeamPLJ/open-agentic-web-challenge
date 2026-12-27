@@ -3,6 +3,8 @@ import { fail, protect, type Req, type Res } from '../server/json.ts'
 
 type Fetcher = { fetch(request: Request): Promise<Response> }
 export type Env = {
+  SPACE_SECRET: string
+  DEMO_END_AT?: string
   SITE: Site
   SITE_ORIGIN: string
   DESK_ORIGIN: string

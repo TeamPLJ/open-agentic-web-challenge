@@ -2,6 +2,13 @@
 // The public manifest, network definitions and MCP never use this helper.
 export const localPath = (path) => (location.protocol === 'https:' ? '/private' : '/local/' + (location.port || '80')) + path
 
+export async function continueSession() {
+  const response = await fetch(localPath('/continue'), {
+    method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(5000),
+  })
+  if (response.status !== 204) throw Error('Login unavailable')
+}
+
 async function openSession() {
   const response = await fetch(localPath('/session'), {
     method: 'POST',
@@ -10,6 +17,10 @@ async function openSession() {
     redirect: 'error',
     signal: AbortSignal.timeout(4000),
   })
+  if (response.status === 401) return null
+  if (response.status === 410) return false
+  const end = Number(response.headers.get('X-Demo-End'))
+  if (end) document.body.dataset.demoEnd = String(end)
   const group = response.headers.get('X-Local-Stream')
   if (response.status !== 204 || !group) throw Error('No local session')
   return group
@@ -58,6 +69,10 @@ export function watchSession() {
       ? navigator.locks.request('local-session', openSession)
       : openSession())
     if (closed) return
+    if (!group) {
+      channel.dispatchEvent(new Event(group === null ? 'login' : 'ended'))
+      return
+    }
     // The session cookie may have been cleared while other tabs stayed open.
     // Retire their controls instead of attaching to a worker from the previous login.
     if (globalThis.BroadcastChannel) {

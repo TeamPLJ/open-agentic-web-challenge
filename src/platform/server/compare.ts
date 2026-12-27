@@ -4,7 +4,7 @@ import { comparisonAuthority } from "../compare/authority.ts";
 import { readAssets, root } from "../compare/assets.ts";
 import { body, fail, json, type Req, type Res } from "./http.ts";
 
-export function compareEndpoint(db: Library, desk: string) {
+export function compareEndpoint(db: Library, desk: string, valid = () => true, persist = () => {}) {
   let manifest: unknown;
   try { manifest = JSON.parse(readFileSync(new URL("manifest.json", root), "utf8")); }
   catch { /* missing or damaged assets leave comparison unavailable */ }
@@ -27,7 +27,14 @@ export function compareEndpoint(db: Library, desk: string) {
     if (req.method !== "POST") return fail(res, 405);
     const scope = req.headers["x-compare-scope"];
     if (typeof scope !== "string") return fail(res, 403);
-    const result = await auth.request(path, scope, await body(req));
+    const input = await body(req);
+    if (!valid()) return fail(res, 403);
+    const result = await auth.request(path, scope, input);
+    if (!valid()) {
+      if ("bytes" in result) result.bytes?.fill(0);
+      return fail(res, 403);
+    }
+    persist();
     if ("value" in result) return json(res, 200, result.value);
     if (!("bytes" in result)) return fail(res, result.status);
     const bytes = result.bytes;
@@ -36,5 +43,5 @@ export function compareEndpoint(db: Library, desk: string) {
     res.writeHead(200, { "Content-Type": "image/jpeg", "Content-Length": bytes.byteLength });
     res.end(bytes, () => bytes.fill(0));
   }
-  return { handle, authorize: auth.authorize, close: auth.close };
+  return { handle, ...auth };
 }

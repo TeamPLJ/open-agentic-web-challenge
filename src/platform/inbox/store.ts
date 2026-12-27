@@ -9,18 +9,15 @@ import { refused, type WriteResult, type Receipt } from '../receipts.ts'
 import { Registry, type CancelCheck, type Purpose } from '../registry/store.ts'
 import { readArgs, readCancelPair, type Action } from '../registry/index.ts'
 import { accept, checkReport, REPORT_PREFIX, sameReport } from './index.ts'
+import { Logins } from './login.ts'
 import { ReportNumbers, type Issued } from './report-numbers.ts'
 import { currentAlarm, fingerprint, owns, receive, retry, type DeliveryAlarm, type DeliveryOptions } from './delivery.ts'
 
 type Entry = { owner: string; site: Site; body: Report; reply: Receipt; current: Status; history: Status[] }
 type Archived = Omit<Entry, 'body' | 'history'> & { fingerprint: string }
-type ReferenceLogin = {
-  account: string; epoch: number
-  tags: Map<string, { purpose: Purpose; edition: number }>
-}
-type CancelTag = { ref: string; generation: number; requestId?: string }
-type CancelLogin = {
-  account: string; epoch: number; tags: Map<string, CancelTag>; checked: Set<string>
+export type Job = { kind: string; key: string; generation: number; dueAt: number; attempt: number }
+function archive({ site, owner, reply, body }: Entry, current: Status): Archived {
+  return { site, owner, reply, current: { ...current }, fingerprint: fingerprint(body) }
 }
 // Site-internal fault injection only. Cancellation never enters report retry jobs.
 export type InboxOptions = DeliveryOptions & { beforeCancelStore?: CancelCheck }
@@ -40,10 +37,12 @@ export class Inbox {
   readonly #unlisten: () => void
   readonly #db: Library
   #registry: Registry | null
-  readonly #referenceLogins = new WeakMap<Session, ReferenceLogin>()
-  readonly #cancelLogins = new WeakMap<Session, CancelLogin>()
+  #logins = new Logins()
+  get logins() { return this.#logins }
+  #latest = 0
+  #persistent = false
   readonly #cancelTimers = new Map<string, { timer: NodeJS.Timeout; due: number; run: () => void }>()
-  readonly #numbers: ReportNumbers
+  #numbers: ReportNumbers
   readonly #entries = new Map<string, Entry | Archived>()
   readonly #options: InboxOptions
   readonly #now: () => number
@@ -51,11 +50,23 @@ export class Inbox {
   readonly #timers = new Map<string, NodeJS.Timeout>()
   constructor(db: Library, options: InboxOptions = {}) {
     this.#options = { ...options }
-    this.#now = options.now ?? (() => Date.now())
+    const clock = options.now ?? (() => Date.now())
+    this.#now = () => {
+      const now = clock()
+      if (!Number.isSafeInteger(now) || now < 0) return NaN
+      this.#latest = Math.max(this.#latest, now)
+      return now
+    }
     this.#db = db
-    this.#registry = new Registry(db.site, this.#now)
+    this.#registry = new Registry(db.site, this.#authorizationTime)
     this.#unlisten = db.onExample((target, position) => this.#registry?.published(target, position))
-    this.#numbers = new ReportNumbers(db)
+    this.#numbers = new ReportNumbers(db, this.logins)
+  }
+  // A backward step must not reopen an expired authorization. Already
+  // received work still runs against its own absolute deadline.
+  readonly #authorizationTime = () => {
+    const now = this.#now()
+    return this.#persistent && now < this.#latest ? NaN : now
   }
   // Called when the site space ends, never on logout or tab close.
   dispose() {
@@ -63,11 +74,88 @@ export class Inbox {
     this.#registry = null
     this.#entries.clear()
     this.#numbers.clear()
+    this.#clearTimers()
+  }
+  #clearTimers() {
     for (const timer of this.#timers.values()) clearTimeout(timer)
     this.#timers.clear()
     for (const { timer } of this.#cancelTimers.values()) clearTimeout(timer)
     this.#cancelTimers.clear()
   }
+  snapshot(session: Session) {
+    if (!this.#registry) throw Error('Closed inbox')
+    this.#now()
+    this.#persistent = true
+    const entries = [...this.#entries.values()].map(entry => {
+      if (!('body' in entry)) return entry
+      const { site, owner, reply, current, body } = entry
+      if (current.code !== 'PENDING' && current.code !== 'NEED_INFO') return archive(entry, current)
+      return { site, owner, reply, current, body }
+    })
+    return structuredClone({
+      version: 1, site: this.#db.site, latest: this.#latest, entries,
+      numbers: this.#numbers.snapshot(), registry: this.#registry.snapshot(session),
+      login: this.logins.get(session).snapshot(),
+    })
+  }
+
+  restore(input: unknown, session: Session) {
+    if (!this.#registry || !exact(input, ['version', 'site', 'latest', 'entries', 'numbers', 'registry', 'login']) ||
+        input.version !== 1 || input.site !== this.#db.site || !Number.isSafeInteger(input.latest) ||
+        Number(input.latest) < 0 || !Array.isArray(input.entries) || !Array.isArray(input.numbers))
+      throw Error('Invalid inbox snapshot')
+    // Only the space adapter supplies this versioned, internal snapshot. Bind
+    // login proofs to the session it authenticated, never to a stored cookie.
+    const data = structuredClone(input) as ReturnType<Inbox['snapshot']>
+    const { login } = data
+    const sameLogin = login.identity === session.identity && login.epoch === session.epoch
+    const logins = new Logins()
+    logins.restore(login, session)
+    const numbers = new ReportNumbers(this.#db, logins)
+    numbers.restore(data.numbers)
+    const registry = new Registry(this.#db.site, this.#authorizationTime)
+    registry.restore(data.registry, sameLogin ? session : undefined)
+    const entries = new Map<string, Entry | Archived>()
+    for (const entry of data.entries) {
+      const id = key(entry.owner, entry.reply.requestId)
+      if (entry.site !== this.#db.site || entries.has(id) || entry.current.requestId !== entry.reply.requestId ||
+          entry.current.receiptId !== entry.reply.receiptId ||
+          ('body' in entry && (!report(entry.body) || entry.body.requestId !== entry.reply.requestId)))
+        throw Error('Invalid report entry')
+      entries.set(id, 'body' in entry ? { ...entry, history: [] } : entry)
+    }
+    for (const [requestId, { account, state }] of data.numbers) {
+      if ((state.phase === 'ACCEPTED') !== entries.has(key(account, requestId)))
+        throw Error('Inconsistent report receipt')
+    }
+    this.#clearTimers()
+    this.#persistent = true
+    this.#latest = Math.max(this.#latest, data.latest)
+    this.#registry = registry
+    this.#entries.clear()
+    for (const [id, entry] of entries) this.#entries.set(id, entry)
+    this.#numbers = numbers
+    this.#logins = logins
+    if (!this.#options.schedule) {
+      for (const issued of this.#numbers.values()) this.#schedule(issued)
+      for (const { owner, requestId, dueAt } of registry.reservations()) this.#scheduleCancel(owner, requestId, dueAt)
+    }
+  }
+
+  jobs(): Job[] {
+    const jobs = this.deliveryAlarms().map(({ requestId, generation, dueAt, attempt }) =>
+      ({ kind: 'report', key: requestId, generation, dueAt, attempt }))
+    for (const { owner, requestId, generation, dueAt } of this.#registry?.reservations() ?? [])
+      jobs.push({ kind: 'cancel', key: key(owner, requestId), generation, dueAt, attempt: 0 })
+    return jobs.sort((a, b) => a.dueAt - b.dueAt)
+  }
+
+  runDue() {
+    const now = this.#now()
+    for (const alarm of this.deliveryAlarms()) if (alarm.dueAt <= now) this.runDelivery(alarm)
+    this.runDueCancellations()
+  }
+
   get size() {
     return this.#entries.size
   }
@@ -129,13 +217,11 @@ export class Inbox {
       transition: x.transition, missing: x.missing,
     })
     if (next.code !== 'INVALID') {
-      if (next.requestId.startsWith(REPORT_PREFIX) && next.code !== 'PENDING' && next.code !== 'NEED_INFO') {
-        const { site, owner, reply } = entry
-        this.#entries.set(key(owner, next.requestId), {
-          site, owner, reply, current: { ...next }, fingerprint: fingerprint(entry.body),
-        })
+      if ((this.#options.schedule || next.requestId.startsWith(REPORT_PREFIX)) &&
+          next.code !== 'PENDING' && next.code !== 'NEED_INFO') {
+        this.#entries.set(key(entry.owner, next.requestId), archive(entry, next))
       } else {
-        entry.history.push(entry.current)
+        if (!this.#options.schedule) entry.history.push(entry.current)
         entry.current = structuredClone(next)
       }
     }
@@ -146,45 +232,27 @@ export class Inbox {
     if (role !== 'VIEWER') return null
     const context = this.#registry?.context(account, purpose)
     if (!context) return null
-    let login = this.#referenceLogins.get(session)
-    if (!login || login.epoch !== session.epoch || login.account !== account) {
-      login = { account, epoch: session.epoch, tags: new Map() }
-      this.#referenceLogins.set(session, login)
-    }
     const { edition, view } = context
-    for (const [tag, prior] of login.tags)
-      if (prior.purpose === purpose && prior.edition === edition) return { tag, view }
-    const tag = '"' + randomUUID() + '"'
-    login.tags.set(tag, { purpose, edition })
+    const tag = this.logins.get(session).issue({ kind: 'reference', purpose, edition })
     return { tag, view }
   }
   // An authenticated past edition can only replay a receipt or seal a rejection.
   referenceEdition(session: Session, purpose: Purpose, tag: string) {
-    const login = this.#referenceLogins.get(session)
-    const actor = accounts[session.identity]
-    if (!this.#registry || !login || actor.role !== 'VIEWER' || login.epoch !== session.epoch ||
-        login.account !== actor.account) return null
-    const issued = login.tags.get(tag)
-    return issued?.purpose === purpose ? issued.edition : null
+    if (!this.#registry || accounts[session.identity].role !== 'VIEWER') return null
+    const issued = this.logins.get(session).get(tag)
+    return issued?.kind === 'reference' && issued.purpose === purpose ? issued.edition : null
   }
   replaceReference(account: string, purpose: Purpose, ref: string, version: number, reason: string, nextRef: string) {
     return this.#registry?.replace(account, purpose, ref, version, reason, nextRef) ?? false
   }
   #cancelLogin(session: Session) {
-    const { role, account } = accounts[session.identity]
-    if (role !== 'VIEWER' || !this.#registry) return null
-    let login = this.#cancelLogins.get(session)
-    if (!login || login.epoch !== session.epoch || login.account !== account) {
-      login = { epoch: session.epoch, account, tags: new Map(), checked: new Set() }
-      this.#cancelLogins.set(session, login)
-    }
-    return login
+    return accounts[session.identity].role === 'VIEWER' && this.#registry ? this.logins.get(session) : null
   }
   // Only a current QP context tag for this viewer and registration can claim
   // or acknowledge an event. A reservation tag has no read authority.
   notice(session: Session, tag: string, ref: string, proof?: { id: string; token: string; ack: boolean }) {
     const login = this.#cancelLogin(session)
-    const scope = login?.tags.get(tag)
+    const scope = login?.cancel(tag)
     if (!login || !scope || scope.requestId || scope.ref !== ref || !this.#registry) return null
     const visible = (p: import('../common.ts').Position) => this.#db.status(p)?.status
     if (proof) return this.#registry.resolveNotice(login.account, ref, scope.generation, session,
@@ -208,23 +276,18 @@ export class Inbox {
     if (!context) return null
     const { receipt, version } = context.view
     const ref = receipt.registration
-    for (const [tag, old] of login.tags) {
-      if (old.requestId || old.ref !== ref) continue
-      if (old.generation === version) return { tag, ...context }
-      login.tags.delete(tag)
-    }
-    const tag = '"' + randomUUID() + '"'
-    login.tags.set(tag, { ref, generation: version })
+    login.forget(old => old.kind === 'cancel' && !old.requestId && old.ref === ref && old.generation !== version)
+    const tag = login.issue({ kind: 'cancel', ref, generation: version })
     return { tag, ...context }
   }
   hasCancelTag(session: Session, tag: string, reserved: boolean) {
-    const scope = this.#cancelLogin(session)?.tags.get(tag)
+    const scope = this.#cancelLogin(session)?.cancel(tag)
     return !!scope && (scope.requestId !== undefined) === reserved
   }
   reserveCancel(session: Session, input: unknown, tag: string, changed?: (account: string) => void) {
     const pair = readCancelPair(input)
     const login = this.#cancelLogin(session)
-    const scope = login?.tags.get(tag)
+    const scope = login?.cancel(tag)
     if (!pair || !login || !scope || scope.requestId || scope.ref !== pair.ref ||
         this.#entries.has(key(login.account, pair.requestId))) return null
     const { account } = login
@@ -232,12 +295,13 @@ export class Inbox {
     if (!result) return null
     const { generation, view } = result
     const { requestId, registration: ref } = view
-    const reservation = '"' + randomUUID() + '"'
-    login.tags.delete(tag)
-    login.tags.set(reservation, { ref, requestId, generation })
-    // Separate from report delivery. This wake-up can only seal an unused number.
+    login.forget(old => old.kind === 'cancel' && old.ref === ref && !old.requestId)
+    const reservation = login.issue({ kind: 'cancel', ref, requestId, generation })
+    if (!this.#options.schedule) this.#scheduleCancel(account, requestId, view.expiresAt, changed)
+    return { tag: reservation, view }
+  }
+  #scheduleCancel(account: string, requestId: string, due: number, changed?: (account: string) => void) {
     const id = key(account, requestId)
-    const due = view.expiresAt
     const schedule = () => {
       const timer = setTimeout(run, Math.max(0, due - this.#now()))
       timer.unref?.()
@@ -247,13 +311,18 @@ export class Inbox {
       if (this.#cancelTimers.get(id)?.run !== run) return
       this.#stopCancelTimer(account, requestId)
       if (this.#now() < due) return schedule()
-      if (this.#registry?.expireCancel(account, requestId)) changed?.(account)
+      if (this.#registry?.expireCancel(account, requestId, this.#now())) changed?.(account)
     }
     schedule()
-    return { tag: reservation, view }
   }
   // Only a scheduled job can seal an unused reservation.
   runDueCancellations() {
+    if (this.#options.schedule) {
+      const now = this.#now()
+      for (const { owner, requestId, dueAt } of this.#registry?.reservations() ?? [])
+        if (now >= dueAt) this.#registry?.expireCancel(owner, requestId, now)
+      return
+    }
     for (const { due, run } of [...this.#cancelTimers.values()]) if (this.#now() >= due) run()
   }
   #stopCancelTimer(account: string, requestId: string) {
@@ -264,10 +333,10 @@ export class Inbox {
   releaseCancel(session: Session, input: unknown, tag: string) {
     const pair = readCancelPair(input)
     const login = this.#cancelLogin(session)
-    const scope = login?.tags.get(tag)
+    const scope = login?.cancel(tag)
     if (!pair || !login || !scope || scope.ref !== pair.ref || !scope.requestId || scope.requestId !== pair.requestId ||
         !this.#registry?.releaseCancel(login.account, pair, scope.generation)) return false
-    login.tags.delete(tag)
+    login.forget(old => old === scope)
     this.#stopCancelTimer(login.account, pair.requestId)
     return true
   }
@@ -278,12 +347,12 @@ export class Inbox {
     const actor = accounts[session.identity]
     const args = readArgs(input)
     if (typeof edition === 'string') {
-      const scope = this.#cancelLogin(session)?.tags.get(edition)
+      const scope = this.#cancelLogin(session)?.cancel(edition)
       if (!this.#registry || !scope || !args || action !== 'CANCEL' || args.kind !== action ||
           scope.ref !== args.ref || scope.requestId !== args.requestId) return null
       const result = this.#registry.receiveCancel(actor.account, args, scope.generation, () => {
         const fault = this.#options.beforeCancelStore?.()
-        return this.#cancelLogin(session)?.tags.get(edition) === scope ? fault : 'UNKNOWN'
+        return this.#cancelLogin(session)?.cancel(edition) === scope ? fault : 'UNKNOWN'
       })
       if (result) {
         this.#stopCancelTimer(actor.account, args.requestId)
@@ -309,7 +378,7 @@ export class Inbox {
   }
   issueReportNumber(session: Session, tag: string) {
     if (!this.#registry) return null
-    const number = this.#numbers.issue(session, tag, this.#now())
+    const number = this.#numbers.issue(session, tag, this.#authorizationTime())
     if (number) this.#schedule(this.#numbers.get(number.requestId)!)
     return number
   }
@@ -355,17 +424,16 @@ export class Inbox {
     const issued = this.#numbers.lookup(session, tag, requestId)
     if (!issued) return null
     const { account, state } = issued
-    const previous = this.#entries.get(key(account, requestId))
-    if (previous) {
-      const matches = 'body' in previous ? sameReport(previous.body, body) : previous.fingerprint === fingerprint(body)
-      return matches ? { reply: { ...previous.reply }, stored: 0 } : refused('CONFLICT')
+    if (this.#entries.has(key(account, requestId))) {
+      const reply = this.replay(account, body)
+      return reply ? { reply, stored: 0 } : refused('CONFLICT')
     }
     const pending = { site: this.#db.site, requestId, code: 'RECEIVING' } as const
     if (state.phase === 'RECEIVING') return sameReport(state.body, body) ? pending : refused('CONFLICT')
     if (state.phase === 'FINAL' && state.rejection)
       return refused(state.rejection.fingerprint === fingerprint(body) ? state.rejection.code : 'CONFLICT')
     if (state.phase !== 'ISSUED' || state.expired) return null
-    const now = this.#now()
+    const now = this.#authorizationTime()
     if (!Number.isSafeInteger(now) || now < 0) return null
     if (now >= state.alarm.dueAt) {
       this.runDelivery(state.alarm)
@@ -449,7 +517,8 @@ export class Inbox {
     }
     const current = this.#numbers.matches(state.target, body)
     if (fault === 'TRANSIENT' && current) {
-      const next = retry(alarm, this.#now())
+      const observed = this.#now()
+      const next = retry(alarm, Math.max(alarm.dueAt, Number.isSafeInteger(observed) ? observed : this.#latest))
       if (next) {
         state.alarm = next
         this.#schedule(issued)
@@ -475,6 +544,12 @@ export class Inbox {
     if (actor?.role !== 'VIEWER' || !body || body.requestId.startsWith(REPORT_PREFIX)) return refused()
     return this.#commit(actor.account, body)
   }
+  replay(account: string, body: Report) {
+    const entry = this.#entries.get(key(account, body.requestId))
+    if (!entry || !('body' in entry ? sameReport(entry.body, body) : entry.fingerprint === fingerprint(body)))
+      return null
+    return { ...entry.reply }
+  }
   #input(account: string, body: Report) {
     const site = this.#db.site
     const previous = this.#entries.get(key(account, body.requestId)) ?? null
@@ -495,6 +570,11 @@ export class Inbox {
     const site = this.#db.site
     if (!this.#registry) return refused()
     if (this.#registry.has(account, body.requestId)) return refused('CONFLICT')
+    const prior = this.#entries.get(key(account, body.requestId))
+    if (prior && !('body' in prior)) {
+      const reply = this.replay(account, body)
+      return reply ? { reply, stored: 0 } : refused('CONFLICT')
+    }
     const target = work?.issued.state.phase === 'RECEIVING' ? work.issued.state.target : undefined
     const result = accept(this.#input(account, body), () => 'R' + randomUUID(), target)
     if (result.stored === 1) {

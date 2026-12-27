@@ -32,10 +32,11 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     return now;
   }
 
-  function authorize(session: Session) {
+  function authorize(session: Session, customScope?: string) {
     const now = cleanup();
     if (scopes.size >= 128) return;
-    const scope = "cmp_" + randomBytes(32).toString("base64url");
+    const scope = customScope ?? ("cmp_" + randomBytes(32).toString("base64url"));
+    if (!scopePattern.test(scope) || scopes.has(digest(scope))) return;
     const expiresAt = now + 300_000;
     scopes.set(digest(scope), { session, epoch: session.epoch, expires: expiresAt });
     return { scope, expiresAt };
@@ -106,5 +107,20 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     tickets.clear();
     usage.length = 0;
   }
-  return { authorize, request, close };
+  // Throttling survives restarts. Scopes, tickets and image data never do.
+  function snapshot() {
+    cleanup();
+    return usage.map(row => ({ ...row }));
+  }
+  function restore(data: unknown) {
+    if (!Array.isArray(data)) throw Error("Invalid usage ledger");
+    close();
+    for (const row of data) {
+      if (!Number.isSafeInteger(row?.at) || !Number.isSafeInteger(row.length) || row.length < 0 ||
+          !["attempt", "issue", "send"].includes(row.step)) throw Error("Invalid usage record");
+      usage.push({ at: row.at, step: row.step, quality: row.quality, length: row.length });
+    }
+    cleanup();
+  }
+  return { authorize, request, close, snapshot, restore };
 }

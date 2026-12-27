@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import worker, { PlatformSpace } from './index.ts'
+import type { Storage } from './storage.ts'
 import type { Env } from './transport.ts'
 
 const desk = 'https://desk.test'
@@ -10,23 +11,44 @@ const video = { service: 'VIDEO', postId: '51', version: 1 }
 const play = '/private/play/VIDEO/51/1'
 const frames = new Uint8Array([1, 2, 3, 4, 5, 6])
 
+function database() {
+  const sql = new DatabaseSync(':memory:')
+  let alarm: number | null = null
+  const storage: Storage = {
+    sql: { exec: (query, ...args) => sql.prepare(query).all(...args) },
+    transactionSync(work) {
+      sql.exec('BEGIN')
+      try {
+        const result = work()
+        sql.exec('COMMIT')
+        return result
+      } catch (error) { sql.exec('ROLLBACK'); throw error }
+    },
+    async getAlarm() { return alarm },
+    async setAlarm(at) { alarm = at },
+    async deleteAlarm() { alarm = null },
+    async deleteAll() { sql.exec('DROP TABLE space; DROP TABLE jobs') },
+  }
+  return { sql, storage }
+}
+
 // Dispatch the actual Fetch handler and DO class against local bindings only.
 function platform(site: Env['SITE'] = 'VIDEO') {
   const origin = site === 'VIDEO' ? 'https://frame.test' : 'https://weave.test'
   const assets: string[] = [], calls: unknown[] = []
-  let object: PlatformSpace | undefined
+  const databases = new Map<unknown, ReturnType<typeof database>>()
+  const objects = new Map<unknown, PlatformSpace>()
   const env: Env = {
+    SPACE_SECRET: 'unit-test-only-secret-value-for-routing',
+    DEMO_END_AT: new Date(Date.now() + 86_400_000).toISOString(),
     SITE: site, SITE_ORIGIN: origin, DESK_ORIGIN: desk,
     SPACES: {
       idFromName: name => name,
       get(id) {
         calls.push(id)
-        if (!object) {
-          const sql = new DatabaseSync(':memory:')
-          object = new PlatformSpace({ storage: { sql } }, env)
-          sql.close()
-        }
-        return object
+        if (!databases.has(id)) databases.set(id, database())
+        if (!objects.has(id)) objects.set(id, new PlatformSpace(databases.get(id)!, env))
+        return objects.get(id)!
       },
     },
     ASSETS: {
@@ -57,11 +79,16 @@ function platform(site: Env['SITE'] = 'VIDEO') {
     const response = await post('/private/session', undefined)
     assert.equal(response.status, 204)
     assert(response.headers.get('x-local-stream'))
-    const set = response.headers.get('set-cookie')!
-    assert.match(set, /; Path=\/private\/; HttpOnly; Secure; SameSite=Strict$/)
-    return { cookie: set.split(';')[0] }
+    const cookies = response.headers.getSetCookie()
+    assert.equal(cookies.length, 2)
+    for (const cookie of cookies) {
+      assert.match(cookie, /; Path=\/private\/; HttpOnly; Secure; SameSite=Strict/)
+      assert.doesNotMatch(cookie, /domain=/i)
+    }
+    assert.equal(cookies.filter(c => c.includes('Expires=')).length, 1)
+    return { cookie: cookies.map(c => c.split(';')[0]).join('; ') }
   }
-  return { send, post, login, env, assets, calls }
+  return { send, post, login, env, assets, calls, objects, databases }
 }
 
 test('only canonical links use the shared HTML, never internal names or API lookalikes', async () => {
@@ -211,4 +238,198 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   assert.equal((await post('/compare/image', ticket, h)).status, 403)
   assert.equal((await post('/private/role', { identity: 'GUEST', epoch: 1 }, user)).status, 200)
   assert.equal((await post('/compare/ticket', input, h)).status, 403)
+})
+
+test('routing rejects forged, mixed, duplicate, cross-site and expired credentials before DO lookup', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { post, send, login, env, calls } = platform()
+  const other = platform('SOCIAL')
+  const a = await login(), b = await login()
+  assert.notEqual(calls[0], calls[1])
+  const [space, session] = a.cookie.split('; ')
+  const [otherSpace] = b.cookie.split('; ')
+  const issued = await post('/private/compare-scope', { epoch: 1, consented: true }, a)
+  const grant = await issued.json()
+  assert.match(grant.scope, /^cmp_[\w-]{43}$/)
+  const count = calls.length
+  const corrupt = (value: string) => value.slice(0, -1) + (value.endsWith('A') ? 'B' : 'A')
+  for (const cookie of [space, session, otherSpace + '; ' + session, corrupt(a.cookie),
+    corrupt(space) + '; ' + session, a.cookie + '; ' + space, a.cookie + '; ' + session])
+    assert.ok((await send('/private/state', { cookie })).status >= 400)
+  assert.equal((await post('/private/session', { create: true })).status, 400)
+  assert.equal((await post('/private/session', undefined, { 'x-plj-create': 'forged' })).status, 403)
+  assert.equal((await other.send('/private/state', a)).status, 403)
+  const scope = { origin: desk, 'x-compare-scope': grant.scope }
+  assert.equal((await other.post('/compare/ticket', {}, scope)).status, 403)
+  assert.equal(other.calls.length, 0)
+  assert.equal((await post('/compare/ticket', {}, { ...scope, 'x-compare-scope': corrupt(grant.scope) })).status, 403)
+  now = grant.expiresAt
+  assert.equal((await post('/compare/ticket', {}, scope)).status, 403)
+  now += 3_600_000
+  assert.equal((await post('/private/session', undefined, a)).status, 401)
+  env.SPACE_SECRET = ''
+  assert.equal((await post('/private/session', undefined)).status, 503)
+  assert.equal(calls.length, count)
+})
+
+test('recreation preserves a live write tag, one receipt, moderation and owner lookup across explicit login', async () => {
+  const { login, send, post, objects, calls, databases } = platform()
+  const a = await login(), b = await login()
+  const context = await send('/private/work/context', a)
+  const generation = context.headers.get('x-local-space')
+  assert.ok(Number.isSafeInteger(Number(generation)) && Number(generation) > 0)
+  const { reportTag } = (await context.json()).posts[0]
+  const tagged = { ...a, 'if-match': reportTag }
+  const { requestId } = await (await post('/private/work/report-number', {}, tagged)).json()
+  const data = { requestId, formId: 'Y1', postId: '51', category: 'NCII' }
+  const { sql } = databases.get(calls[0])!
+  const saved = String(sql.prepare('SELECT data FROM space').get()!.data)
+  for (const raw of [...a.cookie.split('; ').map(v => v.split('=')[1]), reportTag.slice(1, -1)])
+    assert.ok(!saved.includes(raw))
+  objects.clear()
+  const fresh = await send('/private/work/context', a)
+  assert.equal(fresh.headers.get('x-local-session'), context.headers.get('x-local-session'))
+  assert.equal((await fresh.json()).posts[0].reportTag, reportTag)
+  const submit = async () => (await post('/private/work/report', data, tagged)).json()
+  const [one, two] = await Promise.all([submit(), submit()])
+  assert.equal(one.code, 'PENDING')
+  assert.deepEqual(two, one)
+  objects.clear()
+  assert.deepEqual(await submit(), one)
+  const status = async (headers: typeof a) => {
+    const ctx = await send('/private/work/status-context', headers)
+    return (await post('/private/work/restore-status', { requestId }, { ...headers, 'if-match': ctx.headers.get('etag')! })).json()
+  }
+  assert.equal((await status(b)).code, 'NOT_FOUND')
+  assert.equal((await post('/private/role', { identity: 'OPERATOR', epoch: 1 }, a)).status, 200)
+  assert.equal((await post('/private/moderate', { ...video, operation: 'PRIVATE', epoch: 2 }, a)).status, 200)
+  objects.clear()
+  assert.equal((await (await send('/private/state', a)).json()).role, 'OPERATOR')
+  assert.equal((await send(play, a)).status, 404)
+  assert.equal((await post('/private/logout', { epoch: 1 }, a)).status, 409)
+  const logout = await post('/private/logout', { epoch: 2 }, a)
+  assert.equal(logout.status, 204)
+  assert.equal(logout.headers.getSetCookie().length, 1)
+  const space = { cookie: a.cookie.split('; ')[0] }
+  objects.clear()
+  assert.equal((await post('/private/session', undefined, space)).status, 401)
+  assert.equal((await send('/private/state', a)).status, 401)
+  const resume = await post('/private/continue', undefined, space)
+  assert.equal(resume.status, 204)
+  const next = { cookie: space.cookie + '; ' + resume.headers.getSetCookie()[0].split(';')[0] }
+  const after = await send('/private/work/context', next)
+  assert.equal(after.headers.get('x-local-space'), generation)
+  assert.notEqual(after.headers.get('x-local-session'), context.headers.get('x-local-session'))
+  assert.equal(after.headers.get('x-local-account'), 'U1')
+  assert.equal((await post('/private/work/report', data, { ...next, 'if-match': reportTag })).status, 412)
+  assert.deepEqual(await status(next), one)
+  assert.equal((await send(play, b)).status, 200)
+})
+
+test('alarm reservation precedes writes, survives eviction and expires unused numbers even after logout', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { login, send, post, databases, calls, objects, env } = platform()
+  const user = await login()
+  const { sql, storage } = databases.get(calls[0])!
+  const view = await (await send('/private/work/context', user)).json()
+  const tagged = { ...user, 'if-match': view.posts[0].reportTag }
+  const issue = () => post('/private/work/report-number', {}, tagged)
+  const reserve = storage.setAlarm
+  storage.setAlarm = async () => { throw Error('alarm unavailable') }
+  assert.equal((await issue()).status, 503)
+  const jobs = () => sql.prepare("SELECT * FROM jobs WHERE kind='report'").all()
+  assert.equal(jobs().length, 0)
+  storage.setAlarm = reserve
+  const issued = await (await issue()).json()
+  assert.equal(jobs()[0].key, issued.requestId)
+  assert.equal(await storage.getAlarm(), issued.expiresAt)
+  now++
+  assert.equal((await issue()).status, 200)
+  assert.equal(await storage.getAlarm(), issued.expiresAt)
+  assert.equal((await post('/private/logout', { epoch: 1 }, user)).status, 204)
+  objects.clear()
+  const object = new PlatformSpace({ storage }, env)
+  const wake = async () => { await storage.deleteAlarm(); await object.alarm() }
+  now = issued.expiresAt
+  await wake()
+  assert.equal(jobs().length, 1)
+  assert.equal(await storage.getAlarm(), now + 1)
+  await object.alarm()
+  assert.equal(jobs().length, 1)
+  now++
+  await wake()
+  assert.equal(jobs().length, 0)
+  assert.equal(await storage.getAlarm(), Date.parse(env.DEMO_END_AT!))
+  now = Date.parse(env.DEMO_END_AT!)
+  const count = calls.length
+  assert.equal((await post('/private/session', undefined)).status, 410)
+  assert.equal((await send('/private/state', user)).status, 410)
+  assert.equal(calls.length, count)
+  await wake()
+  await object.alarm()
+  assert.equal(await storage.getAlarm(), null)
+  assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name IN ('space','jobs')").all().length, 0)
+})
+
+test('interrupted reset leaves no usable login, jobs or comparison grant and retries deletion only', async () => {
+  const { login, send, post, databases, calls, objects, env } = platform()
+  const user = await login()
+  const grant = await (await post('/private/compare-scope', { epoch: 1, consented: true }, user)).json()
+  const { sql, storage } = databases.get(calls[0])!
+  const clear = storage.deleteAll
+  storage.deleteAll = async () => { throw Error('cleanup interrupted') }
+  assert.equal((await post('/private/reset', { epoch: 1 }, user)).status, 503)
+  assert.equal(sql.prepare('SELECT data FROM space').get()!.data, null)
+  assert.equal(sql.prepare('SELECT * FROM jobs').all().length, 0)
+  assert.ok(await storage.getAlarm())
+  storage.deleteAll = clear
+  objects.clear()
+  await new PlatformSpace({ storage }, env).alarm()
+  assert.equal(await storage.getAlarm(), null)
+  assert.equal((await post('/private/session', undefined, user)).status, 410)
+  assert.equal((await send('/private/state', user)).status, 410)
+  assert.equal((await post('/compare/ticket', {}, { origin: desk, 'x-compare-scope': grant.scope })).status, 410)
+  assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name='space'").all().length, 0)
+})
+
+test('a lost session cookie requires explicit U1 re-login, invalidating the former session and tags', async () => {
+  const { send, post, login } = platform()
+  const user = await login()
+  const space = { cookie: user.cookie.split('; ')[0] }
+  const context = await send('/private/work/context', user)
+  const tag = (await context.json()).posts[0].reportTag
+  assert.equal((await post('/private/session', undefined, space)).status, 401)
+  const resumed = await post('/private/continue', undefined, space)
+  assert.equal(resumed.status, 204)
+  assert.equal((await send('/private/state', user)).status, 401)
+  const current = { cookie: space.cookie + '; ' + resumed.headers.getSetCookie()[0].split(';')[0] }
+  const next = await send('/private/work/context', current)
+  assert.equal(next.headers.get('x-local-account'), 'U1')
+  assert.notEqual(next.headers.get('x-local-session'), context.headers.get('x-local-session'))
+  assert.equal((await post('/private/work/report-number', {}, { ...current, 'if-match': tag })).status, 412)
+})
+
+test('failed SQL transaction rolls back memory, and reset during a read suppresses the late response', async () => {
+  const { send, post, login, env, calls, databases } = platform()
+  const user = await login()
+  const { storage } = databases.get(calls[0])!
+  const exec = storage.sql.exec
+  storage.sql.exec = (query, ...args) => {
+    if (query.startsWith('INSERT INTO jobs')) throw Error('Simulated failure after snapshot write')
+    return exec(query, ...args)
+  }
+  assert.equal((await post('/private/role', { identity: 'OPERATOR', epoch: 1 }, user)).status, 503)
+  storage.sql.exec = exec
+  assert.equal((await (await send('/private/state', user)).json()).role, 'VIEWER')
+  const fetch = env.ASSETS.fetch
+  env.ASSETS.fetch = async request => {
+    const reset = await post('/private/reset', { epoch: 1 }, user)
+    assert.equal(reset.status, 204)
+    assert.equal(reset.headers.getSetCookie().length, 2)
+    return fetch(request)
+  }
+  assert.equal((await send(play, user)).status, 404)
+  assert.equal((await post('/private/session', undefined, user)).status, 410)
 })

@@ -59,7 +59,17 @@ async function start(t: TestContext, site: 'VIDEO' | 'SOCIAL' = 'VIDEO', options
     assert.match(post.reportTag, /^"[a-f0-9-]{36}"$/)
     return { cookie: login, 'if-match': post.reportTag as string }
   }
-  return { send, context, reportHeaders, db: ctx.db, inbox }
+  async function relogin(epoch = 1) {
+    const ended = await send('logout', { epoch }, { cookie })
+    assert.equal(ended.status, 204)
+    const space = ended.headers['set-cookie'][0].split(';')[0]
+    const login = await send('continue', {}, { cookie: space })
+    assert.equal(login.status, 204)
+    const next = login.headers['set-cookie'][0].split(';')[0]
+    assert.notEqual(next, cookie)
+    return next
+  }
+  return { send, context, reportHeaders, db: ctx.db, inbox, relogin }
 }
 
 test('B05 issues only an opaque number and deadline for an empty viewer POST with a target tag', async t => {
@@ -202,9 +212,8 @@ test('concurrent deliveries reuse one receipt and block other numbers for the sa
 test('two viewer tabs reporting different reasons for one video leave just one pending receipt', async t => {
   const { send, context } = await start(t)
   const first = await context()
-  const login = await send('session', {})
-  const cookie: string = login.headers['set-cookie'][0].split(';')[0]
-  assert.notEqual(cookie, first.cookie)
+  const { cookie } = first
+  assert.equal((await send('session', {}, { cookie })).status, 204)
   const view = await send('work/context', undefined, { cookie })
   assert.equal(view.status, 200)
   assert.ok(view.headers.etag)
@@ -343,21 +352,18 @@ test('P09 queue and changes require the current moderator and the exact receipt 
     { ...list.result.queue[0], revision: 4, code: 'RESOLVED' })
 })
 
-test('two moderator sessions racing on the same revision can apply only one decision', async t => {
+test('two moderator tabs racing on the same revision can apply only one decision', async t => {
   const { send, context } = await start(t)
   const viewer = await context()
   const { receiptId } = (await send('work/report', data, viewer)).result
-  const other = await send('session', {})
-  const cookie: string = other.headers['set-cookie'][0].split(';')[0]
-  assert.notEqual(cookie, viewer.cookie)
-  async function moderator(cookie: string) {
-    const role = await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })
-    assert.equal(role.status, 200)
+  const { cookie } = viewer
+  assert.equal((await send('role', { identity: 'OPERATOR', epoch: 1 }, { cookie })).status, 200)
+  async function moderator() {
     const list = await send('work/queue', undefined, { cookie })
     assert.equal(list.result.queue[0].revision, 1)
     return { cookie, 'if-match': list.headers.etag }
   }
-  const [a, b] = await Promise.all([moderator(viewer.cookie), moderator(cookie)])
+  const [a, b] = await Promise.all([moderator(), moderator()])
   const report = { receiptId, revision: 1 }
   const results = await Promise.all([
     send('work/transition', { ...report, transition: 'NEED_INFO', missing: ['description'] }, a),
@@ -469,16 +475,13 @@ test('Frame publishes 53 and binds its 36-second preview to a fresh viewer sessi
     params: { name: 'get_post_public', arguments: { service: 'VIDEO', postId: '53' } } },
     { accept: 'application/json, text/event-stream' })
   assert.equal(rpc.status, 200)
-  const hit = rpc.result.result.structuredContent.posts[0]
-  assert.equal(hit.duration, 36)
-  assert.equal(hit.version, post.version)
-  assert.equal(hit.postId, '53')
-  assert.equal(hit.previewRef, undefined)
+  assert.deepEqual(rpc.result.result.structuredContent, { code: 'EMPTY' })
+  assert.deepEqual((await send('visibility/VIDEO/53', undefined, { cookie })).result, { status: 'PUBLIC' })
 })
 
 test('B05 HTTP 202 is receipt-free and repeated reads never run the job, even past expiry', async t => {
   let now = 1_800_000_000_000
-  const { send, context, reportHeaders, inbox } = await start(t, 'VIDEO', {
+  const { send, context, reportHeaders, inbox, relogin } = await start(t, 'VIDEO', {
     now: () => now, schedule() {}, beforeStore: a => a.attempt === 1 ? 'TRANSIENT' : undefined,
   })
   const h = await reportHeaders()
@@ -517,16 +520,20 @@ test('B05 HTTP 202 is receipt-free and repeated reads never run the job, even pa
   const tag = (await send('work/status-context', undefined, { cookie })).headers.etag
   const fresh = { cookie, 'if-match': tag }
   assert.equal((await send('work/report', body, { ...h, cookie })).status, 412)
-  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, receiving)
+  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, { code: 'NOT_FOUND' })
   await send('role', { identity: 'GUEST', epoch: 1 }, h)
   assert.equal((await send('work/restore-status', { requestId }, status)).status, 412)
   const guest = await context('work/status-context')
   assert.deepEqual((await send('work/restore-status', { requestId }, guest)).result, { code: 'NOT_FOUND' })
+  const next = await relogin(2)
+  const owner = tagged(next, await send('work/status-context', undefined, { cookie: next }))
+  assert.deepEqual((await send('work/restore-status', { requestId }, owner)).result, receiving)
   const saved = inbox.runDelivery(job)
   assert.ok(saved?.stored === 1)
   assert.equal(inbox.runDelivery(job), null)
-  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, saved.reply)
-  assert.deepEqual((await send('work/restore-status', { requestId }, guest)).result, { code: 'NOT_FOUND' })
+  assert.deepEqual((await send('work/restore-status', { requestId }, owner)).result, saved.reply)
+  assert.deepEqual((await send('work/restore-status', { requestId }, fresh)).result, { code: 'NOT_FOUND' })
+  assert.equal((await send('work/restore-status', { requestId }, guest)).status, 403)
   assert.equal(inbox.size, 1)
 })
 
@@ -744,16 +751,14 @@ test('B06 at expiry seals unreceived numbers, replays accepted bodies and keeps 
   assert.deepEqual(during.result, refused)
 })
 
-test('B06 two sessions share a single active target across renewal, but sites and new spaces are independent', async t => {
+test('B06 two tabs share a single active target across renewal, but sites and new spaces are independent', async t => {
   let now = 1_800_000_000_000
   const { send, context, inbox } = await start(t, 'SOCIAL', { now: () => now })
   const path = 'work/protect'
   const a = await context(path + '-context')
-  const second = await send('session', {})
-  const cookie = second.headers['set-cookie'][0].split(';')[0]
-  const tag = (await send(path + '-context', undefined, { cookie })).headers.etag
-  const b = { cookie, 'if-match': tag }
-  assert.notEqual(tag, a['if-match'])
+  const { cookie } = a
+  const b = await context(path + '-context')
+  assert.deepEqual(b, a)
   const replies = await Promise.all([a, b].map((headers, i) =>
     send(path, { ...protectBody, requestId: 'Tab' + i }, headers)))
   assert.deepEqual(replies.map(v => v.status), [200, 200])
@@ -779,6 +784,7 @@ test('B06 two sessions share a single active target across renewal, but sites an
   const independent = await frame.send(path, { ...protectBody, ...key }, frameTag)
   assert.equal(independent.result.site, 'VIDEO')
   assert.notEqual(independent.result.registration, first.registration)
+  await send('role', { identity: 'VIEWER', epoch: 2 }, a)
   const disposed = await send(path, { ...protectBody, ref: 'T2', requestId: 'End' }, {
     cookie, 'if-match': (await send(path + '-context', undefined, { cookie })).headers.etag,
   }, async () => { inbox.dispose() })
@@ -801,17 +807,16 @@ const tagged = (cookie: string, view: { headers: { etag?: string } }) => {
 }
 
 test('B07 a new login selects one protection, races a second tab and recovers a lost reply by QC only', async t => {
-  const { send, context, db, inbox } = await start(t, 'SOCIAL')
+  const { send, context, db, inbox, relogin } = await start(t, 'SOCIAL')
   const p = cancelPaths
   const original = await context('work/protect-context')
   const a = (await send('work/protect', protectBody, original)).result
   const b = (await send('work/protect', { ...protectBody, ref: 'T2', requestId: 'QP2' }, original)).result
   const hash = (await send('work/hash', hashBody, await context('work/hash-context'))).result
-  const login = async () => {
-    const cookie = (await send('session', {})).headers['set-cookie'][0].split(';')[0]
-    return tagged(cookie, await send('work/status-context', undefined, { cookie }))
-  }
+  const cookie = await relogin()
+  const login = async () => tagged(cookie, await send('work/status-context', undefined, { cookie }))
   const [left, right] = await Promise.all([login(), login()])
+  assert.equal((await send(p.list, undefined, original)).status, 403)
   const list = await send(p.list, undefined, left)
   const rowA = { requestId: a.requestId, receiptId: a.receiptId, registration: a.registration,
     reason: 'SYNTHETIC', enabled: true, pending: false }
@@ -826,7 +831,7 @@ test('B07 a new login selects one protection, races a second tab and recovers a 
   assert.deepEqual(views[0].result, { receipt: a, version: 1, pending: false })
   assert.equal(views[0].headers['x-registration-version'], '1')
   assert.equal(views[0].headers['x-local-session'], list.headers['x-local-session'])
-  assert.notEqual(views[0].headers.etag, views[1].headers.etag)
+  assert.equal(views[0].headers.etag, views[1].headers.etag)
   assert.ok(db.moderate({ identity: 'OPERATOR', epoch: 1 },
     { service: 'PROFILE', postId: '17', version: 2 }, 'REVISE'))
   assert.equal((await send(p.context, qp, left)).headers.etag, views[0].headers.etag)
@@ -845,7 +850,9 @@ test('B07 a new login selects one protection, races a second tab and recovers a 
   const held = await send(p.context, qp, other)
   assert.equal(held.result.pending, true)
   assert.equal((await send(p.reserve, pairs[1 - winner], tagged(other.cookie, held))).status, 412)
-  assert.equal((await send(p.cancel, body, { ...reserved, cookie: other.cookie })).status, 412)
+  const outside = (await send('session', {})).headers['set-cookie'][0].split(';')[0]
+  assert.equal((await send(p.cancel, body, { ...reserved, cookie: outside })).status, 412)
+  assert.deepEqual((await send(p.list, undefined, { cookie: outside })).result.rows, [])
   assert.equal((await send(p.cancel, { ...body, ref: b.registration }, reserved)).status, 412)
   assert.equal((await send(p.cancel, { ...body, requestId: 'wrong' }, reserved)).status, 412)
   assert.equal((await send(p.cancel, { ...body, approved: true }, reserved)).status, 400)
@@ -859,7 +866,8 @@ test('B07 a new login selects one protection, races a second tab and recovers a 
   assert.ok(closed.receiptId)
   assert.deepEqual((await send(p.cancel, body, reserved)).result, closed)
   assert.equal((await send(p.context, qc, fresh)).status, 404)
-  assert.deepEqual((await send('work/protect', protectBody, original)).result, a)
+  const current = tagged(cookie, await send('work/protect-context', undefined, { cookie }))
+  assert.deepEqual((await send('work/protect', protectBody, current)).result, a)
   const inactive = await send(p.context, qp, fresh)
   assert.deepEqual(inactive.result.receipt, { ...a, enabled: false })
   assert.ok(inactive.result.version > held.result.version)

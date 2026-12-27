@@ -29,7 +29,11 @@ let ports = 4810;
 async function launch(t: TestContext, site: Site) {
   for (let attempt = 0; attempt < 24; attempt++) {
     const port = ports++;
-    const app = createSite(site, port, deskOrigin, site === "SOCIAL" ? socialMcp : videoMcp);
+    // These tests control a single visitor's catalog, including edits during
+    // image transfers. Anonymous MCP now intentionally has a different catalog.
+    const serve = site === "SOCIAL" ? socialMcp : videoMcp;
+    const app = createSite(site, port, deskOrigin, (req, res, path, ctx) =>
+      serve(req, res, path, { ...ctx, db: app.ctx.db }));
     try {
       app.server.listen(port, "127.0.0.1");
       await once(app.server, "listening");
