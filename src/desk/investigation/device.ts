@@ -3,6 +3,8 @@ import type { Row } from "../candidates/dedup-candidate.ts";
 import type { PhotoModule } from "./photographs.ts";
 
 export type Kind = "COPY" | "FACE_PAST";
+export type Progress = (step: "MODELS" | "REGISTER" | "TILES" | "COMPARE" | "RECHECK" | "READY",
+  done?: number, total?: number) => void;
 export type Choice = { material?: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
 export type Reference = {
   ref: string; purpose: "HASH" | "FACE_PAST"; released: true;
@@ -30,18 +32,33 @@ export type Comparison = {
 
 /** Synchronous metadata only. The desk never receives a template, hash, image or score. */
 export interface DeviceModule {
-  prepareCopy?: (scope: LocalScope, bytes: Uint8Array) => Promise<boolean>;
+  prepareCopy?: (scope: LocalScope, bytes: Uint8Array, progress?: Progress) => Promise<boolean>;
+  prepareFaces?: (scope: LocalScope, photos: Uint8Array[], progress?: Progress) => Promise<boolean>;
   photos?: PhotoModule;
   current(scope: LocalScope): Receipt | undefined;
   compare(row: Row, receipt: Receipt, signal: AbortSignal): Promise<Comparison>;
   destroy(scope: LocalScope): void;
 }
 
-/** No K adapter is merged yet. There is no registration path in the browser or through model input.
- * Tests replace this method with node:test; K01 and K02 will have independent installations. */
+/** Tab-local dependencies, supplied by the bootstrap only. No browser globals or model input. */
 export class Device {
-  installed(_kind: Kind): DeviceModule | undefined {
-    return undefined;
+  #modules: Partial<Record<Kind, DeviceModule>>;
+  #listeners = new Set<(kind: Kind) => void>();
+
+  constructor(modules: Partial<Record<Kind, DeviceModule>> = {}) {
+    this.#modules = { ...modules };
+  }
+  installed(kind: Kind): DeviceModule | undefined {
+    return this.#modules[kind];
+  }
+  replace(kind: Kind, module?: DeviceModule) {
+    if (this.installed(kind) === module) return;
+    this.#modules[kind] = module;
+    for (const notify of this.#listeners) notify(kind);
+  }
+  onChange(notify: (kind: Kind) => void) {
+    this.#listeners.add(notify);
+    return () => this.#listeners.delete(notify);
   }
 }
 

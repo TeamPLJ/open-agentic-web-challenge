@@ -1,6 +1,7 @@
 import { clear, emptyView } from "./session/clear.ts";
 import { confirmChange, pendingChange, notePeerChange, saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
+import { modelCaller } from "./session/call-model.ts";
 import { showReport } from "./session/show-report.ts";
 import { showState } from "./session/show-state.ts";
 import { resetOnAbort } from "../write/reset-signal.ts";
@@ -22,6 +23,21 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
   };
   return {
     send: (message) => send(store, message),
+    async askForLookup(messages, signal) {
+      if (signal.aborted) return { state: "STOP", calls: 0 };
+      if (store.saving || store.route?.route !== "BYOK") return { state: "SETUP", calls: 0 };
+      const call = new AbortController();
+      const abort = () => call.abort();
+      signal.addEventListener("abort", abort, { once: true });
+      store.calls.add(call);
+      try {
+        const result = await modelCaller(store, call)(messages);
+        return call.signal.aborted ? { state: "STOP", calls: 0 } : result;
+      } finally {
+        store.calls.delete(call);
+        signal.removeEventListener("abort", abort);
+      }
+    },
     showState: (result) => showState(store, result),
     saveSettings: (settings, key) => saveSettings(store, settings, key),
     pendingChange: () => pendingChange(store),

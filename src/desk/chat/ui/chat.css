@@ -29,3 +29,7 @@ input, select { box-sizing: border-box; display: block; width: 100%; font: inher
 #references legend { font-weight: 650; padding: 0 .4rem; }
 #references article { background: #eff6f5; border-left: 3px solid #297669; padding: .6rem .9rem; margin-block: .7rem; }
 #references code { white-space: pre-wrap; display: block; }
+#own-model { min-width: 0; margin: 0; }
+#own-model label { margin-top: .6rem; }
+#own-model p { margin: .45rem 0; }
+#destination { overflow-wrap: anywhere; font-weight: 600; }

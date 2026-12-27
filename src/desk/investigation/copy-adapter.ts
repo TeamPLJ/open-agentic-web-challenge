@@ -1,15 +1,17 @@
-import { usable, type DeviceModule, type LocalScope, type Receipt } from "./device.ts";
+import { usable, type DeviceModule, type LocalScope, type Progress, type Receipt } from "./device.ts";
 import type { ImageResult } from "./photographs.ts";
 import { preparePublicModels } from "./public-models.ts";
 import { expireAt } from "./checks.ts";
 import { normalizeCopy } from "../../platform/compare/normalize.ts";
+import { isExactText } from "../eligibility/check-eligibility.ts";
 
 /** No face or submission operation exists on this interface. K01/K05 own
  * the implementation, verified module identity, thresholds and feature data. */
 export type CopyCore = {
   approved(): { ready: boolean; copyValidation: boolean; modelVersion: string; installed: string; requiresSSCD: boolean };
   loadSSCD(bytes: ArrayBuffer): Promise<void>;
-  prepareCopy(bytes: Uint8Array, scope: LocalScope, signal: AbortSignal, sscdLoaded: boolean): Promise<{
+  prepareCopy(bytes: Uint8Array, scope: LocalScope, signal: AbortSignal, sscdLoaded: boolean,
+    onTileProgress?: (value: { done: number; total: number }) => void): Promise<{
     receipt: Receipt; accepted: boolean; tiles_pending?: Promise<boolean>;
   }>;
   freeOriginal(scope: LocalScope): Promise<{ original_destroyed: boolean }>;
@@ -29,7 +31,7 @@ async function digest(bytes: Uint8Array) {
 }
 
 export function copyAdapter(core: CopyCore): DeviceModule & {
-  prepareCopy(scope: LocalScope, bytes: Uint8Array): Promise<boolean>; dispose(scope: LocalScope): void;
+  prepareCopy(scope: LocalScope, bytes: Uint8Array, progress?: Progress): Promise<boolean>; dispose(scope: LocalScope): void;
 } {
   const entries = new Map<string, Entry>();
   function dispose(scope: LocalScope) {
@@ -45,7 +47,8 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
   function current(scope: LocalScope) {
     const entry = entries.get(scope.grant);
     if (!entry?.receipt || !same(scope, entry.scope)) return;
-    const config = core.approved();
+    let config;
+    try { config = core.approved(); } catch { dispose(scope); return; }
     if (config.ready !== true || config.copyValidation !== true || config.modelVersion !== config.installed ||
         entry.receipt.requiresSSCD !== config.requiresSSCD ||
         entry.receipt.evaluation.modelVersion !== config.installed || !usable(scope, entry.receipt, Date.now())) {
@@ -54,7 +57,7 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
     }
     return structuredClone(entry.receipt);
   }
-  async function prepareCopy(requested: LocalScope, bytes: Uint8Array) {
+  async function prepareCopy(requested: LocalScope, bytes: Uint8Array, progress?: Progress) {
     const scope = { ...requested };
     if (scope.kind !== "COPY" || !scope.caseId || !scope.material || !scope.grant || !bytes.length ||
         bytes.length > 10 * 1024 * 1024 || entries.has(scope.grant)) {
@@ -72,13 +75,14 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
     let receipt: Receipt | undefined;
     try {
       const config = { ...core.approved() };
-      if (config.ready !== true || config.copyValidation !== true || !config.modelVersion ||
+      if (config.ready !== true || config.copyValidation !== true || !isExactText(config.modelVersion) ||
           typeof config.requiresSSCD !== "boolean" || config.modelVersion !== config.installed) throw Error();
       const live = () => {
         const now = core.approved();
         return !signal.aborted && now.ready === true && now.copyValidation === true && now.modelVersion === config.modelVersion &&
           now.installed === config.installed && now.requiresSSCD === config.requiresSSCD;
       };
+      if (config.requiresSSCD) progress?.("MODELS");
       try {
         await preparePublicModels({ ...config, purpose: "COPY", needSSCD: config.requiresSSCD, current: live, signal },
           async (name, data) => {
@@ -93,6 +97,7 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
         if (!config.requiresSSCD || !live()) throw Error();
       }
       if (!live()) throw Error();
+      progress?.("REGISTER");
       // Only the tab processes the permitted original. Use the same public
       // SMALL transform as the platform. No fingerprint crosses the boundary.
       let normalized: Uint8Array | undefined;
@@ -106,20 +111,27 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
       if (!live()) { identity.fill(0); throw Error(); }
       entry.digest = identity;
       intake = true;
-      const prepared = await core.prepareCopy(bytes, { ...scope }, signal, entry.sscdLoaded);
+      const prepared = await core.prepareCopy(bytes, { ...scope }, signal, entry.sscdLoaded, ({ done, total }) => {
+        if (!signal.aborted && !entry.receipt && Number.isSafeInteger(done) && Number.isSafeInteger(total) &&
+            done >= 0 && total > 0 && done <= total) progress?.("TILES", done, total);
+      });
+      // K01 may still be calculating tiles. Observe failure even if the receipt is unusable.
+      const tiles = prepared.tiles_pending;
+      if (tiles !== undefined && typeof tiles?.then !== "function") throw Error();
+      const completed = tiles?.catch(() => false);
       receipt = structuredClone(prepared.receipt);
       if (!live() || !usable(scope, receipt, Date.now()) || receipt.evaluation.modelVersion !== config.modelVersion ||
           receipt.requiresSSCD !== config.requiresSSCD) throw Error();
       entry.cancel = expireAt(receipt.expiresAt, () => dispose(scope));
       let finished = prepared.tiles_pending === undefined;
-      if (prepared.tiles_pending) {
+      if (completed) {
         // Some workers never settle a cancelled tile task. Do not retain the
         // original or block release while waiting for their acknowledgement.
         const stopped = new Promise<false>(done => {
           if (signal.aborted) done(false);
           else signal.addEventListener("abort", () => done(false), { once: true });
         });
-        finished = await Promise.race([prepared.tiles_pending, stopped]) === true;
+        finished = await Promise.race([completed, stopped]) === true;
       }
       accepted = live() && prepared.accepted === true && finished;
     } catch { accepted = false; }
@@ -132,7 +144,7 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
       }
     }
     if (!accepted || !released || !receipt || signal.aborted || !usable(scope, receipt, Date.now())) {
-      dispose(scope);
+      if (entries.get(scope.grant) === entry) dispose(scope);
       return false;
     }
     entry.receipt = receipt;
@@ -140,7 +152,10 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
   }
   function valid(receipt: Receipt, signal: AbortSignal) {
     const latest = current(receipt.scope);
-    return !signal.aborted && latest && latest.revision === receipt.revision && latest.reference.ref === receipt.reference.ref;
+    return !signal.aborted && latest && usable(latest.scope, receipt, Date.now()) &&
+      latest.revision === receipt.revision && latest.reference.ref === receipt.reference.ref &&
+      latest.evaluation.modelVersion === receipt.evaluation.modelVersion &&
+      latest.requiresSSCD === receipt.requiresSSCD && latest.expiresAt === receipt.expiresAt;
   }
   return { current, prepareCopy, dispose, destroy: dispose,
     compare: async () => { throw Error("Processed image required"); },
@@ -154,7 +169,8 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
       },
       async compareCopy(bytes, receipt, signal) {
         if (!valid(receipt, signal)) throw Error("Reference expired");
-        const result = await core.compareCopy(bytes, receipt, signal);
+        const entry = entries.get(receipt.scope.grant)!;
+        const result = await core.compareCopy(bytes, receipt, AbortSignal.any([signal, entry.stop.signal]));
         if (!valid(receipt, signal)) throw Error("Reference expired");
         if (!entries.get(receipt.scope.grant)?.sscdLoaded && result.performed.includes("sscd")) {
           throw Error("Unverified SSCD result");

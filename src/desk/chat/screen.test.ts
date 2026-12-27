@@ -24,6 +24,8 @@ for (const [name, said] of [
   ["where the key goes", /Your key is sent only to the provider you select\./],
   ["that a provider may block browser calls", /Some providers \(for example, Anthropic\) need direct browser access to be allowed, and your organization's settings may block it\./],
   ["that the model route is a real one", /The model route also uses real tools and the network\./],
+  ["who pays and keeps records", /Your provider may charge your account and keep records/],
+  ["that nothing is sent on save", /Saving sends nothing/],
 ] as const) {
   test(`the settings say ${name}`, () => {
     assert.match(settings, said);
@@ -31,6 +33,25 @@ for (const [name, said] of [
 }
 
 test("the settings offer only the visitor's own model, with no default route to pick", () => {
-  assert.doesNotMatch(settings, /<select\b|value="DEFAULT"|Default model/);
+  assert.doesNotMatch(settings, /DEFAULT|Default model|publisher.funded|\/llm\b/);
+  assert.match(settings, /<select id="provider-choice"><option value="">Custom provider<\/option><\/select>/);
   assert.match(settings, /<input id="model-provider"[\s\S]*<p id="provider-note" role="status"/);
+});
+
+test("one key save confirms the destination and cost, with an empty password field", () => {
+  assert.equal(settings.match(/<form\b/g)?.length, 1);
+  assert.match(settings, /<label for="model-key">API key<\/label>/);
+  assert.match(settings, /<input id="model-key" type="password" data-agent-check="key"[^>]*autocomplete="off"/);
+  assert.doesNotMatch(settings, /<input id="model-key"[^>]*\b(value|name)=/);
+  assert.match(settings, /data-agent-check="key-save" aria-describedby="destination billing">Confirm and save key/);
+});
+
+test("the public start, input and send controls are distinct from case intake", () => {
+  const chat = page.slice(page.indexOf('<section aria-label="Chat">'), page.indexOf('<section id="retention"'));
+  assert.match(chat, /data-agent-check="start">Start public chat/);
+  assert.match(chat, /data-testid="chat-input" data-agent-check="input"/);
+  assert.match(chat, /data-testid="chat-run" data-agent-check="send"/);
+  assert.match(chat, /Keep case statements/);
+  assert.match(chat, /Withdraw or end the session to stop/);
+  assert.equal(page.match(/data-agent-check=/g)?.length, 5);
 });

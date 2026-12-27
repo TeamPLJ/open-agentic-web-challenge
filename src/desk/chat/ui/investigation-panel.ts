@@ -1,4 +1,5 @@
 import { liveCase, type LiveCase } from "./live-case.ts";
+import { caseModel } from "../case-model.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
 import { protectionPanel } from "./protection-panel.ts";
 import { restoreReports } from "./status-panel.ts";
@@ -10,12 +11,14 @@ import { checkAddress } from "../../address/check-address.ts";
 import { startInvestigation, type Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
-import { Device } from "../../investigation/device.ts";
+import { canRegister, photoDevice, photoPanel } from "./photo-panel.ts";
+import type { Device, Kind } from "../../investigation/device.ts";
 import { clearTab } from "./lifecycle.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
-export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime): Panel {
+export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap,
+  runtime?: Runtime & { photoDevice?: Device }): Panel {
   return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
@@ -34,7 +37,12 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       if (!adult) denial.checked = false;
     }
     creation.addEventListener("change", updateDeclaration);
-    const device = new Device();
+    const device = runtime?.photoDevice ?? photoDevice();
+    const photoArea = document.createElement("div");
+    photoArea.id = "photo-checks";
+    element("#site-access").after(photoArea);
+    let requestedKinds: Kind[] = [];
+    let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
     let report: LiveCase | undefined;
     let desk: ReturnType<typeof startInvestigation> | undefined;
@@ -61,6 +69,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
 
     // Invalidate all active permissions synchronously with the tab’s RESET signal.
     session.onReset(() => {
+      photos?.close();
+      photos = undefined;
+      photoArea.replaceChildren();
       lookup?.changeSettings();
       restore?.stop();
       protection?.reset();
@@ -84,6 +95,10 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     function discard() {
+      requestedKinds = [];
+      photoArea.replaceChildren();
+      photos?.close();
+      photos = undefined;
       creation.value = "";
       updateDeclaration();
       clearCapture();
@@ -227,7 +242,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         addresses: addresses.value.split(/\r?\n/), captures }, key => {
           const session = sessions.get(key);
           return session && { ...session, ...owner };
-        }, network);
+        }, network, device);
       if ("state" in desk) {
         status.textContent = desk.state === "GUIDANCE" ? "This route is for adults in the US acting for themselves. No lookup started."
           : "Check your answers. No lookup started.";
@@ -249,15 +264,19 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection = undefined;
       links?.reset();
       report ??= liveCase(caseId, sessions);
-      const photos = data.has("copy") || data.has("face");
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
-        () => session.resetSignal(), sessions, runtime, report, photos, () => !session.pendingChange());
+      const run = network && runtime?.useProvider ? { ...runtime,
+        provider: caseModel(network, session, redraw), ready: () => session.view().model?.ready === true } : runtime;
+      const kinds: Kind[] = [];
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
-        desk.request(kind, { consented: true, source: kind === "COPY" ? "COPY" : "SELF", direct: kind === "FACE_PAST" });
-        notes.push(label + (device.installed(kind) ? " check pending: reference material required."
-          : " check not performed: module unavailable."));
+        kinds.push(kind);
+        if (!canRegister(device, kind)) notes.push(label + " check not performed: module unavailable.");
       }
+      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
+        () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)),
+        () => !session.pendingChange());
+      requestedKinds = kinds;
+      if (kinds.length) photos = photoPanel(photoArea, desk, device, kinds, lookup.advance);
       clearCapture();
       addresses.value = "";
       form.hidden = true;
@@ -267,6 +286,26 @@ export function investigationPanel(sessions: import("../../restore/status-channe
 
     return () => {
       lookup?.refreshConsent();
+      if (!photos && requestedKinds.length && desk && "request" in desk && lookup &&
+          !desk.closed.aborted && !session.pendingChange() && !photoArea.childElementCount) {
+        for (const kind of requestedKinds) {
+          if (!canRegister(device, kind)) continue;
+          const allow = document.createElement("button");
+          allow.type = "button";
+          allow.textContent = kind === "COPY" ? "Allow copy comparison again" : "Allow face comparison again";
+          allow.onclick = () => {
+            if (!allow.isConnected || !desk || !("request" in desk) || desk.closed.aborted ||
+                session.pendingChange() || !lookup) return;
+            allow.remove();
+            const area = document.createElement("div");
+            photoArea.append(area);
+            const panel = photoPanel(area, desk, device, [kind], lookup.advance);
+            const previous = photos;
+            photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
+          };
+          photoArea.append(allow);
+        }
+      }
       report?.refresh();
     };
   };

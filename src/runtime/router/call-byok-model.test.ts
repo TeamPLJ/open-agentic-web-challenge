@@ -58,6 +58,8 @@ for (const [name, answer] of [
   ["a server error", answered(500, completion)],
   ["a body that is not JSON", answered(200, "<html>")],
   ["a body with no reply in it", answered(200, { choices: [] })],
+  ["a blank reply", answered(200, { choices: [{ message: { content: " " } }] })],
+  ["a choices object posing as a list", answered(200, { choices: { 0: completion.choices[0] } })],
   ["a body that is null", answered(200, null)],
 ] as const) {
   test(`${name} stops after the one request`, async () => {
@@ -72,6 +74,7 @@ test("a redirect is not followed and no cookie goes along", async () => {
   await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED);
   assert.equal(requests[0]?.init.redirect, "error");
   assert.equal(requests[0]?.init.credentials, "omit");
+  assert.equal(requests[0]?.init.referrerPolicy, "no-referrer");
 });
 
 for (const [provider, url] of [
@@ -123,6 +126,7 @@ for (const [name, answer] of [
   ["a refusal that echoes the key", answered(401, { error: "bad key sk-marker" })],
   ["a server error that echoes the key", answered(500, "sk-marker")],
   ["an unreadable body with the key in it", answered(200, "sk-marker")],
+  ["a completion that echoes the key", answered(200, { choices: [{ message: { content: "sk-marker" } }] })],
 ] as const) {
   test(`${name} leaves the key out of the result and the console`, async (context) => {
     const written: unknown[] = [];
@@ -135,6 +139,15 @@ for (const [name, answer] of [
     assert.deepStrictEqual(written, []);
   });
 }
+
+test("a key in the URL, model or public message is never sent", async () => {
+  const { fetch, requests } = fakeFetch(answered(200, completion));
+  const secret = readKey();
+  await callByokModel({ ...ROUTE, provider: ROUTE.provider + "/" + secret }, MESSAGES, readKey, fetch, TYPED);
+  await callByokModel({ ...ROUTE, model: secret }, MESSAGES, readKey, fetch, TYPED);
+  await callByokModel(ROUTE, [{ role: "user", content: "my key " + secret }], readKey, fetch, TYPED);
+  assert.equal(requests.length, 0);
+});
 
 for (const host of ["localhost:8080", "127.0.0.1", "[::1]:8080"]) {
   test(`plain HTTP to this machine is used: ${host}`, async () => {

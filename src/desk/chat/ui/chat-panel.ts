@@ -6,6 +6,7 @@ export const chatPanel: Panel = (session, redraw) => {
   const input = element<HTMLTextAreaElement>('[data-testid="chat-input"]');
   const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
   const log = element('[data-testid="chat-reply"]');
+  element('[data-agent-check="start"]').addEventListener("click", () => input.focus());
 
   const review = document.createElement("div");
   review.setAttribute("role", "status");
@@ -26,6 +27,7 @@ export const chatPanel: Panel = (session, redraw) => {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (button.disabled) return;
     const message = input.value;
     const startedAt = cleared;
     button.disabled = true;
@@ -50,7 +52,7 @@ export const chatPanel: Panel = (session, redraw) => {
         ? "Continue with " + change.model + " at " + destination + "? This provider may charge you and retain requests. "
         : "Save the new model and provider first. ") +
         "Previous messages, reports and request numbers stay here. Only new public messages and, after fresh site permission, " +
-        "the types of harm, remaining public targets and check results may be shared. Reconnect each site to resume. Nothing is submitted automatically.";
+        "remaining public targets and lookup outcomes may be shared. Reconnect each site to resume. Nothing is submitted automatically.";
       review.append(description);
       if (change.canConfirm && destination) {
         const confirm = document.createElement("button");

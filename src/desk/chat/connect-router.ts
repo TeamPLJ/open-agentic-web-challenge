@@ -8,7 +8,7 @@ import type { ConfigureModel } from "./types.ts";
 /** What R04 is told that the visitor does not enter. Neither is checked here. */
 export type RouterChecks = {
   /** Whether the default inference service can be used. */
-  defaultAvailable: boolean;
+  defaultAvailable?: boolean;
   /** Whether the browser can call the visitor's provider itself, fixed or asked for the address. */
   direct: boolean | ((provider: string) => boolean);
 };
@@ -19,7 +19,7 @@ export function connectRouter({ defaultAvailable, direct }: RouterChecks): Confi
       mode: settings.mode,
       defaultAvailable,
       direct: typeof direct === "function" ? direct(settings.provider ?? "") : direct,
-      keyReady: Boolean(readKey()),
+      keyReady: settings.mode === "BYOK" && !peerChange && !settingsChanged && Boolean(readKey()?.trim()),
       provider: settings.provider ?? "",
       model: settings.model ?? "",
       peerChange,

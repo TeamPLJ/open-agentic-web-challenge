@@ -1,6 +1,6 @@
 {
   "metadata": {
-    "description": "Victim desk. Helps a visitor find public copies and prepare a report draft. A person approves every submission."
+    "description": "Victim desk. Helps a visitor find public copies and prepare a report draft. A person approves every submission. For public chat, choose an OpenAI-compatible HTTPS base URL and model, enter your API key and confirm the destination. Your provider may charge your account and retain messages. Withdraw or end the session to stop further calls."
   },
   "tools": [
     {
