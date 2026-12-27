@@ -59,7 +59,7 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
 function button(text: string, action: () => void) {
   const b = node("button", text);
   b.type = "button";
-  b.addEventListener("click", action);
+  b.addEventListener("click", () => { if (b.isConnected && !b.disabled) action(); });
   return b;
 }
 
@@ -82,11 +82,12 @@ function answerControl(field: Field) {
 }
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
-  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase) {
+  resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase,
+  refreshLookup?: () => void) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
-  const checking = new Set<Site>();
+  const checking = new Map<Site, AbortSignal>();
   const channel = runtime && !runtime.issue ? reportChannel(runtime.siteWindow) : undefined;
   const approving = new Set<string>();
   const stopped = new Set<string>();
@@ -121,17 +122,21 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
 
   async function prepare(site: Site, retry = false) {
     if (closed || running || checking.has(site) || !book.allowed(site)) return;
-    checking.add(site);
+    const signal = desk.access(site)?.signal;
+    if (!signal) return;
+    checking.set(site, signal);
     draw(running);
     try {
       const items = book.review().list.filter(item => item.site === site);
       for (const item of items) {
-        if (closed || !book.allowed(site)) break;
+        if (closed || signal.aborted || !book.allowed(site)) break;
         await book.prepare(item.ref, retry);
       }
     } finally {
-      checking.delete(site);
-      draw(running);
+      if (checking.get(site) === signal) {
+        checking.delete(site);
+        draw(running);
+      }
     }
   }
 
@@ -222,6 +227,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
           line.append(button("Review a new draft", () => {
             if (closed || !line.isConnected || statuses.value(pair) !== latest) return;
             reports.release(row.attempt, latest.entry);
+            if (reports.occupied(target)) return;
+            reads.reopenTarget(site, target);
+            refreshLookup?.();
             const ref = book.review().list.find(i => i.target === target)?.ref;
             if (ref) book.discardNumber(ref, requestId);
             if (book.allowed(site) && !running && !checking.has(site)) void prepare(site, true);
@@ -338,11 +346,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             if ("kind" in body || !preview.peer || preview.peer.closed || runtime?.siteWindow(site) !== preview.peer) return;
             return { approval: { once, binding, body }, signal, grantRecord, expiresAt, preview, space: preview.space };
           }
+          const reset = resetSignal();
           void reports.submit(read, async signal => {
             const current = read();
             return current && channel.open(current.preview, requestId, signal);
           }).then(result => {
-            if (result.state === "STOP") { stopped.add(ref); book.discardNumber(ref, requestId); }
+            if (!closed && !reset.fired() && result.state === "STOP") { stopped.add(ref); book.discardNumber(ref, requestId); }
           }).finally(() => { approving.delete(ref); changed(); });
         });
         send.disabled = busy || checking.has(site) || approving.has(ref) || !reports.remaining() || Date.now() >= expiresAt;
@@ -390,7 +399,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     area.append(form);
   }
 
-  return { draw, stop: statuses.stop, reset() {
+  return { draw, occupied: reports.occupied, stop: statuses.stop, reset() {
+    checking.clear();
+    stopped.clear();
     supplements.clear();
     statuses.stop();
     book.withdraw("SOCIAL");

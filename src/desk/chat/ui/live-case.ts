@@ -23,6 +23,7 @@ export function liveCase(caseId: string, sessions: LoginMap) {
   const ledgers = new Set<Ledger>();
   const sites = new Set<Site>();
   let scope = "";
+  let previous = "";
   let stopped = false;
   let queued = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -53,7 +54,7 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     const reads = [...ledgers].reduce((n, ledger) =>
       n + ledger.report().entries.filter(e => e.stage === "status").length, 0);
     const summary = document.createElement("p");
-    summary.textContent = (scope || "No investigation started.") + " Status checks: " + reads + ".";
+    summary.textContent = previous + (scope || "No investigation started.") + " Status checks: " + reads + ".";
     const nodes = drawReport(report, result.details);
     section.replaceChildren(...nodes.slice(0, 2), summary, ...nodes.slice(2));
   }
@@ -61,6 +62,16 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     if (queued || stopped) return;
     queued = true;
     queueMicrotask(() => { queued = false; draw(); });
+  }
+  // Revoking a grant erases its targets and draft evidence. Preserve only a local
+  // count of prior work, separate from the current grant and the cumulative ledger.
+  function pause(view: ReturnType<Reads["progress"]>) {
+    const snapshot = book.snapshot();
+    if (!("report" in snapshot) || !view.investigated) return;
+    const counts = snapshot.report.counts;
+    previous = "Before the settings change, " + view.investigated + " posts were checked. " +
+      (counts.WAITING ?? 0) + " waiting for details, " + (counts.HELD ?? 0) +
+      " on hold. Unsent drafts need fresh checks and approval. Current permissions: ";
   }
   function progress(stats: ReturnType<Reads["report"]>, view: ReturnType<Reads["progress"]>, paused: boolean) {
     const visited = [...new Set(stats.attempts.map(a => a.site === "SOCIAL" ? "Weave" : "Frame"))];
@@ -79,7 +90,7 @@ export function liveCase(caseId: string, sessions: LoginMap) {
   }
   window.addEventListener("focus", draw);
   document.addEventListener("visibilitychange", draw);
-  return { book, bind, refresh, progress, track(ledger: Ledger) { ledgers.add(ledger); refresh(); },
+  return { book, bind, refresh, pause, progress, track(ledger: Ledger) { ledgers.add(ledger); refresh(); },
     close() {
       stopped = true;
       clearTimeout(timer);

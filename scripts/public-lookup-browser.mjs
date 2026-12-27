@@ -53,6 +53,7 @@ try {
         config.limits.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 6};
         config.maximum.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 8};
         ${setup === "fixed" ? "config.maximum.agent = config.limits.agent = 2;" : ""}
+        ${setup === "resumeFailure" ? "config.limits.seconds = 2; config.maximum.seconds = 32; globalThis.selections = 0;" : ""}
         const fixture = new Map();
         globalThis.expireFrame = () => fixture.delete("VIDEO");
         globalThis.planCalls = 0;
@@ -70,8 +71,10 @@ try {
             ${setup === "invalid" ? 'if (globalThis.planCalls === 1) return { site, clue, clueRef:"invented", type:types[0] };' : ""}
             return { site, clue, clueRef, type: types[0] };
           },
-          propose: async ({ target }) => ({ action: "get_post_public",
-            args: ${setup === "swap" ? '{ ...target, postId: "52" }' : "target"} }),
+          propose: async ({ target }) => {
+            ${setup === "resumeFailure" ? 'if (++globalThis.selections === 1) return new Promise(() => {}); throw Error("unavailable");' : ""}
+            return { action: "get_post_public",
+            args: ${setup === "swap" ? '{ ...target, postId: "52" }' : "target"} }; },
           openPeer: () => false
         });`;
       assert.ok(text.includes("const investigation = investigationPanel(new Map());"));
@@ -255,6 +258,14 @@ try {
   await see("Public posts checked: 1");
   assert.deepEqual(sent.slice(previous + 6).filter(s => s.phase === "tools/call").map(s => s.origin),
     ["https://video.example", "https://social.example"]);
+  setup = "resumeFailure";
+  const beforeResume = sent.length;
+  await begin();
+  await click("Continue");
+  await page.getByRole("button", { name: "Resume investigation" }).waitFor();
+  assert.match(await page.locator("#lookup-error").innerText(), /paused/);
+  assert.deepEqual(await page.evaluate(() => [globalThis.planCalls, globalThis.selections]), [1, 2]);
+  assert.equal(sent.slice(beforeResume).filter(s => s.phase === "tools/call").length, 0);
   setup = "unavailable";
   const held = sent.length;
   await begin();

@@ -122,7 +122,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     desk.withdraw(site);
   }
 
-  function approve(site: Site, origin: string, consent: Consent) {
+  function approve(site: Site, origin: string, consent: Consent, occupied?: (target: string) => boolean) {
     if (closed || !validSite(site)) return false;
     if (consent?.lookup !== true || origin !== siteOrigin(site) || (consent.scope === "LIST" && consent.explore !== true)) {
       withdraw(site);
@@ -130,7 +130,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     }
     const existing = channels.get(site);
     if (existing && live(existing)?.scope === consent.scope) return true;
-    desk.authorize(site, consent);
+    desk.authorize(site, consent, occupied);
     const access = desk.access(site);
     if (!access || access.context.origin !== origin) return false;
     if ((options.demoView && !options.demoView(site)) || (tabId && access.context.tab !== tabId)) {
@@ -166,6 +166,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
   /** Ends every delegation this tab's lookups and on-device checks hold (D16). */
   function changeSettings() {
     changing = true;
+    planning?.abort();
+    offer = undefined;
     try {
       desk.revoke("COPY");
       desk.revoke("FACE_PAST");
@@ -923,6 +925,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // Public pagination uses an executor-owned cursor and needs no model proposal.
     nextList: () => pendingPages()[0]?.site,
     hasPhotoCheck: () => !!pendingPhoto(),
+    reopenTarget(site: Site, target: string) {
+      if (!closed && desk.reopenTarget(site, target)) concluding = false;
+    },
     continuation, resume, progress, finish,
     stopWorkers: () => {
       hardLimit = true;

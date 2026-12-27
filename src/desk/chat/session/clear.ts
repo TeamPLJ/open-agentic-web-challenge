@@ -13,8 +13,9 @@ export function cancelCalls(store: ChatStore): void {
  * the old signal is not sent, or is cancelled if it is on its way.
  */
 export function endConnection(store: ChatStore): void {
-  store.connection.abort();
+  const previous = store.connection;
   store.connection = new AbortController();
+  previous.abort();
 }
 
 /**
@@ -23,8 +24,7 @@ export function endConnection(store: ChatStore): void {
  */
 export function clear(store: ChatStore): void {
   store.epoch += 1;
-  cancelCalls(store);
-  endConnection(store);
+  store.pending = false;
   delete store.setUp;
   delete store.key;
   delete store.provider;
@@ -32,4 +32,6 @@ export function clear(store: ChatStore): void {
   delete store.route;
   store.saving = false;
   store.view = emptyView();
+  cancelCalls(store);
+  endConnection(store);
 }

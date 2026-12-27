@@ -1,5 +1,5 @@
 import { clear, emptyView } from "./session/clear.ts";
-import { notePeerChange, saveKey, saveSettings } from "./session/model.ts";
+import { confirmChange, pendingChange, notePeerChange, saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
 import { modelCaller } from "./session/call-model.ts";
 import { showReport } from "./session/show-report.ts";
@@ -16,7 +16,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     saving: false,
     changes: 0,
     moves: 0,
-    keyVersion: 0,
+    pending: false,
     calls: new Set(),
     connection: new AbortController(),
     view: emptyView(),
@@ -39,7 +39,18 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
       }
     },
     showState: (result) => showState(store, result),
-    saveSettings: (settings) => saveSettings(store, settings),
+    saveSettings: (settings, key) => saveSettings(store, settings, key),
+    pendingChange: () => pendingChange(store),
+    confirmChange: version => confirmChange(store, version),
+    onReset(discard) {
+      function watch() {
+        store.connection.signal.addEventListener("abort", () => {
+          watch();
+          discard();
+        }, { once: true });
+      }
+      watch();
+    },
     notePeerChange: () => notePeerChange(store),
     saveKey: (key) => saveKey(store, key),
     showReport: (input) => showReport(store, input),

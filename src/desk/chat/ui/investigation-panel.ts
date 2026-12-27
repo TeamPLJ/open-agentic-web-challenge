@@ -13,7 +13,7 @@ import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
 import { canRegister, photoDevice, photoPanel } from "./photo-panel.ts";
 import type { Device, Kind } from "../../investigation/device.ts";
-import { onEveryReset } from "../../write/reset-signal.ts";
+import { clearTab } from "./lifecycle.ts";
 import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
@@ -41,6 +41,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     const photoArea = document.createElement("div");
     photoArea.id = "photo-checks";
     element("#site-access").after(photoArea);
+    let requestedKinds: Kind[] = [];
     let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
     let report: LiveCase | undefined;
@@ -66,14 +67,21 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       report?.refresh();
     });
 
-    // R04 answers RESET only for a real change: a first key or the same values again keep them.
-    onEveryReset(() => session.resetSignal(), () => {
+    // Invalidate all active permissions synchronously with the tab’s RESET signal.
+    session.onReset(() => {
       photos?.close();
       photos = undefined;
+      photoArea.replaceChildren();
       lookup?.changeSettings();
       restore?.stop();
       protection?.reset();
-      links?.reset();
+      links?.changeSettings();
+      if (!form.hidden) {
+        clearCapture();
+        drawOptions();
+        for (const field of Array.from(form.querySelectorAll<HTMLInputElement>('[name="copy"], [name="face"]'))) field.checked = false;
+        status.textContent = "Settings changed. Review the permissions before continuing.";
+      }
     });
 
     function clearCapture() {
@@ -87,6 +95,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     function discard() {
+      requestedKinds = [];
+      photoArea.replaceChildren();
       photos?.close();
       photos = undefined;
       creation.value = "";
@@ -95,6 +105,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection?.close();
       protection = undefined;
       manage.disabled = false;
+      element("#model-settings").inert = element("#chat-form").inert = false;
       restore?.close();
       restore = undefined;
       lookup?.end();
@@ -111,12 +122,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     }
 
     form.addEventListener("reset", discard);
-    window.addEventListener("pagehide", () => form.reset());
 
     function open(resume: boolean) {
-      form.reset();
+      if (caseId || restore || resume) clearTab(session, redraw);
+      else form.reset();
       const route = decideRoute({ start: true, resume }, newCaseId);
       manage.disabled = route.route === "RESTORE";
+      element("#model-settings").inert = element("#chat-form").inert = manage.disabled;
       if (route.route === "RESTORE") restore = restoreReports(element("#drafts"), sessions, restoreUsage, runtime?.drafts?.siteWindow, links);
       if (route.route !== "INTAKE") {
         status.textContent = "Existing files are for status checks only. No new investigation started.";
@@ -261,7 +273,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         if (!canRegister(device, kind)) notes.push(label + " check not performed: module unavailable.");
       }
       lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
-        () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)));
+        () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)),
+        () => !session.pendingChange());
+      requestedKinds = kinds;
       if (kinds.length) {
         const active = lookup;
         photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
@@ -276,6 +290,31 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       void lookup.advance();
     });
 
-    return () => report?.refresh();
+    return () => {
+      lookup?.refreshConsent();
+      if (!photos && requestedKinds.length && desk && "request" in desk && lookup &&
+          !desk.closed.aborted && !session.pendingChange() && !photoArea.childElementCount) {
+        for (const kind of requestedKinds) {
+          if (!canRegister(device, kind)) continue;
+          const allow = document.createElement("button");
+          allow.type = "button";
+          allow.textContent = kind === "COPY" ? "Allow copy comparison again" : "Allow face comparison again";
+          allow.onclick = () => {
+            if (!allow.isConnected || !desk || !("request" in desk) || desk.closed.aborted ||
+                session.pendingChange() || !lookup) return;
+            allow.remove();
+            const area = document.createElement("div");
+            photoArea.append(area);
+            const active = lookup;
+            const panel = photoPanel(area, desk, device, [kind], active.advance,
+              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))));
+            const previous = photos;
+            photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
+          };
+          photoArea.append(allow);
+        }
+      }
+      report?.refresh();
+    };
   };
 }

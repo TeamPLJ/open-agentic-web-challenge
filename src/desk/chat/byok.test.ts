@@ -118,6 +118,11 @@ test("each replacement needs a fresh save, never sends on save and uses only tha
     assert.equal(await session.send("not approved"), false);
     await save(shown, token);
     assert.equal(calls.length, before);
+    const pending = session.pendingChange();
+    assert.ok(pending?.canConfirm);
+    assert.equal(await session.send("before fresh consent"), false);
+    assert.equal(await session.confirmChange(pending.version), true);
+    assert.equal(calls.length, before);
     assert.equal(await session.send("approved"), true);
     assert.equal(calls.length, before + 1);
     const { url, init } = calls.at(-1)!;
@@ -139,6 +144,8 @@ test("changing the key during preset confirmation blocks both keys on the old ca
   assert.equal(await pending, false);
   await replacing;
   assert.equal(calls.length, 0);
+  assert.equal(await session.send("old conversation"), false);
+  assert.equal(await session.confirmChange(session.pendingChange()!.version), true);
   assert.equal(await session.send("new message"), true);
   assert.equal(calls.length, 1);
   assert.equal(new Headers(calls[0]!.init.headers).get("authorization"), "Bearer fixture-replacement");

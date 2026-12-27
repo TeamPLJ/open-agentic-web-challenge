@@ -239,5 +239,5 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
     file = restored;
     draw();
   };
-  return { stop: rows.stop, close() { ended = true; unsubscribe?.(); rows.close(); area.replaceChildren(); area.hidden = true; } };
+  return { stop() { generation++; rows.stop(); draw(); }, close() { ended = true; unsubscribe?.(); rows.close(); area.replaceChildren(); area.hidden = true; } };
 }

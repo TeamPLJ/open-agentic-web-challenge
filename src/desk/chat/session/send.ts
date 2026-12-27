@@ -14,15 +14,12 @@ export async function send(store: ChatStore, message: string): Promise<boolean> 
   store.view.error = null;
   const output = handleChat({ public: true, start: true, message });
   if (!("agent" in output)) return refuse(store, { state: "STOP" });
-  if (store.saving || store.view.model?.ready === false) return refuse(store, { state: "SETUP" });
+  if (store.pending || store.saving || store.view.model?.ready === false || (store.settings && !store.route)) {
+    return refuse(store, { state: "SETUP" });
+  }
   const { epoch, changes } = store;
-  // A clear leaves nothing to say. After a change of settings the screen says why nothing came.
-  const dropped = () => {
-    if (store.epoch !== epoch) return true;
-    if (store.changes === changes) return false;
-    if (!store.view.error) showState(store, { state: "RESET" });
-    return true;
-  };
+  // Even an error from a stale call must not overwrite the current screen.
+  const dropped = () => store.epoch !== epoch || store.changes !== changes;
   const call = new AbortController();
   store.calls.add(call);
   try {

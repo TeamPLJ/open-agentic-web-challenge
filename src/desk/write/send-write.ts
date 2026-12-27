@@ -451,11 +451,12 @@ export async function sendWrite(input: WriteInput, ports: WritePorts): Promise<W
   const settled = await Promise.race([sending, interrupted]);
 
   // A RESET during the send: try to cancel, keep the attempt and request number, never resend.
-  if (settled === RESET) {
+  const cancelled = settled === RESET || ports.reset?.fired() === true;
+  if (cancelled) {
     void ports.cancel?.(body.requestId).catch(() => undefined);
     ports.invalidate?.();
   }
-  const outcome = judgeSent(attempt, settled === RESET ? null : settled);
+  const outcome = judgeSent(attempt, cancelled ? null : settled);
   const answeredBySite = "response" in outcome || outcome.state === "REJECTED";
   return {
     state: answeredBySite ? "SENT" : "UNRESOLVED",

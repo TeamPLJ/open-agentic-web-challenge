@@ -13,6 +13,10 @@ class Field extends EventTarget {
   textContent = "";
   disabled = false;
   focused = false;
+  style = {};
+  setAttribute() {}
+  before() {}
+  replaceChildren(...fields: Field[]) { this.children = fields; }
   children: Field[] = [];
   get childElementCount() { return this.children.length; }
   add(option: Field) { this.children.push(option); }

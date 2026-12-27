@@ -32,6 +32,7 @@ export function deskDestination(provider: string): string | undefined {
 /** Editing a form invalidates its preview. A save authorizes only the pair on that preview. */
 export function createByokChat(runAgent: RunAgent) {
   let preview: Choice | undefined;
+  let pending: Choice | undefined;
   let approved: Choice | undefined;
   let address: ProviderAddress | undefined;
   let failure: ModelFailure | undefined;
@@ -44,7 +45,7 @@ export function createByokChat(runAgent: RunAgent) {
   });
 
   function invalidate() {
-    preview = approved = address = failure = undefined;
+    preview = pending = approved = address = failure = undefined;
   }
 
   function review(provider: string, model: string, origin: Choice["origin"], entered = ""): Choice | undefined {
@@ -67,25 +68,35 @@ export function createByokChat(runAgent: RunAgent) {
       chat.showState({ state: "SETUP" });
       return dropping;
     }
-    const { provider, model, destination, origin } = choice;
-    const settings = { mode: "BYOK", provider, model };
-    // Change the destination first, so a replacement key is never bound to the old provider.
-    await chat.saveSettings(settings);
-    if (preview !== choice || chat.view().error?.display === "STOP") return;
-    await chat.saveKey(key);
+    await chat.saveSettings({ mode: "BYOK", provider: choice.provider, model: choice.model }, key);
     if (preview !== choice) return;
-    // The session retains a new key on a key-only RESET. Judge the new generation once.
-    if (chat.view().error?.display === "RESET") await chat.saveSettings(settings);
-    const view = chat.view();
-    if (preview !== choice || view.model?.route !== "BYOK" || !view.model.ready || !view.keyHeld) return;
-    approved = choice;
-    address = { origin, confirm: target => approved === choice && target === destination };
     preview = undefined;
+    if (chat.pendingChange()) pending = choice;
+    else activate(choice);
+  }
+
+  function activate(choice: Choice) {
+    const view = chat.view();
+    if (view.model?.route !== "BYOK" || !view.model.ready || !view.keyHeld) return false;
+    approved = choice;
+    address = { origin: choice.origin, confirm: target => approved === choice && target === choice.destination };
+    pending = undefined;
+    return true;
   }
 
   const session: ChatSession = {
     ...chat,
     clear() { invalidate(); chat.clear(); },
+    pendingChange() {
+      const change = chat.pendingChange();
+      if (!change || pending) return change;
+      return { version: change.version, canConfirm: false };
+    },
+    async confirmChange(version) {
+      const choice = pending;
+      if (!choice || !await chat.confirmChange(version) || pending !== choice) return false;
+      return activate(choice);
+    },
     notePeerChange() { invalidate(); return chat.notePeerChange(); },
     saveSettings(settings) { invalidate(); return chat.saveSettings(settings); },
     saveKey(key) { invalidate(); return chat.saveKey(key); },
