@@ -587,14 +587,18 @@ function listen() {
     if (source === stream) disconnected()
   }
 }
-async function mutate(path, data, after) {
+async function mutate(path, data, after, compose = false) {
   if (busy || waiting || !state) return
   busy = true
   const seq = ++generation
   const epoch = state.epoch
   const page = visit
   if (path === 'moderate') rememberView()
+  // This tab will receive both an HTTP reply and an old-socket close.
+  // Retire its socket first so neither arrival order loses the user's action.
+  const rebind = path === 'role' && stream?.websocket
   if (path === 'role') invalidateDrafts()
+  if (rebind) stopListening()
   suspend()
   root.setAttribute('inert', '')
   try {
@@ -607,6 +611,11 @@ async function mutate(path, data, after) {
     })
     if (seq !== generation) return
     if (!res.ok) {
+      if (rebind) {
+        disconnected()
+        listen()
+        return
+      }
       let message = 'Couldn’t complete this action. Check the post and your permissions.'
       if (res.status === 409) {
         const conflict = await res.json().catch(() => null)
@@ -622,6 +631,15 @@ async function mutate(path, data, after) {
     }
     const next = await siteResponse(res, document.body.dataset.site)
     if (seq !== generation) return
+    if (rebind) {
+      disconnected()
+      // Restore only the empty author dialog after a new subscription
+      // confirms the same role epoch. Never replay a write or an approval.
+      if (compose && next.role === 'AUTHOR')
+        interrupted = { route: route(), epoch: next.epoch, composing: true }
+      listen()
+      return
+    }
     // Never run the success callback (e.g. opening the author dialog) for
     // an obsolete reply. The finally block reads the latest server state.
     if (apply(next)) after?.()
@@ -643,7 +661,7 @@ async function role(identity, compose = false) {
   await mutate('role', { identity }, () => {
     if (compose) showComposer()
     else notify('@' + state.alias + ' · ' + roles[state.role] + '')
-  })
+  }, compose)
 }
 function toggle(act, id, button) {
   const set = local[act]

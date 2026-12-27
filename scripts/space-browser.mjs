@@ -71,6 +71,15 @@ export async function checkSpaces(browser, sites) {
           return page;
         };
         const [first, same, other] = await Promise.all([open(a),open(a),open(b)]);
+        if (issued) {
+          await first.locator("[data-act=compose]:visible").first().click();
+          await first.locator("dialog [data-act=become]").click();
+          await same.locator("#root[data-alias=demo]").waitFor();
+          await first.locator("dialog[open] [data-act=swap]").waitFor();
+          await first.keyboard.press("Escape");
+          await switchRole(first,"VIEWER");
+          await same.locator("#root[data-alias=visitor]").waitFor();
+        }
         const left = await report(first, site === "VIDEO", issued);
         assert.equal(left.code,"PENDING");
         await status(same,left.requestId,left.receiptId);

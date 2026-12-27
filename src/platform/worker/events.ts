@@ -13,7 +13,7 @@ export type Sockets = {
 }
 type Binding = { generation: number; login: string; epoch: number; revision: number }
 
-export function closeSocket(socket: Socket, code = 4001) {
+export function closeSocket(socket: Socket, code = 4002) {
   try { socket.close(code) } catch { /* already detached */ }
 }
 

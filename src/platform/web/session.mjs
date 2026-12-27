@@ -199,6 +199,7 @@ export function watchSession() {
     }
     if (websocket) {
       if (location.protocol !== 'https:') return lost()
+      channel.websocket = true
       source = new WebSocket('wss://' + location.host + localPath('/events'))
       source.onmessage = ({ data }) => {
         try {

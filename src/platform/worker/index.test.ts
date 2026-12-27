@@ -580,8 +580,8 @@ test('hibernation revalidates attachments and closes stale tabs before sending a
   function socket(binding: typeof current | null) {
     const messages: unknown[] = []
     return {
-      messages, closed: false,
-      close() { this.closed = true },
+      messages, closed: false, code: 0,
+      close(code: number) { this.closed = true; this.code = code },
       send(data: string) { messages.push(JSON.parse(data)) },
       serializeAttachment(data: typeof current) { binding = data },
       deserializeAttachment() { return binding },
@@ -593,6 +593,7 @@ test('hibernation revalidates attachments and closes stale tabs before sending a
   objects.set(id, new PlatformSpace(state, env))
   assert.equal((await send('/private/state', user)).status, 200)
   assert.ok(stale.every(tab => tab.closed && !tab.messages.length))
+  assert.deepEqual(stale.map(tab => tab.code), [4002, 4001, 4002, 4002])
   assert.ok(!live.closed)
   const context = await send('/private/work/protect-context', user)
   const headers = { ...user, 'if-match': context.headers.get('etag')! }
@@ -603,6 +604,7 @@ test('hibernation revalidates attachments and closes stale tabs before sending a
   const wake = new PlatformSpace(state, env)
   await wake.alarm()
   assert.ok(live.closed)
+  assert.equal(live.code, 4002)
   assert.equal(live.messages.length, 1)
 })
 
