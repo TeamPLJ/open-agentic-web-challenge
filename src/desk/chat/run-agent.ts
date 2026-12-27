@@ -16,6 +16,10 @@ export const runAgent: RunAgent = ({ message }, { callModel }) => callModel([
 
 /** Public chat is deliberately separate from a case. Only its public message
  * can be delegated. Site reads require the other, scope-bound entry point. */
+function publicChoice(raw: string) {
+  try { return proposal(raw); } catch { return undefined; }
+}
+
 export function publicAgent(network: DeskNetwork): RunAgent {
   return async ({ message }, { callModel, signal }) => {
     const stop = { state: "STOP", calls: 0 };
@@ -28,12 +32,12 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const first = await ask(INTAKE_INSTRUCTIONS, 'Delegate with {"delegate":"Planner"} or answer with {"reply":"…"}');
     if ("state" in first) return first;
     if (signal.aborted) return stop;
-    let choice = proposal(first.reply);
+    let choice = publicChoice(first.reply);
     if (exact(choice, ["delegate"]) && choice.delegate === "Planner" && network.delegate(network.start, "Planner")) {
       const next = await ask(network.plannerInstructions, 'Answer with {"reply":"…"}');
       if ("state" in next) return next;
       if (signal.aborted) return stop;
-      choice = proposal(next.reply);
+      choice = publicChoice(next.reply);
     }
     return exact(choice, ["reply"]) && text(choice.reply, 4000) ? { reply: choice.reply } : stop;
   };

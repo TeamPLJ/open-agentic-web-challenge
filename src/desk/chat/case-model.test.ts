@@ -104,3 +104,9 @@ test("lookup is keyless before setup and cancelled on grant loss even when a rep
   assert.deepEqual(await session.askForLookup([], stop.signal), { state: "STOP", calls: 0 });
   assert.deepEqual(session.view().replies, []);
 });
+
+test("a malformed public model reply stops without a transport diagnosis", async () => {
+  const result = await publicAgent(network)({ agent: "Intake", message: "help" },
+    { signal, callModel: async () => ({ reply: "not JSON" }) });
+  assert.deepEqual(result, { state: "STOP", calls: 0 });
+});

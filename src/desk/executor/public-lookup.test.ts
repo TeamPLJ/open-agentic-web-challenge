@@ -57,6 +57,7 @@ function received(url: string, body: unknown, status = 200) {
 // Their manifests, definitions, initialize, notification, tools and P04/P05 responses are real.
 async function open(t: TestContext, options: {
   demoView?: DemoViewReader;
+  review?: Parameters<typeof createPublicLookup>[1]["review"];
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
   markers?: string[]; onPeerChange?: () => void; impersonation?: boolean; statement?: Record<string, unknown>;
 } = {}) {
@@ -115,7 +116,7 @@ async function open(t: TestContext, options: {
   site => contexts.get(site), await loadDeskNetwork("https://desk.example"));
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
-  const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool,
+  const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool, review: options.review,
     demoView: options.demoView, config: options.config, privateMarkers: options.markers, onPeerChange: options.onPeerChange });
   const { request, run } = deskReads;
   const allow = (site: Site) => deskReads.approve(site, siteOrigin(site), consent);
@@ -1907,4 +1908,41 @@ for (const late of [true, false]) test("B11 changing the key keeps 51 " + (late 
   assert.equal(reports.remaining(), 1);
   assert.deepEqual(usage.report().entries.map(e => e.stage), ["session", "submission"]);
   assert.deepEqual(book.snapshot(), saved);
+});
+
+test("a selection failure before dispatch preserves existing evidence and allows manual retry", async t => {
+  let fail = false;
+  const { allow, clues, reads, perform, sent } = await open(t, {
+    addresses: [video + "/VIDEO/51", video + "/VIDEO/52"],
+    propose: async (input, signal) => {
+      if (fail) throw new Error("provider declined");
+      return exactTool(input, signal);
+    },
+  });
+  assert.ok(allow("VIDEO"));
+  const [first, second] = clues("VIDEO");
+  assert.equal((await perform(first)).state, "MATCH");
+  fail = true;
+  assert.deepEqual(await perform(second), { state: "HOLD", plannerFailed: true });
+  assert.equal(sent().length, 1);
+  assert.equal(reads.progress().state, "REPLAN");
+  assert.equal(reads.progress().investigated, 1);
+  assert.equal(await reads.reportContext("VIDEO", new AbortController().signal, async () => "ok"), "ok");
+  fail = false;
+  assert.equal((await perform(second)).state, "MATCH");
+  assert.equal(sent().length, 2);
+});
+
+test("an unresponsive final model call cannot consume the whole remaining preview budget", async t => {
+  const config = localLimits();
+  config.limits.seconds = 2;
+  const { allow, clues, reads, perform, sent } = await open(t, {
+    addresses: [video + "/VIDEO/51"], config,
+    review: async () => new Promise<void>(() => {}),
+  });
+  assert.ok(allow("VIDEO"));
+  assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "HOLD", plannerFailed: true });
+  assert.equal(sent().length, 1);
+  assert.equal(reads.progress().investigated, 1);
+  assert.equal(await reads.reportContext("VIDEO", new AbortController().signal, async () => "ok"), "ok");
 });
