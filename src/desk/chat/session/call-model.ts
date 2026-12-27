@@ -5,26 +5,29 @@
  */
 import { callByokModel, type ModelCallResult } from "../../../runtime/router/call-byok-model.ts";
 import { halt } from "../../../runtime/router/halt.ts";
-import { inheritModelRoute } from "../../../runtime/router/inherit-model-route.ts";
 import type { CallModel, ChatStore } from "../types.ts";
 
 export function modelCaller(store: ChatStore, call: AbortController): CallModel {
-  const { epoch, moves } = store;
+  const { epoch, moves, keyVersion, changes } = store;
   const route = store.route && { ...store.route };
-  // The key saved now, for as long as this message is on its way.
-  const readKey = () => (store.epoch === epoch && store.moves === moves ? store.key : undefined);
-  const over = () => call.signal.aborted || !store.calls.has(call);
+  const { modelAddress, onModelFailure } = store.deps;
+  // Legacy direct callers supply their own typed settings. The desk always supplies modelAddress.
+  const address = route && (modelAddress ? modelAddress(route) : { origin: "TYPED" } as const);
+  const over = () => call.signal.aborted || !store.calls.has(call) || store.epoch !== epoch ||
+    store.moves !== moves || store.changes !== changes || store.keyVersion !== keyVersion ||
+    (modelAddress && route && modelAddress(route) !== address);
+  // Recheck after asynchronous confirmation, including a replacement at the same URL.
+  const readKey = () => over() ? undefined : store.key;
   // After one stop, nothing else is tried for this message.
   let stopped: ModelCallResult | undefined;
   return async messages => {
     if (stopped) return { ...stopped };
     if (over()) return halt("STOP");
     const { provider, model } = route ?? {};
-    if (route?.route !== "BYOK" || !provider || !model) return halt("SETUP");
-    const result = await callByokModel(inheritModelRoute({ route: "BYOK", ready: true, provider, model }), messages, readKey,
+    if (route?.route !== "BYOK" || !provider || !model || !address) return halt("SETUP");
+    const result = await callByokModel({ route: "BYOK", ready: true, provider, model }, messages, readKey,
       (url, init) => globalThis.fetch(url, init),
-      // Every address of this screen is one the visitor typed into the settings form.
-      { origin: "TYPED" }, call.signal);
+      address, call.signal, failure => { if (!over()) onModelFailure?.(failure); });
     if (over()) return halt("STOP");
     if ("state" in result) stopped = result;
     return result;
