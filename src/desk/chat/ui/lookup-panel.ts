@@ -275,6 +275,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         draw();
         const resumed = await resuming;
         if (!valid()) return;
+        if ("plannerFailed" in resumed) {
+          message = "Investigation paused. The model did not return a usable next step.";
+          return;
+        }
         if (resumed.state === "STOP") {
           message = "Investigation paused. The previous step is no longer available.";
           return;

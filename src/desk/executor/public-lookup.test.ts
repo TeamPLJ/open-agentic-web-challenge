@@ -890,6 +890,26 @@ test("a hold blocks new sends, while another already transmitted, valid reply st
   });
 });
 
+test("Continue returns a planner pause when the retried selection fails before dispatch", async t => {
+  const config = localLimits();
+  config.limits.seconds = 1;
+  config.maximum.seconds = 31;
+  let selections = 0;
+  const { reads, allow, sent, perform, clues } = await open(t, { config, addresses: [urls[0]],
+    propose: async () => {
+      if (++selections === 1) return new Promise(() => {});
+      throw new Error("Provider unavailable");
+    } });
+  allow("VIDEO");
+  assert.equal((await perform(clues("VIDEO")[0])).state, "OVER_BUDGET");
+  const item = reads.continuation()!;
+  assert.deepEqual(await reads.resume(item), { state: "HOLD", plannerFailed: true });
+  assert.equal((await reads.resume(item)).state, "STOP");
+  assert.equal(selections, 2);
+  assert.equal(sent().length, 0);
+  assert.equal(reads.progress().state, "REPLAN");
+});
+
 test("an executor deadline before tools/call pauses the unfinished step instead of classifying an unknown tool error", async t => {
   for (const phase of ["definition", "selection"]) await t.test(phase, async t => {
     const config = localLimits();
