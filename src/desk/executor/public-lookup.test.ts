@@ -1693,7 +1693,9 @@ test("saving the same settings and key again keeps the permission", async t => {
 
 test("R04's RESET ends the on-device check consents and drops their results", async t => {
   const compared: string[] = [];
-  t.mock.method(Device.prototype, "installed", (kind: string) => kind === "COPY" ? {
+  // A grant is bound to one installed instance, including across metadata reads.
+  const kind = "COPY";
+  const installed = {
     current: (scope: any) => ({ scope, revision: 1, expiresAt: Date.now() + 30_000,
       evaluation: { ready: true, modelVersion: "m1", module: "HASH" },
       reference: { allowed: true, consented: true, released: true, module: "HASH", ready: true,
@@ -1703,7 +1705,8 @@ test("R04's RESET ends the on-device check consents and drops their results", as
       return { verdict: "MATCH", basis: "sscd", performed: ["pdq", "sscd"] };
     },
     destroy() {},
-  } : undefined);
+  };
+  t.mock.method(Device.prototype, "installed", (name: string) => name === kind ? installed : undefined);
   const { reads, desk, allow, clues, perform } = await open(t);
   const { session, own, settled } = await resetting(reads);
   allow("VIDEO");
