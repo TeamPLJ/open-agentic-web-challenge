@@ -521,6 +521,11 @@ function apply(next) {
   resume()
   render(sameViewer)
   restoreView()
+  if (stream?.onReady) {
+    const ready = stream.onReady
+    stream.onReady = undefined
+    ready(next)
+  }
   return true
 }
 async function refresh() {
@@ -549,15 +554,17 @@ async function refresh() {
     if (seq === generation) disconnected()
   }
 }
-function listen() {
+function listen(onReady) {
   stopListening()
   // Subscribe before GET /state. Otherwise the first delayed response can render
   // a former operator's controls or media after they were withdrawn in another tab.
   const source = watchSession()
   stream = source
+  source.onReady = onReady
   source.addEventListener('role-change', () => {
     if (stream !== source) return
     disconnected()
+    suspend()
     listen()
   })
   for (const type of ['login', 'ended']) source.addEventListener(type, () => {
@@ -587,7 +594,15 @@ function listen() {
     if (source === stream) disconnected()
   }
 }
-async function mutate(path, data, after, compose = false) {
+// Keep the loading view until this subscription confirms the new role.
+// Continuations update the UI only. A replaced stream discards them.
+function rejoinRole(ready) {
+  interrupted = undefined
+  state = undefined
+  local = stored()
+  listen(ready)
+}
+async function mutate(path, data, after) {
   if (busy || waiting || !state) return
   busy = true
   const seq = ++generation
@@ -611,11 +626,7 @@ async function mutate(path, data, after, compose = false) {
     })
     if (seq !== generation) return
     if (!res.ok) {
-      if (rebind) {
-        disconnected()
-        listen()
-        return
-      }
+      if (rebind && res.status !== 409) return disconnected()
       let message = 'Couldn’t complete this action. Check the post and your permissions.'
       if (res.status === 409) {
         const conflict = await res.json().catch(() => null)
@@ -625,6 +636,10 @@ async function mutate(path, data, after, compose = false) {
         else if (conflict?.error === 'CHANGED') message = 'Your account changed. Try again with the current account.'
       }
       if (seq !== generation) return
+      if (rebind) return rejoinRole(() => {
+        notify(message)
+        accountButton()?.focus({ preventScroll: true })
+      })
       await refresh()
       if (state) notify(message)
       return
@@ -632,13 +647,13 @@ async function mutate(path, data, after, compose = false) {
     const next = await siteResponse(res, document.body.dataset.site)
     if (seq !== generation) return
     if (rebind) {
-      disconnected()
-      // Restore only the empty author dialog after a new subscription
-      // confirms the same role epoch. Never replay a write or an approval.
-      if (compose && next.role === 'AUTHOR')
-        interrupted = { route: route(), epoch: next.epoch, composing: true }
-      listen()
-      return
+      const destination = route()
+      return rejoinRole(confirmed => {
+        if (destination !== route() || confirmed.epoch !== next.epoch ||
+            confirmed.alias !== next.alias || confirmed.role !== next.role) return
+        after?.()
+        if (!modal.open) accountButton()?.focus({ preventScroll: true })
+      })
     }
     // Never run the success callback (e.g. opening the author dialog) for
     // an obsolete reply. The finally block reads the latest server state.
@@ -661,7 +676,7 @@ async function role(identity, compose = false) {
   await mutate('role', { identity }, () => {
     if (compose) showComposer()
     else notify('@' + state.alias + ' · ' + roles[state.role] + '')
-  }, compose)
+  })
 }
 function toggle(act, id, button) {
   const set = local[act]

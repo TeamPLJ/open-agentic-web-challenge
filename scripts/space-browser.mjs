@@ -78,6 +78,8 @@ export async function checkSpaces(browser, sites) {
           await first.locator("dialog[open] [data-act=swap]").waitFor();
           await first.keyboard.press("Escape");
           await switchRole(first,"VIEWER");
+          await first.locator('[data-act=accounts]:focus').waitFor();
+          await first.locator("#toast.show").filter({hasText:"@visitor"}).waitFor();
           await same.locator("#root[data-alias=visitor]").waitFor();
         }
         const left = await report(first, site === "VIDEO", issued);
