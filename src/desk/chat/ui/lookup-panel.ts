@@ -276,6 +276,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         const resumed = await resuming;
         if (!valid()) return;
         if ("plannerFailed" in resumed) {
+          rerun = false;
           message = "Investigation paused. The model did not return a usable next step.";
           return;
         }
@@ -298,6 +299,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           break;
         }
         if ("plannerFailed" in reply) {
+          rerun = false;
           message = "Investigation paused. The model did not return a usable next step.";
           break;
         }
