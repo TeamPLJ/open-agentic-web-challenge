@@ -10,7 +10,7 @@ npm run desk                 # http://127.0.0.1:4320 (다른 포트: node script
 
 R04의 판정은 `connect-router.ts`로 연결했어요. 대화는 `run-agent.ts`가 `Intake` 지시문으로 모델을 한 번 불러요. `Planner` 위임과 사이트 조회는 아직 연결하지 않았어요.
 
-화면은 개인 키(BYOK)만 받아요. 배포한 기본 추론 주소가 없어서 `ui/main.ts`는 `defaultAvailable: false`를 넣어요. `direct`는 `provider-checks.ts`가 주소로 판단해요(`https`, 또는 로컬의 `http`). 제공자가 브라우저 호출(CORS)을 허용하는지는 실제 호출을 연결한 뒤에야 알 수 있어요. Anthropic 주소를 입력하면 입력란 옆에 안내를 보여 줘요.
+화면은 개인 키(BYOK)만 받아요. `byok.ts`가 외부 HTTPS 주소를 검사하고 방문자가 확인한 제공자와 모델에만 키를 연결해요. 브라우저에서 직접 연결할 수 있는지는 첫 허용된 요청으로 확인해요. 실호출 검증을 마친 제공자만 선택 목록에 추가해요.
 
 ## R04 연결
 
@@ -27,7 +27,7 @@ R04의 판정은 `connect-router.ts`로 연결했어요. 대화는 `run-agent.ts
 - 상대 사이트의 `agent-manifest.json`에 `llm_router`가 있거나 네트워크 정의에 `llm_config`가 있으면 모델 설정 변경 시도로 봐요. 그 사이트의 호출을 멈추고 `session.notePeerChange()`가 R04에 `peerChange: true`를 넘겨 `STOP`해요. 상대의 값은 쓰지 않고 사용자의 설정과 키는 그대로예요. 설정을 다시 저장하면 사용자의 경로로 돌아가요.
 - `resetSignal()`이 켜지면 조사 화면은 조회·신고·상태 조회 위임과 사본·얼굴 대조 동의, 그 결과를 버려요. 처음 키를 넣거나 같은 값을 다시 저장하면 유지해요. 대조 동의는 처음 접수할 때만 받아서, 다시 대조하려면 새 사건을 시작해야 해요.
 - 하위 에이전트는 `runtime/router/inherit-model-route.ts`로 호출자의 라우터 결과를 그대로 받아요.
-- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`를 그대로 넘겨요. 키는 `authorization` 헤더에만 실려요. 다섯 번째 인자 `address`의 `origin: "TYPED"`는 방문자가 설정 폼에 직접 입력한 주소에만 써요(지금 이 화면의 주소는 모두 폼에서 와요). 여섯 번째 인자 `signal`(선택)은 `fetch`에 그대로 넘어가요. `http://` 주소는 `localhost`, `127.0.0.1`, `[::1]`만 쓰고, 그 밖에는 키를 보내지 않고 `SETUP`이에요.
+- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`와 취소 신호를 전달해요. 키는 `authorization` 헤더에만 실려요. 직접 입력한 주소만 `TYPED`로 처리하고 선택 목록의 주소는 저장할 때 확인한 최종 목적지와 일치해야 해요.
 
 ## 자료 지우기
 
