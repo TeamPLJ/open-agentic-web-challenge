@@ -56,7 +56,8 @@ function control(text: string) {
 }
 
 /** Separate from intake, OCR, the model prompt and the submission form. */
-export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds: Kind[], advance: () => Promise<void>) {
+export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds: Kind[], advance: () => Promise<void>,
+  refresh: () => void = () => {}) {
   const clear: (() => void)[] = [];
   let closed = false;
   function close() {
@@ -103,7 +104,10 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     }
     reset("Waiting for reference material.");
     const unsubscribe = device.onChange(changed => {
-      if (kind === changed) reset("Module changed. Select photos and give permission again.");
+      if (kind === changed) {
+        reset("Module changed. Select photos and renew site permission before comparing.");
+        refresh();
+      }
     });
     clear.push(() => {
       unsubscribe();
@@ -114,6 +118,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       if (closed || stop.hidden) return;
       reset("Permission withdrawn. No further comparisons will use these photos.");
       desk.revoke(kind);
+      refresh();
     };
     register.onclick = async () => {
       if (closed || register.disabled || !canRegister(device, kind)) return;
@@ -131,7 +136,10 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       }
       const current = () => !closed && active === revision && !signal.aborted;
       signal.addEventListener("abort", () => {
-        if (!closed && revision === active) reset("Reference unavailable or expired. Check your files and permission.");
+        if (closed || revision !== active) return;
+        reset("Reference unavailable or expired. Check your files and permission.");
+        // The owner may still be removing a permission during its abort event.
+        queueMicrotask(() => { if (!closed) refresh(); });
       }, { once: true });
       register.disabled = input.disabled = true;
       stop.hidden = false;
@@ -154,6 +162,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       if (!ready) {
         reset("Registration on hold. Check the image type, file sizes and permission.");
         desk.revoke(kind);
+        refresh();
         return;
       }
       progress("READY");

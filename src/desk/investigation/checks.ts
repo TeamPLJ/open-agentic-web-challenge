@@ -263,7 +263,9 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         if (job.work && !job.paused) discardWork(job.work);
         job.failed = !job.result && !job.paused;
         resolve(job.result);
-        if (!signal.aborted && !state.permission.lifetime.signal.aborted) state.permission.progress?.("READY");
+        // A changed post cancels just this job, not the registered reference.
+        if (!state.permission.lifetime.signal.aborted && (!group.has(ref) || group.get(ref) === job))
+          state.permission.progress?.("READY");
       }
     })();
     return promise;
