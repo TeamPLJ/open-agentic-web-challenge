@@ -3,7 +3,8 @@
  * already used for type checking. Usage: node scripts/build-chat.ts
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 
 import { defaultEnd } from "../src/platform/worker/routing.ts";
@@ -29,6 +30,11 @@ const codec = ["decoder", "encoder"].map(name =>
 const license = readFileSync(resolve("jpeg-js/LICENSE"), "utf8");
 writeFileSync(out + "/jpeg.js", ["/*\n" + license + "\n*/", "const window = {};",
   ...codec.map(source => "{\n" + source + "\n}"), "export const {encode,decode} = window['jpeg-js'];"].join("\n"));
+// Photo comparison runs on the device. The worker loads its engine from the desk origin only.
+const ort = dirname(resolve("onnxruntime-web/wasm"));
+mkdirSync(out + "/ort", { recursive: true });
+for (const file of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm"])
+  copyFileSync(join(ort, file), join(out, "ort", file));
 for (const name of names) {
   const files = publicFiles(name, sites);
   if (name === "DESK") for (const [file, data] of Object.entries(files))

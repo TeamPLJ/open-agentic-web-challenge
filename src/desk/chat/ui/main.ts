@@ -8,12 +8,14 @@ import { lifecycle } from "./lifecycle.ts";
 import { investigationPanel } from "./investigation-panel.ts";
 import { reportPanel } from "./report-panel.ts";
 import { settingsPanel } from "./settings-panel.ts";
+import { approvedDevice } from "../../../match/cores.ts";
 
 
 function investigationScreen(connected: boolean) {
   if (connected) {
     const links = createDemoConnections();
-    return investigationPanel(links.sessions, { links, drafts: { siteWindow: links.siteWindow }, useProvider: true });
+    return investigationPanel(links.sessions, { links, drafts: { siteWindow: links.siteWindow },
+      photoDevice: approvedDevice(), useProvider: true });
   }
   // The standalone HTTP chat has no verified HTTPS peers.
   const investigation = investigationPanel(new Map());
