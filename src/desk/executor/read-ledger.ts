@@ -19,9 +19,11 @@ export type Extension = { limit: Extendable; amount: number; used: number; cap: 
 
 // Local settings only. Include setup for both sites, not just tools/call. Deployment
 // limits must use the measured full flow including space checks and image transfers.
+// Remote: 6 setup calls per site and 3 per comparison (ticket, image, verify post).
+// Weave has 7 images and Frame 6, so copy and face checks on both sites need 90.
 export function localLimits(): Limits {
-  return { limits: { depth: 4, agent: 32, remote: 40, parallel: 2, seconds: 120 },
-    maximum: { agent: 40, remote: 48, seconds: 180 }, add: { agent: 2, remote: 2, seconds: 30 },
+  return { limits: { depth: 4, agent: 32, remote: 96, parallel: 2, seconds: 120 },
+    maximum: { agent: 40, remote: 120, seconds: 180 }, add: { agent: 2, remote: 2, seconds: 30 },
     restored: false, chain: ["Planner"] };
 }
 
