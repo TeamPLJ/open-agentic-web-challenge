@@ -39,7 +39,8 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
   }
   const matched = new Set(report.performed.filter(item => item.result === "MATCH").map(item => item.candidateRef));
   const recheck = report.performed.filter(item => item.finding?.recheck).length;
-  const partial = report.performed.filter(item => item.finding?.missing === "SSCD").length +
+  // An image PDQ already matched did not need SSCD.
+  const partial = report.performed.filter(item => item.finding?.missing === "SSCD" && item.result !== "MATCH").length +
     report.skipped.filter(item => item.missing === "SSCD").length;
   if (partial) {
     const note = document.createElement("p");
