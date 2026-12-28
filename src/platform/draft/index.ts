@@ -1,3 +1,4 @@
+import { describesChange } from "../../change-description.ts";
 import {
   record,
   validId,
@@ -48,9 +49,6 @@ export function stampSeconds(v: unknown): number | null {
   const seconds = Number(m) * 60 + Number(s)
   return Number.isSafeInteger(seconds) ? seconds : null
 }
-// D09 markers plus common standalone replies. This is not a free-text classifier.
-const unknownChanges = new Set(['모름', '미확인', '모르겠어요', '잘 모르겠어요', 'unknown', 'not sure', "i don't know"])
-
 function checkAnswers(x: unknown, post?: PublicPost): DraftCheck {
   if (!record(x)) return rejected()
   if (
@@ -101,11 +99,7 @@ function checkAnswers(x: unknown, post?: PublicPost): DraftCheck {
     const { position, medium, change, timeRange } = answers
     if (!missing(position) && position !== 'VIDEO') errors.push('position')
     if (!missing(medium) && medium !== 'IMAGE' && medium !== 'VOICE') errors.push('medium')
-    if (type === 'SYNTHETIC' && !missing(change)) {
-      if (typeof change !== 'string' ||
-          unknownChanges.has(change.trim().toLowerCase().replaceAll('’', "'").replace(/[.!?。…]+$/u, '').trim()))
-        errors.push('change')
-    }
+    if (type === 'SYNTHETIC' && !missing(change) && !describesChange(change)) errors.push('change')
     if (!missing(timeRange)) {
       const seconds = stampSeconds(timeRange)
       if (seconds === null || (Object.hasOwn(x, 'duration') && (!positive(x.duration) || seconds >= x.duration)))

@@ -28,6 +28,8 @@ export type ModelCallResult = { reply: string; guideCall?: string } | { state: "
 /** Local diagnostics only. A fetch attempt does not establish delivery or billing. */
 export type ModelFailure = {
   attempted: boolean;
+  /** Parsed locally. No raw header or response text enters the view. */
+  retryAt?: number;
   kind: "SETTINGS" | "REFUSED" | "DIRECT" | "LIMIT" | "PROVIDER" | "RESPONSE";
 };
 
@@ -71,6 +73,17 @@ export function completionsUrl(provider: string): string | undefined {
   return url.href;
 }
 
+// Retry-After can carry seconds or an HTTP date. CORS may hide it.
+function retryAfter(response: Response): number | undefined {
+  const header = response.headers?.get("Retry-After")?.trim();
+  if (!header) return;
+  const now = Date.now();
+  const date = /^\d+$/.test(header) ? now + Number(header) * 1000
+    : /^[A-Z][a-z]{2}, \d{2} [A-Z][a-z]{2} \d{4} \d{2}:\d{2}:\d{2} GMT$/.test(header)
+      ? Date.parse(header) : NaN;
+  if (Number.isSafeInteger(date) && date > now && date <= 8.64e15) return date;
+}
+
 export async function callByokModel(
   route: ByokRoute,
   messages: readonly ModelMessage[],
@@ -83,8 +96,8 @@ export async function callByokModel(
   onFailure?: (failure: ModelFailure) => void,
   guide?: typeof deskOptions.name,
 ): Promise<ModelCallResult> {
-  const fail = (state: "SETUP" | "STOP", kind: ModelFailure["kind"], attempted = false) => {
-    if (!signal?.aborted) onFailure?.({ kind, attempted });
+  const fail = (state: "SETUP" | "STOP", kind: ModelFailure["kind"], attempted = false, retryAt?: number) => {
+    if (!signal?.aborted) onFailure?.({ kind, attempted, ...(retryAt && { retryAt }) });
     return halt(state);
   };
   const { provider, model } = route;
@@ -108,7 +121,10 @@ export async function callByokModel(
   let body: string;
   try {
     const tools = guide === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
-    body = JSON.stringify({ model, messages, tools });
+    body = JSON.stringify({ model, messages, tools,
+      ...(tools && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
+        ? { reasoning_effort: "none" } : {}),
+    });
   } catch {
     return fail("STOP", "SETTINGS");
   }
@@ -136,11 +152,18 @@ export async function callByokModel(
   }
   if (signal?.aborted) return halt("STOP");
   if (response.status === 401 || response.status === 403) return fail("SETUP", "REFUSED", true);
-  if (!response.ok) return fail("STOP", response.status === 429 ? "LIMIT" : "PROVIDER", true);
+  if (response.status === 429) return fail("STOP", "LIMIT", true, retryAfter(response));
+  if (!response.ok) return fail("STOP", "PROVIDER", true);
   try {
     const data = await response.json();
     if (signal?.aborted) return halt("STOP");
-    const message = Array.isArray(data?.choices) && data.choices[0]?.message;
+    const choice = Array.isArray(data?.choices) && data.choices.length === 1 && data.choices[0];
+    const message = choice?.message;
+    if (!message || message.refusal || message.function_call != null ||
+        (message.role !== undefined && message.role !== "assistant") ||
+        (choice.finish_reason !== undefined && choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls") ||
+        (choice.finish_reason === "tool_calls" && !message.tool_calls?.length))
+      return fail("STOP", "RESPONSE", true);
     const calls = message?.tool_calls;
     if (calls != null && !(Array.isArray(calls) && !calls.length)) {
       const one = Array.isArray(calls) && calls.length === 1 && calls[0];

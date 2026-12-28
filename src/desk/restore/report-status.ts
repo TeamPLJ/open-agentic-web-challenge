@@ -155,7 +155,7 @@ export function reportStatus(opts: Options) {
     if (mode === "enable" && auto) return false;
     const attempt = { caseId, site, account, requestId };
     if (mode === "enable") {
-      auto = { original, tab: createSessionTab({ ...attempt, session, remaining: 3, enabled: true,
+      auto = { original, tab: createSessionTab({ ...attempt, session, remaining: Math.min(3, state.statusReads), enabled: true,
         interval, nextAt: start, expires: start + lifetime }) };
     } else if (mode === "manual") auto = undefined;
 
@@ -163,9 +163,15 @@ export function reportStatus(opts: Options) {
     const task = new AbortController();
     const signal = task.signal;
     const cancelled = new Promise<undefined>(resolve => signal.addEventListener("abort", () => resolve(undefined), { once: true }));
-    const valid = () => running === task && same(original, current());
+    // A suspended tab may wake up after the port timeout. Also fail closed if
+    // the clock moved backwards during a read rather than extending consent.
+    const expires = window?.sessionScope.expires ?? start + lifetime;
+    const valid = () => {
+      const now = Date.now();
+      return running === task && now >= start && now < expires && same(original, current());
+    };
     const action = { site, requestId, purpose: "STATUS" as const, valid, manualRecheck,
-      restoreOnce: restored, expires: window?.sessionScope.expires ?? start + lifetime };
+      restoreOnce: restored, expires };
     let sent = false;
     let answered = false;
     let accepted = false;

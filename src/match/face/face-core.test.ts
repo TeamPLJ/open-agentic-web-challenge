@@ -25,14 +25,14 @@ type Face = ReturnType<typeof face>;
 
 function harness(validated = true) {
   const log = { pictures: [] as Uint8Array[], faces: [] as Face[], loaded: [] as string[], again: 0 };
-  const scene = { faces: [face(1, 1)], again: face(0, 0), accepted: true, broken: false, onExtract: () => {} };
+  const scene = { width: 320, height: 240, faces: [face(1, 1)], again: face(0, 0), accepted: true, broken: false, onExtract: () => {} };
   const engine: Engine = {
     async load(name) { log.loaded.push(name); },
     async decode() {
       if (scene.broken) throw Error("private");
       const data = new Uint8Array([1, 2, 3]);
       log.pictures.push(data);
-      return { w: 1, h: 1, data };
+      return { w: scene.width, h: scene.height, data };
     },
     async extract() {
       scene.onExtract();
@@ -177,4 +177,55 @@ test("K04-2 · 얼굴이 여러 개면 가장 가까운 판정을 쓰고 다시 
   assert.equal(decision([{ verdict: "no_match", recheck: true }, { verdict: "human_review", recheck: false }]).verdict, "HOLD");
   assert.deepEqual(decision([{ verdict: "no_match", recheck: false }, { verdict: "no_match", recheck: true }]).faces,
     [{ recheck: false }, { recheck: true }]);
+});
+
+test("withdrawal at the recheck boundary prevents another inference", async () => {
+  const { adapter, scene, log } = harness();
+  await adapter.prepareFaces(scope, photos(), step => {
+    if (step === "RECHECK") adapter.destroy(scope);
+  });
+  const receipt = adapter.current(scope)!;
+  scene.faces = [face(0.1, 0.3, side)];
+  await assert.rejects(adapter.photos.compareFaces(new Uint8Array([9]), receipt, live()));
+  assert.equal(log.again, 0);
+  assert.equal(adapter.current(scope), undefined);
+});
+
+test("a pending template read cannot return features after destruction", async () => {
+  const vault = new FaceVault(60);
+  const cid = await vault.create();
+  await vault.add(cid, face(1, 1));
+  await vault.add(cid, face(1, 1));
+  await vault.build(cid);
+  const pending = vault.template(cid);
+  vault.destroy(cid);
+  await assert.rejects(pending);
+});
+
+test("B03 · quality retry is based on measured size, not the verdict or number of faces", async () => {
+  const { adapter, scene, log } = harness();
+  assert.ok(await adapter.prepareFaces(scope, photos()));
+  const receipt = adapter.current(scope)!;
+  const small = { ...face(0.1, 0.1), bbox: [20, 10, 99, 110] };
+  const boundary = { ...small, bbox: [20, 10, 100, 110] };
+  const match = face(0.4, 0.55);
+  for (const [height, faces, expected] of [
+    [200, [], undefined],
+    [200, [boundary], undefined],
+    [199, [boundary], "LOW_QUALITY"],
+    [200, [small], "SMALL_FACE"],
+    [200, [boundary, small], "SMALL_FACE"],
+    [200, [match, small], undefined],
+    [200, [face(0.1, 0.3, side)], undefined],
+    [200, [face(0.1, 0.3, side), small], "SMALL_FACE"],
+  ] as const) {
+    scene.height = height;
+    scene.faces = [...faces];
+    const result = await adapter.photos.compareFaces(new Uint8Array([9]), receipt, live(), "SMALL");
+    assert.equal(result.retry, expected);
+    assert.ok((result.faces ?? []).every(f => Object.keys(f).join() === "recheck"));
+  }
+  assert.ok(log.pictures.every(p => p.every(x => !x)));
+  assert.ok(log.faces.every(f => [...f.auraface, ...f.sface].every(x => !x)));
+  adapter.destroy(scope);
 });

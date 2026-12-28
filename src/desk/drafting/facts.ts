@@ -22,7 +22,9 @@ export type Stage = {
 
 export function scope(source: Source, type: HarmType, field: Field) {
   const { eligible, person, material, facts, revision, target, row } = source;
-  const local = field === "timeRange" || field === "medium" || field === "change";
+  // Unconfirmed matches have no shared material ID. Two absent IDs cannot
+  // establish that the user described the same image in both posts.
+  const local = !material || field === "timeRange" || field === "medium" || field === "change";
   const meaning = field === "ageAtCreation" || field === "description" || field === "consent"
     ? [source.post.service, field] : field;
   return JSON.stringify([eligible.caseId, person, "REPORT", facts, revision, material, type, meaning,
@@ -56,6 +58,10 @@ export function assess(desk: Desk, source: Source, edits: Edits, preferred?: Har
     if ("consent" in edits) facts.denied = typeof consent === "boolean" ? !consent : undefined;
   }
 
+  if (source.canDescribe && isExactText(edits.change)) {
+    facts.forPost = { ref: row.candidate, version: row.version };
+    facts.change = answers.change = edits.change;
+  }
   const decision = desk.evidence(row.candidate, facts);
   if ("qualified" in decision) stage.reasons = decision.reasons;
   const canReport = (reason: HarmType) => reason !== "IMPERSONATION" || post.service !== "VIDEO";

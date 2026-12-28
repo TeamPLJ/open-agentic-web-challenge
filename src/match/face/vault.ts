@@ -74,8 +74,10 @@ export class FaceVault {
     try {
       for (const record of found.records.slice(0, from)) {
         const plain = await this.#open(cid, found, record);
-        for (let i = 0; i < total; i++) sum[i] += plain[i];
-        plain.fill(0);
+        try {
+          this.#still(cid, found);
+          for (let i = 0; i < total; i++) sum[i] += plain[i];
+        } finally { plain.fill(0); }
       }
       values.set(unit(sum.subarray(0, split)));
       values.set(unit(sum.subarray(split)), split);
@@ -93,6 +95,8 @@ export class FaceVault {
     const found = this.#get(cid);
     if (!found.template) throw Error("Reference unavailable");
     const values = await this.#open(cid, found, found.template);
+    try { this.#still(cid, found); }
+    catch (error) { values.fill(0); throw error; }
     return { auraface: values.subarray(0, split), sface: values.subarray(split) };
   }
 

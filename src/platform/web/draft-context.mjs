@@ -7,9 +7,9 @@ import { deskOrigin } from './desk-origin.mjs'
 
 // Only the opener at the configured origin may request a single logical preview.
 // The local session label is not a cookie. It changes with the login or role.
-export function watchDrafts(read, stream) {
+export function watchDrafts(read, stream, onChange) {
   const site = document.body.dataset.site
-  const connection = watchDesk(deskOrigin, site, read, stream, demoAccounts)
+  const connection = watchDesk(deskOrigin, site, read, stream, demoAccounts, onChange)
   const current = () => connection.allowed() ? read() : undefined
   const pending = new Map()
   const seen = new Set()
@@ -89,7 +89,7 @@ export function watchDrafts(read, stream) {
       port.close()
     }
   })
-  return invalidate
+  return { invalidate, allowed: connection.allowed, returnToDesk: connection.returnToDesk }
 }
 
 // One channel per target and ticket. Only the approved four fields go to P08.

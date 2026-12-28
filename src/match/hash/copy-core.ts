@@ -13,7 +13,7 @@ type Picture = { w: number; h: number; data: Uint8Array };
 type Descriptor = Float32Array<ArrayBuffer>;
 /** 이미지와 모델 계산. 화면에서는 browser-engine.ts 가, 시험에서는 가짜가 들어옵니다. */
 export type Engine = {
-  load(bytes: ArrayBuffer): Promise<void>;
+  load(bytes: ArrayBuffer, signal: AbortSignal): Promise<void>;
   decode(photo: Blob): Promise<Picture>;
   descriptor(picture: Picture): Promise<Descriptor | null>;
   tiles(picture: Picture, options: { whole: Descriptor; before: (done: number) => boolean }): Promise<Descriptor | null>;
@@ -81,7 +81,7 @@ export function copyCore(engine: Engine, approval = release, ttl = lifetime): Co
   return {
     approved: () => ({ ready: true, copyValidation: approval.validated, modelVersion: approval.modelVersion, installed,
       requiresSSCD: true }),
-    loadSSCD: bytes => engine.load(bytes),
+    loadSSCD: (bytes, signal) => engine.load(bytes, signal),
 
     async prepareCopy(bytes, scope, signal, sscdLoaded, onTileProgress) {
       signal.throwIfAborted();
@@ -147,11 +147,12 @@ export function copyCore(engine: Engine, approval = release, ttl = lifetime): Co
         if (!own.tiles) return { verdict: "NO_MATCH", performed: ["pdq"] };
         for (const picture of pictures) {
           const print = await engine.descriptor(picture);
-          life.throwIfAborted();
-          if (!print) return { verdict: "NO_MATCH", performed: ["pdq"] };
-          const similarity = tilesSimilarity(own.tiles, print);
-          print.fill(0);
-          if (similarity >= threshold.sscd) return { verdict: "MATCH", performed: ["pdq", "sscd"], basis: "sscd" };
+          try {
+            life.throwIfAborted();
+            if (!print) return { verdict: "NO_MATCH", performed: ["pdq"] };
+            if (tilesSimilarity(own.tiles, print) >= threshold.sscd)
+              return { verdict: "MATCH", performed: ["pdq", "sscd"], basis: "sscd" };
+          } finally { print?.fill(0); }
         }
         return { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
       } finally {

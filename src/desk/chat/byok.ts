@@ -50,6 +50,8 @@ export function createByokChat(runAgent: RunAgent) {
 
   function review(provider: string, model: string, origin: Choice["origin"], entered = ""): Choice | undefined {
     invalidate();
+    // Editing an already saved route immediately retires its key and requests.
+    chat.retire();
     const destination = deskDestination(provider);
     if (!destination || !model || /[\s\p{C}]/u.test(model)) return;
     const token = entered.trim();
@@ -84,6 +86,18 @@ export function createByokChat(runAgent: RunAgent) {
     return true;
   }
 
+  function waiting() {
+    return failure?.kind === "LIMIT" && !!failure.retryAt && failure.retryAt > Date.now();
+  }
+
+  function finish(choice: Choice) {
+    if (approved !== choice || !failure) return;
+    if (failure.kind === "REFUSED" || failure.kind === "DIRECT") {
+      approved = address = undefined;
+      if (failure.kind === "REFUSED") chat.rejectKey();
+    }
+  }
+
   const session: ChatSession = {
     ...chat,
     clear() { invalidate(); chat.clear(); },
@@ -108,13 +122,15 @@ export function createByokChat(runAgent: RunAgent) {
     },
     async askForLookup(messages, signal) {
       if (!approved) return { state: "SETUP", calls: 0 };
+      if (waiting()) return { state: "STOP", calls: 0 };
       const current = approved;
       failure = undefined;
       const result = await chat.askForLookup(messages, signal);
-      if (current === approved && requiresSetup(failure)) approved = address = undefined;
+      finish(current);
       return result;
     },
-    async send(message) {
+    async send(message, suggest) {
+      if (waiting()) return false;
       const { model, keyHeld } = chat.view();
       if (!approved || model?.route !== "BYOK" || !model.ready || !keyHeld) {
         chat.showState({ state: "SETUP" });
@@ -122,8 +138,8 @@ export function createByokChat(runAgent: RunAgent) {
       }
       const current = approved;
       failure = undefined;
-      const taken = await chat.send(message);
-      if (current === approved && requiresSetup(failure)) approved = address = undefined;
+      const taken = await chat.send(message, suggest);
+      finish(current);
       return taken;
     },
   };
@@ -131,7 +147,3 @@ export function createByokChat(runAgent: RunAgent) {
 }
 
 export type ByokChat = ReturnType<typeof createByokChat>;
-
-function requiresSetup(failure?: ModelFailure) {
-  return failure?.kind === "REFUSED" || failure?.kind === "DIRECT" || failure?.kind === "LIMIT";
-}

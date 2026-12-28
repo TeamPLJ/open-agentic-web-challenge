@@ -46,9 +46,13 @@ test("one key save confirms the destination and cost, with an empty password fie
   assert.match(settings, /data-agent-check="key-save" aria-describedby="destination billing">Confirm and save key/);
 });
 
-test("the public start, input and send controls are distinct from case intake", () => {
-  const chat = page.slice(page.indexOf('<section aria-label="Chat">'), page.indexOf('<section id="retention"'));
-  assert.match(chat, /data-agent-check="start">Start public chat/);
+test("one agent entry precedes private intake and keeps its own data boundary", () => {
+  assert.doesNotMatch(page, /public chat/i);
+  assert.match(page, /data-agent-check="start">New case/);
+  assert.ok(page.indexOf('id="model-settings"') < page.indexOf('id="consultation"'));
+  assert.ok(page.indexOf('id="consultation"') < page.indexOf('id="intake"'));
+  const chat = page.slice(page.indexOf('<section id="consultation"'), page.indexOf('<section id="investigation"'));
+  assert.doesNotMatch(chat, /type="file"|name="reason"|name="subject"/);
   assert.match(chat, /data-testid="chat-input" data-agent-check="input"/);
   assert.match(chat, /data-testid="chat-run" data-agent-check="send"/);
   assert.match(chat, /Keep case statements/);

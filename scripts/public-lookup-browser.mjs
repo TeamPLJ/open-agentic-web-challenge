@@ -78,8 +78,7 @@ try {
           openPeer: () => false
         });`;
       assert.ok(text.includes("const investigation = investigationPanel(new Map());"));
-      return route.fulfill({ response, body: 'import { localLimits } from "/desk/executor/read-ledger.js";\n' +
-        text.replace("const investigation = investigationPanel(new Map());", inject) });
+      return route.fulfill({ response, body: text.replace("const investigation = investigationPanel(new Map());", inject) });
     }
     if (url.origin === origin) return route.continue();
     if (!peers.has(url.origin)) {
@@ -174,6 +173,7 @@ try {
   await see("Used 6 of 6 remote calls");
   assert.ok(sent.slice(7).every(s => s.origin === "https://social.example"));
   assert.equal(sent.length, 13);
+  await page.locator("#setup:not([open]) > summary").click();
   await page.fill("#model-key", "fixture-replacement");
   await page.click('[data-agent-check="key-save"]');
   await page.locator("#lookup-error").filter({hasText: "Settings changed"}).waitFor();

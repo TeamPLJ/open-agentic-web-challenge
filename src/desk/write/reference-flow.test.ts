@@ -37,6 +37,7 @@ function proofFor(scope: Scope, row: Row): Proof {
 
 type Call = { site: Site; purpose: Purpose; body: Draft["body"]; result: ReturnType<Inbox["submitReference"]> };
 type Options = {
+  availableMs?: () => number;
   types?: Eligible["types"];
   noDevice?: boolean;
   peer?: () => Window | null;
@@ -82,8 +83,9 @@ function setup(t: TestContext, options: Options = {}) {
   const calls: Call[] = [];
   let issued = 0;
   const flow = referenceFlow(eligible, {
-    sessions, peer: options.peer, device: options.noDevice ? undefined : device, remaining: 8, usage,
-    availableMs: () => 900_000, resetSignal: () => resetOnAbort(reset.signal),
+    sessions, peer: options.peer, device: options.noDevice ? undefined : device,
+    remaining: 8, usage,
+    availableMs: options.availableMs ?? (() => 900_000), resetSignal: () => resetOnAbort(reset.signal),
     number: () => "Q" + ++issued,
     async open(login, site, purpose) {
       const box = inbox[site], viewer = viewers[site];
@@ -319,6 +321,17 @@ test("replacement during device preparation stops before number issuance", async
   counts(0);
 });
 
+test("a case deadline caps the device even if a background tab delays its expiry timer", async t => {
+  let now = Date.parse("2026-12-24T00:00:00Z");
+  t.mock.method(Date, "now", () => now);
+  const { flow, prepare, counts } = setup(t, { availableMs: () => 8000 });
+  const draft = await prepare(protect);
+  assert.equal(draft.expiresAt, now + 8000);
+  now += 8000;
+  assert.deepEqual(await flow.PROTECT.approve(draft), stopped);
+  counts(1);
+});
+
 test("the device deadline during preparation and the site deadline at approval are exclusive", async t => {
   let now = Date.parse("2026-12-24T00:00:00Z");
   t.mock.method(Date, "now", () => now);
@@ -458,6 +471,8 @@ for (const [choice, other, interruption] of [
     assert.deepEqual(result.outcome, { state: "UNKNOWN_OUTCOME", write: false, attempt: result.attempt,
       requests: [{ site: "SOCIAL", requestId: draft.body.requestId }] });
     assert.deepEqual(await flow[purpose].approve(draft), stopped);
+    assert.equal(flow[purpose].alreadySent(choice, "U1"), true);
+    assert.equal(flow[purpose].alreadySent(choice, "U2"), false);
     assert.equal(await flow[purpose].prepare(choice, true), undefined);
     counts(1, purpose);
     const independent = await prepare(other);
@@ -490,3 +505,60 @@ test("withdrawal releases a pending check and destroys a late adapter result", a
   assert.equal(proofs.size, 0);
   counts(0);
 });
+
+test("same HASH and PROTECT choices, independent application modules A → B → absent", async t => {
+  const a = setup(t);
+  const b = setup(t, { prepare(proof) {
+    // Module B declines this material after processing it.
+    proof.allowed = false;
+  } });
+  const absent = setup(t, { noDevice: true });
+  const h = await a.prepare(hash), p = await a.prepare(protect);
+  assert.notEqual(h.binding.grant, p.binding.grant);
+  assert.equal(a.proofs.size, 2);
+  a.counts(2);
+  a.accepted(h, await a.flow.HASH.approve(h));
+  assert.equal(a.proofs.has(h.binding.grant), false);
+  assert.equal(a.proofs.has(p.binding.grant), true);
+  a.counts(2, "HASH");
+  a.accepted(p, await a.flow.PROTECT.approve(p));
+  assert.equal(a.proofs.size, 0);
+  a.counts(2, "HASH", "PROTECT");
+  for (const other of [b, absent]) {
+    for (const [choice, stale] of [[hash, h], [protect, p]] as const) {
+      const slot = other.flow[choice.purpose];
+      assert.equal(await slot.prepare(choice, true), undefined);
+      assert.deepEqual(await slot.approve(stale), stopped);
+      assert.equal(other.proofs.size, 0);
+    }
+    other.counts(0);
+  }
+  assert.deepEqual(b.scopes.map(s => [s.site, s.purpose, s.reason]),
+    a.scopes.map(s => [s.site, s.purpose, s.reason]));
+  assert.equal(absent.scopes.length, 0);
+});
+
+for (const choice of [hash, protect]) {
+  for (const expiry of ["invalid", "expired", "at approval"]) {
+    test(choice.purpose + " rejects an " + expiry + " device deadline and disposes the proof", async t => {
+      let now = Date.parse("2026-12-24T00:00:00Z");
+      t.mock.method(Date, "now", () => now);
+      const { flow, counts, proofs } = setup(t, { prepare(proof) {
+        proof.expiresAt = expiry === "invalid" ? "invalid" : new Date(now + (expiry === "expired" ? -1 : 1000)).toISOString();
+      } });
+      const target = flow[choice.purpose];
+      const draft = await target.prepare(choice, true);
+      if (expiry === "at approval") {
+        assert.ok(draft);
+        assert.equal(draft.expiresAt, now + 1000);
+        now = draft.expiresAt;
+        assert.deepEqual(await target.approve(draft), stopped);
+        counts(1);
+      } else {
+        assert.equal(draft, undefined);
+        counts(0);
+      }
+      assert.equal(proofs.size, 0);
+    });
+  }
+}

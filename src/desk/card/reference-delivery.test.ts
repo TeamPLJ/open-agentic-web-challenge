@@ -79,6 +79,8 @@ test("P15 → R10 → D13 binds the five demo rows and never treats a replay as 
     const v = delivery.view();
     assert.deepEqual(v.entry, { site, requestId, code: "RESOLVED", receiptId: reply.receiptId, revision: 1 });
     assert.match(v.message, /Demo receipt/);
+    assert.doesNotMatch(v.message, /removal|deleted/i);
+    if (kind === "HASH") assert.match(v.message, /Fingerprint processed/);
     assert.equal(v.canCheck, false);
     assert.equal(await delivery.check(), false);
     assert.deepEqual(options.usage.report().entries, []);

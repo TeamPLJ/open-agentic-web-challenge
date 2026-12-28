@@ -4,6 +4,7 @@ export const emptyView = (): ChatView => ({ replies: [], error: null, report: nu
 
 /** Cancels what is on its way to R05. */
 export function cancelCalls(store: ChatStore): void {
+  delete store.topics;
   for (const call of store.calls) call.abort();
   store.calls.clear();
 }

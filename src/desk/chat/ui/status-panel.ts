@@ -3,7 +3,9 @@ import { verifiedLogin, type LiveCase } from "./live-case.ts";
 import type { DemoConnections } from "../../executor/demo-connections.ts";
 import type { Site } from "../../../platform/common.ts";
 import { validSite } from "../../../platform/common.ts";
+import { requestNumber } from "../../../platform/draft/index.ts";
 import { reportReply, describeDelivery, originalReport, closed, type SentReport } from "../../card/report-delivery.ts";
+import type { Entry } from "../../card/entry.ts";
 import { decideFollowup } from "../../followup/decide-followup.ts";
 import type { purposeUsage } from "../../executor/purpose-usage.ts";
 import { reportStatus } from "../../restore/report-status.ts";
@@ -23,6 +25,31 @@ function note(text: string) {
   const el = document.createElement("p");
   el.textContent = text;
   return el;
+}
+
+const fields: Record<string, string> = {
+  capacity: "reporting role", description: "description", timeRange: "scene time",
+  position: "location", medium: "media type", change: "what was changed",
+  displayName: "display name", profile: "profile ID", userName: "username",
+  relationship: "relationship", subject: "person shown", kind: "report type",
+  consent: "permission to share", ageAtCreation: "age at creation",
+};
+
+// D14 selects the next step from a validated, current receipt. Never act on
+// an old receipt, a mismatch, or an untrusted string from a case file.
+export function followupText(pair: CaseRequest, entry: Entry, target?: string): string | undefined {
+  if (!entry.receiptId) return;
+  const step = decideFollowup({ ...pair, target, entry });
+  if (!("next" in step)) return;
+  switch (step.next) {
+    case "WAIT": return "The demo site is reviewing this report. No new submission is needed.";
+    case "CONFIRM_TARGET": return "Check " + step.target + " and the requested details on the demo site. This file contains no answers.";
+    case "PREPARE_SUPPLEMENT": return "The site needs " + step.missing?.map(k => fields[k]).join(", ") +
+      " for " + step.target + ". Preparing answers here does not send a reply.";
+    case "VERIFY": return "The site finished its review. Check the original post on the site if you want to verify whether it is still public.";
+    case "REVIEW_REASON": return "The site declined this report after review. No reason was supplied. Keep this number and check the original request before considering a new report.";
+    case "SUPPORT": return "The site took no action. Keep this receipt. Open the post’s report guide on the site to review other options.";
+  }
 }
 
 type Options = {
@@ -107,30 +134,43 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (!disposed && login && owner === login.account && verifiedSpace === login.space) return delivery;
   }
   function render(line: HTMLElement) {
+    // Files preserve opaque IDs verbatim. This demo's status tool accepts a
+    // narrower format. Do not present a check it can never perform.
+    if (restored && !requestNumber(requestId)) {
+      line.append(note("This number cannot be checked here. Check the original request on the site."));
+      return;
+    }
     const state = engine.view();
     const entry = delivery?.entry;
     if (delivery && !value()) {
       line.append(note("This result cannot be verified in the current account or space."));
       return;
     }
+    const unverified = !!error || state.history === "LOOKUP_FAILED" || state.history === "NOT_FOUND";
+    const remaining = usage.statusState(site, requestId).statusReads;
     if (delivery && sent) {
-      options.summary?.book.observe(sent, delivery, mismatch ? "RECHECK" :
-        error || state.history === "LOOKUP_FAILED" || state.history === "NOT_FOUND" ? "FAILED" : undefined);
+      options.summary?.book.observe(sent, delivery, mismatch ? "RECHECK" : unverified ? "FAILED" : undefined);
       options.summary?.refresh();
     }
     if (delivery && !(delivery.progress && state.history === "NOT_FOUND")) {
-      line.append(note(describeDelivery(delivery)));
-      const step = decideFollowup({ site, requestId, target: sent?.attempt.target, entry });
-      if ("next" in step && step.next === "WAIT" && entry?.code === "PENDING")
-        line.append(note("WAIT · The demo site is reviewing this report. No new submission is needed."));
-      if (restored && "next" in step && step.next === "CONFIRM_TARGET")
-        line.append(note("Check the original post and requested details on the demo site. This file contains no answers."));
+      const previous = unverified || mismatch || state.busy;
+      line.append(note((previous && entry?.receiptId ? "Previous result · " : "") + (entry?.receiptId && !delivery.progress ?
+        "Receipt confirmed · " + entry.receiptId + " · " + ({
+          PENDING:"Pending review", NEED_INFO:"More information requested", RESOLVED:"Resolved. Removal unverified",
+          DECLINED:"Declined", NO_ACTION:"Reviewed without action", UNKNOWN_OUTCOME:"Outcome unknown", REJECTED:"Rejected"
+        }[entry.code]) : describeDelivery(delivery))));
+      const next = !previous && entry && followupText(pair, entry, sent?.attempt.target);
+      if (next) line.append(note(next));
     }
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
-    if (state.history === "NOT_FOUND") line.append(note("No matching report found. This does not prove non-delivery. Do not resend. If the delivery window is open, wait until it ends before using your one recheck."));
-    if (restored && state.history === "NOT_FOUND" && !state.directCheck)
-      line.append(note("If you used a different account, sign in with the original one and reopen the file for your remaining recheck."));
+    if (state.history === "NOT_FOUND") {
+      line.append(note("No matching report found. This does not prove non-delivery. Do not resend."));
+      if (!state.directCheck && !state.busy && (restored || remaining > 0)) {
+        line.append(note("If the delivery window is open, wait until it ends before using your one recheck."));
+        if (restored) line.append(note("If you used a different account, sign in with the original one and reopen the file for your remaining recheck."));
+      }
+    }
     if (state.history === "LOOKUP_FAILED") line.append(note("The site could not check this number."));
     if (state.directCheck) {
       line.append(note("Check this original number directly on the site. No further attempts here."));
@@ -142,18 +182,19 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
       return;
     }
     if (state.busy || state.autoCheck) {
-      line.append(note(state.busy ? "Checking…" : "Automatic checks enabled for this number."),
+      line.append(note(state.busy ? "Checking…" : "Automatic checks remaining for this number · " + Math.min(state.remaining ?? 0, remaining)),
         button("Stop checking", stop));
       return;
     }
-    if (!restored && usage.report().statusReads < 1) {
+    if (!restored && remaining < 1) {
       line.append(note("No status checks left. Check directly on the site."));
       return;
     }
+    if (!restored) line.append(note("Status checks remaining across this case · " + remaining));
     line.append(note("Only this request number is sent to the signed-in demo site."),
       button(state.history === "NOT_FOUND" ? "Allow one recheck" : "Allow one status check", () => void check("manual")));
-    if (!restored && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
-      line.append(button("Allow up to 3 checks, 15 seconds apart", () => void check("enable")));
+    if (!restored && remaining > 1 && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
+      line.append(button("Allow up to " + Math.min(3, remaining) + " checks, 15 seconds apart", () => void check("enable")));
   }
   return { site, render, stop, value, dispose() { disposed = true; stop(); } };
 }
@@ -188,8 +229,12 @@ export function reportRows(options: Options) {
       });
       groups.set(account, group);
     }
+    const included = [...groups.values()].reduce((n, group) => n + group.entries.length, 0);
+    const excluded = attempts.length - included;
+    if (excluded) area.append(note("Not included · " + excluded +
+      ". Reconnect with the original account and demo space to save missing report numbers. Do not resend."));
     if (!groups.size) return;
-    area.append(note(CASE_FILE_COPY.saveNotice + " Only reports from verified sites are included. Save before closing the tab, ending the investigation or starting another one. These numbers cannot be recovered automatically."));
+    area.append(note(CASE_FILE_COPY.saveNotice + " Save your report numbers before leaving. The file cannot restore photos, keys, permissions or protection registrations."));
     if (groups.size > 1) area.append(note("You used different accounts. Save a separate file for each site."));
     for (const { entries, checks } of groups.values()) {
       const saved = saveCaseFile({ caseId, entries });
@@ -198,6 +243,7 @@ export function reportRows(options: Options) {
         continue;
       }
       const label = CASE_FILE_COPY.saveButton + (groups.size > 1 ? " · " + (entries[0].site === "VIDEO" ? "Frame" : "Weave") : "");
+      area.append(note("Report numbers in this file · " + entries.length));
       area.append(button(label, () => {
         if (!checks.every(check => check())) return options.changed();
         downloadCaseFile(saved.file, window);
@@ -248,20 +294,21 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
     }
   }
   area.hidden = false;
-  area.replaceChildren(note("Read-only recovery. Previous investigation and submission totals are unavailable. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records."), input, output);
+  area.replaceChildren(note("Read-only recovery. Previous investigation and submission totals are unavailable. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records. Choosing a file replaces this view and stops any active check. Reopening a file keeps the same retry limits."), input, output);
   input.onchange = async () => {
-    const seq = ++generation;
     const picked = input.files?.[0];
     input.value = "";
     if (!picked || ended) return;
+    const seq = ++generation;
+    rows.close();
+    file = undefined;
+    output.replaceChildren();
     const restored = await readCaseFile(picked).catch(() => ({ state: "INVALID" as const }));
     if (ended || seq !== generation) return;
     if (!("requests" in restored)) {
       output.prepend(note("Invalid case file. No requests were imported."));
       return;
     }
-    input.disabled = true;
-    rows.close();
     file = restored;
     draw();
   };

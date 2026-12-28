@@ -252,6 +252,23 @@ test("amending one account exception retains unrelated drafts and their approval
   assert.ok(ref(five[1]));
 });
 
+test("withdrawing an owned-account exclusion cannot restore a corrected initial statement", async () => {
+  const target = "PROFILE/1";
+  const { desk, book, ref, prepare, issued } = open([target], facts);
+  const original = { id: "E", material: "shared", ...facts, targets: [target] };
+  const owned = { site: "SOCIAL", alias: "acct1", own: true, allowed: false, takenOver: false };
+  await prepare();
+  book.edit(ref(target), "ageAtCreation", "MINOR");
+  assert.equal((await prepare()).list[0].reasonCode, "AGE_RESTRICTION");
+  assert.ok(desk.reviseStatement({ ...original, revision: 2, accounts: [owned] }));
+  assert.equal((await prepare()).list[0].outcome, "EXCLUDED");
+  assert.ok(desk.reviseStatement({ ...original, revision: 3, accounts: [] }));
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["ageAtCreation"]);
+  book.edit(ref(target), "ageAtCreation", "ADULT");
+  assert.deepEqual((await prepare()).questions.map(q => q.field), ["consent"]);
+  assert.deepEqual(issued, ["1"]);
+});
+
 test("an expired preview or a failed number never triggers another issue on screen redraw", async () => {
   let calls = 0;
   const { book, prepare } = open(["PROFILE/1"], facts, { issue() { calls++; throw Error(); } });
@@ -416,6 +433,15 @@ test("qualified impersonation or alteration does not hide missing facts for NCII
   const claim = { identity: "Alex", unauthorized: true, otherOperator: true };
   const p = open([id], claim, {}, ["NCII", "IMPERSONATION"]);
   assert.deepEqual((await p.prepare()).questions.map(q => q.field), ["ageAtCreation"]);
+  // A separate, already supported reason can be chosen without answering NCII questions.
+  const alternate = open([id], claim, {}, ["NCII", "IMPERSONATION"]);
+  const pending = await alternate.prepare();
+  assert.deepEqual(pending.list[0].reasons, ["IMPERSONATION"]);
+  assert.equal(alternate.issued.length, 0);
+  assert.ok(alternate.book.choose(alternate.ref(id), "IMPERSONATION"));
+  const switched = await alternate.prepare();
+  assert.equal(switched.list[0].draft?.formId, "F2");
+  assert.deepEqual(switched.questions, []);
   p.book.edit(p.ref(id), "ageAtCreation", "MINOR");
   const limited = (await p.prepare()).list[0];
   assert.equal(limited.reasonCode, "AGE_RESTRICTION");

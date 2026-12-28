@@ -344,6 +344,20 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     }
   }
 
+  // A current match can prompt a question. It never supplies a statement.
+  function matched(ref: string, only?: Kind) {
+    const row = current(ref);
+    if (!row) return false;
+    for (const kind of requested) {
+      if (only && kind !== only) continue;
+      const job = jobs.get(kind)?.get(ref);
+      if (job?.result !== "MATCH") continue;
+      const ready = inspect(kind, row);
+      if (typeof ready !== "string" && ready.stamp === job.stamp && !job.controller.signal.aborted) return true;
+    }
+    return false;
+  }
+
   function sameContent(ref: string) {
     const job = jobs.get("COPY")!.get(ref);
     const row = current(ref);
@@ -367,7 +381,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.clear();
   }
 
-  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent,
+  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent, matched,
     prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),
     prepareFaces: (photos: Uint8Array[], progress?: Progress) => prepare("FACE_PAST", photos, progress) };
 }

@@ -9,7 +9,7 @@ import { isExactText } from "../eligibility/check-eligibility.ts";
  * the implementation, verified module identity, thresholds and feature data. */
 export type CopyCore = {
   approved(): { ready: boolean; copyValidation: boolean; modelVersion: string; installed: string; requiresSSCD: boolean };
-  loadSSCD(bytes: ArrayBuffer): Promise<void>;
+  loadSSCD(bytes: ArrayBuffer, signal: AbortSignal): Promise<void>;
   prepareCopy(bytes: Uint8Array, scope: LocalScope, signal: AbortSignal, sscdLoaded: boolean,
     onTileProgress?: (value: { done: number; total: number }) => void): Promise<{
     receipt: Receipt; accepted: boolean; tiles_pending?: Promise<boolean>;
@@ -87,7 +87,7 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
         await preparePublicModels({ ...config, purpose: "COPY", needSSCD: config.requiresSSCD, current: live, signal },
           async (name, data) => {
             if (name !== "sscd") throw Error();
-            await core.loadSSCD(data);
+            await core.loadSSCD(data, signal);
             entry.sscdLoaded = true;
           });
       } catch {

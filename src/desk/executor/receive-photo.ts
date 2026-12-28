@@ -15,7 +15,7 @@ export type PhotoScope = {
 export type ScopeReader = (site: Site) => PhotoScope | undefined;
 type Source = {
   site: Site; desk: Desk; peer: Peer; ledger: ReadLedger; access: Access; scope: ScopeReader;
-  permitted: () => boolean; markers: readonly string[];
+  permitted: () => boolean; paused: () => boolean; markers: readonly string[];
 };
 const failure = (code: "ERROR" | "HOLD"): Verified => ({ finding: { code, recheck: false }, same: false });
 
@@ -62,7 +62,7 @@ function parsePermission(bytes: Uint8Array, expires: number, asked: number): Tic
 /** The K03 receiver is the only image fetcher. Checkpoints hold at most a
  * short-lived ticket or a distilled finding, never downloaded image bytes. */
 export async function receivePhoto(source: Source, task: PhotoInput): Promise<Verified | "PAUSED"> {
-  const { site, desk, peer, ledger, access, scope, permitted, markers } = source;
+  const { site, desk, peer, ledger, access, scope, permitted, paused, markers } = source;
   const { context, grant } = access;
   const { origin, session, space, account, caseId } = context;
   const { row, current, signal, receipt, engine, work } = task;
@@ -145,6 +145,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
 
   try {
     if (!ready()) return failure("HOLD");
+    if (paused()) return "PAUSED";
     await remoteResult(peer.connect());
     const args = { service, postId };
     const checked = filterLookupRequest({ network: site, permitted: context.site, action: "get_post_public",
@@ -153,6 +154,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     while (!work.completed) {
       const { quality } = work;
       if (!ready()) return failure("HOLD");
+      if (paused()) return "PAUSED";
       if (!work.permission) {
         const asked = Date.now();
         const bytes = await remoteResult(request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality));
@@ -160,6 +162,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         if (!ready()) return failure("HOLD");
         work.permission = permission;
       }
+      if (paused()) return "PAUSED";
       if (work.permission.expiresAt <= Date.now()) {
         work.permission = undefined;
         if (work.expired) return failure("HOLD");
@@ -176,7 +179,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           const same = copy && !!engine.identical && await engine.identical(bytes, structuredClone(receipt), timeout) === true;
           timeout.throwIfAborted();
           if (!ready()) throw new PeerError("WITHDRAWN");
-          const raw = await compare(bytes, structuredClone(receipt), timeout);
+          const raw = await compare(bytes, structuredClone(receipt), timeout, quality);
           timeout.throwIfAborted();
           const decision = finding(receipt, raw);
           return { decision, same, retry: raw.retry };
@@ -185,6 +188,9 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         if (!copy && (outcome.retry === "SMALL_FACE" || outcome.retry === "LOW_QUALITY") &&
             outcome.decision.code !== "ERROR") {
           if (quality === "SMALL" && (outcome.decision.code !== "MATCH" || outcome.decision.recheck)) {
+            // A larger frame can resolve image quality, but cannot certify
+            // that every face under review was found again.
+            work.pendingReview = outcome.decision.recheck || outcome.decision.code === "HOLD";
             work.quality = "DETAIL";
             continue;
           }
@@ -193,6 +199,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           if (outcome.decision.code !== "MATCH") return failure("HOLD");
           outcome.decision.recheck = true;
         }
+        if (work.pendingReview) outcome.decision.recheck = true;
         if (outcome.decision.code === "HOLD" || outcome.decision.code === "ERROR") {
           return { finding: outcome.decision, same: false };
         }
@@ -204,6 +211,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     }
     // Re-read the exact current public post after the local work. No made-up
     // version and no write grant. This is a separate, metered R08 request.
+    if (paused() && ready()) return "PAUSED";
     ledger.preview("verify post", site, peer.delegate);
     if (!ready() || !checkBeforeSend({ caseId, account, session, site, ready: true, active: grant.active, bound: current(),
       action: "get_post_public", args, remaining: ledger.tab.quota.remaining, restored: ledger.budget().restored,
@@ -220,7 +228,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     return work.completed;
   } catch (error) {
     if (error instanceof PeerError && error.code === "MODEL_CHANGE") throw error;
-    if (error instanceof PeerError && error.code === "WITHDRAWN") return failure("HOLD");
+    if (error instanceof PeerError && error.code === "WITHDRAWN") return paused() && ready() ? "PAUSED" : failure("HOLD");
     if (error instanceof Blocked && ready() && ledger.extension(error.reason.limit)) return "PAUSED";
     if (!life.aborted && error instanceof PeerError &&
         (error.code === "RATE_LIMIT" || error.code === "SITE_DENIED" || error.code === "ERROR")) throw error;

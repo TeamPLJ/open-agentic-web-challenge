@@ -175,10 +175,19 @@ test("조각을 만드는 중이나 대조하는 중에 철회하면 멈추고 �
   other.scene.onDescriptor = () => other.core.dispose(scope);
   await assert.rejects(other.core.compareCopy(new Uint8Array([9]), ready.receipt, live()));
   assert.ok(other.log.pictures.every(p => zero(p.data)));
+  assert.ok(other.log.prints.every(zero));
 
   const early = harness();
   const stop = new AbortController();
   early.scene.photo = () => { stop.abort(); return picture(5); };
   await assert.rejects(early.core.prepareCopy(new Uint8Array([1]), scope, stop.signal, true));
   assert.ok(early.log.pictures.length === 1 && zero(early.log.pictures[0].data));
+});
+
+test("a pending fingerprint read cannot return prints after destruction", async () => {
+  const { sealPrints } = await import("./vault.ts");
+  const prints = await sealPrints({ pdq: "ab", tiles: new Float32Array([1]) }, "local");
+  const pending = prints.read();
+  prints.destroy();
+  await assert.rejects(pending);
 });

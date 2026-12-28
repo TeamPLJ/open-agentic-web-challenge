@@ -1,3 +1,9 @@
+import { accountExclusions } from "./account-exclusions.ts";
+import { chatLink, clarification } from "../suggestions.ts";
+import { createReadLedger, localLimits } from "../../executor/read-ledger.ts";
+import { createDemoConnections } from "../../executor/demo-connections.ts";
+import { noticeLookup } from "../../executor/notice-lookup.ts";
+import type { Suggest } from "./chat-panel.ts";
 import { liveCase, type LiveCase } from "./live-case.ts";
 import { caseModel } from "../case-model.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
@@ -7,7 +13,7 @@ import { newCaseId } from "../../start/case-id.ts";
 import { decideRoute } from "../../start/decide-route.ts";
 import { readCapture, type OpenCapture } from "../../capture/read-capture.ts";
 import { builtPaths, recognizeText } from "../../capture/recognize-text.ts";
-import { checkAddress } from "../../address/check-address.ts";
+import { ALLOWED, checkAddress } from "../../address/check-address.ts";
 import { startInvestigation, type Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { lookupPanel, purpose, type Runtime } from "./lookup-panel.ts";
@@ -18,10 +24,12 @@ import { element, type Panel } from "./panel.ts";
 
 /** A verified peer session is required for every site. No demo account is substituted here. */
 export function investigationPanel(sessions: import("../../restore/status-channel.ts").LoginMap,
-  runtime?: Runtime & { photoDevice?: Device }): Panel {
+  runtime?: Runtime & { photoDevice?: Device; register?: (receive: Suggest) => void }): Panel {
   return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#intake");
     const status = element("#investigation-status");
+    const exclusions = accountExclusions();
+    const clarify = element("#clarify-type");
     const options = element("#lookup-options");
     const capture = element<HTMLInputElement>("#capture");
     const review = element<HTMLFieldSetElement>("#account-review");
@@ -46,6 +54,41 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     let copySites: Site[] = [];
     let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
+    const back = element<HTMLButtonElement>("#edit-intake");
+    const routeHint = element("#route-hint");
+    const edited = new Set<string>();
+    const clues = element("#clues");
+    const editClues = element<HTMLButtonElement>("#edit-clues");
+    const suggestion = element("#suggested");
+    const reasons = Array.from(form.querySelectorAll<HTMLInputElement>('[name="reason"]'));
+    const intro = element("#work-intro");
+    const names: Record<string, string> = { NCII: "Intimate images", SYNTHETIC: "Altered images", IMPERSONATION: "Impersonation" };
+    function toggleClues(open: boolean) {
+      clues.hidden = !open;
+      editClues.textContent = open ? "Done editing" : "Edit clues";
+      editClues.setAttribute("aria-expanded", String(open));
+    }
+    function describeClues() {
+      const labels = reasons.filter(field => field.checked).map(field => names[field.value]);
+      const count = locations().filter(x => "clue" in x).length;
+      suggestion.textContent = (labels.join(" · ") || "Choose the issue that fits") +
+        (count ? " · " + count + (count === 1 ? " post link" : " post links") : " · No post link yet");
+      const guided = !!network && !suggestion.hidden && clues.hidden;
+      const identity = element("#identity-fields");
+      identity.hidden = guided && !labels.includes(names.IMPERSONATION) &&
+        !element<HTMLInputElement>('[name="identity"]').value && !element<HTMLInputElement>('[name="unauthorized"]').checked;
+      element("#change-field").hidden = guided && !labels.includes(names.SYNTHETIC) && !element<HTMLInputElement>('[name="change"]').value;
+      element("#capture-area").hidden = !!network && clues.hidden && !labels.includes(names.IMPERSONATION) && !pending && !reading;
+    }
+    editClues.onclick = () => {
+      toggleClues(clues.hidden);
+      describeClues();
+    };
+    reasons.forEach(field => field.addEventListener("change", () => {
+      edited.add(field.value);
+      clarify.hidden = true;
+      describeClues();
+    }));
     let report: LiveCase | undefined;
     let desk: ReturnType<typeof startInvestigation> | undefined;
     let reading: AbortController | undefined;
@@ -54,16 +97,25 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     let restore: ReturnType<typeof restoreReports> | undefined;
     const manage = element<HTMLButtonElement>("#manage-protection");
     let protection: ReturnType<typeof protectionPanel> | undefined;
+    const links = runtime?.links;
+    const extra = links ? createDemoConnections() : undefined;
+    const provider = network && runtime?.useProvider ? caseModel(network, session, redraw) : runtime?.provider;
+    const ready = () => !session.pendingChange() && session.view().model?.ready === true;
+    const peerChanged = () => { void session.notePeerChange().then(redraw); redraw(); };
+    let ledger: ReturnType<typeof createReadLedger> | undefined;
+    const limits = () => ledger ??= createReadLedger(runtime?.config ?? localLimits(), 12);
     manage.onclick = () => {
       if (restore || protection || manage.disabled) return;
       caseId ??= newCaseId();
       report ??= liveCase(caseId, sessions);
       protection = protectionPanel(element("#protection"), caseId, sessions,
-        lookup?.usage ?? purposeUsage(false, () => true, 12), () => session.resetSignal(), runtime, report);
+        lookup?.usage ?? limits().purposes, () => session.resetSignal(), runtime, report,
+        network && provider && links && extra ? noticeLookup(network, provider, limits(), links, extra, ready, peerChanged) : undefined,
+        () => session.view().model?.route);
+      element("#protection").scrollIntoView({ block: "start" });
     };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
 
-    const links = runtime?.links;
     links?.subscribe((site, state) => {
       if (state === "ended") protection?.lost(site);
       report?.refresh();
@@ -78,6 +130,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       restore?.stop();
       protection?.reset();
       links?.changeSettings();
+      extra?.changeSettings();
       if (!form.hidden) {
         clearCapture();
         drawOptions();
@@ -98,7 +151,30 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       review.hidden = true;
     }
 
+    const guidance = element("#eligibility-help");
+    function eligibilityChanged() {
+      const blocked = !!form.querySelector('[name="subject"] option[value="OTHER"]:checked, [name="region"] option[value="OTHER"]:checked');
+      guidance.hidden = !blocked;
+      if (blocked) clearCapture();
+      redraw();
+    }
+    for (const field of Array.from(form.querySelectorAll('[name="subject"], [name="region"]')))
+      field.addEventListener("change", eligibilityChanged);
+
     function discard() {
+      guidance.hidden = true;
+      ledger = undefined;
+      extra?.reset();
+      exclusions.reset();
+      clarify.hidden = true;
+      edited.clear();
+      editClues.hidden = true;
+      toggleClues(true);
+      element("#change-field").hidden = element("#identity-fields").hidden = element("#capture-area").hidden = false;
+      element<HTMLDetailsElement>("#statement").open = false;
+      intro.hidden = true;
+      back.hidden = true;
+      back.onclick = null;
       requestedKinds = [];
       copySites = [];
       photoArea.replaceChildren();
@@ -121,6 +197,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       report = undefined;
       caseId = undefined;
       form.hidden = true;
+      element("#suggested").hidden = true;
       status.textContent = "";
       options.replaceChildren();
       element("#checks").replaceChildren();
@@ -140,18 +217,118 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         return;
       }
       caseId = route.caseId;
+
       form.hidden = false;
       drawOptions();
     }
 
-    element("#start-intake").addEventListener("click", () => open(false));
-    element("#restore-intake").addEventListener("click", () => open(true));
+    // Model text never supplies addresses, facts or permissions. Merge only
+    // validated links from this message and preserve manual corrections.
+    runtime?.register?.((message, types) => {
+      if (restore || !guidance.hidden) return;
+      const urls = new Map<string, string>();
+      for (const token of message.split(/\s+/)) {
+        const item = chatLink(token);
+        if (!("clue" in item)) continue;
+        const origin = ALLOWED.find(row => row.site === item.site)?.origin;
+        if (origin) urls.set([item.site, item.service, item.postId].join("/"), origin + "/" + item.service + "/" + item.postId);
+      }
+      if (!urls.size && !types.length) return;
+      if (lookup || desk) {
+        if (urls.size) status.textContent = "This investigation has a fixed scope. No link was added. Go back before connecting or start a new case for new targets.";
+        return;
+      }
+      if (!caseId) open(false);
+      if (form.hidden) return;
+      for (const item of locations()) {
+        if ("clue" in item) urls.delete([item.site, item.service, item.postId].join("/"));
+      }
+      const proposed = reasons.filter(f => !edited.has(f.value) && types.some(t => t === f.value));
+      const previous = reasons.filter(f => f.checked && !edited.has(f.value) && !proposed.includes(f));
+      // Never silently change private answers or merge an ambiguous correction.
+      const added = proposed.filter(f => !f.checked);
+      const explicit = clarification(message, previous.map(f => f.value), added.map(f => f.value));
+      if (explicit) {
+        clarify.hidden = true;
+        for (const field of previous) field.checked = explicit === "add";
+        for (const field of added) field.checked = true;
+      } else if (previous.length && added.length) {
+        clarify.hidden = false;
+        element("#type-question").textContent = "Did you mean to add " + added.map(f => names[f.value]).join(" and ") +
+          " or replace " + previous.map(f => names[f.value]).join(" and ") + "?";
+        for (const op of ["add", "replace", "dismiss"]) {
+          element("#type-" + op).onclick = () => {
+            if (clarify.hidden || form.hidden) return;
+            for (const field of [...previous, ...added]) {
+              if (!edited.has(field.value)) field.checked = previous.includes(field) ? op !== "replace" : op !== "dismiss";
+              edited.add(field.value);
+            }
+            clarify.hidden = true;
+            describeClues();
+            describe();
+          };
+        }
+      } else if (proposed.length) {
+        clarify.hidden = true;
+        for (const field of proposed) field.checked = true;
+      }
+      if (urls.size) {
+        addresses.value = [addresses.value.trim(), ...urls.values()].filter(Boolean).join("\n");
+        drawOptions(new Set([...urls.values()].map(chatLink).flatMap(x => "site" in x ? [x.site] : [])));
+      }
+      if (suggestion.hidden) toggleClues(!reasons.some(el => el.checked));
+      suggestion.hidden = editClues.hidden = false;
+      describeClues();
+      describe();
+    });
+
+    element("#start-intake").addEventListener("click", event => {
+      if (network && caseId && !restore && (lookup || protection || session.view().keyHeld ||
+        form.querySelector("input:checked, select:valid[required], #excluded-list li") || addresses.value || pending ||
+        element<HTMLTextAreaElement>("#chat-message").value) &&
+        !window.confirm("Start a new case? Save your report file first. Your key, messages, photos and unfinished work will be cleared.")) {
+        event.stopImmediatePropagation();
+        return;
+      }
+      open(false);
+      if (session.view().model?.ready) element("#chat-message").focus();
+      else {
+        element<HTMLDetailsElement>("#setup").open = true;
+        element("#provider-choice").focus();
+      }
+    });
+    element("#restore-intake").addEventListener("click", () => {
+      open(true);
+      element("#drafts").scrollIntoView({ block: "start" });
+    });
 
     function locations() {
-      return addresses.value.split(/\r?\n/).filter(Boolean).map(checkAddress);
+      return addresses.value.split(/\r?\n/).filter(Boolean).map(line => chatLink(line.trim()));
     }
 
-    function drawOptions() {
+    function describe() {
+      const hasClue = locations().some(item => "clue" in item) || (!!pending && confirmed.checked);
+      const impersonation = form.querySelector<HTMLInputElement>('[value="IMPERSONATION"]')?.checked;
+      routeHint.textContent = hasClue ? "Start with the posts or account you identified. You can widen the search."
+        : "No link? Search public posts using a shared image or two photos of yourself. This can take a few minutes.";
+      if (impersonation && !hasClue) routeHint.textContent += " A screenshot can help identify an impersonating account.";
+    }
+    form.addEventListener("change", describe);
+    form.querySelector('[name="copy"]')!.addEventListener("change", event => {
+      if ((event.target as HTMLInputElement).checked && !suggestion.hidden) {
+        element<HTMLDetailsElement>("#statement").open = true;
+      }
+    });
+    let lastAddresses = new Map<string, string>();
+    function addressMap() {
+      const normalized = locations().flatMap(item => "clue" in item ? [item] : []);
+      return new Map(["SOCIAL", "VIDEO"].map(key =>
+        [key, normalized.filter(it => it.site === key).map(it => it.service + "/" + it.postId).sort().join(",")]));
+    }
+    function drawOptions(changed?: Set<Site>) {
+      lastAddresses = addressMap();
+      const previous = new Map(Array.from(options.querySelectorAll<HTMLInputElement>("input:checked"), i => [i.name, i.value]));
+      describe();
       options.replaceChildren();
       const sites = new Set(locations().flatMap(item => "site" in item ? [item.site as string] : []));
       if (pending && confirmed.checked && site.value) sites.add(site.value);
@@ -162,6 +339,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         item.name = key;
         const exact = sites.has(key);
         item.value = exact ? "TARGETS" : "LIST";
+        const preserve = changed && !changed.has(key);
+        item.checked = !!preserve && previous.get(key) === item.value;
         label.append(item, " " + purpose(key, exact ? "TARGETS" : "LIST"));
         options.append(label);
         if (exact) {
@@ -169,7 +348,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
           const expand = document.createElement("input");
           expand.type = "checkbox";
           expand.name = "explore-" + key;
-          expand.disabled = true;
+          expand.disabled = !item.checked;
+          expand.checked = item.checked && previous.has(expand.name);
           item.addEventListener("change", () => {
             if (!item.checked) expand.checked = false;
             expand.disabled = !item.checked;
@@ -180,7 +360,15 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       }
     }
 
-    addresses.addEventListener("input", drawOptions);
+    addresses.addEventListener("input", () => {
+      const changed = new Set<Site>();
+      const next = addressMap();
+      for (const key of ["SOCIAL", "VIDEO"] as const) {
+        if (next.get(key) !== lastAddresses.get(key)) changed.add(key);
+      }
+      drawOptions(changed);
+      describeClues();
+    });
     confirmed.addEventListener("change", () => {
       captureOther.checked = false;
       captureOther.disabled = !confirmed.checked;
@@ -218,15 +406,28 @@ export function investigationPanel(sessions: import("../../restore/status-channe
 
     form.addEventListener("submit", event => {
       event.preventDefault();
-      if (!caseId || form.hidden) return;
+      if (!caseId || form.hidden || !guidance.hidden) return;
+      if (!clarify.hidden) {
+        element("#type-add").focus();
+        return;
+      }
       const data = new FormData(form);
       const types = data.getAll("reason");
       if (!types.length) {
+        toggleClues(true);
+        reasons[0].focus();
         status.textContent = "Choose at least one type of harm.";
         return;
       }
+      addresses.value = addresses.value.split(/\r?\n/).map(line => {
+        const item = chatLink(line.trim());
+        if (!("clue" in item) || "clue" in checkAddress(line.trim())) return line.trim();
+        return ALLOWED.find(row => row.site === item.site)!.origin + "/" + item.service + "/" + item.postId;
+      }).join("\n");
       const captures = [];
-      const accounts = [];
+      const accounts = exclusions.read();
+      if (!accounts) return;
+      const impersonator: typeof accounts = [];
       if (pending && confirmed.checked) {
         const ocr = pending.candidate;
         const account = site.value ? pending.confirm(alias.value) : undefined;
@@ -236,7 +437,13 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         }
         captures.push({ site: site.value, ocr, edited: alias.value, confirmed: true });
         if (types.includes("IMPERSONATION") && data.has("captureOther")) {
-          accounts.push({ site: site.value, alias: account.alias, own: false, allowed: false, takenOver: false });
+          if (accounts.some(a => a.site === site.value && a.alias === account.alias)) {
+            status.textContent = "This account is also excluded. Check the account name and your exclusions.";
+            clearCapture();
+            drawOptions();
+            return;
+          }
+          impersonator.push({ site: site.value as Site, alias: account.alias, own: false, allowed: false, takenOver: false });
         }
       }
       const intimate = data.get("intimate");
@@ -248,11 +455,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         private: intimate === "unknown" ? undefined : intimate === "yes",
         change: String(data.get("change") ?? "").trim() || undefined,
         identity: String(data.get("identity") ?? "").trim() || undefined,
-        accounts, unauthorized: data.has("unauthorized") || accounts.length > 0, otherOperator: data.has("unauthorized") };
-      creation.value = "";
-      updateDeclaration();
-      for (const name of ["change", "identity"]) element<HTMLInputElement>('[name="' + name + '"]').value = "";
-      desk = startInvestigation({ ...owner, statement, subject: data.get("subject"), region: data.get("region"),
+        unauthorized: data.has("unauthorized") || impersonator.length > 0, otherOperator: data.has("unauthorized") };
+      desk = startInvestigation({ ...owner, statement: { ...statement, accounts: [...accounts, ...impersonator] }, subject: data.get("subject"), region: data.get("region"),
         type: types[0], types, intimate: intimate === "unknown" ? null : intimate === "yes",
         addresses: addresses.value.split(/\r?\n/), captures }, key => {
           const session = sessions.get(key);
@@ -265,7 +469,9 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         drawOptions();
         return;
       }
-      const notes = ["Recorded in this tab: " + types.join(", ") + "."];
+      const labels = new Map([["NCII", "Intimate images"], ["SYNTHETIC", "Altered images"], ["IMPERSONATION", "Impersonation"]]);
+      const notes = [types.map(type => labels.get(String(type))).join(" · ")];
+      if (!data.has("SOCIAL") && !data.has("VIDEO")) notes.push("No public search selected. You can still make a separate request.");
       const bad = locations().filter(item => "state" in item).length;
       if (bad) notes.push("Invalid addresses skipped: " + bad + ".");
       const permissions = new Map<Site, Consent>();
@@ -279,17 +485,31 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection = undefined;
       links?.reset();
       report ??= liveCase(caseId, sessions);
-      const run = network && runtime?.useProvider ? { ...runtime,
-        provider: caseModel(network, session, redraw), ready: () => session.view().model?.ready === true } : runtime;
+      const run = runtime && { ...runtime, ledger: limits(), provider, ready: runtime.ready ?? ready };
       const kinds: Kind[] = [];
       for (const [field, kind, label] of [["copy", "COPY", "Copy"], ["face", "FACE_PAST", "Face"]] as const) {
         if (!data.has(field)) continue;
         kinds.push(kind);
         if (!canRegister(device, kind)) notes.push(label + " check not performed: module unavailable.");
       }
-      lookup = lookupPanel(desk, permissions, () => { void session.notePeerChange().then(redraw); redraw(); },
+      lookup = lookupPanel(desk, permissions, peerChanged,
         () => session.resetSignal(), sessions, run, report, kinds.some(kind => canRegister(device, kind)),
         () => !session.pendingChange());
+      const current = desk;
+      exclusions.activate(current.closed, next => {
+        if (impersonator.some(other => next.some(row => row.site === other.site && row.alias === other.alias))) return false;
+        const revision = statement.revision + 1;
+        if (!current.reviseStatement({ ...statement, revision, accounts: [...next, ...impersonator] })) return false;
+        statement.revision = revision;
+        // A registered copy declaration belongs only to the original statement.
+        const copies = photoArea.querySelector<HTMLInputElement>('[name="copyStatement"]:checked:disabled');
+        if (copies) {
+          copies.checked = false;
+          status.textContent = "Your statement no longer applies to exact copies. Register the image again to apply it.";
+        }
+        lookup?.refreshStatement();
+        return true;
+      });
       requestedKinds = kinds;
       copySites = [...permissions.keys()];
       if (kinds.length) {
@@ -299,11 +519,55 @@ export function investigationPanel(sessions: import("../../restore/status-channe
           status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
         }, copySites);
       }
-      clearCapture();
-      addresses.value = "";
+      // Before site access, the visitor can correct the same form. A
+      // submitted/connected case must never be silently discarded here.
+      const active = lookup;
+      const release = () => {
+        back.hidden = true;
+        back.onclick = null;
+        clearCapture();
+        addresses.value = "";
+        for (const name of ["change", "identity"]) element<HTMLInputElement>('[name="' + name + '"]').value = "";
+        creation.value = "";
+        updateDeclaration();
+      };
+      back.hidden = !!captures.length || !!(sessions.has("SOCIAL") || sessions.has("VIDEO")) || !links;
+      if (back.hidden) release();
+      else back.onclick = () => {
+        if (active !== lookup || back.hidden || (sessions.has("SOCIAL") || sessions.has("VIDEO"))) return;
+        back.hidden = true;
+        back.onclick = null;
+        photos?.close();
+        photos = undefined;
+        requestedKinds = [];
+        copySites = [];
+        photoArea.replaceChildren();
+        exclusions.returnToIntake();
+        active.end();
+        lookup = undefined;
+        desk = undefined;
+        report?.close();
+        report = undefined;
+        element("#checks").replaceChildren();
+        status.textContent = "";
+        intro.hidden = true;
+        form.hidden = false;
+        form.scrollIntoView({ block: "start" });
+        redraw();
+      };
       form.hidden = true;
+      if (!back.hidden) {
+        const invalidate = (event: Event) => {
+          if (active !== lookup || back.hidden) return;
+          if ((event.target as Element)?.closest("#site-access button, #references button, #photo-checks button, #checks button, #manage-protection")) release();
+        };
+        document.addEventListener("click", invalidate, { capture: true, signal: desk.closed });
+      }
+      intro.hidden = !permissions.size;
       status.textContent = notes.join("\n");
       void lookup.advance();
+      redraw();
+      status.scrollIntoView({ block: "start" });
     });
 
     return () => {

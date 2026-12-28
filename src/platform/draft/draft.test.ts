@@ -134,7 +134,7 @@ test('direct submission, malformed metadata and unconfirmed changes draw no numb
 test('invalid Y1 answers name the affected fields, not the original answers', () => {
   const fields = [...draft.fields.slice(0, -1), 'change', 'timeRange']
   let draws = 0
-  for (const change of ['모름.', '잘 모르겠어요', false, 'Unknown…']) {
+  for (const change of ['모름.', '잘 모르겠어요', false, 'Unknown…', '모르겠습니다', '잘   모르겠어요…', 'NOT  SURE?!', '...', 'Unknown！', '“Unknown”', '잘 모르겠음']) {
     const input = { ...draft, type: 'SYNTHETIC', fields,
       answers: { ...answers, position: 'PHOTO', medium: 'GIF', change } }
     assert.deepEqual(prepareDraft(input, row, [row], () => 'Q' + ++draws), {

@@ -26,4 +26,7 @@ export function providerNote(provider: string): string {
 
 /** Add a pair only after a real browser call and reply have been verified. */
 export type ProviderPreset = Readonly<{ name: string; provider: string; model: string }>;
-export const verifiedPresets: readonly ProviderPreset[] = [];
+export const verifiedPresets: readonly ProviderPreset[] = [
+  // Local Chrome + live Chat Completions, 2026-12-28 (17e49e6, b7c970a).
+  { name: "OpenAI · GPT-6 Luna", provider: "https://api.openai.com/v1", model: "gpt-6-luna" },
+];

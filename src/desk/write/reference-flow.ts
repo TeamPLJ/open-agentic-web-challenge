@@ -69,6 +69,12 @@ export function referenceFlow(input: Eligible, options: Ports) {
       cleanup?.();
     }
 
+    function alreadySent({ site, reason }: Choice, account: string) {
+      return writes.attempts().some(({ attempt, result }) => attempt.site === site && attempt.account === account &&
+        attempt.purpose === purpose && used.get(attempt.requestId) === reason &&
+        (result?.state !== "SENT" || "response" in result.outcome));
+    }
+
     async function prepare(choice: Choice, consented: boolean): Promise<Draft | undefined> {
       withdraw();
       const { site, reason } = choice;
@@ -87,22 +93,21 @@ export function referenceFlow(input: Eligible, options: Ports) {
       const { account, session, space } = login;
       const target = options.peer?.(site);
       if (options.peer && (!target || target.closed)) return;
-      if (writes.attempts().some(({ attempt, result }) => attempt.site === site && attempt.account === account &&
-          attempt.purpose === purpose && used.get(attempt.requestId) === reason &&
-          (result?.state !== "SENT" || "response" in result.outcome))) return;
+      if (alreadySent(choice, account)) return;
       const grant = issueGrant({ caseId, account, session, sites: [site], purposes: [purpose],
         grant: crypto.randomUUID(), consents: purpose === "HASH" ? { fingerprint: true } : { protect: true } });
       if (!grant.active) return;
       const controller = new AbortController();
       const signal = controller.signal;
       const answerVersion = version;
+      const expires = Math.min(login.expires, now + available);
       const valid = () => {
         const live = options.sessions.get(site);
         return (!options.peer || (!!target && !target.closed && target === options.peer(site))) &&
           !ended && version === answerVersion && !reset.fired() && !signal.aborted && grant.active &&
           !!live && live.account === account && live.session === session && live.tab === login.tab &&
           live.site === site && live.origin === login.origin && live.space === space &&
-          live.expires === login.expires && Date.now() < login.expires && options.availableMs() > 0;
+          live.expires === login.expires && Date.now() < expires && options.availableMs() > 0;
       };
       const retire = () => { if (version === answerVersion) withdraw(); };
       let timer = setTimeout(retire, Math.min(available, login.expires - now, 2147483647));
@@ -116,7 +121,7 @@ export function referenceFlow(input: Eligible, options: Ports) {
         destroy();
       };
       void reset.once.then(retire);
-      const action = { site, purpose, requestId: "", valid, expires: Math.min(login.expires, now + available) };
+      const action = { site, purpose, requestId: "", valid, expires };
       const open = (signal: AbortSignal) => options.open({ ...login }, site, purpose, signal);
       let ready = false;
       try {
@@ -153,7 +158,7 @@ export function referenceFlow(input: Eligible, options: Ports) {
         const binding = { caseId, site, reason, account, session, origin: host,
           purpose, action: purpose === "HASH" ? "submit_hash" : "protect", grant: grant.grant,
           target: material.ref, version: material.version, answerVersion };
-        const expiresAt = Math.min(Date.parse(material.expiresAt), Date.parse(proof.expiresAt), login.expires);
+        const expiresAt = Math.min(Date.parse(material.expiresAt), Date.parse(proof.expiresAt), expires);
         const draft = { binding, body, expiresAt };
         clearTimeout(timer);
         timer = setTimeout(retire, Math.max(0, Math.min(expiresAt - Date.now(), 2147483647)));
@@ -194,7 +199,7 @@ export function referenceFlow(input: Eligible, options: Ports) {
       finally { if (!ready) retire(); }
     }
 
-    return { withdraw, prepare, approve(draft: Draft) {
+    return { withdraw, prepare, alreadySent, approve(draft: Draft) {
       const current = submit;
       submit = undefined;
       return current ? current(draft) : Promise.resolve(stop());

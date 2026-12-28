@@ -28,7 +28,7 @@ async function openSession() {
 
 // Only a dedicated, opener-bound page can exchange one viewer confirmation.
 // A new document, role, window or request always needs a new desk click.
-export function watchDesk(deskOrigin, site, current, stream, accounts) {
+export function watchDesk(deskOrigin, site, current, stream, accounts, onChange = () => {}) {
   const opener = window.opener
   const dedicated = location.hash === '#connect'
   let nonce, epoch, alias, port, timer, expires, connected = false
@@ -47,6 +47,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts) {
     port?.close()
     port = undefined
     connected = false
+    onChange()
   }
   function update(state) {
     if (!dedicated || !deskOrigin) return
@@ -129,6 +130,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts) {
       connected = true
       port.postMessage({ type: 'demo-connected', id: x.id, site, nonce, epoch, purpose: x.purpose,
         account, session, space, view, photo })
+      onChange()
     } catch { end() }
   }
   if (dedicated) {
@@ -136,7 +138,11 @@ export function watchDesk(deskOrigin, site, current, stream, accounts) {
     window.addEventListener('hashchange', end, { signal: control.signal })
     window.addEventListener('pagehide', end, { signal: control.signal })
   }
-  return { update, allowed }
+  function returnToDesk() {
+    if (!dedicated || !connected || !allowed()) return false
+    try { opener.focus(); return true } catch { return false }
+  }
+  return { update, allowed, returnToDesk }
 }
 
 // The browser uses an origin-wide worker to share a single invalidation stream.

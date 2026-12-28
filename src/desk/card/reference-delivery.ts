@@ -132,7 +132,7 @@ export function referenceDelivery(sent: Sent, { usage, sessions, peer, changed }
       return { busy, canCheck: false, message: "Switch to the original demo account and space. Do not resend." };
     const result = { busy, failed: checkFailed || history === "LOOKUP_FAILED" || history === "NOT_FOUND", entry: { ...entry }, ...(protection && { protection: { ...protection } }) };
     if (entry.receiptId) return { ...result, canCheck: false,
-      message: "Demo receipt · " + entry.receiptId + (protection ? ". Current protection is unverified." : "") };
+      message: "Demo receipt · " + entry.receiptId + (protection ? ". Current protection is unverified." : ". Fingerprint processed.") };
     if (entry.code === "REJECTED") return { ...result, canCheck: false, message: "Request rejected · " + entry.rejectCode };
     const state = usage.statusState(site, requestId);
     const available = !directCheck && !state.restored && positive(state.statusReads);

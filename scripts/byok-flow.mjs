@@ -56,6 +56,7 @@ export async function checkByok(context, sites) {
   await page.route(endpoint, route);
   try {
     await page.goto(sites.DESK.origin);
+    await click("New case");
     await page.fill("#model-provider", provider);
     await page.fill("#model-name", "fixture");
     await page.fill('[data-agent-check="key"]', key);
@@ -66,7 +67,6 @@ export async function checkByok(context, sites) {
     await page.click('[data-testid="chat-run"]');
     await page.locator('[data-testid="chat-reply"]').getByText("Start a new case.").waitFor();
     assert.equal(calls.length, 2);
-    await click("New case");
     await page.selectOption("[name=subject]", "SELF_ADULT");
     await page.selectOption("[name=region]", "US");
     await page.check("[name=reason][value=NCII]");
@@ -83,6 +83,10 @@ export async function checkByok(context, sites) {
       await click("Connect " + site);
       windows.push(await popup);
       await page.getByText("Withdraw " + site + " permission", { exact: true }).waitFor();
+      const optIn = page.locator('[data-prepare-site="' + (site === "Weave" ? "SOCIAL" : "VIDEO") + '"]');
+      assert.equal(await optIn.isChecked(), false);
+      await optIn.check();
+      assert.equal(await optIn.isChecked(), true);
     }
     assert.equal(calls.length, 2);
     assert.deepEqual(reads, []);
@@ -91,8 +95,9 @@ export async function checkByok(context, sites) {
     assert.deepEqual(reads, [{ service: "PROFILE", postId: "17" },
       { service: "VIDEO", postId: "51" }, { service: "VIDEO", postId: "52" }]);
     assert.ok(calls.some(c => c.history?.some(h => h.status === "MATCH")));
-    assert.equal(calls.at(-1).status, "MATCH");
-    assert.equal(calls.at(-1).count, 1);
+    assert.equal(calls.filter(c => c.choices).length, 2);
+    assert.equal(calls.filter(c => c.allowedRead).length, 3);
+    assert.ok(calls.every(c => !c.status));
     const area = page.locator("#drafts");
     const field = (id, name) => area.locator("form label").filter({ hasText: "VIDEO/" + id + " — " })
       .locator('[name="' + name + '"]');
@@ -100,9 +105,9 @@ export async function checkByok(context, sites) {
       .getByRole("button", { name: "Approve and send demo report", exact: true });
     const verify = total => page.locator("#case-report").filter({
       hasText: "Reports: " + total + " sent, " + total + " confirmed, 0 rejected, 0 unknown" }).waitFor();
-    await click("Allow Weave preparation");
+    assert.equal(await page.locator('[data-prepare-site="SOCIAL"]').isChecked(), true);
     await area.getByText(/Form F1 · NCII/).first().waitFor();
-    await click("Allow Frame preparation");
+    assert.equal(await page.locator('[data-prepare-site="VIDEO"]').isChecked(), true);
     for (const id of ["51", "52"]) {
       await field(id, "medium").selectOption("IMAGE");
       await field(id, "description").fill(privateText);
@@ -119,6 +124,7 @@ export async function checkByok(context, sites) {
     // Change the key in the same case. Previous attempts remain authoritative.
     const before = calls.length;
     key = "fixture-key-replacement";
+    await page.locator("#setup:not([open]) > summary").click();
     await page.fill("#model-key", key);
     await page.click('[data-agent-check="key-save"]');
     await verify(2);
@@ -135,11 +141,15 @@ export async function checkByok(context, sites) {
     windows.push(await popup);
     await page.getByText("Withdraw Frame permission", { exact: true }).waitFor();
     assert.equal(calls.length, before);
+    assert.equal(await page.locator('[data-prepare-site="VIDEO"]').isChecked(), false);
     await click("Allow model for this investigation");
     await page.getByRole("button", { name: "Allow Frame preparation", exact: true }).waitFor();
     assert.deepEqual(reads.slice(3), [{ service: "VIDEO", postId: "52" }]);
-    assert.deepEqual(calls[before].history, []);
-    assert.equal(calls[before].choices.length, 1);
+    // One remaining target. Only its authorized read needs a provider call.
+    assert.equal(calls.length, before + 1);
+    assert.ok(calls[before].allowedRead);
+    assert.equal(calls[before].history, undefined);
+    assert.doesNotMatch(JSON.stringify(calls[before]), /PROFILE|receipt|\b51\b/);
     await click("Allow Frame preparation");
     await field("52", "medium").selectOption("IMAGE");
     await field("52", "description").fill(privateText);

@@ -40,7 +40,7 @@ try {
   await form.locator("[name=copy]").check();
   assert.deepEqual(outside, []);
   await form.getByRole("button", { name: "Review investigation" }).click();
-  assert.match(await text(), /NCII, SYNTHETIC/);
+  assert.match(await text(), /Intimate images · Altered images/);
   assert.match(await text(), /Invalid addresses skipped: 1/);
   assert.match(await text(), /Copy check not performed/);
   assert.doesNotMatch(await text(), /Face|secret|clip/);

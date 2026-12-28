@@ -34,6 +34,8 @@ const settings = (remote: number, maximum = remote) => {
   const config = localLimits();
   config.limits.remote = remote;
   config.maximum.remote = maximum;
+  // Small fixtures stop between individual setup stages to test resumption.
+  config.add.remote = 2;
   return config;
 };
 
@@ -328,7 +330,9 @@ test("a continuation is a tab object, never permission to revive a withdrawn or 
 
 test("two aliases finish out of order, keep separate results, and leave no clue or evidence after withdrawal", async t => {
   const wait = deferred(), entered = deferred();
+  const reviews: unknown[] = [];
   const { reads, clues, allow, perform, sent } = await open(t, { addresses: [], aliases: ["demo", "orbit"],
+    review: async outcome => { reviews.push(outcome); },
     intercept: async (call, send) => {
       if (call.body?.params?.arguments?.alias === "demo") {
         entered.release();
@@ -341,10 +345,12 @@ test("two aliases finish out of order, keep separate results, and leave no clue 
   const first = perform(demo);
   await entered.ready;
   const second = await perform(orbit);
+  assert.deepEqual(reviews, []);
   assert.ok("rows" in second && second.rows);
   assert.deepEqual(second.rows.map(row => row.key[3]), ["49"]);
   wait.release();
   const together = await first;
+  assert.deepEqual(reviews, [{ status: "MATCH", count: 3 }]);
   assert.ok("rows" in together && together.rows);
   assert.deepEqual(together.rows.map(row => row.key[3]), ["51", "52"]);
   assert.equal(reads.progress().investigated, 3);
@@ -409,9 +415,12 @@ test("R05/D07 replan only confirmed failures, preserve tried and let the next an
 });
 
 test("EMPTY for the final clue ends that clue with no invented follow-up or allowance question", async t => {
-  const { reads, allow, clues, perform } = await open(t, { addresses: [video + "/VIDEO/404"], config: settings(6, 8) });
+  const reviews: unknown[] = [];
+  const { reads, allow, clues, perform } = await open(t, { addresses: [video + "/VIDEO/404"], config: settings(6, 8),
+    review: async outcome => { reviews.push(outcome); } });
   allow("VIDEO");
   assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "END_CLUE", code: "EMPTY" });
+  assert.deepEqual(reviews, [{ status: "EMPTY", count: 0 }]);
   assert.equal(reads.continuation(), undefined);
   assert.equal(reads.progress().state, "HOLD");
 });
@@ -735,6 +744,7 @@ test("a late old version cannot replace a newer alias result or block a recheck 
   assert.equal(desk.candidate(ref)?.version, 2);
   assert.equal((await perform(candidate(ref))).state, "MATCH");
   assert.equal(sent().length, 4);
+  assert.equal(reads.continuation(), undefined);
 });
 
 test("multiple suspended requests resume from their actual stages, no orphaned paid choice", async t => {
@@ -1566,7 +1576,7 @@ test("an unsent page can resume at the same cursor when time expires before disp
   t.mock.method(desk, "nextPage", (...args: Parameters<typeof next>) => {
     const page = next(...args);
     requests.push(page?.cursor);
-    if (requests.length === 1) clock += 120_001;
+    if (requests.length === 1) clock += reads.report().limits.seconds * 1000 + 1;
     return page;
   });
   assert.equal((await reads.list("VIDEO")).state, "OVER_BUDGET");
@@ -1825,6 +1835,64 @@ test("R04's RESET discards a prepared report: neither it nor its approval can be
   assert.ok(book.approve(next.ref, next.draft!, next.answerVersion!));
 });
 
+test("a replaced view removes only that delegation and requires a new resume decision", async t => {
+  const tokens = { SOCIAL: "view_" + "a".repeat(43), VIDEO: "view_" + "b".repeat(43) };
+  const expiresAt = Date.now() + 60000;
+  const { reads, allow, desk, calls, clues, perform } = await open(t, {
+    addresses: [social + "/PROFILE/17", video + "/VIDEO/51"],
+    demoView: site => ({ site, origin: siteOrigin(site), view: tokens[site], expiresAt }),
+  });
+  assert.ok(allow("SOCIAL") && allow("VIDEO"));
+  const stale = reads.pause()!;
+  tokens.SOCIAL = "view_" + "c".repeat(43);
+  assert.equal(reads.resumePaused(stale), false);
+  assert.deepEqual(reads.paused()?.sites, ["VIDEO"]);
+  assert.equal(desk.access("SOCIAL"), undefined);
+  assert.equal(reads.report().used.agent, 0);
+  assert.equal(calls.length, 0);
+  assert.ok(reads.resumePaused(reads.paused()!));
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.ok(calls.every(c => c.site === "VIDEO"));
+  assert.ok(allow("SOCIAL"));
+  assert.equal(clues("SOCIAL").length, 1);
+});
+
+for (const code of [401,403,410]) test("a rejected site view leaves the other site usable: " + code, async t => {
+  const expiresAt = Date.now() + 60000;
+  const { reads, allow, calls, desk, clues, perform } = await open(t, {
+    addresses: [social + "/PROFILE/17", video + "/VIDEO/51"],
+    demoView: site => ({ site, origin: siteOrigin(site), expiresAt, view: "view_" + "a".repeat(43) }),
+    intercept: (call, send) => call.site === "SOCIAL" && call.phase === "tools/call"
+      ? Promise.resolve(received(social + "/mcp", {}, code)) : send(),
+  });
+  assert.ok(reads.approve("SOCIAL", social, explore));
+  assert.ok(allow("VIDEO"));
+  await reads.list("SOCIAL");
+  assert.equal(desk.access("SOCIAL"), undefined);
+  assert.equal(reads.report().used.agent, 0);
+  assert.equal(reads.progress().state, "REPLAN");
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.equal(calls.filter(c => c.site === "SOCIAL" && c.phase === "tools/call").length, 1);
+});
+
+test("the shared stop cannot call the planner to schedule leftover on-device work", async t => {
+  const { reads, desk, allow, clues, perform } = await open(t);
+  const compared = copyFixture(t);
+  assert.ok(allow("VIDEO"));
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  await perform(clues("VIDEO")[0]);
+  assert.ok(reads.progress().skipped.some(item => !item.next && item.reason === "PENDING"));
+  const before = reads.report().used.agent;
+  reads.stopWorkers();
+  let called = false;
+  await reads.step(async () => { called = true; return { finish: true }; });
+  assert.equal(called, false);
+  assert.equal(reads.continuation(), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.report().used.agent, before);
+  assert.equal(compared.size, 0);
+});
+
 test("personalized DESK routes each site separately and keeps a missing site out of the planner", async t => {
   const tokens = { SOCIAL: "view_" + "a".repeat(43), VIDEO: "view_" + "b".repeat(43) };
   const expiresAt = Date.now() + 60000;
@@ -1987,6 +2055,88 @@ test("a selection failure before dispatch preserves existing evidence and allows
   assert.equal(sent().length, 2);
 });
 
+test("mixed MATCH and EMPTY reads give the same minimum review in either order", async t => {
+  for (const reverse of [false, true]) await t.test(reverse ? "empty first" : "match first", async t => {
+    const reviews: unknown[] = [];
+    const { reads, allow, clues, perform, sent } = await open(t, {
+      addresses: [urls[0], video + "/VIDEO/404"],
+      review: async outcome => { reviews.push(outcome); },
+    });
+    assert.ok(allow("VIDEO"));
+    const pending = clues("VIDEO");
+    if (reverse) pending.reverse();
+    await perform(pending[0]);
+    assert.deepEqual(reviews, []);
+    await perform(pending[1]);
+    assert.deepEqual(reviews, [{ status: "MATCH", count: 1 }]);
+    assert.equal(reads.progress().investigated, 1);
+    assert.deepEqual(reads.progress().unchecked, [{ site: "VIDEO", reason: "EMPTY" }]);
+    assert.equal(sent().length, 2);
+  });
+});
+
+test("aggregate review deduplicates overlapping aliases and drops withdrawn site results", async t => {
+  const reviews: unknown[] = [];
+  const { reads, allow, clues, perform } = await open(t, {
+    addresses: [urls[0], urls[2]], aliases: ["demo"],
+    review: async outcome => { reviews.push(outcome); },
+  });
+  assert.ok(allow("VIDEO") && allow("SOCIAL"));
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  const [location, alias] = clues("VIDEO");
+  assert.equal((await perform(location)).state, "MATCH");
+  reads.withdraw("SOCIAL");
+  assert.equal((await perform(alias)).state, "MATCH");
+  assert.deepEqual(reviews, [{ status: "MATCH", count: 2 }]);
+  assert.equal(reads.progress().investigated, 2);
+});
+
+test("review failure preserves completed reads across pause, resume and a new site", async t => {
+  const reviews: unknown[] = [];
+  const { reads, allow, clues, perform, sent } = await open(t, {
+    addresses: [urls[0], urls[2]],
+    review: async outcome => {
+      reviews.push(outcome);
+      if (reviews.length === 1) throw new Error("review unavailable");
+    },
+  });
+  assert.ok(allow("VIDEO"));
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.equal(reads.report().reviewUnavailable, true);
+  assert.equal(reads.progress().investigated, 1);
+  const pause = reads.pause()!;
+  assert.ok(reads.resumePaused(pause));
+  assert.equal(reads.report().reviewUnavailable, true);
+  assert.ok(allow("SOCIAL"));
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  assert.deepEqual(reviews, [{ status: "MATCH", count: 1 }, { status: "MATCH", count: 2 }]);
+  assert.equal(reads.report().reviewUnavailable, false);
+  assert.equal(reads.progress().investigated, 2);
+  assert.deepEqual(sent().map(call => call.site), ["VIDEO", "SOCIAL"]);
+});
+
+test("an in-flight aggregate review ends on withdrawal of either contributing grant", async t => {
+  const started = deferred();
+  let cancelled = false;
+  const { reads, allow, clues, perform } = await open(t, {
+    addresses: [urls[0], urls[2]],
+    review: async (_, signal) => {
+      signal.addEventListener("abort", () => { cancelled = true; });
+      started.release();
+      return new Promise<void>(() => {});
+    },
+  });
+  assert.ok(allow("VIDEO") && allow("SOCIAL"));
+  await perform(clues("VIDEO")[0]);
+  const current = perform(clues("SOCIAL")[0]);
+  await started.ready;
+  reads.withdraw("VIDEO");
+  assert.equal((await current).state, "MATCH");
+  assert.ok(cancelled);
+  assert.equal(reads.report().reviewUnavailable, false);
+  assert.equal(reads.progress().investigated, 1);
+});
+
 test("an unresponsive final model call cannot consume the whole remaining preview budget", async t => {
   const config = localLimits();
   config.limits.seconds = 2;
@@ -1995,8 +2145,234 @@ test("an unresponsive final model call cannot consume the whole remaining previe
     review: async () => new Promise<void>(() => {}),
   });
   assert.ok(allow("VIDEO"));
-  assert.deepEqual(await perform(clues("VIDEO")[0]), { state: "HOLD", plannerFailed: true });
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.equal(reads.report().reviewUnavailable, true);
   assert.equal(sent().length, 1);
   assert.equal(reads.progress().investigated, 1);
   assert.equal(await reads.reportContext("VIDEO", new AbortController().signal, async () => "ok"), "ok");
+});
+
+const pinnedViewExpiry = () => {
+  const expiresAt = Date.now() + 60_000;
+  return (site: Site) => ({ site, origin: siteOrigin(site), view: "view_" + "s".repeat(43), expiresAt });
+};
+
+test("after a paused in-flight request becomes uncertain only another site's still-paused grant survives withdrawal", async t => {
+  const waiting = deferred(), release = deferred();
+  const { reads, sent, allow, clues, perform } = await open(t, {
+    intercept: async (call, send) => {
+      if (call.site === "SOCIAL" && call.phase === "tools/call") {
+        waiting.release(); await release.ready; throw Error("connection lost");
+      }
+      return send();
+    },
+  });
+  assert.ok(allow("SOCIAL") && allow("VIDEO"));
+  const operation = perform(clues("SOCIAL")[0]);
+  await waiting.ready;
+  const original = reads.pause()!;
+  release.release();
+  await operation;
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.paused(), undefined);
+  assert.equal(reads.resumePaused(original), false);
+  assert.equal((await perform(clues("VIDEO")[0])).state, "STOP");
+  reads.withdraw("SOCIAL");
+  assert.equal(reads.progress().state, "PAUSED");
+  assert.ok(reads.resumePaused(reads.paused()!));
+  assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
+  assert.equal(sent().length, 2);
+});
+
+for (const fault of [401, 403, 410, "transport", "unknown"] as const) {
+  test("the video length refresh handles a rejected or ambiguous reply: " + fault, async t => {
+    let second = false;
+    const { reads, desk, allow, perform, sent, clues } = await open(t, {
+      demoView: pinnedViewExpiry(),
+      intercept: async (call, send) => {
+        if (second && call.site === "VIDEO" && call.phase === "tools/call") {
+          if (fault === "transport") throw Error("no reply");
+          if (fault === "unknown") return received(video + "/mcp", {
+            id: call.body!.id, jsonrpc: "2.0", result: { isError: false, structuredContent: { code: "unexpected" } },
+          });
+          return received(video + "/mcp", {}, fault);
+        }
+        return send();
+      },
+    });
+    assert.ok(allow("VIDEO") && allow("SOCIAL"));
+    const first = await perform(clues("VIDEO")[0]);
+    assert.ok("rows" in first && first.rows);
+    second = true;
+    const ref = first.rows[0].candidate;
+    assert.equal(await reads.refreshVideo(ref, new AbortController().signal), false);
+    if (typeof fault === "number") {
+      assert.equal(desk.access("VIDEO"), undefined);
+      assert.equal(desk.candidate(ref), undefined);
+      assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+      assert.equal(sent().length, 3);
+    } else {
+      assert.equal(reads.progress().state, "HOLD");
+      assert.equal(await reads.refreshVideo(ref, new AbortController().signal), false);
+      assert.equal((await perform(clues("SOCIAL")[0])).state, "STOP");
+      assert.equal(sent().length, 2);
+    }
+  });
+}
+
+test("executor-owned pagination advances to the other approved catalog when the first view is rejected", async t => {
+  const { reads, desk, sent } = await open(t, {
+    addresses: [], demoView: pinnedViewExpiry(),
+    intercept: (call, send) => call.site === "SOCIAL" && call.phase === "tools/call"
+      ? Promise.resolve(received(social + "/mcp", {}, 410)) : send(),
+  });
+  assert.ok(reads.approve("SOCIAL", social, explore) && reads.approve("VIDEO", video, explore));
+  assert.equal((await reads.step(async () => assert.fail("no planner needed"))).state, "REPLAN");
+  assert.equal(desk.access("SOCIAL"), undefined);
+  assert.equal((await reads.step()).state, "MATCH");
+  assert.deepEqual(sent().map(x => x.site), ["SOCIAL", "VIDEO"]);
+});
+
+test("a candidate follow-up which receives a higher version cannot grant itself another attempt", async t => {
+  let version = 0;
+  const { reads, desk, allow, sent, perform, candidate, clues } = await open(t, {
+    intercept: async (call, send) => {
+      const result = await send();
+      if (call.phase !== "tools/call") return result;
+      const data = await result.json();
+      data.result.structuredContent.posts[0].version = ++version;
+      return received(result.url, data);
+    },
+  });
+  assert.ok(allow("VIDEO"));
+  const first = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in first && first.rows);
+  const ref = first.rows[0].candidate;
+  assert.equal((await perform(candidate(ref))).state, "MATCH");
+  assert.equal(desk.candidate(ref)?.version, 2);
+  assert.equal(reads.request(candidate(ref)), undefined);
+  assert.equal(sent().length, 2);
+});
+
+test("a newer list-only version of a URL allows one explicit linked recheck without duplicate gaps", async t => {
+  let version = 1;
+  const { reads, clues, desk, sent } = await open(t, {
+    addresses: [video + "/VIDEO/51"],
+    intercept: async (call, send) => {
+      const result = await send();
+      if (call.phase !== "tools/call") return result;
+      const data = await result.json();
+      if (call.body!.params.name === "list_public_posts") version = 2;
+      for (const p of data.result.structuredContent.posts) if (p.postId === "51") p.version = version;
+      return received(result.url, data);
+    },
+  });
+  assert.ok(reads.approve("VIDEO", video, explore));
+  const handle = reads.request(clues("VIDEO")[0])!;
+  const original = await reads.run(handle);
+  assert.ok("rows" in original && original.rows);
+  const ref = original.rows[0].candidate;
+  assert.equal((await reads.list("VIDEO")).state, "MATCH");
+  assert.equal(desk.candidate(ref)?.version, 2);
+  assert.equal(reads.report().evidence, 0);
+  const recheck = reads.recheck(handle);
+  assert.ok(recheck);
+  assert.equal(recheck.requestId, handle.requestId);
+  assert.equal((await reads.run(recheck)).state, "MATCH");
+  assert.equal(reads.recheck(handle), undefined);
+  assert.equal(reads.progress().unchecked.filter(x => x.reason === "CHANGED").length, 0);
+  assert.equal(reads.report().evidence, 1);
+  assert.equal(sent().length, 3);
+});
+
+for (const bad of ["expired", "malformed"]) test("a rejected view does not reset a completed investigation: " + bad, async t => {
+  const view = pinnedViewExpiry();
+  const { reads, allow, clues, sent, desk } = await open(t, {
+    demoView: site => site === "VIDEO" ? view(site) : { ...view(site),
+      ...(bad === "expired" ? { expiresAt: Date.now() - 1 } : { view: "incorrect" }) },
+  });
+  assert.ok(allow("VIDEO"));
+  const [first, other] = clues("VIDEO");
+  assert.equal((await reads.step(async () => first)).state, "MATCH");
+  assert.equal((await reads.step(async () => ({ finish: true }))).state, "HOLD");
+  assert.equal(allow("SOCIAL"), false);
+  assert.equal(desk.access("SOCIAL"), undefined);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(reads.request(other), undefined);
+  assert.equal(sent().length, 1);
+});
+
+test("a stale middle row stops only its catalog, and an independent catalog can continue", async t => {
+  const { reads, sent, desk, clues, perform } = await open(t, {
+    addresses: [video + "/VIDEO/51"],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.site !== "VIDEO" || call.phase !== "tools/call") return response;
+      const data = await response.json();
+      const posts = data.result.structuredContent.posts;
+      if (call.body!.params.name === "get_post_public") posts[0].version = 2;
+      else {
+        const index = posts.findIndex((p: { postId: string }) => p.postId === "51");
+        assert.ok(index >= 0);
+        [posts[index], posts[1]] = [posts[1], posts[index]];
+      }
+      return received(response.url, data);
+    },
+  });
+  assert.ok(reads.approve("VIDEO", video, explore) && reads.approve("SOCIAL", social, explore));
+  const first = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in first && first.rows);
+  assert.equal((await reads.step()).state, "REPLAN");
+  assert.equal(reads.view().publicRefs.length, 1);
+  assert.equal(desk.candidate(first.rows[0].candidate)?.version, 2);
+  assert.equal(reads.nextList(), "SOCIAL");
+  assert.equal((await reads.step()).state, "MATCH");
+  assert.deepEqual(sent().map(x => x.site), ["VIDEO", "VIDEO", "SOCIAL"]);
+});
+
+test("independent publication of a new version allows one more bound candidate lookup", async t => {
+  let version = 1;
+  const { reads, sent, clues, perform, candidate } = await open(t, {
+    addresses: [video + "/VIDEO/51"],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.phase !== "tools/call") return response;
+      const data = await response.json();
+      for (const row of data.result.structuredContent.posts) if (row.postId === "51") row.version = version;
+      return received(response.url, data);
+    },
+  });
+  assert.ok(reads.approve("VIDEO", video, explore));
+  const result = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in result && result.rows);
+  const ref = result.rows[0].candidate;
+  version = 2;
+  assert.equal((await perform(candidate(ref))).state, "MATCH");
+  assert.equal(reads.request(candidate(ref)), undefined);
+  version = 3;
+  assert.equal((await reads.list("VIDEO")).state, "MATCH");
+  assert.equal((await perform(candidate(ref))).state, "MATCH");
+  assert.equal(reads.request(candidate(ref)), undefined);
+  assert.equal(sent().length, 4);
+});
+
+test("a rate-limited length check stops that site only, including after a settings change", async t => {
+  let limited = false;
+  const { reads, allow, sent, clues, perform } = await open(t, {
+    intercept: async (call, send) => limited && call.site === "VIDEO" && call.phase === "tools/call"
+      ? received(video + "/mcp", {}, 429) : send(),
+  });
+  assert.ok(allow("VIDEO") && allow("SOCIAL"));
+  const result = await perform(clues("VIDEO")[0]);
+  assert.ok("rows" in result && result.rows);
+  const ref = result.rows[0].candidate;
+  limited = true;
+  assert.equal(await reads.refreshVideo(ref, new AbortController().signal), false);
+  assert.equal(await reads.refreshVideo(ref, new AbortController().signal), false);
+  assert.match(reads.report().warnings[0].message, /limited/);
+  assert.equal((await perform(clues("SOCIAL")[0])).state, "MATCH");
+  reads.changeSettings();
+  assert.ok(allow("VIDEO"));
+  assert.equal(reads.view().clues.some(x => x.site === "VIDEO"), false);
+  assert.equal(sent().length, 3);
 });

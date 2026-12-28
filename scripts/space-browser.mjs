@@ -245,6 +245,7 @@ export async function checkConnectionControls(context, sites) {
   try {
     await p.goto(sites.DESK.origin);
     await p.locator("#start-intake").click();
+    await p.click("#private-entry");
     assert.ok(await p.locator("#demo-end").evaluate(el =>
       Number.isFinite(Date.parse(el.dateTime)) && el.textContent.length > 0));
     await p.selectOption("[name=subject]","SELF_ADULT");

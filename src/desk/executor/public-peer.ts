@@ -8,6 +8,12 @@ import { pageRejected, pageRequest, pageTool, pageSchemaMatches } from "../../pl
 export type DemoView = Readonly<{ site: Site; origin: string; view: string; expiresAt: number }>;
 export type DemoViewReader = (site: Site) => DemoView | undefined;
 
+export function validDemoView(value: DemoView | undefined, site: Site, origin: string): value is DemoView {
+  return !!value && value.site === site && value.origin === origin &&
+    Number.isSafeInteger(value.expiresAt) && value.expiresAt > Date.now() &&
+    typeof value.view === "string" && /^view_[A-Za-z0-9_-]{43}$/.test(value.view);
+}
+
 export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | "PAGE_REJECTED" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
@@ -196,10 +202,8 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   function authorizedView() {
     if (!demoView) return true;
     const live = demoView(site);
-    return !!live && !!pinned && live.site === site && live.origin === origin &&
-      live.view === pinned.view && live.expiresAt === pinned.expiresAt &&
-      Number.isSafeInteger(live.expiresAt) && live.expiresAt > Date.now() &&
-      typeof live.view === "string" && /^view_[A-Za-z0-9_-]{43}$/.test(live.view);
+    return !!pinned && validDemoView(live, site, origin) &&
+      live.view === pinned.view && live.expiresAt === pinned.expiresAt;
   }
 
   function check() {
@@ -312,7 +316,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
     return value;
   }
 
-  return { delegate, connect, accepts, call, completed: () => phases.slice(0, completed),
+  return { delegate, connect, accepts, call, authorizedView, completed: () => phases.slice(0, completed),
     callsToResult: () => phases.length - completed + 1,
     supports: (name: Tool) => available === undefined || available.includes(name),
     next: (): Setup | "tools/call" => phases[completed] ?? "tools/call",

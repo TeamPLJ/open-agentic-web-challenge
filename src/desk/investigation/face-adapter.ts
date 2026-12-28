@@ -1,3 +1,4 @@
+import type { Quality } from "../../platform/compare/contracts.ts";
 import { isExactText } from "../eligibility/check-eligibility.ts";
 import { expireAt } from "./checks.ts";
 import { usable, type DeviceModule, type LocalScope, type Progress, type Receipt } from "./device.ts";
@@ -10,7 +11,7 @@ type Status = { case_id: string; from_records: number; expires_in: number; expir
 /** K02 owns pixels, template and thresholds. There is no submission or copy operation here. */
 export type FaceCore = {
   approved(): { ready: boolean; faceValidation: boolean; modelVersion: string; installed: string };
-  loadModel(name: FaceModel, bytes: ArrayBuffer): Promise<void>;
+  loadModel(name: FaceModel, bytes: ArrayBuffer, signal: AbortSignal): Promise<void>;
   createCase(options: { consent: true }, signal: AbortSignal): Promise<{ case_id: string; ttl_sec: number }>;
   intake(cid: string, photo: Blob, name: string, mode: "face", signal: AbortSignal): Promise<{
     accepted: boolean; faces: number; original_destroyed: boolean; record_id: string;
@@ -89,7 +90,7 @@ export function faceAdapter(core: FaceCore, prepare = preparePublicModels) {
       await prepare({ purpose: "FACE_PAST", ready: true, modelVersion, installed: modelVersion, signal, current: live },
         async (name, bytes) => {
           if (!live() || name === "sscd") throw Error();
-          await core.loadModel(name, bytes);
+          await core.loadModel(name, bytes, signal);
           loaded.add(name);
         });
       if (!live() || loaded.size !== 3) throw Error();
@@ -148,7 +149,7 @@ export function faceAdapter(core: FaceCore, prepare = preparePublicModels) {
   return { prepareFaces, current, destroy,
     compare: async () => { throw Error("Processed image required"); },
     photos: {
-      async compareFaces(bytes, receipt, signal) {
+      async compareFaces(bytes, receipt, signal, quality?: Quality): Promise<ImageResult> {
         const { scope } = receipt;
         const entry = lookup(scope);
         const valid = () => {
@@ -165,6 +166,12 @@ export function faceAdapter(core: FaceCore, prepare = preparePublicModels) {
             if (comparing && valid()) entry.progress?.("RECHECK");
           });
           if (!valid()) throw Error("Reference expired");
+          // Only the two-size platform reader can act on a quality retry.
+          // Preserve the original comparison contract for single-image consumers.
+          if (quality === undefined && result.retry) {
+            const { retry, ...comparison } = result;
+            return comparison;
+          }
           return result;
         } finally { comparing = false; }
       },

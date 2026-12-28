@@ -8,7 +8,7 @@ export type ImageResult = Comparison & {
   crossChecked?: boolean; human_review?: boolean;
   retry?: "SMALL_FACE" | "LOW_QUALITY";
 };
-type Compare = (bytes: Uint8Array, receipt: Receipt, signal: AbortSignal) => Promise<ImageResult>;
+type Compare = (bytes: Uint8Array, receipt: Receipt, signal: AbortSignal, quality?: Quality) => Promise<ImageResult>;
 export type PhotoModule = {
   compareCopy?: Compare;
   compareFaces?: Compare;
@@ -22,7 +22,7 @@ export type Finding = { missing?: "SSCD" } & (
 export type Verified = { finding: Finding; same: boolean };
 export type Ticket = { ticket: string; expiresAt: number };
 export type Work = {
-  quality: Quality; permission?: Ticket; completed?: Verified; expired?: boolean;
+  quality: Quality; pendingReview?: boolean; permission?: Ticket; completed?: Verified; expired?: boolean;
 };
 export type PhotoInput = {
   row: Row; receipt: Receipt; signal: AbortSignal; engine: PhotoModule; current: () => boolean; work: Work;
@@ -32,6 +32,7 @@ export type ReceivePhoto = (input: PhotoInput) => Promise<Verified | "PAUSED">;
 export function discardWork(work: Work) {
   work.permission = undefined;
   work.completed = undefined;
+  work.pendingReview = undefined;
 }
 export function nextPhoto(work: Work) {
   if (work.completed) return "verify post";
