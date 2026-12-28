@@ -86,7 +86,7 @@ export class CaseVault {
   get(cid) {
     this.purgeExpired();
     const c = this.cases.get(cid);
-    if (!c) throw new Error("사건이 없거나 파기되었습니다");
+    if (!c) throw new Error("접수 내용이 없거나 이미 지워졌습니다");
     return c;
   }
   async _enc(c, cid, plain) {
@@ -170,7 +170,7 @@ export class CaseVault {
   info(cid) {
     const c = this.get(cid);
     return {
-      case_id: cid, algorithm: "AES-256-GCM (사건별 키 · 꺼낼 수 없는 키)", where: "이 브라우저 탭의 메모리",
+      case_id: cid, algorithm: "AES-256-GCM (이번 접수에만 쓰는 키 · 꺼낼 수 없는 키)", where: "이 브라우저 탭의 메모리",
       expires_in: Math.max(0, Math.round((c.expires - Date.now()) / 1000)),
       records: c.records.map(r => ({ id: r.id, cipher_bytes: r.ct.byteLength, cipher_preview_hex: hex(r.ct.subarray(0, 16)), sscd: r.dimC > 0, tiles: r.dimC / 512 })),
       template: c.template ? { from_records: c.template.n, dims: [c.template.dimA, c.template.dimB], cipher_bytes: c.template.ct.byteLength,

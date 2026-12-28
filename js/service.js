@@ -48,7 +48,7 @@ export async function health() {
 export async function createCase({ consent }) {
   if (consent !== true) throw new Error("얼굴 특징값(민감정보) 처리 동의가 필요합니다");
   const cid = await vault.create();
-  await log.append(cid, "사건 생성", { "동의": "확인함", "보관 시간": `${CASE_TTL_SEC / 60}분` });
+  await log.append(cid, "시작", { "동의": "확인함", "보관 시간": `${CASE_TTL_SEC / 60}분` });
   return { case_id: cid, ttl_sec: CASE_TTL_SEC };
 }
 
@@ -158,7 +158,7 @@ export const verifyLog = cid => log.verify(cid);
 export async function destroy(cid, reason = "사용자 요청") {
   for (const [jid, j] of jobs) if (j.case === cid) { j.cancel = true; j.ctrl.abort(); jobs.delete(jid); }   // 일괄 대조 결과도 함께 삭제
   const n = vault.destroy(cid);
-  if (n !== null) await log.append(cid, "특징값 파기", { "사유": reason, "삭제한 암호문": n, "사건 키": "삭제" });
+  if (n !== null) await log.append(cid, "특징값 파기", { "사유": reason, "삭제한 암호문": n, "암호 키": "삭제" });
   return { destroyed: n !== null };
 }
 

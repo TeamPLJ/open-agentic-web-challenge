@@ -84,9 +84,9 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 </div>
 <div class="box" id="modelBox"><h2 style="font-size:17px">모델 준비 <span class="muted" style="font-weight:400">— 이 브라우저에서 직접 실행 (onnxruntime-web)</span></h2>
 <div id="modelList" class="mlist"></div>
-<div class="row"><label class="filebtn">모델 파일 고르기 (.onnx 3~4개)<input type="file" id="modelFiles" accept=".onnx" multiple hidden></label>
-<label class="muted" style="font-size:13px"><input type="checkbox" id="modelSave" checked> 이 브라우저에 저장해 다음에 다시 고르지 않기</label>
-<button class="ghost" id="modelClear" style="padding:6px 12px;font-size:13px">저장한 모델 지우기</button></div>
+<div id="modelPick" hidden><div class="row"><label class="filebtn">모델 파일 모두 고르기 (.onnx 4개)<input type="file" id="modelFiles" accept=".onnx" multiple hidden></label>
+<label class="muted" style="font-size:13px"><input type="checkbox" id="modelSave" checked> 이 브라우저에 저장해 다음에 다시 고르지 않기</label></div></div>
+<div id="modelSaved" hidden><button class="ghost" id="modelClear" style="padding:6px 12px;font-size:13px">이 브라우저에 저장한 모델 지우기</button></div>
 <div id="health" class="muted">모델을 찾는 중…</div>
 <div id="agentInfo" class="muted" style="margin-top:4px"></div>
 <div id="agentAsk" class="agentask" hidden></div></div>
@@ -96,7 +96,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <div class="flow"><span>동의 확인</span><i>→</i><span>품질 확인</span><i>→</i><span>메타데이터 제거</span><i>→</i><span>특징값·지문 생성</span><i>→</i><span>원본 파기</span></div>
 <h3>① 동의 확인</h3>
 <div class="row"><label><input type="checkbox" id="consent"> 본인 얼굴 사진으로 얼굴 특징값(민감정보)을 만들고 대조하는 데 동의합니다</label>
-<button id="startBtn">사건 시작</button><span id="caseMsg" class="muted"></span></div>
+<button id="startBtn">시작</button><span id="caseMsg" class="muted"></span></div>
 <h3>② 본인 사진 접수</h3>
 <p class="muted">본인 얼굴만 나온 사진 2장 이상 (예: 한 사람의 정면 · 사선 −45° · 사선 +45°). 사진은 어디에도 올라가거나 저장되지 않습니다.</p>
 <div class="row" role="radiogroup" aria-label="사진의 쓰임"><label><input type="radio" name="role" value="face" checked> <b>얼굴을 알려 주는 사진</b> <span class="muted">— 새로 찍은 정면·사선 사진 (빠름)</span></label>
@@ -116,7 +116,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 
 <!-- 03 -->
 <div class="box" id="s3" hidden><h2><span class="stage">03</span>식별 레코드</h2>
-<p class="muted">사진마다 만든 임베딩·지문은 이미 <b>사건별 키로 암호화한 레코드</b>로 이 탭의 메모리에 들어가 있습니다. 이 레코드들을 평균 내 본인 <b>템플릿</b>을 만들고, 모든 처리는 위·변조를 막는 기록으로 남깁니다.</p>
+<p class="muted">사진마다 만든 임베딩·지문은 이미 <b>이번 접수에만 쓰는 키로 암호화한 레코드</b>로 이 탭의 메모리에 들어가 있습니다. 이 레코드들을 평균 내 본인 <b>템플릿</b>을 만들고, 모든 처리는 위·변조를 막는 기록으로 남깁니다.</p>
 <div class="row"><button id="recordBtn">식별 레코드 만들기</button><span id="recordMsg" class="muted"></span></div>
 <div id="tplView" class="tplview" hidden>
   <div class="tplsrc"><div id="tplFaces" class="tplfaces"></div><div class="arrow">→ 평균 →</div>
@@ -124,7 +124,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
   <p class="muted" style="margin:8px 0 0">실제 템플릿은 사진의 평균이 아니라 <b>임베딩 숫자들의 평균</b>입니다 (아래 색 띠).</p>
   <div id="tplBars"></div>
 </div>
-<div class="vault"><b>보관된 모습</b> <span class="muted">(보관소에 직접 물어본 결과 · 키는 꺼낼 수 없는 키라 화면에 나오지 않음)</span><pre id="vaultInfo">아직 사건이 없습니다</pre></div>
+<div class="vault"><b>보관된 모습</b> <span class="muted">(보관소에 직접 물어본 결과 · 키는 꺼낼 수 없는 키라 화면에 나오지 않음)</span><pre id="vaultInfo">아직 시작하지 않았습니다</pre></div>
 
 <h3>위·변조 방지 기록 <span class="muted" style="font-weight:400">(SHA-256 해시 체인 + <span id="sigAlg">Ed25519</span> 서명)</span></h3>
 <p class="muted">기록마다 앞 기록의 해시를 이어 붙이고 이 탭에서 만든 서명 키로 서명합니다. 얼굴 사진·임베딩은 기록에 들어가지 않고, 특징값을 파기해도 기록은 남습니다.</p>
@@ -133,7 +133,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 
 <h3>시연 종료</h3>
 <div class="row"><button class="danger" id="destroyBtn" disabled>특징값 파기</button>
-<span class="muted">암호화된 레코드·템플릿과 사건 키를 지우고, 화면의 얼굴·임베딩도 지웁니다. 새로고침하거나 창을 닫아도 자동으로 파기됩니다.</span></div>
+<span class="muted">암호화된 레코드·템플릿과 암호 키를 지우고, 화면의 얼굴·임베딩도 지웁니다. 새로고침하거나 창을 닫아도 자동으로 파기됩니다.</span></div>
 <div id="destroyMsg" class="muted"></div></div>
 
 <!-- 04 미리보기 -->
@@ -158,7 +158,7 @@ footer{color:#43596c;font-size:14px;border-top:1px solid #ccd6df;margin-top:24px
 <!-- 실험 분석 -->
 <div class="box" id="s5"><h2><span class="stage">분석</span>실험 분석 · 등록 방식 비교</h2>
 <p class="muted">데이터셋의 모든 이미지를 한 번씩 임베딩한 뒤, 각도 사진이 모두 있는 사람마다 <b>등록 방식</b>을 바꿔 가며 같은 데이터로 검색합니다.
-사건과 상관없이 돌아가며, 결과에는 점수와 이름표만 남고 임베딩은 끝나면 버립니다.</p>
+접수한 사진과 상관없이 돌아가며, 결과에는 점수와 이름표만 남고 임베딩은 끝나면 버립니다.</p>
 <div class="row"><input type="url" id="expUrl" value="https://github.com/TeamPLJ/open-agentic-web-challenge/wiki/%EC%96%BC%EA%B5%B4-%EC%9E%84%EB%B2%A0%EB%94%A9-%ED%85%8C%EC%8A%A4%ED%8A%B8%EC%9A%A9-%EB%8D%B0%EC%9D%B4%ED%84%B0%EC%85%8B"
  style="flex:1;min-width:420px;padding:9px 11px;font:14px system-ui;border:1px solid #c9d6e0;border-radius:8px">
 <button id="expBtn">실험 실행</button><button class="ghost" id="expSave" hidden>결과 JSON 저장</button></div>
@@ -222,19 +222,21 @@ async function api(url, opt = {}) {
 }
 
 // ---------------- 모델 준비 (서버 없음: 저장한 사본 → 사이트의 models 폴더 → 내가 고른 파일)
-const mb = n => n ? (n / 1048576).toFixed(0) + "MB" : "";
 models.onStatus(st => {
-  $("modelList").innerHTML = Object.values(st).map(v => `<span>${esc(v.label)}${v.file ? ` <span class="muted">· ${esc(v.file)} ${mb(v.bytes)}</span>` : ""}</span>
+  $("modelList").innerHTML = Object.values(st).map(v => `<span>${esc(v.label)}</span>
     <span class="st ${v.loaded ? "pass" : (v.error ? "fail" : "warn")}">${v.loaded ? "✓ 준비됨" : (v.error ? "✗ " + esc(v.error) : (v.loading ? "… 불러오는 중" : (v.optional ? "– 없음 (없으면 PDQ 지문만 씀)" : "… 없음")))}</span>`).join("");
   showHealth();
 });
+let autoDone = false;   // 자동으로 불러오기를 끝까지 해 봤는가
 async function showHealth() {
   const h = await api("/api/health"); TH = {auraface: h.th_auraface, sface: h.th_sface, sface_sure: h.th_sface_sure, sscd: h.th_sscd};
   const sscdOn = h.models.sscd && h.models.sscd.loaded, sscdWait = h.models.sscd && h.models.sscd.loading;
   $("sigAlg").textContent = h.sign_algorithm;
-  $("health").textContent = (h.ok ? `✓ 필수 모델 3개 준비됨${sscdOn ? " + SSCD 사본 지문" : (sscdWait ? " (SSCD 사본 지문 불러오는 중…)" : " (SSCD 없이 PDQ 지문만 씀)")} — 아래 01부터 진행하세요` : "모델 파일 3개(YuNet · AuraFace · SFace)를 불러와야 시작할 수 있습니다 (SSCD 는 선택)") +
-    ` · 04 판정 임계값 AuraFace ${TH.auraface} / SFace ${TH.sface} (후보는 ${TH.sface_sure} 이상)` + (h.th_provisional ? " (임시값)" : "") + (sscdOn ? ` · 사본 SSCD ${TH.sscd}` : "") +
-    ` · 기록 서명 공개키 ${h.sign_public_key.slice(0, 16)}…`;
+  $("health").textContent = (h.ok ? `✓ 필수 모델 3개 준비됨${sscdOn ? " + SSCD 사본 지문" : (sscdWait ? " (SSCD 사본 지문 불러오는 중…)" : " (SSCD 없이 PDQ 지문만 씀)")} — 아래 01부터 진행하세요` : (autoDone ? "⚠ 모델을 자동으로 불러오지 못했습니다. 받아 둔 모델 파일 4개를 모두 골라 주세요" : "모델을 불러오는 중입니다. 잠시만 기다려 주세요…"));
+  // 파일 고르기는 자동으로 못 불러온 모델이 있을 때만, 지우기는 저장해 둔 사본이 있을 때만 보임
+  const ms = Object.values(h.models);
+  $("modelPick").hidden = !autoDone || ms.every(m => m.loaded);
+  $("modelSaved").hidden = !ms.some(m => m.from === "이 브라우저에 저장된 사본" || m.from === "내 컴퓨터에서 고른 파일");
 }
 $("modelFiles").onchange = async () => {
   const files = [...$("modelFiles").files]; if (!files.length) return;
@@ -245,16 +247,16 @@ $("modelFiles").onchange = async () => {
   $("modelFiles").value = "";
 };
 $("modelClear").onclick = async () => { await models.clearSaved(); $("health").textContent = "이 브라우저에 저장한 모델 사본을 지웠습니다 (지금 불러온 모델은 탭을 닫을 때까지 그대로 씁니다)"; };
-models.autoLoad().then(showHealth).catch(e => $("health").textContent = "⚠ " + e.message);
+models.autoLoad().then(() => { autoDone = true; return showHealth(); }).catch(e => { autoDone = true; $("modelPick").hidden = false; $("health").textContent = "⚠ " + e.message; });
 
-// ---------------- 01 동의 → 사건 시작
+// ---------------- 01 동의 → 시작
 $("startBtn").onclick = async () => {
   try {
     if (!$("consent").checked) throw new Error("동의에 체크해 주세요");
     if (caseId) return;
     const j = await api("/api/cases", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({consent: true})});
     caseId = j.case_id; consentWaiters.splice(0).forEach(w => w(caseId)); $("agentAsk").hidden = true;
-    $("caseMsg").innerHTML = `사건 번호 <b>${esc(caseId)}</b> · 보관 ${j.ttl_sec / 60}분`;
+    $("caseMsg").innerHTML = `접수 번호 <b>${esc(caseId)}</b> · 보관 ${j.ttl_sec / 60}분`;
     $("selfies").disabled = false; $("intakeBtn").disabled = false; $("startBtn").disabled = true; $("consent").disabled = true;
     $("destroyBtn").disabled = false; $("s3").hidden = false;
     refreshVault(); refreshLog();
@@ -381,7 +383,7 @@ async function refreshVault() {
     try {
       const v = await api(`/api/cases/${caseId}`);
       const mm = String(Math.floor(v.expires_in / 60)).padStart(2, "0"), ss = String(v.expires_in % 60).padStart(2, "0");
-      $("vaultInfo").textContent = `사건 번호   ${v.case_id}\n암호 방식   ${v.algorithm}\n보관 위치   ${v.where}\n` +
+      $("vaultInfo").textContent = `접수 번호   ${v.case_id}\n암호 방식   ${v.algorithm}\n보관 위치   ${v.where}\n` +
         (v.records.length ? v.records.map(r => `레코드 ${r.id}    ${r.cipher_bytes}바이트  ${r.cipher_preview_hex.match(/.{1,8}/g).join(" ")} …`).join("\n") : "레코드      없음") +
         (v.template ? `\n템플릿      ${v.template.cipher_bytes}바이트  ${v.template.cipher_preview_hex.slice(0, 48).match(/.{1,8}/g).join(" ")} … (레코드 ${v.template.from_records}개 평균)` : "") +
         `\n원본 사진   ${v.originals_pending ? `${v.originals_pending}장은 조각 지문을 다 만들면 바로 파기` : "보관 안 함 (파기함)"}\n자동 파기   ${mm}:${ss} 남음`;
@@ -416,7 +418,7 @@ $("verifyBtn").onclick = () => verify().catch(e => $("verifyMsg").textContent = 
 async function destroyAll(reasonText, already = false) {
   let msg = "";
   if (caseId) {
-    try { if (!already) await api(`/api/cases/${caseId}`, {method: "DELETE"}); msg = "암호화 레코드·템플릿·일괄 대조 결과와 사건 키를 삭제했습니다. "; }
+    try { if (!already) await api(`/api/cases/${caseId}`, {method: "DELETE"}); msg = "암호화 레코드·템플릿·일괄 대조 결과와 암호 키를 삭제했습니다. "; }
     catch (e) { msg = "파기 실패: " + e.message + " "; }
     try { await api(`/api/cases/${caseId}`); msg += "(확인: 아직 남아 있음!)"; }
     catch (e) { msg += `보관소에 다시 물어보니 '${e.message}'라고 답했습니다. `; }
@@ -441,7 +443,7 @@ window.addEventListener("pagehide", () => { if (caseId) api(`/api/cases/${caseId
 // ---------------- 04 미리보기
 $("previewBtn").onclick = async () => {
   const files = [...$("targets").files];
-  if (!caseId) { $("previewMsg").textContent = "⚠ 먼저 01에서 동의 → 사건 시작 → 본인 사진 접수를 하세요"; return; }
+  if (!caseId) { $("previewMsg").textContent = "⚠ 먼저 01에서 동의 → 시작 → 본인 사진 접수를 하세요"; return; }
   if (!recordDone) { $("previewMsg").textContent = "⚠ 먼저 03에서 '식별 레코드 만들기'를 누르세요 (템플릿이 있어야 비교할 수 있습니다)"; return; }
   if (!files.length) { $("previewMsg").textContent = "⚠ 비교할 사진을 골라 주세요"; return; }
   $("previewBtn").disabled = true; $("previewMsg").textContent = "비교 중…";
@@ -467,7 +469,7 @@ const BLABEL = {candidate: "후보", human_review: "사람 확인", no_match: "�
 let batch = {jid: null, items: [], next: 0, timer: null, filter: "all"};
 $("batchBtn").onclick = async () => {
   const url = $("batchUrl").value.trim();
-  if (!caseId) { $("batchProg").textContent = "⚠ 먼저 01에서 동의 → 사건 시작 → 본인 사진 접수를 하세요"; return; }
+  if (!caseId) { $("batchProg").textContent = "⚠ 먼저 01에서 동의 → 시작 → 본인 사진 접수를 하세요"; return; }
   if (!recordDone) { $("batchProg").textContent = "⚠ 먼저 03에서 '식별 레코드 만들기'를 누르세요"; return; }
   if (!url) { $("batchProg").textContent = "⚠ 주소를 넣어 주세요"; return; }
   try {
@@ -677,10 +679,10 @@ function drawScatter(faces) {
 // ---------------- 에이전트 도구 (WebMCP) — 화면과 같은 기능을 도구로 공개. 동의는 반드시 사람이 화면에서
 const consentWaiters = [];
 function requestConsent(purpose, signal) {
-  if (caseId) return Promise.resolve(caseId);   // 이미 사람이 동의해 시작한 사건이 있으면 그 사건을 씀
+  if (caseId) return Promise.resolve(caseId);   // 이미 사람이 동의해 시작했으면 그것을 씀
   $("agentAsk").hidden = false;
-  $("agentAsk").textContent = "에이전트가 새 사건을 시작하려고 합니다" + (purpose ? ` (이유: ${purpose})` : "") +
-    ". 진행하려면 아래 01에서 동의에 체크하고 '사건 시작'을 누르세요. 2분 안에 누르지 않으면 요청이 취소됩니다.";
+  $("agentAsk").textContent = "에이전트가 시작을 요청했습니다" + (purpose ? ` (이유: ${purpose})` : "") +
+    ". 진행하려면 아래 01에서 동의에 체크하고 '시작'을 누르세요. 2분 안에 누르지 않으면 요청이 취소됩니다.";
   $("s1").scrollIntoView({behavior: "smooth", block: "start"});
   return new Promise(resolve => {
     const done = v => { clearTimeout(t); const i = consentWaiters.indexOf(done); if (i >= 0) consentWaiters.splice(i, 1); $("agentAsk").hidden = true; resolve(v); };
@@ -706,9 +708,7 @@ const agentHooks = {
   onDestroy(cid) { if (cid === caseId) destroyAll("에이전트 요청", true); else refreshLog().catch(() => {}); },
 };
 registerTools(agentHooks).then(r => {
-  $("agentInfo").innerHTML = r.api
-    ? `에이전트 도구 ${r.registered}/${r.total}개 공개됨 (${r.api}) — <a href="schemas/tools.json" target="_blank">도구 정의 보기</a>`
-    : `이 브라우저는 WebMCP 를 아직 지원하지 않아 도구를 공개하지 못했습니다 (도구 ${r.total}개는 준비됨 · <a href="schemas/tools.json" target="_blank">정의 보기</a>). WebMCP 를 켠 Chrome 에서 열면 자동으로 공개됩니다.`;
+  $("agentInfo").textContent = "";   // 준비되면 따로 알리지 않고, 실패했을 때만 아래에서 알림
 }).catch(e => $("agentInfo").textContent = "⚠ 에이전트 도구 준비 실패: " + e.message);
 </script>
 </html>

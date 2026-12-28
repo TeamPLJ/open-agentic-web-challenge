@@ -88,7 +88,7 @@ function makeImpl(hooks) {
     },
     async face_case_create(input, { signal }) {
       if (!hooks.requestConsent) return { error: "이 화면에서는 동의를 받을 수 없습니다" };
-      const cid = await hooks.requestConsent(input.purpose || "", signal);   // 사람이 화면에서 동의하고 '사건 시작'을 눌러야 끝남
+      const cid = await hooks.requestConsent(input.purpose || "", signal);   // 사람이 화면에서 동의하고 '시작'을 눌러야 끝남
       if (!cid) return { error: "사람이 동의하지 않았거나 시간이 지났습니다" };
       return { case_id: cid, ttl_sec: svc.CASE_TTL_SEC };
     },
