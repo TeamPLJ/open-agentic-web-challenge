@@ -59,9 +59,10 @@ const scope: LocalScope = { caseId: "local", grant: "g", material: "selfies", ki
 const photos = () => [new Uint8Array([1]), new Uint8Array([2])];
 const live = () => new AbortController().signal;
 
-test("K02 · 시연과 같은 규칙으로 판정하고 기준과 똑같은 점수도 넘은 것으로 봄", () => {
+test("K02 · SFace 0.53 이상만 후보로 하고 기준과 똑같은 점수도 넘은 것으로 봄", () => {
   for (const [a, s, turned, expected] of [
-    [0.31, 0.40, false, "candidate"], [0.32, 0.52, false, "candidate"], [0.32, 0.53, true, "candidate"],
+    [0.31, 0.53, false, "candidate"], [0.32, 0.53, true, "candidate"], [0.32, 0.52, false, "human_review"],
+    [0.31, 0.40, false, "human_review"], [0.30, 0.53, true, "human_review"], [0.30, 0.53, false, "no_match"],
     [0.3099, 0.40, true, "human_review"], [0.3099, 0.40, false, "no_match"],
     [0.9, 0.3999, true, "no_match"], [0.1, 0.2, false, "no_match"]] as const)
     assert.equal(verdictOf(a, s, turned), expected, [a, s, turned].join());
@@ -73,6 +74,7 @@ test("K02 · 시연과 같은 규칙으로 판정하고 기준과 똑같은 점�
 
 test("K05-6 · 모델이나 임계값이 승인한 판본과 다르거나 승인 전이면 연결하지 않음", async () => {
   assert.equal(installed, release.modelVersion);
+  assert.ok(approvedDevice().installed("FACE_PAST"));
   assert.equal(approvedDevice({ ...release, validated: false }).installed("FACE_PAST"), undefined);
   assert.equal(approvedDevice({ modelVersion: "face-other", validated: true }).installed("FACE_PAST"), undefined);
   assert.ok(approvedDevice({ ...release, validated: true }).installed("FACE_PAST"));
@@ -89,8 +91,9 @@ test("K02 → K04 · 데스크 연결을 거친 등록과 대조", async () => {
   assert.equal(receipt.reference.from_records, 2);
   const compare = adapter.photos.compareFaces;
   for (const [faces, code, recheck] of [
-    [[face(0.4, 0.5)], "MATCH", false],
-    [[face(0.1, 0.1), face(0.4, 0.5)], "MATCH", false],
+    [[face(0.4, 0.55)], "MATCH", false],
+    [[face(0.4, 0.5)], "HOLD", false],
+    [[face(0.1, 0.1), face(0.4, 0.55)], "MATCH", false],
     [[face(0.1, 0.5, side)], "HOLD", false],
     [[face(0.1, 0.5)], "NO_MATCH", false],
     [[face(0.1, 0.3, side)], "NO_MATCH", true],
