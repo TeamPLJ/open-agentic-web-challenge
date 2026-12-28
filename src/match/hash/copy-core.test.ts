@@ -77,6 +77,7 @@ async function register(h: ReturnType<typeof harness>, sscd: boolean) {
 
 test("K05-6 · 모델이나 임계값이 승인한 판본과 다르거나 승인 전이면 연결하지 않음", () => {
   assert.equal(installed, release.modelVersion);
+  assert.ok(approvedDevice().installed("COPY"));
   const on = { ...release, validated: true };
   assert.ok(approvedDevice(face.release, on).installed("COPY"));
   assert.equal(approvedDevice(face.release, { ...release, validated: false }).installed("COPY"), undefined);

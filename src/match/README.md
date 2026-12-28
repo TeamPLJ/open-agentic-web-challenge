@@ -41,8 +41,7 @@ SSCD 모델을 불러오지 못하면 PDQ만 하고 `performed: ["pdq"]`로 알�
 
 `release.ts`의 `validated`가 `true`이고 모델과 임계값이 `modelVersion`과 같을 때만 연결됩니다. 연결하지 않은 쪽은 화면에 `module unavailable`로 나옵니다.
 
-- `face/release.ts`: 공모전 시연을 위해 2026-12-28에 켰습니다. 새 사람으로 하는 K05-3 최종 시험은 아직 남아 있습니다.
-- `hash/release.ts`: K05-4 최종 시험이 남아 있어 껐습니다.
+공모전 시연을 위해 2026-12-28에 둘 다 켰습니다. 새 사람으로 하는 K05-3(얼굴)과 새 사진으로 하는 K05-4(사본) 최종 시험은 아직 남아 있습니다.
 
 모델 파일은 저장소에 없습니다. 네 파일을 준비해 `npm run build` 뒤에 `npm run build:models -- <YuNet> <AuraFace> <SFace> <SSCD>`를 실행합니다. 계산 엔진 `onnxruntime-web` 1.22.0(MIT)은 빌드할 때 `ort` 폴더로 복사되고, 데스크와 같은 주소에서만 불러옵니다.
 

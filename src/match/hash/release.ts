@@ -5,8 +5,8 @@ import { threshold } from "./rule.ts";
 export const installed = ["copy", "pdq", threshold.pdq, models.sscd.id.slice(0, 8), threshold.sscd].join("-");
 
 /** 데스크에 연결하는 판본. validated 가 false 이거나 모델·임계값이 다르면 사본 대조가 연결되지 않습니다.
- * K05-4 최종 시험이 남아 있어 false 로 둡니다. */
+ * 2026-12-28 공모전 시연을 위해 켰습니다. 새 사진으로 하는 K05-4 최종 시험은 아직 남아 있습니다. */
 export const release = {
   modelVersion: "copy-pdq-30-c3c0732a-0.75",
-  validated: false,
+  validated: true,
 };
