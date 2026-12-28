@@ -84,7 +84,7 @@ function makeImpl(hooks) {
       const st = models.status();
       return { ready: models.ready(), runtime: "브라우저 (서버 없음 · onnxruntime-web)",
                models: Object.fromEntries(Object.entries(st).map(([k, v]) => [k, { label: v.label, loaded: v.loaded, optional: v.optional }])),
-               thresholds: { auraface: svc.TH.auraface, sface: svc.TH.sface, sscd: svc.TH.sscd } };
+               thresholds: { auraface: svc.TH.auraface, sface: svc.TH.sface, sface_sure: svc.TH.sface_sure, sscd: svc.TH.sscd } };
     },
     async face_case_create(input, { signal }) {
       if (!hooks.requestConsent) return { error: "이 화면에서는 동의를 받을 수 없습니다" };

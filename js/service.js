@@ -18,8 +18,9 @@ import * as models from "./models.js";
 // 2026-12-23: 퍼진 사진의 원본은 조각 15개의 지문을 만들고 테두리를 뗀 사진도 함께 비교 (임계값은 그대로). 67장에서 아무 데나 자른 사본을 찾은 비율:
 // 가로·세로 70% 남김 46 → 100% · 60% 1 → 99% · 50% 0 → 77%, 테두리를 붙인 사본 100%. 다른 사람 73,872쌍 중 0.75 이상 0쌍(최고 0.739)
 // 2026-12-24: 기준을 정할 때 쓰지 않은 31명(187장)으로 재니 타인 5,610건 중 47건이 후보로 잘못 올라감.
-// SFace 0.53 이상만 후보로 하면 47 → 0건이지만 본인 6건이 후보에서 사람 확인으로 옮겨져, 2026-12-28 에 그 규칙을 뺌
-export const TH = { auraface: 0.31, sface: 0.40, sscd: 0.75,
+// 그래서 두 모델이 기준을 넘어도 SFace 가 sface_sure(0.53) 이상일 때만 '후보'로 하고, 그 사이는 '사람 확인'으로 보냄.
+// 2026-12-28 에 한 번 뺐다가, 피해자 데스크(PR 202)와 판정이 같도록 다시 넣음
+export const TH = { auraface: 0.31, sface: 0.40, sface_sure: 0.53, sscd: 0.75,
   // 옆으로 돌린 얼굴 표시 (실험 5, 2026-12-22): 두 눈·두 입꼬리가 옆으로 벌어진 정도(평균)가 눈~입 거리의 0.5배 이하.
   // 등록하는 ±45° 는 빼고 ±90° 만 고르려는 기준: 67장에서 정면 쪽 35장은 0장, ±45° 16장은 4장, ±90° 16장은 15장 표시.
   // '다시 보기'는 옆으로 돌린 얼굴의 불일치 중 SFace 0.25 이상에만 붙임: 다른 사람 불일치 480건 중 130 → 24건.
@@ -40,7 +41,7 @@ export const verdictOf = (sa, sb, turned) => faceVerdict(sa, sb, TH, turned);
 
 export async function health() {
   await log.ready;
-  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_sscd: TH.sscd, th_provisional: TH_PROVISIONAL,
+  return { ok: models.ready(), models: models.status(), th_auraface: TH.auraface, th_sface: TH.sface, th_sface_sure: TH.sface_sure, th_sscd: TH.sscd, th_provisional: TH_PROVISIONAL,
            sign_public_key: log.publicHex, sign_algorithm: log.algName, runtime: "브라우저 (서버 없음)" };
 }
 
@@ -218,7 +219,8 @@ async function compareNow(cid, bytes, { withCrops = true }) {
     else if (sim !== null && sim >= TH.sscd) Object.assign(item, { verdict: "candidate", basis: "sscd", reason: `1차 지문: 접수한 사진을 잘라 내거나 크기·화질을 바꾼 사본 (SSCD 유사도 ${sim.toFixed(3)})` });
     else if (fl.length) Object.assign(item, { verdict: fl[0].verdict, basis: "face",
       reason: "2차 얼굴 대조" + (fl[0].verdict === "no_match" && fl.some(f => f.recheck) ? " · 옆으로 돌린 얼굴이라 놓쳤을 수 있음, 다시 보기"
-        : (fl[0].remeasured ? " · 옆얼굴을 여러 번 다시 재어 SFace 가 임계값을 넘음" : "")) });
+        : (fl[0].remeasured ? " · 옆얼굴을 여러 번 다시 재어 SFace 가 임계값을 넘음"
+        : (fl[0].verdict === "human_review" && fl[0].auraface >= TH.auraface && fl[0].sface >= TH.sface ? " · 두 모델 모두 닮았다고 하지만 확실하지 않음" : ""))) });
     else Object.assign(item, { verdict: "no_face", basis: "none", reason: "얼굴을 찾지 못함" });
     return item;
   } finally { img.data.fill(0); img = null; m.a.fill(0); m.b.fill(0); m.sscds.forEach(s => s.fill(0)); }
@@ -339,7 +341,7 @@ async function runExperiment(jid, url) {
       } catch (e) { if (job.cancel) throw e; skipped.push({ label, person, pose, reason: e.message }); }
       job.done = i + 1;
     }
-    const result = evaluate(items, TH.auraface, TH.sface, TH.turned);
+    const result = evaluate(items, TH.auraface, TH.sface, TH.turned, TH.sface_sure);
     result.copies = copies && copies.length > 1 ? evaluateCopies(copies, TH.sscd, PDQ_SAME) : null;
     Object.assign(result, { page: url, n_images: links.length, n_used: items.length, skipped,
                             images: items.map(it => ({ label: it.label, person: it.person, pose: it.pose })) });
