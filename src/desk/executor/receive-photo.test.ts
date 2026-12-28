@@ -168,6 +168,24 @@ async function scene(t: TestContext, options: Settings = {}) {
     expireScope: () => { local.scope.expiresAt = Date.now(); } };
 }
 
+test("a device clock behind or ahead of the site still uses a fresh ticket", async t => {
+  // A ticket from the future is a slow device clock. One already in the past is a fast clock.
+  for (const shift of [50, 60_000, -60_000]) await t.test(String(shift), async t => {
+    const { desk, counts, one, match, pictures } = await scene(t, { inspect: async (path, reply) => {
+      if (path !== "/compare/ticket") return reply;
+      const data = await reply.json();
+      const shifted = Response.json({ ...data, expiresAt: data.expiresAt + shift }, { headers: { "Cache-Control": "no-store" } });
+      Object.defineProperty(shifted, "url", { value: reply.url });
+      return shifted;
+    } });
+    const ref = await one();
+    desk.request("COPY", copy);
+    assert.equal(await match(ref), "MATCH");
+    assert.equal(counts.copy, 1);
+    assert.equal(pictures().length, 2);
+  });
+});
+
 test("a known local photo change discards the reply without stopping the other site", async t => {
   for (const mode of ["ticket", "image", "material", "stream", "uncertain"]) await t.test(mode, async t => {
     const { desk, q, match, counts, expireScope, replace } = await scene(t, { both: true, noLocation: true,

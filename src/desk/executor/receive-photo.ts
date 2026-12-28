@@ -46,15 +46,17 @@ async function readLimited(reply: Response, cap: number, signal: AbortSignal) {
   }
 }
 
-function parsePermission(bytes: Uint8Array, expires: number): Ticket {
+/** The site enforces its own ticket expiry. This device only counts from when it
+ * asked, so a slow or fast device clock does not reject or expire a fresh ticket. */
+function parsePermission(bytes: Uint8Array, expires: number, asked: number): Ticket {
   let data: unknown;
   try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
   catch { throw new PeerError("ERROR"); }
   finally { bytes.fill(0); }
   if (!exact(data, ["ticket", "expiresAt"]) || typeof data.ticket !== "string" ||
       !ticketPattern.test(data.ticket) || !positive(data.expiresAt) ||
-      data.expiresAt > Math.min(expires, Date.now() + ticketLifetime)) throw new PeerError("ERROR");
-  return { ticket: data.ticket, expiresAt: data.expiresAt };
+      data.expiresAt > expires) throw new PeerError("ERROR");
+  return { ticket: data.ticket, expiresAt: Math.min(expires, asked + ticketLifetime) };
 }
 
 /** The K03 receiver is the only image fetcher. Checkpoints hold at most a
@@ -152,8 +154,9 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       const { quality } = work;
       if (!ready()) return failure("HOLD");
       if (!work.permission) {
+        const asked = Date.now();
         const bytes = await remoteResult(request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality));
-        const permission = parsePermission(bytes, expires);
+        const permission = parsePermission(bytes, expires, asked);
         if (!ready()) return failure("HOLD");
         work.permission = permission;
       }
