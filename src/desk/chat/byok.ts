@@ -1,3 +1,4 @@
+import { supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
 import { sites } from "../../site-config.ts";
 import { completionsUrl, type ModelFailure, type ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 import { connectRouter } from "./connect-router.ts";
@@ -8,6 +9,7 @@ type Choice = Readonly<{
   provider: string;
   model: string;
   destination: string;
+  recipient?: string;
   origin: ProviderAddress["origin"];
 }>;
 
@@ -18,7 +20,7 @@ export function deskDestination(provider: string): string | undefined {
   if (!/^https:\/\/[^/]/i.test(provider) || /[?#%\p{C}]/u.test(provider)) return;
   try {
     const destination = completionsUrl(provider);
-    if (!destination) return;
+    if (!destination || !supportedEndpoint(destination)) return;
     const url = new URL(destination);
     const host = url.hostname.replace(/\.+$/, "");
     if (!host || reserved.has(host) || host === globalThis.location?.hostname ||
@@ -48,15 +50,15 @@ export function createByokChat(runAgent: RunAgent) {
     preview = pending = approved = address = failure = undefined;
   }
 
-  function review(provider: string, model: string, origin: Choice["origin"], entered = ""): Choice | undefined {
+  function review(provider: string, model: string, origin: Choice["origin"], entered = "", recipient?: string): Choice | undefined {
     invalidate();
     // Editing an already saved route immediately retires its key and requests.
     chat.retire();
     const destination = deskDestination(provider);
-    if (!destination || !model || /[\s\p{C}]/u.test(model)) return;
+    if (!destination || !model || !validRecipient(destination, model, recipient) || /[\s\p{C}]/u.test(model)) return;
     const token = entered.trim();
-    if (token && [provider, destination, model].some(value => value.includes(token))) return;
-    preview = Object.freeze({ provider, model, origin, destination });
+    if (token && [provider, destination, model, recipient ?? ""].some(value => value.includes(token))) return;
+    preview = Object.freeze({ provider, model, origin, destination, ...(recipient && { recipient }) });
     return preview;
   }
 
@@ -64,7 +66,7 @@ export function createByokChat(runAgent: RunAgent) {
     if (choice !== preview) return;
     const key = entered.trim();
     if (!choice || !/^[!-~]+$/.test(key) ||
-        [choice.provider, choice.destination, choice.model].some(value => value.includes(key))) {
+        [choice.provider, choice.destination, choice.model, choice.recipient ?? ""].some(value => value.includes(key))) {
       invalidate();
       const dropping = chat.saveKey("");
       chat.showState({ state: "SETUP" });
@@ -81,7 +83,7 @@ export function createByokChat(runAgent: RunAgent) {
     const view = chat.view();
     if (view.model?.route !== "BYOK" || !view.model.ready || !view.keyHeld) return false;
     approved = choice;
-    address = { origin: choice.origin, confirm: target => approved === choice && target === choice.destination };
+    address = { origin: choice.origin, recipient: choice.recipient, confirm: target => approved === choice && target === choice.destination };
     pending = undefined;
     return true;
   }
@@ -103,6 +105,7 @@ export function createByokChat(runAgent: RunAgent) {
     clear() { invalidate(); chat.clear(); },
     pendingChange() {
       const change = chat.pendingChange();
+      if (change && pending?.recipient) return { ...change, recipient: pending.recipient };
       if (!change || pending) return change;
       return { version: change.version, canConfirm: false };
     },

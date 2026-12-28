@@ -139,7 +139,7 @@ test("pause between pages retains the same live grant and cursor, with no extra 
   assert.equal((await reads.step()).state, "MATCH");
   assert.deepEqual(requests, [{ cursor: null, limit: 1 }, { cursor, limit: 1 }]);
   assert.equal(reads.report().used.agent, 0);
-  assert.equal(reads.report().limits.remote, 96);
+  assert.equal(reads.report().limits.remote, 1000);
 });
 
 for (const phase of ["/agent-manifest.json", "initialize", pageTool, "/compare/ticket", "/compare/image", "get_post_public"]) {

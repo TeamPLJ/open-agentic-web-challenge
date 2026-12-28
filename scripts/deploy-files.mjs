@@ -1,0 +1,160 @@
+import { createHash } from "node:crypto";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { isDeepStrictEqual } from "node:util";
+import { digest } from "../src/platform/compare/manifest.ts";
+import { partSize } from "../src/desk/investigation/model-versions.ts";
+import { verifyNotices } from "./deploy-notices.mjs";
+import { names, publicFiles, workers } from "./sites.ts";
+
+export const text = path => readFileSync(path, "utf8");
+export const sha = path => digest(readFileSync(path));
+
+import { platformPolicy } from "../src/platform/worker/transport.ts";
+export { platformPolicy };
+
+export function deskPolicy(html) {
+  const imports = html.match(/<script type="importmap">([^<]+)<\/script>/)?.[1];
+  if (!imports) throw Error("MISSING_IMPORT_MAP");
+  const hash = createHash("sha256").update(imports).digest("base64");
+  return {
+    "Cross-Origin-Opener-Policy":"same-origin-allow-popups",
+    "Content-Security-Policy":"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; " +
+      "form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https:; " +
+      "worker-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-" + hash + "'",
+  };
+}
+
+export function headers(name, sites, folder) {
+  const desk = name === "DESK";
+  const policy = desk ? deskPolicy(text(join(folder,"index.html"))) : platformPolicy(sites[name].origin);
+  return [
+    "/*", "  Referrer-Policy: no-referrer", "  X-Content-Type-Options: nosniff",
+    ...Object.entries(policy).map(([key,value]) => "  " + key + ": " + value),
+    ...["/", "/index.html"].flatMap(path => [path,"  Cache-Control: no-cache"]),
+    ...["/agent-manifest.json", "/" + name.toLowerCase() + ".network.json"].flatMap(path =>
+      [path, "  Access-Control-Allow-Origin: *","  Cache-Control: no-cache"]),
+    ...(desk ? ["/models/*","  Cache-Control: public, max-age=31536000, immutable"] : []), "",
+  ].join("\n");
+}
+
+export function configuration(name, sites, end, visible) {
+  const common = { name:workers[name], compatibility_date:"2026-01-15", workers_dev:true, preview_urls:false };
+  const assets = {directory:"./public", not_found_handling:"none"};
+  if (name === "DESK") return {...common, assets};
+  if (!visible.length || visible.some(file => !/^[a-z][a-z.-]*\.(?:css|mjs|json)$/.test(file)))
+    throw Error("INVALID_PUBLIC_ROUTE");
+  return {
+    ...common, main:"./worker.mjs", no_bundle:true, find_additional_modules:false,
+    compatibility_flags:["nodejs_compat"],
+    secrets:{required:["SPACE_SECRET"]},
+    vars:{SITE:name, SITE_ORIGIN:sites[name].origin, DESK_ORIGIN:sites.DESK.origin, DEMO_END_AT:end},
+    assets:{...assets, binding:"ASSETS", run_worker_first:["/*","!/", ...visible.sort().map(f => "!/" + f)]},
+    durable_objects:{bindings:[{name:"SPACES",class_name:"PlatformSpace"}]},
+    migrations:[{tag:"v1",new_sqlite_classes:["PlatformSpace"]}],
+  };
+}
+
+// An exact match also rejects unexpected routes, extra bindings, build commands,
+// embedded secrets and any attempt to change the module or assets directory.
+export function verifyConfig(config, name, sites, end, visible) {
+  if (!isDeepStrictEqual(config, configuration(name, sites, end, visible))) throw Error("CONFIG_DRIFT " + name);
+}
+
+function inventory(dir) {
+  const entries = [];
+  function visit(base) {
+    const path = join(dir, base);
+    if (!lstatSync(path).isDirectory() || realpathSync(path) !== resolve(path)) throw Error("UNSAFE_DIRECTORY");
+    for (const file of readdirSync(path).sort()) {
+      const key = base + file;
+      const target = join(dir,key);
+      const stat = lstatSync(target);
+      // Wrangler creates a local .wrangler/tmp sibling of the module. It
+      // isn't a deploy input. Never skip hidden entries under public/.
+      if (!base && file === ".wrangler" && stat.isDirectory()) continue;
+      if (file.startsWith(".") || !/^[a-zA-Z0-9_.-]+$/.test(file)) throw Error("UNSAFE_FILE_NAME");
+      if (stat.isDirectory()) {
+        visit(key + "/");
+        continue;
+      }
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0 || stat.size > 25*1024*1024 ||
+          /(?:\.test\.|\.pem$|\.key$|\.map$|runtime\/(public\/index|network\/site)\.mjs)/.test(key))
+        throw Error("UNSAFE_STATIC_FILE " + key);
+      if (/\.(?:json|html|m?js|css)$/.test(key) &&
+          /https?:\/\/(?:localhost|127\.0\.0\.1|[a-z0-9.-]+\.(?:example|test))\b|BEGIN (?:[A-Z]+ )?PRIVATE KEY/i.test(text(target)))
+        throw Error("UNSAFE_STATIC_CONTENT " + key);
+      entries.push({path:key, bytes:stat.size, sha256:sha(target)});
+    }
+  }
+  visit("");
+  return entries;
+}
+
+export function verifyModelFiles(files, versions) {
+  const expected = new Map();
+  for (const model of Object.values(versions)) {
+    for (const [i, sha256] of model.parts.entries())
+      expected.set("public/models/" + model.id + "/" + i + ".bin",
+        {sha256, bytes:Math.min(partSize, model.size - i * partSize)});
+  }
+  for (const {path,bytes,sha256} of files) {
+    if (!path.startsWith("public/models/") && !/\.(bin|onnx)$/i.test(path)) continue;
+    const entry = expected.get(path);
+    if (!entry || bytes !== entry.bytes || sha256 !== entry.sha256) throw Error("MODEL_INVENTORY_MISMATCH");
+    expected.delete(path);
+  }
+  if (expected.size) throw Error("INCOMPLETE_MODEL_INVENTORY");
+}
+
+export function inspectSite(dir, name, sites, end, versions, visible) {
+  const files = inventory(dir);
+  const desk = name === "DESK";
+  const folder = join(dir, "public");
+  const top = files.filter(f => !f.path.startsWith("public/")).map(f => f.path);
+  if (!isDeepStrictEqual(top, desk ? ["wrangler.json"] : ["worker.mjs","wrangler.json"]))
+    throw Error("UNEXPECTED_UPLOAD_INPUT");
+  verifyConfig(JSON.parse(text(join(dir,"wrangler.json"))), name, sites, end, visible);
+  verifyModelFiles(files, desk ? versions : {});
+  if (desk && Object.keys(versions).length) verifyNotices(files,text(join(folder,"index.html")));
+  if (text(join(folder,"_headers")) !== headers(name, sites, folder)) throw Error("HEADERS_DRIFT");
+  if (desk && (!text(join(folder,"index.html")).includes('datetime="' + new Date(end).toISOString() + '"') ||
+      text(join(folder,"site-config.js")) !== "export const sites = " + JSON.stringify(sites) +
+        ";\nexport const standalone = false;\n")) throw Error("DESK_CONFIG_DRIFT");
+  for (const [file,value] of Object.entries(publicFiles(name,sites)))
+    if (!isDeepStrictEqual(JSON.parse(text(join(folder,file))),value)) throw Error("PUBLIC_FILE_DRIFT");
+  return {
+    origin:sites[name].origin, worker:workers[name],
+    manifest:sha(join(folder,"agent-manifest.json")), definition:sha(join(folder,name.toLowerCase() + ".network.json")),
+    files, bytes:files.reduce((total, f) => total + f.bytes, 0),
+  };
+}
+
+// Classic edition 1. Identify each original JPEG/MP4 by filename and digest.
+// New fixtures require a separate review of rights and saved catalog references.
+const media = {
+  SOCIAL:"0e1de879822903d5f28a12c880af394f8bf3360d25414bf0596945b4d71f936e",
+  VIDEO:"cf42492f83ef0800f6d51fc6502b36438b235a6b7e90e6a1e7e02f9c0a652586",
+};
+export function verifyMediaEdition(inventories) {
+  const prefix = "public/_internal/media/";
+  for (const site of ["SOCIAL","VIDEO"]) {
+    const entries = inventories[site].files.filter(f => f.path.startsWith(prefix))
+      .map(f => [f.path.slice(prefix.length), f.sha256]).sort();
+    if (digest(JSON.stringify(entries)) !== media[site]) throw Error("MEDIA_EDITION_MISMATCH " + site);
+  }
+}
+
+export function inventoryRelease(root, {commit, clean, sites, end, versions, rehearsal, visible}) {
+  const tools = {node:process.version};
+  for (const pkg of ["typescript","sharp","wrangler","esbuild","workerd"])
+    tools[pkg] = JSON.parse(text("node_modules/" + pkg + "/package.json")).version;
+  const build = {
+    commit, clean, mode:rehearsal ? "rehearsal" : "release", end, tools,
+    lockfile:sha("package-lock.json"), models:versions, partSize, sites:{},
+  };
+  for (const name of names)
+    build.sites[name] = inspectSite(join(root,name.toLowerCase()), name, sites, end, versions, visible[name]);
+  verifyMediaEdition(build.sites);
+  return {...build, artifact:digest(JSON.stringify(build))};
+}

@@ -17,13 +17,11 @@ export type Phase = "manifest" | "definition" | "initialize" | "notifications/in
 type Decision = { phase: Phase; site?: Site; input: BudgetInput; result: string; sent: boolean };
 export type Extension = { limit: Extendable; amount: number; used: number; cap: number };
 
-// Local settings only. Include setup for both sites, not just tools/call. Deployment
-// limits must use the measured full flow including space checks and image transfers.
-// Remote: 6 setup calls per site and 3 per comparison (ticket, image, verify post).
-// Weave has 7 images and Frame 6, so copy and face checks on both sites need 90.
+// Shared by the desk and connected build. Setup, space checks and image
+// transfers spend the same allowance. Extensions require a fresh decision.
 export function localLimits(): Limits {
-  return { limits: { depth: 4, agent: 32, remote: 96, parallel: 2, seconds: 120 },
-    maximum: { agent: 40, remote: 120, seconds: 180 }, add: { agent: 2, remote: 2, seconds: 30 },
+  return { limits: { depth: 4, agent: 32, remote: 1000, parallel: 2, seconds: 180 },
+    maximum: { agent: 40, remote: 1500, seconds: 300 }, add: { agent: 2, remote: 100, seconds: 60 },
     restored: false, chain: ["Planner"] };
 }
 

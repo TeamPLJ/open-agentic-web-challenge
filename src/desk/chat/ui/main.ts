@@ -213,7 +213,8 @@ if (network === null) {
     }
     input.setAttribute("placeholder", view.replies.length
       ? "Add a clue or ask a question…"
-      : "Someone used my face in an ad. I don’t have a link.");
+      : document.documentElement.dataset.feed === "expanded" ? "Someone used my face in an ad. I don’t have a link."
+      : "Someone shared my private image without permission.");
     welcome.hidden = !atHome;
 
     if (ready !== next) {

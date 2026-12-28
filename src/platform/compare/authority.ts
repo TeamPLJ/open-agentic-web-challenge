@@ -11,8 +11,11 @@ type Ticket = TicketRequest & { owner: string; site: Site; media: string; asset:
 type Usage = { at: number; step: "attempt" | "issue" | "send"; quality?: Quality; length: number };
 const hour = 3_600_000;
 const max = {
-  attempts: 320, issued: 100, sent: 80, bytes: 16 * 1024 * 1024,
-  detailIssued: 12, detailSent: 8, detailBytes: 4 * 1024 * 1024,
+  // Issuing a ticket and redeeming it each consume one attempt.
+  attempts: 600, issued: 300, sent: 300, bytes: 32 * 1024 * 1024,
+  // Small faces may need a second image. Keep a bounded subset of the
+  // 300 pairs and 32 MiB for those separately ticketed checks.
+  detailIssued: 24, detailSent: 16, detailBytes: 4 * 1024 * 1024,
 };
 const error = (status: number) => ({ status } as const);
 

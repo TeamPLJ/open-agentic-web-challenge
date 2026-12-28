@@ -2,13 +2,15 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { type Site, positive } from '../common.ts'
 import { digest } from '../compare/manifest.ts'
-import { Library, type Session } from '../fixtures/catalog.ts'
+import { Library, type Session, type LocalFeed } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
 import type { Res } from './http.ts'
 import { compareEndpoint } from './compare.ts'
 
 export const endOfDemo = '2027-01-19T01:00:00Z'
-export type LocalOptions = { file?: string; now?: () => number; endAt?: number }
+export type LocalOptions = {
+  feed?: LocalFeed & { media: URL; resolve: import('../compare/assets.ts').Resolve }
+  file?: string; now?: () => number; endAt?: number }
 type Route = ReturnType<typeof attachInbox>
 type RecordV1 = {
   version: 1; generation: number; stream: string; session: Session; login: string
@@ -98,7 +100,7 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     arm()
   }
   function build(id: string, data?: RecordV1): Space {
-    const db = first ?? new Library(site)
+    const db = first ?? new Library(site, options?.feed)
     first = undefined
     if (data) db.restore(data.catalog)
     const route = attach?.(db, sql ? { now, schedule: () => {} } : undefined)
@@ -106,7 +108,7 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     const s: Space = {
       id, db, session, route, generation: data?.generation ?? randomInt(1, 2 ** 47),
       stream: data?.stream ?? randomUUID(), login: data?.login ?? '', loginUntil: data?.loginUntil ?? 0,
-      watchers: new Set(), comparison: compareEndpoint(db, desk, () => valid(s), () => save(s)),
+      watchers: new Set(), comparison: compareEndpoint(db, desk, () => valid(s), () => save(s), options?.feed?.resolve),
     }
     if (data) {
       if (data.version !== 1 || !positive(data.generation)) throw Error('Unknown space format')

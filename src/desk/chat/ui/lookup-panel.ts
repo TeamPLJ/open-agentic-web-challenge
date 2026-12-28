@@ -71,7 +71,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   summary?.track(ledger.purposes);
   for (const site of permissions.keys()) summary?.bind(site);
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary, () => {
-    viewing = false;
     queueMicrotask(draw);
   });
   const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
@@ -85,8 +84,19 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let rerun = false;
   const waiting = new Set<Site>();
 
+  function paused() { return viewing || !!reads.paused(); }
+
+  // A pending popup has no lookup grant yet. Cancel it so that even after a
+  // later resume it cannot spend another call or add a site in the background.
+  function cancelPending() {
+    rerun = false;
+    for (const site of permissions.keys()) {
+      if (links?.state(site) === "waiting") links.disconnect(site);
+    }
+  }
+
   function approve(site: Site, choice: Consent) {
-    if (!canResume()) return false;
+    if (paused() || !canResume()) return false;
     if (sessions.has(site)) {
       if (links && !links.demoView(site)) return false;
       if (summary && !summary.bind(site)) {
@@ -112,21 +122,21 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       forms.stop(site);
       references.reset(site);
       reads.withdraw(site);
-      if (running && purpose === "lookup") rerun = true;
+      if (running && purpose === "lookup" && !paused()) rerun = true;
     }
     const choice = permissions.get(site);
     if (state === "connected" && purpose === "lookup" && choice && approve(site, choice)) {
       message = "";
-      viewing = false;
       void advance();
     } else draw();
   });
 
   function open(site: Site) {
-    if (!links || ended || !canResume()) return;
+    if (!links || ended || paused() || !canResume()) return;
     const delegate = siteOrigin(site) + "/" + site;
     message = "";
     links.open(site, "lookup", photoConsent.has(site), send => {
+      if (ended || paused() || !canResume()) return false;
       try {
         if (ledger.remote("space", site, delegate, send)) return true;
       } catch { /* Do not open another channel on a denied reservation. */ }
@@ -144,7 +154,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   }
 
   function settled(preparing = false) {
-    if (!runtime || ended || running || rerun || viewing || !canResume()) return false;
+    if (!runtime || ended || running || rerun || paused() || !canResume()) return false;
     const state = reads.progress().state;
     // A held item does not block another site's ready reports. Paused plans,
     // in-flight reads and allowance decisions still belong to the lookup.
@@ -155,7 +165,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (ended) return;
     consentPending = !canResume();
     const stats = reads.report();
-    forms.draw(running);
+    const onHold = paused();
+    forms.draw(running || onHold);
     area.replaceChildren();
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
     if (stats.hardLimit) notes.push("The shared service limit has been reached.");
@@ -167,7 +178,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       line.textContent = source + " ";
       if (consentPending) {
         line.append("Confirm the new model before allowing further lookup. ");
-        if (links && !sessions.has(site)) line.append(connectionControl(links, site));
+        if (links && !onHold && !sessions.has(site)) line.append(connectionControl(links, site));
       } else if (active) {
         if (links) line.append(names[site] + " connected as " + sessions.get(site)?.account + ". ");
         const preparation = forms.preparationChoice(site, settled);
@@ -176,9 +187,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           if (links) links.disconnect(site);
           else { forms.stop(site); reads.withdraw(site); }
           message = "";
-          if (running) rerun = true;
+          if (running && !paused()) rerun = true;
           draw();
         }));
+      } else if (onHold) {
+        line.append("Resume the investigation before connecting another site.");
       } else if (links) {
         if (photos && links.state(site) !== "waiting") {
           const label = document.createElement("label");
@@ -197,7 +210,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         line.append(button("Approve " + names[site] + " lookup", () => {
           if (approve(site, choice)) {
             message = "";
-            viewing = false;
             void advance();
           } else draw();
         }));
@@ -215,26 +227,25 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       area.append(line);
     }
     const report = reads.progress();
-    if (runtime) lookupControls(area, reads, report, {
-      running, canResume, draw, stop,
+    if (runtime && !viewing) lookupControls(area, reads, report, {
+      running, canResume, draw, stop, onPause: cancelPending,
       advance: () => { viewing = false; message = ""; void advance(); },
     });
     if (!model && !running && report.state === "REPLAN" && report.unchecked.some(row => row.reason === "PENDING" || row.reason === "LIST_ONLY"))
       notes.push("Individual post and account checks are waiting for a verified model connection.");
-    if (provider && !model && !consentPending && !running && report.state === "REPLAN") {
+    if (provider && !model && !onHold && !consentPending && !running && report.state === "REPLAN") {
       const notice = document.createElement("p");
       notice.textContent = "Allow your selected model to plan the remaining checks for this case. " +
         "It receives site names, temporary clue references, confirmed public handles or post identifiers, " +
         "and lookup outcomes. No photos or private statements. Provider charges may apply.";
       area.append(notice, button("Allow model for this investigation", () => {
-        if (ended || running || model) return;
+        if (ended || paused() || running || model) return;
         if (!runtime?.ready?.()) {
           message = "Set up your model and key, then allow the remaining checks.";
           draw();
           return;
         }
         model = provider.choose;
-        viewing = false;
         message = "";
         void advance();
       }));
@@ -242,16 +253,20 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const item = reads.continuation();
     // A paused plan is not a request for more allowance. Reuse the live
     // permissions and recheck them on click, including after a site is lost.
-    if (!reads.paused() && (model || reads.hasPhotoCheck() || reads.nextList()) && !running && report.state === "REPLAN" && !item) {
+    // Withdrawing a site or changing photo material can retire the offer
+    // while viewing results. Require a click even if no extension is needed.
+    if (!reads.paused() && !running && !item && (viewing ||
+        (report.state === "REPLAN" && (model || reads.hasPhotoCheck() || reads.nextList())))) {
       if (!message) notes.push("Investigation paused. You can resume the remaining checks.");
       area.append(button("Resume investigation", () => {
-        if (ended || running || reads.progress().state !== "REPLAN") return draw();
+        if (ended || running || !canResume() || reads.paused() || reads.continuation() ||
+            (!viewing && reads.progress().state !== "REPLAN")) return draw();
         viewing = false;
         message = "";
         void advance();
       }));
     }
-    if (runtime && !reads.paused() && !running && !item && (report.state === "REPLAN" || report.state === "HOLD")) {
+    if (runtime && !reads.paused() && !running && !item && (viewing || report.state === "REPLAN" || report.state === "HOLD")) {
       area.append(button("End investigation", stop));
     }
     if (running) {
@@ -268,9 +283,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         stop();
       } else if (choice === "VIEW") {
         viewing = true;
+        cancelPending();
         message = "Showing current results. Further calls are paused.";
         draw();
       } else if (item && runtime) {
+        if (!canResume() || item !== reads.continuation()) return draw();
         viewing = false;
         message = "";
         void advance(item);
@@ -287,6 +304,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   }
 
   async function advance(item?: NonNullable<ReturnType<Reads["continuation"]>>) {
+    if (ended) return;
+    if (paused()) return draw();
     if (running) {
       rerun = true;
       draw();
@@ -294,7 +313,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }
     const active = revision;
     if (!item) draw();
-    if (!runtime || ended || viewing || !canResume()) return;
+    if (!runtime || ended || paused() || !canResume()) return;
     running = true;
     const valid = () => active === revision && !ended && !viewing && canResume() && !reads.paused();
     try {
@@ -363,6 +382,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function changeSettings() {
     if (ended) return;
     revision++;
+    viewing = false;
     running = false;
     rerun = false;
     waiting.clear();

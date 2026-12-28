@@ -118,7 +118,10 @@ test('only canonical links use the shared HTML, never internal names or API look
   }
   assert.equal((await send('/VIDEO/51', { host: 'other.test' })).status, 403)
   assert.deepEqual([assets, calls], [[], []])
-  assert.equal(await (await send('/VIDEO/51')).text(), 'shared')
+  const shared = await send('/VIDEO/51')
+  assert.match(shared.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/)
+  assert.equal(shared.headers.get('cross-origin-opener-policy'), 'unsafe-none')
+  assert.equal(await shared.text(), 'shared')
   assert.deepEqual(assets, ['/'])
   const weave = platform('SOCIAL')
   assert.equal((await weave.send('/PROFILE/17')).status, 200)

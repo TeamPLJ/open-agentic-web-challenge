@@ -26,7 +26,8 @@ test('default HTTP port keeps its session path and distinguishes account, post a
     for await (const chunk of res) body += chunk
     assert.equal(res.statusCode, status, path)
     if (error) assert.deepEqual(JSON.parse(body), { error })
-    if (path === 'session') {
+    if (path === 'session' || (path === 'continue' && status === 204)) {
+      assert.equal(res.headers['set-cookie']?.length, 1, path + ' must update the visitor cookie even when retiring a stale login')
       const value = res.headers['set-cookie'][0]
       assert.match(value, /; Path=\/local\/80\/;/)
       cookie = value.split(';')[0]
@@ -57,4 +58,18 @@ test('default HTTP port keeps its session path and distinguishes account, post a
   await post('role', { identity: 'OPERATOR', epoch: 3 }, 200)
   await post('moderate', { ...target, epoch: 4, version: 2, operation: 'DELETE' }, 200)
   await post('moderate', { ...target, epoch: 4 }, 409, 'POST_DELETED')
+  // The HTTP harness keeps the space and login in a single cookie.
+  const space = cookie.split('.')[0] + '.'
+  cookie = space
+  await post('continue', {}, 204)
+  const first = cookie
+  cookie = space
+  await post('continue', {}, 204)
+  assert.notEqual(first, cookie)
+  cookie = first
+  await post('continue', {}, 403)
+  await post('session', {}, 401)
+  assert.equal(cookie, space)
+  await post('continue', {}, 204)
+  assert.equal(await play(1, 'bytes=0-89'), 404)
 })

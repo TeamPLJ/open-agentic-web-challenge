@@ -70,7 +70,7 @@ export function consultation(suggest?: Suggest): Panel {
         let destination: string | undefined;
         try { if (change.provider) destination = completionsUrl(change.provider); } catch { /* Incomplete address. */ }
         description.textContent = (destination && change.model
-          ? "Continue with " + change.model + " at " + destination + "? This provider may charge you and retain requests. "
+          ? "Continue with " + change.model + " at " + destination + (change.recipient ? " via " + change.recipient : "") + "? This provider may charge you and retain requests. "
           : "Save the new model and provider first. ") +
           "Previous messages, reports and request numbers stay here. Only new public messages and, after fresh site permission, " +
           "remaining public targets and lookup outcomes may be shared. Reconnect each site to resume. Nothing is submitted automatically.";

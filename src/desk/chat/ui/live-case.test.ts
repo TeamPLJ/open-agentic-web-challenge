@@ -5,6 +5,8 @@ import type { SentReport } from "../../card/report-delivery.ts";
 import { siteOrigin } from "../../executor/public-lookup.ts";
 import { purposeUsage } from "../../executor/purpose-usage.ts";
 import type { StatusLogin } from "../../restore/status-channel.ts";
+import { reportView } from "../session/show-report.ts";
+import { drawReport } from "./report-panel.ts";
 import { liveCase } from "./live-case.ts";
 import { reportRows } from "./status-panel.ts";
 
@@ -167,4 +169,108 @@ test("other cases, non-reports and corrupt attempts cannot supply file numbers",
   assert.equal(buttons.length, 1);
   buttons[0].onclick!();
   assert.deepEqual(await files(), [file(weave)]);
+});
+
+test("a lost status check keeps the receipt but stops presenting an earlier review as current", async t => {
+  const { sessions, attempts, summary, report } = setup(t);
+  t.mock.method(globalThis, "fetch", async () => { throw Error("site unavailable"); });
+  const sent = attempts[1];
+  const pair = { site: "VIDEO", requestId: "QV" } as const;
+  sent.result = { ...pair, args: sent.body, attempt: sent.attempt, state: "SENT", attempted: true, calls: 1, remaining: 1,
+    outcome: { response: { ...pair, receiptId: "RV", code: "PENDING", revision: 1 } } };
+  const rows = reportRows({ sessions, summary, usage: purposeUsage(false, () => true, 2), peer: () => window,
+    restored: false, changed() {} });
+  t.after(rows.close);
+  function render() {
+    const line = new Control();
+    rows.draw(line as unknown as HTMLElement, "C6", pair, sent);
+    return line;
+  }
+  const original = render();
+  assert.match(original.textContent, /Pending review The demo site is reviewing this report/);
+  original.children.find(c => c.textContent === "Allow one status check")!.onclick!();
+  await new Promise<void>(resolve => setImmediate(resolve));
+  const failed = render();
+  assert.match(failed.textContent, /Previous result · Receipt confirmed · RV · Pending review/);
+  assert.match(failed.textContent, /Status not verified/);
+  assert.doesNotMatch(failed.textContent, /WAIT ·|The demo site is reviewing this report/);
+  await Promise.resolve();
+  assert.match(report.textContent, /Receipt RV · Last check unsuccessful/);
+});
+
+test("repeated settings changes retain only per-period counts and never inflate confirmed reports", async t => {
+  const { summary, report, sessions, save, files } = setup(t);
+  summary.book.review([{ site: "VIDEO", target: "VIDEO/52", outcome: "WAITING", reasonCode: "MISSING_FIELDS" }]);
+  summary.pause({ investigated: 17 });
+  summary.book.review([]);
+  await Promise.resolve();
+  assert.match(report.textContent, /Posts checked before the settings change: 17\. 1 waiting/);
+  summary.pause({ investigated: 0 });
+  summary.pause({ investigated: 3 });
+  await Promise.resolve();
+  assert.match(report.textContent, /Post checks across earlier permissions: 20\./);
+  assert.match(report.textContent, /Period 1: 17 checked, 1 waiting/);
+  assert.match(report.textContent, /Period 2: 3 checked, 0 waiting/);
+  assert.doesNotMatch(report.textContent, /Period 3|VIDEO\/52|No investigation started/);
+  assert.match(report.textContent, /Reports: 2 sent, 2 confirmed/);
+  save()[0].onclick!();
+  assert.deepEqual(await files(), [file(weave, frame)]);
+  const original = sessions.get("SOCIAL")!;
+  sessions.delete("SOCIAL");
+  summary.refresh();
+  await Promise.resolve();
+  assert.doesNotMatch(report.textContent, /earlier permissions|Period 1|Period 2/);
+  sessions.set("SOCIAL", original);
+  summary.refresh();
+  await Promise.resolve();
+  assert.match(report.textContent, /Post checks across earlier permissions: 20\./);
+});
+
+test("a standalone alert check is counted separately and hidden when a site is lost", async t => {
+  const { summary, report, sessions } = setup(t);
+  summary.checkedAlert();
+  await Promise.resolve();
+  assert.match(report.textContent, /Alert posts checked separately: 1/);
+  assert.doesNotMatch(report.textContent, /No investigation started/);
+  assert.match(report.textContent, /Weave · Report · PROFILE\/17 · Request QS/);
+  assert.match(report.textContent, /Frame · Report · VIDEO\/51 · Request QV/);
+  sessions.delete("VIDEO");
+  summary.refresh();
+  await Promise.resolve();
+  assert.doesNotMatch(report.textContent, /Alert posts|VIDEO\/51|QV/);
+});
+
+test("a cancellation identifies its registration and does not imply that coverage ended", async t => {
+  const { summary, report, sessions } = setup(t);
+  const attempt = { caseId: "C6", site: "VIDEO", account: "U1", purpose: "CANCEL", target: "Z12", requestId: "QC" };
+  const sent = { attempt, space: 2 };
+  assert.ok(summary.book.observe(sent, {
+    entry: { site: "VIDEO", requestId: "QC", receiptId: "RC", code: "PENDING", revision: 1 },
+  }));
+  summary.refresh();
+  await Promise.resolve();
+  assert.match(report.textContent, /Frame · Cancellation · Registration Z12 · Request QC · Cancellation pending. Do not resend. · Receipt RC/);
+  assert.doesNotMatch(report.textContent, /Cancellation confirmed/);
+  sessions.delete("VIDEO");
+  summary.refresh();
+  await Promise.resolve();
+  assert.doesNotMatch(report.textContent, /Z12|QC|RC|Cancellation/);
+});
+
+test("unknown delivery, missing receipts and rejected cancellations cannot show a receipt", t => {
+  setup(t);
+  const site = "SOCIAL";
+  const view = reportView({ counts: {}, items: [], receipts: [
+    { site, requestId: "Q1", code: "UNKNOWN_OUTCOME", receiptId: "R1" },
+    { site, requestId: "Q2", code: "PENDING" },
+    { site, requestId: "Q3", code: "REJECTED", rejectCode: "CANCEL_NOT_PROCESSED_FINAL", receiptId: "R3" },
+  ] });
+  assert.ok(view);
+  const text = drawReport(view, { protections: [], reasons: [], rows: [
+    { site, requestId: "Q1", purpose: "REPORT", target: "VIDEO/52" },
+    { site, requestId: "Q3", purpose: "CANCEL", target: "Z12" },
+  ] }).map(row => row.textContent).join(" ");
+  assert.match(text, /Request Q1 .*Do not resend.*Request Q2 .*Do not resend/);
+  assert.match(text, /Registration Z12 · Request Q3 .*not processed/);
+  assert.doesNotMatch(text, /Receipt R1|Receipt R3|In review|VIDEO\/52/);
 });
