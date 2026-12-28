@@ -1,3 +1,5 @@
+import { checkPeerLayout } from "./peer-layout-browser.mjs";
+import { checkConsultation, checkLuna } from "./consultation-browser.mjs";
 import { checkSpaces, checkViews, checkRestore, checkConnectionControls } from "./space-browser.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -159,8 +161,11 @@ try {
   await checkConnectionControls(b,sites);
   await checkViews(a,b,sites);
   await checkSpaces(browser, sites);
+  await checkConsultation(b, sites);
+  await checkLuna(b, sites);
   await checkByok(b, sites);
   await checkStatements(browser, sites);
+  await checkPeerLayout(browser, sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");
 } finally {

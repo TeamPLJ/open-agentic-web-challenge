@@ -105,5 +105,6 @@ export async function sscdDescriptor(img) {
   if (!models.has("sscd")) return null;
   const inName = (await models.inputNames("sscd"))[0];
   const r = await models.run("sscd", { [inName]: sscdInput(img) });
-  return l2norm(r.outputs[r.order[0]].data);
+  try { return l2norm(r.outputs[r.order[0]].data); }
+  finally { for (const output of Object.values(r.outputs)) output.data.fill(0); }
 }

@@ -498,6 +498,8 @@ test("a changed page-only candidate cannot vanish from a negative search summary
   assert.equal(counts.copy, 6);
   assert.equal(final.state, "HOLD");
   assert.deepEqual(final.unchecked, [{ site: "SOCIAL", reason: "CHANGED" }]);
+  assert.deepEqual(final.coverage, [{ site: "SOCIAL", known: 7, checked: 6, held: 0,
+    unchecked: 1, missing: 1, moreUnknown: false, cursorRejected: false }]);
 });
 
 test("the actual derivative of the permitted original can support D09 after a progress read", async t => {
@@ -611,4 +613,16 @@ test("local comparison timeout resumes with a fresh ticket after clearing the ol
   assert.equal(pictures().length, 4);
   assert.equal(q.report().used.remote, 11);
   assert.equal(q.progress().state, "CHECKED");
+});
+
+test("DETAIL cannot erase an unresolved face in the original comparison", async t => {
+  let run = 0;
+  const { desk, q, one, match, pictures } = await scene(t, { match: async () => ++run === 1
+    ? { verdict: "NO_MATCH", performed: ["face"], faces: [{ recheck: true }], retry: "SMALL_FACE" }
+    : { verdict: "MATCH", basis: "face", performed: ["face"], crossChecked: true, faces: [{ recheck: false }] } });
+  desk.request("FACE_PAST", face);
+  assert.equal(await match(await one(), "FACE_PAST"), "MATCH");
+  assert.deepEqual(pictures().filter(p => p.path === "/compare/ticket").map(p => p.args.quality), ["SMALL", "DETAIL"]);
+  assert.equal(q.progress().performed[0].finding?.recheck, true);
+  assert.equal(q.progress().state, "HOLD");
 });

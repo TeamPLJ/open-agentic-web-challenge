@@ -16,9 +16,10 @@ export const labels = {
 function summary(result, site, requestId) {
   if (result.code === 'NOT_FOUND') return 'No report found. Check the site, account and original request ID.'
   const { code, revision, receiptId, service, postId, missing } = result
+  const registration = typeof result.registration === 'string' && /^Z[A-Z0-9]{1,32}$/.test(result.registration)
   if (code === 'CANCEL_NOT_PROCESSED_FINAL') {
     if (result.site !== site || result.requestId !== requestId || requestId.startsWith('RQ_') ||
-        typeof result.registration !== 'string' || !result.registration || Object.keys(result).length !== 4) throw Error()
+        !registration || Object.keys(result).length !== 4) throw Error()
     return 'Cancellation was not processed. Check the current protection before requesting again.'
   }
   if (['AWAITING_CLOSE', 'RECEIVING', 'NOT_ACCEPTED_FINAL'].includes(code)) {
@@ -31,6 +32,12 @@ function summary(result, site, requestId) {
   }
   if (result.site !== site || result.requestId !== requestId || !Object.hasOwn(states, code) ||
       !Number.isSafeInteger(revision) || revision < 1 || typeof receiptId !== 'string' || !receiptId) throw Error()
+  if ('registration' in result || 'enabled' in result) {
+    if (code !== 'RESOLVED' || requestId.startsWith('RQ_') || !registration || typeof result.enabled !== 'boolean' ||
+        Object.keys(result).length !== 7) throw Error()
+    return '<strong>Protection ' + (result.enabled ? 'active' : 'inactive') + '</strong>' +
+      '<p>Registration ' + esc(result.registration) + '</p><small>Receipt ' + esc(receiptId) + '</small>'
+  }
   let detail = ''
   if (code === 'NEED_INFO') {
     if (!(site === 'VIDEO' ? service === 'VIDEO' : ['PROFILE', 'PHOTO'].includes(service)) ||
@@ -39,9 +46,10 @@ function summary(result, site, requestId) {
     detail = '<p>' + esc(service) + ' · ' + esc(postId) + ' — Requested: ' +
       missing.map(k => esc(labels[k])).join(', ') + '</p>'
   }
+  // Hash receipts are resolved at issue. Reports must first pass through PENDING (revision 1).
   return '<strong>' + esc(states[code]) + '</strong> · revision ' + revision + detail +
     '<small>Receipt ' + esc(receiptId) + '</small>' +
-    (code === 'RESOLVED' ? '<p>Check the post separately to confirm removal.</p>' : '')
+    (code === 'RESOLVED' && revision > 1 ? '<p>Check the post separately to confirm removal.</p>' : '')
 }
 
 export function openStatus(root, { site, alias, epoch }) {
@@ -52,7 +60,7 @@ export function openStatus(root, { site, alias, epoch }) {
     <label for="request-id">Original request ID</label>
     <input id="request-id" name="requestId" placeholder="e.g. QV1" required maxlength="100"
       spellcheck="false" autocapitalize="off" pattern="[A-Za-z0-9][A-Za-z0-9_\\-]{0,99}">
-    <p>Use your request ID, not the receipt number. This only checks the current status.</p>
+    <p>Enter the original request ID for a report, hash submission or protection request.</p>
     <button class="primary" type="submit">Check status</button>
     <div role="status"></div>
   </form>`
@@ -95,7 +103,7 @@ export function openStatus(root, { site, alias, epoch }) {
       const html = summary(await response.json(), site, requestId)
       if (active()) output.innerHTML = html
     } catch {
-      showMessage('We couldn’t check your report. Try again later with the same request ID.')
+      showMessage('We couldn’t check this request. Try again later with the same request ID.')
     } finally {
       input.readOnly = button.disabled = false
       if (active()) output.scrollIntoView({ block: 'nearest' })

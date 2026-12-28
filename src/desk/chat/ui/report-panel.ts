@@ -15,6 +15,11 @@ function group(title: string, lines: string[]): Node[] {
   if (!lines.length) return [];
   const list = document.createElement("ul");
   list.append(...lines.map(line => node("li", line)));
+  if (lines.length > 5 && ["Held", "Excluded", "Unavailable"].includes(title)) {
+    const group = node("details", "");
+    group.append(node("summary", title + " (" + lines.length + ")"), list);
+    return [group];
+  }
   return [node("h3", title), list];
 }
 
@@ -23,6 +28,10 @@ const reasons = ["AGE_RESTRICTION", "PUBLICATION_ALLOWED", "NO_SUPPORTED_FORM", 
   "NUMBER_EXPIRED", "NUMBER_UNAVAILABLE", "DRAFT_PREPARED", "NO_EVIDENCE", "CONSENTED_POST", "PRIVATE_POST",
   "EVIDENCE_CHECKED", "PUBLICATION_DENIED", "POST_CHANGED"];
 const codes = ["PENDING", "RESOLVED", "NEED_INFO", "DECLINED", "NO_ACTION", "UNKNOWN_OUTCOME", "REJECTED"];
+const purposes = { REPORT: "Report", HASH: "Fingerprint", PROTECT: "Protection", CANCEL: "Cancellation" };
+const resolved = {
+  REPORT: "Review complete", HASH: "Fingerprint processed", PROTECT: "Registration received", CANCEL: "Cancellation processed",
+};
 const refusals = [...REJECT_CODES, "NOT_ACCEPTED_FINAL", "CANCEL_NOT_PROCESSED_FINAL"];
 
 export function drawReport(report: ReportView, details?: CaseDetails): Node[] {
@@ -38,11 +47,14 @@ export function drawReport(report: ReportView, details?: CaseDetails): Node[] {
     const state = detail?.progress === "AWAITING_CLOSE" ?
       (Date.now() < (detail.expiresAt ?? 0) ? "Waiting for delivery" : "Checking closure") :
       detail?.progress === "RECEIVING" ? "Processing" :
+      code === "PENDING" ? "In review" :
+      code === "RESOLVED" ? detail ? resolved[detail.purpose] : "Processed" :
+      code === "NO_ACTION" ? "Reviewed without action" :
       code === "DECLINED" ? "Received, then declined in review" :
       code === "NEED_INFO" ? "Additional information requested" :
       code === "REJECTED" && isOneOf(refusals, rejectCode) ? rejectCode :
       code === "UNKNOWN_OUTCOME" ? "Check original number with fresh permission. Do not resend." : code;
-    return [site === "VIDEO" ? "Frame" : "Weave", detail?.purpose, requestId, state,
+    return [site === "VIDEO" ? "Frame" : "Weave", detail && purposes[detail.purpose], requestId, state,
       receiptId && "Receipt " + receiptId,
       detail?.check && "Last check unsuccessful. Verify this number again."].filter(Boolean).join(" · ");
   });
@@ -56,8 +68,11 @@ export function drawReport(report: ReportView, details?: CaseDetails): Node[] {
     coverage.push("A protection receipt alone does not verify current coverage.");
   return [
     node("h2", "Case report"),
-    node("p", "Demo only. No real reports are filed. A receipt or review decision does not verify removal."),
-    node("p", report.investigated + " posts assessed"),
+    node("p", report.received.sends?.REPORT?.sent
+      ? "Demo only. No real reports are filed. A report receipt or review decision does not verify removal."
+      : "Demo only. No requests go to real sites."),
+    // This is the current review list. The live report has its own count of checked posts.
+    node("p", "Posts in the current review list: " + report.investigated),
     ...group("Send results", sends),
     ...group("Receipts", lines(report.receipts)),
     ...group("Rejected before acceptance", lines(report.rejected)),

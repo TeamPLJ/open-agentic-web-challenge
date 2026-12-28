@@ -85,7 +85,7 @@ export async function loadDeskNetwork(origin: string, signal = AbortSignal.timeo
       supported: peers.filter(site => allowedPeers(site, sites[site].origin).length).map(site => ({
         name: site === "SOCIAL" ? "Weave" : "Frame", services: [...sites[site].services],
       })),
-      investigation: "New case. Confirm public clues and connect each site separately. Review each demo report before sending.",
+      investigation: "In the same consultation, confirm public clues and connect each site separately. Review each demo report before sending.",
       status: "Check an existing request. Open your saved case file and allow a status check on the original account.",
     }) } : {}),
     accepts(site: Site, approvedOrigin: string, delegate: string, name: string, mcpUrl: string) {

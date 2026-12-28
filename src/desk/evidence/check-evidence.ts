@@ -1,3 +1,4 @@
+import { describesChange } from "../../change-description.ts";
 import { isCandidateNumber, isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
 import { isExactText, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
@@ -55,13 +56,6 @@ function classifyReasons(input: Record<string, unknown>): EvidenceResult {
   const found = facts.flatMap((fact) => REASONS.get(fact) ?? []);
   const reasons = narrowReasons(input, found);
   return reasons ? { candidate, version, reasons } : HOLD;
-}
-
-/** Answers that describe no change, compared trimmed and lower-cased. */
-const UNKNOWN_CHANGE: readonly string[] = ["", "모름", "미확인", "unknown", "not sure", "i don't know"];
-
-function describesChange(change: unknown): boolean {
-  return typeof change === "string" && !UNKNOWN_CHANGE.includes(change.trim().toLowerCase().replaceAll("’", "'"));
 }
 
 /** Ignores case and final periods. */

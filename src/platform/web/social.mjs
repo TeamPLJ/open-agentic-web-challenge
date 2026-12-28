@@ -118,6 +118,15 @@ export function socialPage({
       '</small></span></a>'
     )
   }
+  function picture(p) {
+    const k = key(p)
+    if (page !== 'post') return `<a class="picture" href="#post/${k}"
+      aria-label="${k} · Open post · ${p.previewRef ? esc(p.caption) : 'Preview unavailable'}">${image(p)}</a>`
+    if (!p.previewRef) return `<div class="picture picture-full">${image(p)}</div>`
+    return `<button class="picture picture-full" data-act="expand" data-id="${k}"
+      aria-label="Enlarge ${k}" aria-haspopup="dialog">${image(p)}
+      <span class="zoom" aria-hidden="true">${icon('search', 16)}Enlarge</span></button>`
+  }
   function article(p) {
     const k = key(p),
       liked = local.liked.has(k)
@@ -127,15 +136,9 @@ export function socialPage({
       '"><div class="byline">' +
       by(p) +
       where(p) +
-      '</div><a class="picture" aria-label="' +
-      k +
-      ' · Open post' +
-      (p.previewRef ? '' : ' · Preview unavailable') +
-      '" href="#post/' +
-      k +
-      '">' +
-      image(p) +
-      '</a><div class="actions"><button data-act="liked" data-id="' +
+      '</div>' +
+      picture(p) +
+      '<div class="actions"><button data-act="liked" data-id="' +
       k +
       '" aria-pressed="' +
       liked +

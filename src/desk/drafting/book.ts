@@ -87,13 +87,18 @@ export function draftBook(desk: Desk, ports: Ports) {
   function declaration(s: Source, field: Field) {
     return scope(s, s.eligible.type, field);
   }
+  // Only suppress previously corrected fields across an account-only edit.
+  // Positive answers and approvals remain bound to their evidence revisions.
+  function correctionKey(s: Source, field: Field) {
+    return declaration({ ...s, revision: s.correctionRevision }, field);
+  }
   function suppress(s: Source, site: Site, field: Field) {
     // "private" describes the material on both sites. Only invalidate the initial
     // fact on the other site. A service-specific permission never crosses sites.
     const sites: Site[] = field === "private" && s.material?.[0] !== s.target ? ["SOCIAL", "VIDEO"] : [site];
     for (const destination of sites) {
       const fields = suppressed.get(destination) ?? new Map<string, Field>();
-      fields.set(declaration(s, field), field);
+      fields.set(correctionKey(s, field), field);
       suppressed.set(destination, fields);
     }
   }
@@ -173,7 +178,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (!source.applicable || r.edits.exception) return;
     const { site } = r;
     for (const field of ["ageAtCreation", "private", "consent"] as const) {
-      if (suppressed.get(site)?.has(declaration(source, field))) r.edits[field] = null;
+      if (suppressed.get(site)?.has(correctionKey(source, field))) r.edits[field] = null;
     }
     const reason = assess(desk, source, r.edits).type;
     if (reason) {
@@ -207,7 +212,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     let r = records.get(ref);
     if (!r) {
       r = { ref, site, version, shared: new Map(), clock: sequences.get(source.target) ?? 0, edits: {} };
-      const key = JSON.stringify([source.target, source.facts, source.revision]);
+      const key = JSON.stringify([source.target, source.facts, source.correctionRevision]);
       for (const field of corrected.get(site) ?? []) r.edits[field] = null;
       const previous = replaced.get(site)?.get(key);
       r.ownPermission = previous?.ownPermission;
@@ -532,6 +537,9 @@ export function draftBook(desk: Desk, ports: Ports) {
       const s = desk.formSource(ref);
       const where = s && location(s);
       if (!s || !where || closed || ports.occupied?.(s.target)) continue;
+      // Do not turn every location on a public page into a draft. Preserve
+      // independently substantiated claims and directly supplied clues.
+      if (s.discovery && !s.match && !s.applicable && !("qualified" in desk.evidence(ref))) continue;
       caseId = s.eligible.caseId;
       const out: Display = { ref, site: where.site, version: where.version, target: s.target,
         outcome: "HELD", reasonCode: "DRAFT_NOT_READY", questions: [], reasons: [], editable: [] };
@@ -548,6 +556,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       const stage = inspect(s, r);
       out.reasons = stage.reasons;
       out.reason = stage.type;
+      if (s.canDescribe && stage.facts.forPost) out.editable.push("change");
       if (s.applicable && stage.type !== "IMPERSONATION" && !r.edits.exception) {
         if (where.service === "PROFILE" || stage.type === "NCII") out.editable.push("private");
         if (where.service === "PROFILE") out.editable.push("ageAtCreation");

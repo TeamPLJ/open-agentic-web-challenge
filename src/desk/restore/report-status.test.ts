@@ -137,6 +137,21 @@ test("two distinct numbers race on the same tab with one STATUS read left", asyn
   assert.equal(b.view().autoCheck, false);
 });
 
+test("an automatic session is capped by the shared status allowance at approval", async t => {
+  let now = 20_000;
+  t.mock.method(Date, "now", () => now);
+  const f = fixture([pending, pending], { usage: purposeUsage(false, () => true, 2) });
+  assert.ok(await f.check("enable"));
+  assert.equal(f.view().remaining, 1);
+  now += 15_000;
+  assert.ok(await f.check("auto"));
+  assert.equal(f.view().autoCheck, false);
+  now += 15_000;
+  assert.equal(await f.check("auto"), false);
+  assert.deepEqual(f.sent, ["QV1", "QV1"]);
+  assert.equal(f.usage.report().statusReads, 0);
+});
+
 test("stop frees a hung port, keeps the debit and prevents a late result from changing a newer generation", async () => {
   const started = deferred<AbortSignal>();
   const gate = deferred<unknown>();
@@ -406,5 +421,22 @@ test("reference lookup failures keep R11 manual limits and never create an autom
     assert.ok(f.view().holdSubmit);
     assert.equal(await f.check("manual"), false);
     assert.deepEqual(f.sent, [pair.requestId, pair.requestId]);
+  }
+});
+
+test("a late status reply or clock reversal spends one read but never confirms delivery", async t => {
+  let now = 200_000;
+  t.mock.method(Date, "now", () => now);
+  for (const shift of [-180_000, 60_000, 180_000]) {
+    now = 200_000;
+    const f = fixture([], { open: async () => async () => {
+      now += shift;
+      return pending;
+    } });
+    assert.equal(await f.check("enable"), false);
+    assert.equal(f.usage.report().statusReads, 7);
+    assert.equal(f.view().history, "UNKNOWN");
+    assert.equal(f.view().autoCheck, false);
+    assert.deepEqual(f.accepted, []);
   }
 });

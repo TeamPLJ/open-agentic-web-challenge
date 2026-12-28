@@ -19,7 +19,7 @@ function interrupt(store: ChatStore): void {
 }
 
 /** Retire readers and grants before installing any replacement key. The case belongs to the tab. */
-function reset(store: ChatStore): void {
+export function reset(store: ChatStore): void {
   store.pending = true;
   delete store.setUp;
   delete store.key;
@@ -116,7 +116,7 @@ export async function saveSettings(store: ChatStore, input: unknown, key?: strin
   const next = key === undefined ? (differentProvider ? undefined : store.key) : key.trim() || undefined;
   const replaced = store.key !== next;
   const changed = store.setUp ? moved || (store.setUp.keyed && replaced) :
-    store.pending && (moved || replaced);
+    store.pending && !!store.settings && (moved || replaced);
   if (changed) reset(store);
   else if (moved || (replaced && store.key && !store.setUp)) {
     interrupt(store);
@@ -128,7 +128,10 @@ export async function saveSettings(store: ChatStore, input: unknown, key?: strin
   // A key typed together with the destination belongs to the new generation only.
   store.key = changed && moved && key === undefined ? undefined : next;
   store.view.keyHeld = !!store.key;
-  if (store.pending && !changed && settings.mode === "BYOK") return;
+  if (store.pending && !changed && settings.mode === "BYOK") {
+    store.saves++;
+    return;
+  }
   return configure(store, settings, changed, false);
 }
 

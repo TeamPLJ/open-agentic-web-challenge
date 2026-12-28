@@ -35,6 +35,7 @@ const caseTargets = [
 const reports = [];
 const statusReads = [];
 const peers = new Map();
+let frameBio;
 const errors = [];
 const contexts = [];
 const lookups = [];
@@ -224,6 +225,10 @@ async function forward(route) {
   const chunks = [];
   for await (const chunk of res) chunks.push(chunk);
   let body = Buffer.concat(chunks);
+  if (frameBio && origin === frame && pathname === "/mcp" && method === "POST" &&
+      req.postDataJSON().params?.arguments?.postId === "32") {
+    assert.ok(body.toString().includes(frameBio), "P05 response must include the test bio");
+  }
   if (pathname === "/session.mjs") body = Buffer.from(oneEvent(body.toString(), peer.ctx.db.revision));
   const returned = {};
   for (const [name, value] of Object.entries(res.headers)) {
@@ -267,7 +272,16 @@ try {
   await Promise.race([once(server.stdout, "data"), once(server, "exit").then(() => { throw Error("No desk"); })]);
   for (const [origin, site, mcp] of [[weave, "SOCIAL", socialMcp], [frame, "VIDEO", videoMcp]]) {
     let inbox;
-    const peer = createSite(site, 80, desk, mcp, db => {
+    // Inject the fictional P05 bio into the catalog actually serving this read.
+    // Once signed in, the anonymous MCP catalog differs from the visitor's UI catalog.
+    const read = async (req, res, path, ctx) => {
+      if (site !== "VIDEO" || path !== "/mcp" || !frameBio) return mcp(req, res, path, ctx);
+      const db = ctx.db, rows = db.rows;
+      db.rows = () => rows.call(db).map(row => row.postId === "32" ? { ...row, bio: frameBio } : row);
+      try { return await mcp(req, res, path, ctx); }
+      finally { db.rows = rows; }
+    };
+    const peer = createSite(site, 80, desk, read, db => {
       const route = attachInbox(db, { now: () => alarmTime ?? Date.now() });
       inbox = route.inbox;
       return route;
@@ -499,11 +513,13 @@ async function runReferences(page, click) {
   const summary = page.locator("#case-report");
   await summary.getByText("Reports: 0 sent").waitFor();
   await summary.getByText("Protection requests: 1 sent, 1 confirmed, 0 rejected, 0 unknown").waitFor();
-  assert.doesNotMatch(await summary.innerText(), /Active at last check|1 submitted|Last check unsuccessful/);
+  assert.doesNotMatch(await summary.innerText(), /Active at last check|1 submitted|Last check unsuccessful|removal/);
   await allow(hash);
   await click("Prepare HASH");
   await click("Approve HASH");
   await area.getByText(/Demo receipt/).nth(1).waitFor();
+  await summary.getByText(/Fingerprint processed/).waitFor();
+  assert.doesNotMatch(await summary.innerText(), /removal/);
   await protect.locator("select").selectOption({ label: "Frame · Altered or synthetic images" });
   await allow(protect);
   await click("Prepare PROTECT");
@@ -547,7 +563,7 @@ async function runReports(page, click, social, video) {
   await form.locator("[name=addresses]").fill([weave + "/PROFILE/17", frame + "/VIDEO/51?t=12",
     frame + "/VIDEO/52"].join("\n"));
   if (caseReport) {
-    await form.locator("details").evaluate(details => { details.open = true; });
+    await form.locator("details").first().evaluate(details => { details.open = true; });
     await form.locator("[name=creationStatement]").selectOption("ADULT");
     await form.locator("[name=denial]").check();
   }
@@ -677,7 +693,7 @@ async function runReports(page, click, social, video) {
           change(revision, next);
           assert.equal(statusReads.length, revision - 1);
           await click("Allow one status check");
-          await area.getByText(new RegExp("Receipt confirmed · " + next)).waitFor();
+          await area.getByText(next === "PENDING" ? /Receipt confirmed · .+ · Pending review/ : /Receipt confirmed · .+ · Resolved\. Removal unverified/).waitFor();
           assert.equal(await area.getByText(/Supplement requested/).count(), 0);
           assert.equal(reports.length, 1);
         }
@@ -701,7 +717,7 @@ async function runReports(page, click, social, video) {
       assert.equal(statusReads.length, supplement ? 3 : 1);
       await consent.click();
       await area.getByText(/Receipt confirmed/).waitFor();
-      assert.equal(await area.getByText(/WAIT ·/).count(), supplement ? 0 : 1);
+      assert.equal(await area.getByText(/The demo site is reviewing this report/).count(), supplement ? 0 : 1);
       assert.equal(await page.locator("#case-report").innerText(), "");
       assert.equal(await area.getByRole("button", {name:/Approve|automatic|up to 3/}).count(), 0);
       assert.deepEqual(statusReads.at(-1), {path:"/private/work/restore-status", id:reports[0].requestId});
@@ -750,9 +766,9 @@ async function runReports(page, click, social, video) {
       const row = area.locator("[data-request]").filter({ hasText: "VIDEO/51" });
       await row.getByText(/Receipt confirmed/).waitFor();
       const enable = row.getByRole("button", { name: "Allow up to 3 checks, 15 seconds apart" });
-      const enabled = row.getByText("Automatic checks enabled for this number.");
+      const enabled = row.getByText(/Automatic checks remaining for this number · [12]$/);
       await enable.click();
-      await enabled.waitFor();
+      await row.getByText(/Automatic checks remaining for this number · 2$/).waitFor();
       await click("Withdraw Weave preparation");
       await area.getByRole("button", { name: "Allow Weave preparation" }).waitFor();
       assert.equal(await enabled.count(), 1);
@@ -761,7 +777,7 @@ async function runReports(page, click, social, video) {
       // Observe the next scheduled check on the wire, not just the enabled label.
       await page.context().waitForEvent("response", { timeout: 23000, predicate: response =>
         response.url() === frame + read.path && response.request().method() === "POST" });
-      await enabled.waitFor();
+      await row.getByText(/Automatic checks remaining for this number · 1$/).waitFor();
       assert.deepEqual(statusReads, [read, read]);
       await click("Withdraw Frame preparation");
       await enable.waitFor();
@@ -848,9 +864,7 @@ async function runReports(page, click, social, video) {
     assert.equal(video.url(), frame + "/#prepare");
     // The stock Frame bios make no identity claim. Supply just that fictional P05 fact
     // to exercise the unsupported impersonation route through the real desk link.
-    const db = peers.get(frame).ctx.db;
-    const rows = db.rows.bind(db);
-    db.rows = () => rows().map(row => row.postId === "32" ? { ...row, bio: "Official account of Alex." } : row);
+    frameBio = "Official account of Alex.";
     const beforeGuidance = (await numbers()).length;
     const checksBefore = contexts.length;
     await click("New case");
@@ -859,7 +873,7 @@ async function runReports(page, click, social, video) {
     await form.locator("[value=IMPERSONATION]").check();
     await form.locator("[name=intimate]").selectOption("no");
     await form.locator("[name=addresses]").fill(frame + "/VIDEO/32");
-    await form.locator("summary").click();
+    await form.locator("details").first().locator("summary").click();
     await form.locator("[name=identity]").fill("Alex");
     await form.locator("[name=unauthorized]").check();
     await form.locator("[name=VIDEO]").check();
@@ -879,6 +893,7 @@ async function runReports(page, click, social, video) {
     assert.equal((await numbers()).length, beforeGuidance);
     assert.equal(contexts.length, checksBefore);
     await nextGuide.close();
+    frameBio = undefined;
     await social.goto(weave + "/#prepare");
     await social.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
 
@@ -888,7 +903,7 @@ async function runReports(page, click, social, video) {
     await form.locator("[value=NCII]").check();
     await form.locator("[name=intimate]").selectOption("yes");
     await form.locator("[name=addresses]").fill(weave + "/PROFILE/17");
-    await form.locator("details").evaluate(details => { details.open = true; });
+    await form.locator("details").first().evaluate(details => { details.open = true; });
     const age = form.locator("[name=creationStatement]");
     const denial = form.locator("[name=denial]");
     await age.selectOption("ADULT");

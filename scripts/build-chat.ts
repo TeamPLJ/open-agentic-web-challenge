@@ -3,10 +3,12 @@
  * already used for type checking. Usage: node scripts/build-chat.ts
  */
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 
+import { createHash } from "node:crypto";
+import { kit } from "../src/desk/write/sample-kit.ts";
 import { defaultEnd } from "../src/platform/worker/routing.ts";
 import { names, publicFiles, settings } from "./sites.ts";
 
@@ -19,9 +21,25 @@ if (!out || flag === "--production" && !/^dist\/release-[a-zA-Z0-9]+\/desk\/publ
 const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", "tsconfig.chat.json", "--removeComments", "--outDir", out], { stdio: "inherit" });
 copyFileSync("src/desk/chat/ui/chat.css", out + "/chat.css");
+copyFileSync("src/desk/chat/ui/listening.webp", out + "/listening.webp");
 const end = process.env.DEMO_END_AT ?? defaultEnd;
 if (!end.endsWith("Z") || !Number.isSafeInteger(Date.parse(end))) throw Error("INVALID_DEMO_END_AT");
-const html = readFileSync("src/desk/chat/ui/index.html", "utf8");
+copyFileSync("src/platform/media/drift.jpg", join(out, "copy-sample.jpg"));
+const kitDir = flag === "--local" && process.env.PLJ_LOCAL_RILEY;
+if (flag === "--local") {
+  for (const [name, digest] of Object.entries(kit)) {
+    const file = name + ".jpg";
+    const target = join(out, file);
+    rmSync(target, { force: true });
+    if (!kitDir) continue;
+    const bytes = readFileSync(join(kitDir, file));
+    if (createHash("sha256").update(bytes).digest("hex") !== digest) throw Error("INVALID_LOCAL_FIXTURE");
+    writeFileSync(target, bytes);
+  }
+}
+let html = readFileSync("src/desk/chat/ui/index.html", "utf8");
+if (kitDir) html = html.replace('id="reference-kit" hidden', 'id="reference-kit"')
+  .replace('id="kit-unavailable"', 'id="kit-unavailable" hidden');
 writeFileSync(out + "/index.html", html.replace("DEMO_CUTOFF", new Date(end).toISOString()));
 // Use the package's browser implementation with a module-local export object.
 const resolve = createRequire(import.meta.url).resolve;

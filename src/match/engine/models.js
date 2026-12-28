@@ -28,20 +28,36 @@ function call(msg, transfer = []) {
       pending.delete(data.id);
       data.ok ? p.resolve(data) : p.reject(new Error("Model failed"));
     };
-    worker.onerror = drop;
+    const active = worker;
+    worker.onerror = () => { if (worker === active) drop(); };
+    worker.onmessageerror = worker.onerror;
   }
   const target = worker;
   return new Promise((resolve, reject) => {
     const id = ++seq;
     pending.set(id, { resolve, reject });
-    target.postMessage({ id, ...msg }, transfer);
+    try { target.postMessage({ id, ...msg }, transfer); }
+    catch (error) { pending.delete(id); reject(error); }
   });
 }
 
-/** @param {ModelName} name @param {ArrayBuffer} bytes 넘긴 뒤에는 비워짐 */
-export async function loadModel(name, bytes) {
+// The two permissions can overlap. Release WASM memory and pending work
+// when the last reference is withdrawn, expires or the case closes.
+const owners = new Set();
+
+/** @param {ModelName} name @param {ArrayBuffer} bytes @param {AbortSignal} signal */
+export async function loadModel(name, bytes, signal) {
+  signal.throwIfAborted();
+  if (!owners.has(signal)) {
+    owners.add(signal);
+    signal.addEventListener("abort", () => {
+      owners.delete(signal);
+      if (!owners.size) drop();
+    }, { once: true });
+  }
   loaded.delete(name);
   const r = await call({ type: "load", name, bytes }, [bytes]);
+  signal.throwIfAborted();
   loaded.set(name, { inputs: r.inputs });
 }
 /** @param {ModelName} name */

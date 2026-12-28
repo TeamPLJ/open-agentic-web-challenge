@@ -19,7 +19,7 @@ export function retry(): Retry {
 }
 
 /** The account name rule, shared by the candidate shown and the value the user confirms. */
-function parseAccountName(value: string): string | undefined {
+export function parseAccountName(value: string): string | undefined {
   const name = value.replace(/^@/, "");
   return ACCOUNT_NAME.test(name) ? name : undefined;
 }

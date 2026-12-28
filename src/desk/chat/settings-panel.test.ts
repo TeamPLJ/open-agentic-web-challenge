@@ -101,6 +101,8 @@ test("a silent address substitution requires fresh review, and a failed call pre
   input.enter("Still mine");
   await send.submit();
   assert.equal(fetch.mock.callCount(), 0);
+  assert.equal(key.value, "");
+  key.enter(token);
   await form.submit();
   assert.equal(save.mock.calls[0]!.arguments[0]?.origin, undefined);
   fetch.mock.mockImplementation(async () => new Response("", { status: 401 }));
@@ -122,4 +124,19 @@ test("editing a preset model preserves its address source and a blank key disabl
   await form.submit();
   assert.equal(session.view().keyHeld, false);
   assert.equal(session.view().model?.ready, false);
+});
+
+test("key-first keeps only the initial HTTPS selection, never transfers a key to a replacement", async t => {
+  const { field, fetch, key, form, session } = screen(t);
+  key.enter(token);
+  field("#provider-choice").enter(preset.name, "change");
+  assert.equal(key.value, token);
+  await form.submit();
+  assert.ok(session.view().keyHeld);
+  assert.equal(fetch.mock.callCount(), 0);
+  key.enter(token);
+  field("#model-provider").enter("https://other.example/v1");
+  assert.equal(key.value, "");
+  assert.equal(session.view().model?.ready, false);
+  assert.equal(fetch.mock.callCount(), 0);
 });

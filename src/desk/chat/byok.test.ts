@@ -171,3 +171,56 @@ for (const [status, state, kind] of [
     assert.equal(session.view().modelFailure, undefined);
   });
 }
+
+test("editing a saved destination aborts an in-flight reply before replacement is saved", async t => {
+  let finish!: (r: Response) => void;
+  const wait = new Promise<Response>(resolve => { finish = resolve; });
+  const { session, save, review, calls } = open(t, () => wait);
+  await save(review(provider, model, "PRESET"), key);
+  const sending = session.send("public description");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+  review("https://replacement.example/v1", model, "TYPED");
+  assert.equal(session.view().keyHeld, false);
+  assert.equal(calls[0].init.signal?.aborted, true);
+  finish(answer());
+  assert.equal(await sending, false);
+  assert.equal(session.view().replies.length, 0);
+});
+
+test("a 429 retains the route for a manual retry, honoring a visible Retry-After", async t => {
+  const start = Date.UTC(2026, 11, 28);
+  let now = start;
+  t.mock.method(Date, "now", () => now);
+  for (const header of [null, "30", new Date(start + 30_000).toUTCString()]) {
+    now = start;
+    let next = 0;
+    const { session, setup, calls } = open(t, () =>
+      next++ ? answer() : new Response("", { status: 429, headers: header ? { "Retry-After": header } : {} }));
+    await setup();
+    assert.equal(await session.send("question"), false);
+    assert.equal(session.view().model?.ready, true);
+    assert.equal(session.view().keyHeld, true);
+    if (header) {
+      assert.equal(session.view().modelFailure?.retryAt, now + 30_000);
+      assert.equal(await session.send("question"), false);
+      assert.equal((await session.askForLookup([], new AbortController().signal) as { state: string }).state, "STOP");
+      now += 30_000;
+    }
+    assert.equal(calls.length, 1);
+    assert.equal(await session.send("question"), true);
+    assert.equal(calls.length, 2);
+    assert.equal(session.view().modelFailure, undefined);
+    assert.equal(session.pendingChange(), undefined);
+  }
+});
+
+test("a refused credential is dropped and cannot be retried as a temporary limit", async t => {
+  const { session, setup, calls } = open(t, () => new Response("", { status: 401 }));
+  await setup();
+  assert.equal(await session.send("question"), false);
+  assert.equal(session.view().keyHeld, false);
+  assert.equal(session.view().model?.ready, false);
+  assert.equal(await session.send("question"), false);
+  assert.equal(calls.length, 1);
+});

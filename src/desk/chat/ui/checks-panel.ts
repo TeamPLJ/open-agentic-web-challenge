@@ -30,7 +30,17 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
   summary.textContent = "Public posts checked: " + report.investigated +
     (listed ? ". Locations awaiting review: " + listed : "") + ". Local checks performed: " +
     report.performed.length + ". Local checks outstanding: " + report.skipped.length + ".";
-  area.replaceChildren(summary);
+  const heading = document.createElement("h2");
+  heading.textContent = "Investigation";
+  area.replaceChildren(heading, summary);
+  const total = report.performed.length + report.skipped.length;
+  if (total) {
+    const meter = document.createElement("progress");
+    meter.max = total;
+    meter.value = report.performed.length;
+    meter.setAttribute("aria-label", "Local photo checks completed");
+    area.append(meter);
+  }
   for (const site of report.emptyLists) {
     const note = document.createElement("p");
     note.textContent = "No related posts were found in the public list checked on " +
@@ -38,7 +48,8 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     area.append(note);
   }
   const matched = new Set(report.performed.filter(item => item.result === "MATCH").map(item => item.candidateRef));
-  const recheck = report.performed.filter(item => item.finding?.recheck).length;
+  const recheck = report.performed.filter(item => item.kind === "FACE_PAST" && item.finding?.recheck).length +
+    report.skipped.filter(item => item.kind === "FACE_PAST").length;
   // An image PDQ already matched did not need SSCD.
   const partial = report.performed.filter(item => item.finding?.missing === "SSCD" && item.result !== "MATCH").length +
     report.skipped.filter(item => item.missing === "SSCD").length;

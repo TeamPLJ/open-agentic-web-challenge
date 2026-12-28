@@ -200,3 +200,47 @@ test("K02 expires without a post or a user action", async t => {
   assert.deepEqual(log.destroyed, [cid]);
   desk.close();
 });
+
+test("photoDevice FACE_PAST A → B → absent needs fresh consent and never produces a report", async t => {
+  const { desk, device, run, log, row } = scene();
+  t.after(() => desk.close());
+  const a = desk.request("FACE_PAST", choice)!;
+  assert.ok(await desk.prepareFaces(images()));
+  assert.equal(await run(), "MATCH");
+  const b = harness();
+  b.core.compareFaces = async () => ({ verdict: "NO_MATCH", performed: ["face"] });
+  device.replace("FACE_PAST", b.module);
+  assert.ok(a.aborted);
+  assert.deepEqual(log.destroyed, [cid]);
+  assert.deepEqual(desk.progress(budget).performed, []);
+  assert.equal(await desk.prepareFaces(images()), false);
+  assert.equal(b.log.photos, 0);
+  const renewed = desk.request("FACE_PAST", choice)!;
+  assert.ok(await desk.prepareFaces(images()));
+  assert.equal(await run(), "NO_MATCH");
+  assert.deepEqual(desk.evidence(row.candidate), { state: "HOLD" });
+  device.replace("FACE_PAST");
+  assert.ok(renewed.aborted);
+  assert.deepEqual(b.log.destroyed, [cid]);
+  assert.equal(desk.request("FACE_PAST", choice), undefined);
+  assert.equal(desk.progress(budget).skipped[0].reason, "NOT_READY");
+  assert.equal(desk.progress(budget).state, "HOLD");
+});
+
+test("two good records do not override an unexplained rejection in a three-photo selection", async () => {
+  const { module, core, log } = harness();
+  const intake = core.intake;
+  core.intake = async (...args) => {
+    const result = await intake(...args);
+    if (log.photos === 3) return { ...result, accepted: false, record_id: "" };
+    return result;
+  };
+  const three = [...images(), new Uint8Array([3])];
+  assert.equal(await module.prepareFaces(scope, three), false);
+  assert.equal(module.current(scope), undefined);
+  assert.deepEqual(log.destroyed, [cid]);
+  assert.ok(three.every(photo => photo[0] === 0));
+  // A separate, explicitly selected pair is sufficient under the existing rule.
+  assert.ok(await module.prepareFaces({ ...scope, grant: "fresh" }, images()));
+  module.destroy({ ...scope, grant: "fresh" });
+});

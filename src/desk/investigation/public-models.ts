@@ -1,7 +1,7 @@
 import { models, partSize, publicPart, type ModelName } from "./model-versions.ts";
 
 type Permit = {
-  purpose: "FACE_PAST" | "COPY"; ready: boolean; modelVersion: string; installed: string;
+  purpose: "FACE_PAST" | "COPY" | "PROTECT" | "HASH"; ready: boolean; modelVersion: string; installed: string;
   current: () => boolean; signal: AbortSignal; needSSCD?: boolean;
 };
 type Load = (name: ModelName, bytes: ArrayBuffer) => Promise<void>;
@@ -68,11 +68,11 @@ async function remember(dir: FileSystemDirectoryHandle, key: string, bytes: Arra
  * OPFS name or expected digest parameter. A worker receives only complete models. */
 export async function preparePublicModels(permit: Permit, load: Load) {
   const { purpose, needSSCD, signal, modelVersion } = permit;
-  const wanted: ModelName[] = purpose === "FACE_PAST" ? ["det", "auraface", "sface"] :
-    purpose === "COPY" && needSSCD === true ? ["sscd"] : [];
+  const wanted: ModelName[] = (purpose === "FACE_PAST" || purpose === "PROTECT") ? ["det", "auraface", "sface"] :
+    (purpose === "COPY" || purpose === "HASH") && needSSCD === true ? ["sscd"] : [];
   const check = () => {
     signal.throwIfAborted();
-    if ((purpose !== "COPY" && purpose !== "FACE_PAST") || !modelVersion || permit.purpose !== purpose ||
+    if ((purpose !== "COPY" && purpose !== "FACE_PAST" && purpose !== "HASH" && purpose !== "PROTECT") || !modelVersion || permit.purpose !== purpose ||
         permit.modelVersion !== modelVersion || permit.installed !== modelVersion || permit.ready !== true ||
         permit.needSSCD !== needSSCD || !permit.current()) throw Error("Model not authorized");
   };

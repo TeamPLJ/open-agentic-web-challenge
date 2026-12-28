@@ -1,3 +1,4 @@
+import { draftBook } from "../drafting/book.ts";
 import { bindIntake } from "./intake.ts";
 import { Library } from "../../platform/fixtures/catalog.ts";
 import { issueGrant } from "../grants/issue-grant.ts";
@@ -1597,4 +1598,99 @@ test("a compromised account can narrow impersonation without releasing other res
     assert.equal(discarded, 1);
     desk.close();
   }
+});
+
+test("a discovered match needs a separate statement for this candidate and revision only", async t => {
+  fake(t, ["COPY"]);
+  const desk = open({ statement: { id:"S", revision:1, targets:[], change:"An unrelated edit" } });
+  desk.authorize("VIDEO", consent);
+  const plan = desk.plan(byUrl, remote);
+  assert.ok("purpose" in plan);
+  const row = desk.receive(plan, { ...post, alias:"example" })!;
+  desk.request("COPY", copy);
+  const statement = { change:"My face was pasted into a product ad.", forPost: { ref:row.candidate, version:1 } };
+  assert.deepEqual(desk.evidence(row.candidate, statement), {state:"HOLD"});
+  await desk.match({kind:"COPY", candidateRef:row.candidate}, policy);
+  assert.deepEqual(desk.evidence(row.candidate), {state:"HOLD"});
+  assert.deepEqual(desk.evidence(row.candidate, {change:statement.change}), {state:"HOLD"});
+  for (const forPost of [{ref:"another", version:1}, {ref:row.candidate, version:2}]) {
+    assert.deepEqual(desk.evidence(row.candidate, {...statement, forPost}), {state:"HOLD"});
+  }
+  const result = desk.evidence(row.candidate, statement);
+  assert.ok("qualified" in result);
+  assert.deepEqual(result.reasons, ["SYNTHETIC"]);
+  assert.deepEqual(desk.evidence(row.candidate, {...statement, change:"unknown"}), {state:"HOLD"});
+  desk.revoke("COPY");
+  assert.deepEqual(desk.evidence(row.candidate, statement), {state:"HOLD"});
+  desk.close();
+});
+
+function matchedBook(desk: ReturnType<typeof open>) {
+  return draftBook(desk, {
+    async preview(where) {
+      return { ...where, previewRef: "/preview/" + where.service + "/" + where.postId + "/" + where.version, account: context.account,
+        space: context.space, session: context.session, signal: new AbortController().signal };
+    },
+    async refresh() { return false; },
+    issue(where) { return "Q" + where.postId; },
+  });
+}
+
+test("a single ad description unlocks only that I1 draft and cannot survive withdrawal", async t => {
+  fake(t, ["COPY"]);
+  const desk = open({ type: "SYNTHETIC", types: ["SYNTHETIC"], intimate: false,
+    addresses: ["https://social.example/PHOTO/14", "https://social.example/PHOTO/17"],
+    statement: { id: "S", revision: 1, targets: [], accounts: [] } },
+  () => ({ ...context, site: "SOCIAL", origin: "https://social.example" }));
+  const refs = desk.authorize("SOCIAL", consent).map(clue => {
+    const plan = desk.plan({ ...clue, type: "SYNTHETIC" }, remote);
+    assert.ok("purpose" in plan && plan.purpose === "PUBLIC" && plan.postId);
+    return desk.receive(plan, { ...post, site: "SOCIAL", service: "PHOTO", postId: plan.postId, alias: "demo" })!.candidate;
+  });
+  desk.request("COPY", copy);
+  for (const ref of refs) await desk.match({ kind: "COPY", candidateRef: ref }, policy);
+  const book = matchedBook(desk);
+  assert.ok(book.allow("SOCIAL"));
+  assert.ok(book.review().list.every(item => !item.draft));
+  book.edit(refs[0], "change", "My face was added to the advert.", false);
+  for (const ref of refs) await book.prepare(ref);
+  const [ad, other] = book.review().list;
+  assert.equal(ad.draft?.formId, "I1");
+  assert.equal(ad.draft.category, "SYNTHETIC");
+  assert.equal(other.reasonCode, "INSUFFICIENT_EVIDENCE");
+  const approval = book.approve(ad.ref, ad.draft, ad.answerVersion!);
+  assert.ok(approval);
+  assert.equal(book.approve(other.ref, ad.draft, ad.answerVersion!), undefined);
+  desk.revoke("COPY");
+  assert.equal(book.approve(ad.ref, ad.draft, ad.answerVersion!), undefined);
+  assert.equal(approval.signal.aborted, true);
+  desk.close();
+});
+
+test("two unscoped video matches do not share allegations or Y1 descriptions", async t => {
+  fake(t, ["COPY"]);
+  const desk = open({ type: "SYNTHETIC", types: ["SYNTHETIC"], intimate: false,
+    addresses: ["https://video.example/VIDEO/52"], statement: { id: "S", revision: 1, targets: [] } });
+  const refs = desk.authorize("VIDEO", consent).map(clue => {
+    const plan = desk.plan({ ...clue, type: "SYNTHETIC" }, remote);
+    assert.ok("purpose" in plan && plan.purpose === "PUBLIC" && plan.postId);
+    return desk.receive(plan, { ...post, postId: plan.postId, duration: 60, alias: "example" })!.candidate;
+  });
+  assert.equal(refs.length, 2);
+  desk.request("COPY", copy);
+  for (const ref of refs) await desk.match({ kind: "COPY", candidateRef: ref }, policy);
+  const book = matchedBook(desk);
+  assert.ok(book.allow("VIDEO"));
+  assert.deepEqual(book.review().list.map(i => i.reasonCode), ["INSUFFICIENT_EVIDENCE", "INSUFFICIENT_EVIDENCE"]);
+  book.edit(refs[0], "change", "My face was added to the advert.", false);
+  await book.prepare(refs[0]);
+  assert.equal(book.review().list.find(i => i.ref === refs[1])?.reasonCode, "INSUFFICIENT_EVIDENCE");
+  book.edit(refs[1], "change", "My face was added to a different clip.", false);
+  await book.prepare(refs[1]);
+  const missing = () => book.review().questions.filter(q => q.field === "description").map(q => q.refs);
+  assert.deepEqual(missing(), [[refs[0]], [refs[1]]]);
+  book.edit(refs[0], "description", "A product advert.");
+  await book.prepare(refs[0]);
+  assert.deepEqual(missing(), [[refs[1]]]);
+  desk.close();
 });

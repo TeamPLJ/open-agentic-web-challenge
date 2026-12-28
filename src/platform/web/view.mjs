@@ -1,3 +1,5 @@
+import { avatar, esc, icon } from './icons.mjs'
+
 // These are the local demonstration logins. Neither role nor author is supplied by the visitor.
 export const demoAccounts = [
   { id: 'VIEWER', account: 'U1', role: 'VIEWER', alias: 'visitor' },
@@ -111,4 +113,48 @@ export async function siteResponse(response, site) {
   )
     throw Error('Local site response')
   return checkView(await response.json(), site, true)
+}
+
+// Only the site login belongs here. Desk keeps the case identity and exclusions private.
+export function connectionStatus({ alias, role, site }, roleName, phase) {
+  const name = site === 'VIDEO' ? 'Frame' : 'Weave'
+  const viewer = role === 'VIEWER'
+  const connected = viewer && phase === 'connected'
+  let title = phase === 'ended' ? 'Desk connection ended' : 'Not connected to Desk'
+  let next
+  if (!viewer) {
+    next = 'Choose a Viewer in Test accounts to connect to Desk.'
+  } else if (connected) {
+    title = 'Connected to Desk'
+    next = 'Keep this window open so Desk can check your login. Connecting doesn’t send a report.'
+  } else if (phase === 'waiting') {
+    title = 'Connecting to Desk…'
+    next = 'Keep this window open while Desk checks your login.'
+  } else {
+    next = phase === 'ended'
+      ? `Switch to your Desk tab and choose Reconnect ${name}. You can close this window.`
+      : `Open your case in Desk and choose Connect ${name}.`
+  }
+  return `<h1 class="link-note">${title}</h1>
+    <div class="connection-login">${avatar(alias, 32)}
+      <span>Signed in as <strong>@${esc(alias)}</strong> · ${esc(roleName)}</span>
+    </div>
+    <p>${next}</p>
+    <button type="button" data-act="return-desk"${connected ? '' : ' hidden'}>Return to Desk ↗</button>
+    ${connected ? `<small>If you’re still here, switch to your original Desk tab.</small>
+      <p class="connection-recovery">Closing this window disconnects ${name}. To connect again, choose <strong>Reconnect ${name}</strong> in Desk.</p>` : ''}`
+}
+
+export function connectionPanel({ role }, guide) {
+  const viewer = role === 'VIEWER'
+  const menu = `<button type="button" data-act="accounts" aria-haspopup="dialog">
+    ${icon('people', 18)}Test accounts${icon('down', 14)}
+  </button>`
+  return `<section>
+      <div class="connection-status" aria-live="polite" aria-atomic="true"></div>
+      ${viewer ? '' : menu}
+    </section>
+    <p class="connection-case">The person in your case can have a different account from your demo login.
+      Excluding an account in Desk keeps its posts out of reports for this case. It doesn’t sign you in or prove ownership.</p>
+    <div class="connection-tools">${viewer ? menu : ''}${guide}</div>`
 }

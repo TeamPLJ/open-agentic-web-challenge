@@ -2,17 +2,18 @@ import { shareOrigin } from './desk-origin.mjs'
 import { watchDrafts } from './draft-context.mjs'
 import { openStatus } from './status.mjs'
 import { openQueue } from './moderation.mjs'
-import { demoAccounts, readChange, siteResponse } from './view.mjs'
+import { connectionPanel, connectionStatus, demoAccounts, readChange, siteResponse } from './view.mjs'
 import { localPath, watchSession, continueSession } from './session.mjs'
 import { icon, logo, avatar, esc } from './icons.mjs'
 import { socialPage } from './social.mjs'
 import { videoPage } from './video.mjs'
 const video = document.body.dataset.site === 'VIDEO',
+  siteName = video ? 'Frame' : 'Weave',
   root = document.querySelector('#root'),
   modal = document.querySelector('#modal'),
   toast = document.querySelector('#toast')
 const roles = { VIEWER: 'Viewer', AUTHOR: 'Creator', OPERATOR: 'Moderator' }
-const stored = () => ({ liked: new Set(), saved: new Set(), history: new Set(), following: new Set() })
+const stored = () => ({ liked: new Set(), saved: new Set(), history: new Set(), following: new Set(), returns: new Map() })
 let state,
   local = stored(),
   busy = false,
@@ -22,7 +23,28 @@ let state,
   stream,
   eventTimer,
   waiting = false
-const invalidateDrafts = watchDrafts(() => waiting ? undefined : state, () => stream?.group)
+const route = () => location.hash.slice(1) || 'home'
+const connectionPage = () => route() === 'connect'
+const openedForDesk = connectionPage() && !!window.opener
+// The existing watcher signals both success and termination, including timeouts.
+let connectionSettled = false
+const { invalidate: invalidateDrafts, allowed: linked, returnToDesk } =
+  watchDrafts(() => waiting ? undefined : state, () => stream?.group, () => {
+    connectionSettled = true
+    refreshConnection()
+  })
+function refreshConnection() {
+  const status = root.querySelector('.connection-status')
+  if (!status || !state || waiting) return
+  let phase = 'idle'
+  if (connectionSettled) phase = linked() ? 'connected' : 'ended'
+  else if (openedForDesk && window.opener && !window.opener.closed) phase = 'waiting'
+  if (status.dataset.phase === phase) return
+  status.dataset.phase = phase
+  status.innerHTML = connectionStatus(state, roles[state.role], phase)
+}
+// Timers may have been paused while the user was in Desk.
+if (openedForDesk) window.addEventListener('focus', refreshConnection)
 const latest = { epoch: 0, revision: 0 }
 const superseded = (next) => next.epoch < latest.epoch || next.revision < latest.revision
 function observe({ epoch, revision }) {
@@ -48,7 +70,6 @@ async function checkShared(data, id) {
       (post && version !== undefined && version !== post.version)) throw Error()
   visibility.set(data, { id, status })
 }
-const route = () => location.hash.slice(1) || 'home'
 function navigate(hash) {
   if (hash === route()) render()
   else location.hash = hash
@@ -73,6 +94,7 @@ function cleanup(keepStatus = false) {
   modal.replaceChildren()
 }
 function popup(title, body) {
+  root.querySelector('video')?.pause()
   modal.innerHTML =
     '<header><h2 id="dialog-title">' +
     title +
@@ -81,6 +103,8 @@ function popup(title, body) {
     '</button></header>' +
     body
   if (!modal.open) modal.showModal()
+  modal.scrollTop = 0
+  modal.querySelector('[data-act="close"]').focus({ preventScroll: true })
 }
 function showAccounts() {
   const choices = demoAccounts.map(({ id, role, alias }) => {
@@ -102,7 +126,13 @@ function showAccounts() {
       ? '<button data-act="status" class="report-link">' + icon('right', 18) + 'Check report status</button>' : ''
   const cutoff = new Date(Number(document.body.dataset.demoEnd) || Date.parse('2027-01-19T01:00:00Z'))
   const until = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'long' }).format(cutoff)
-  popup('Switch account', '<div class="account-list">' + review + choices.join('') + privateLinks +
+  const connection = connectionPage()
+  const intro = connection ? `<div class="test-accounts">
+    <p>Choose a Viewer to connect to Desk. Creators post samples. Moderators review reports.</p>
+    <strong>Switching accounts or signing out disconnects Desk.</strong>
+  </div>` : ''
+  popup(connection ? 'Test accounts' : 'Switch account', '<div class="account-list">' + intro +
+    (connection ? choices.join('') + review : review + choices.join('')) + privateLinks +
     `<p>Switching accounts affects all tabs on this site. Sign out to end this login.
       Reset before sharing this browser. Demo records expire on reset or by ${esc(until)}.</p>
       <button data-act="logout">Sign out</button><button data-act="reset">Reset this demo…</button></div>`)
@@ -247,11 +277,10 @@ function render(keepStatus = false) {
   root.dataset.page = page
   root.dataset.role = state.role
   root.dataset.alias = state.alias
-  if (page === 'connect') {
-    root.innerHTML = '<main class="empty">' + brand() + '<button ' + accountAttrs() + '>@' + esc(state.alias) +
-      ' · ' + roles[state.role] + '</button><p>' + (state.role === 'VIEWER'
-        ? 'Return to the desk to check the connection. Keep this window open. No request has been submitted.'
-        : 'Choose a viewer account to connect to the desk.') + '</p></main>'
+  if (connectionPage()) {
+    root.innerHTML = '<main class="empty connection"><div class="brand">' + logo(video) +
+      '</div><p>Fictional accounts · Demo only</p>' + connectionPanel(state, badge()) + '</main>'
+    refreshConnection()
     return
   }
   if (page === 'prepare') {
@@ -342,6 +371,14 @@ function render(keepStatus = false) {
   }
 }
 function showGuide() {
+  if (connectionPage()) {
+    return popup('Demo guide', `<div class="dialog-body guide">
+      <p>Choose a Viewer account to connect to Desk. Changing accounts disconnects your case.</p>
+      <p>Keep this window open. Return to Desk to review the posts and allow report preparation for ${siteName}.</p>
+      <p>Only your approval sends a demo report. A receipt confirms delivery. Check the report status separately for the outcome.</p>
+      <button type="button" class="primary" data-act="close">Back to connection</button>
+    </div>`)
+  }
   const intro = video
     ? 'Frame is a demo video site with fictional channels and animated clips.'
     : 'Weave is a demo social network with fictional accounts and original illustrations.'
@@ -508,8 +545,11 @@ function disconnected() {
   local = stored()
   suspend()
   resume()
-  root.innerHTML =
-    '<div class="lost"><p>Connection lost.</p><button data-act="reload">Reconnect</button></div>'
+  root.innerHTML = connectionPage()
+    ? `<main class="lost connection"><section><h1 class="link-note">Can’t check your ${siteName} login</h1>
+      <p>Switch to Desk and choose Reconnect ${siteName}. If Desk is still waiting, reload this window.</p>
+      <button data-act="reload">Reload ${siteName}</button></section></main>`
+    : '<div class="lost"><p>Connection lost.</p><button data-act="reload">Reconnect</button></div>'
 }
 function apply(next) {
   if (superseded(next)) return false
@@ -570,6 +610,13 @@ function listen(onReady) {
   for (const type of ['login', 'ended']) source.addEventListener(type, () => {
     if (stream !== source) return
     disconnected()
+    if (type === 'login' && connectionPage()) {
+      root.innerHTML = `<main class="lost connection"><section>
+        <h1 class="link-note">Sign in to connect ${siteName}</h1>
+        <p>Use the demo Viewer account to continue. Your case stays in Desk.</p>
+        <button data-act="continue">Continue as @visitor</button></section></main>`
+      return
+    }
     root.innerHTML = type === 'login'
       ? '<div class="lost"><p>Your demo is saved on this browser. Sign in to check previous requests.</p><button data-act="continue">Continue as @visitor (U1)</button></div>'
       : '<div class="lost"><p>This demo has ended or was reset. Previous requests are unavailable.</p></div>'
@@ -703,6 +750,10 @@ document.addEventListener('click', async (event) => {
   const b = event.target.closest('[data-act]')
   if (!b || busy || waiting) return
   const { act, id, op } = b.dataset
+  if (act === 'return-desk') {
+    if (!returnToDesk()) refreshConnection()
+    return
+  }
   if (act === 'reload') {
     location.reload()
     return
@@ -740,8 +791,13 @@ document.addEventListener('click', async (event) => {
     showGuide()
     return
   }
+  if (act === 'expand' && !video) {
+    const post = find(id)
+    if (post?.previewRef) popup('Photo · ' + key(post),
+      '<img class="full-preview" src="' + localPath(post.previewRef) + '" alt="' + esc(post.caption) + '">')
+    return
+  }
   if (act === 'more') {
-    root.querySelector('video')?.pause()
     return popup('Post options', `<div class="account-list">
       <button type="button" class="report-link" data-act="report" data-id="${esc(id)}"
         data-version="${esc(b.dataset.version)}">${icon('shield', 18)}Report</button></div>`)
@@ -831,11 +887,29 @@ document.addEventListener('submit', async (e) => {
     const m = /^(\d{1,4}):([0-5]\d)$/.exec(value)
     const player = root.querySelector('video'),
       seconds = m ? Number(m[1]) * 60 + Number(m[2]) : -1
-    if (!Number.isFinite(player.duration) || seconds < 0 || seconds >= player.duration) {
-      notify('Enter a time within the video in MM:SS format.')
+    const input = form.elements.namedItem('time')
+    const hint = form.querySelector('#seek-error')
+    const clear = () => {
+      input.removeAttribute('aria-invalid')
+      hint.textContent = ''
+      input.oninput = null
+    }
+    if (seconds < 0 || !Number.isFinite(player?.duration) || seconds >= player.duration) {
+      const waiting = seconds >= 0 && !Number.isFinite(player?.duration)
+      if (!waiting) input.setAttribute('aria-invalid', 'true')
+      hint.textContent = waiting ? 'Wait for the video to load, then try again.' :
+        'Use MM:SS before ' + form.querySelector('#duration').textContent + '.'
+      toast.classList.remove('show')
+      input.oninput = clear
+      input.focus({ preventScroll: true })
+      input.select()
+      form.scrollIntoView({ block: 'nearest' })
       return
     }
+    clear()
     player.currentTime = seconds
+    player.focus({ preventScroll: true })
+    player.scrollIntoView({ block: 'nearest' })
   } else if (form.classList.contains('search')) {
     const q = String(f.get('query')).trim()
     navigate(q ? 'search/' + encodeURIComponent(q) : 'home')
@@ -855,10 +929,55 @@ modal.addEventListener('close', () => {
 // Keep the first entry distinct even after returning to it via browser Back.
 // New hash entries start with null state. Traversal restores the original flag.
 if (history.state === null) history.replaceState({ inSiteBack: false }, '')
+// A post can be opened from several independently scrolled lists. Only an
+// opaque entry number survives navigation. The login owns the return points.
+history.scrollRestoration = 'manual'
+let entry = 0
+root.addEventListener('click', e => {
+  const link = e.target.closest('a[href^="#"]')
+  if (!link || e.defaultPrevented || e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+  if (link.matches('nav a, .brand') && link.hash === '#' + route()) {
+    e.preventDefault()
+    window.scrollTo(0, 0)
+    root.querySelector('#content')?.focus({ preventScroll: true })
+    return
+  }
+  const container = link.closest('main, .queue, .right, .nav')
+  if (!container || !link.matches('a[href^="#post/"], a[href^="#channel/"]')) return
+  const area = container.matches('main') ? 'main' : '.' + container.classList[0]
+  const links = [...container.querySelectorAll('a')].filter(a => a.hash === link.hash)
+  const strip = link.closest('.profiles, .tags')
+  const point = { area, hash: link.hash, index: links.indexOf(link), y: scrollY,
+    inner: container.scrollTop, left: strip?.scrollLeft }
+  if (local.returns.size >= 64) local.returns.delete(local.returns.keys().next().value)
+  local.returns.set(++entry, point)
+  history.replaceState({ ...history.state, entry }, '')
+})
+function restoreList() {
+  const point = local.returns.get(history.state?.entry)
+  if (!point) return false
+  local.returns.delete(history.state.entry)
+  const container = root.querySelector(point.area)
+  const link = container && [...container.querySelectorAll('a')].filter(a => a.hash === point.hash)[point.index]
+  if (!link?.getClientRects().length) return false
+  window.scrollTo(0, point.y)
+  container.scrollTop = point.inner
+  const strip = link.closest('.profiles, .tags')
+  if (strip) strip.scrollLeft = point.left
+  link.focus({ preventScroll: true })
+  // Leave the original position untouched for a partially visible card.
+  // Only move it when a layout or catalog change put it fully out of view.
+  const box = link.getBoundingClientRect()
+  const top = root.querySelector('.top')?.getBoundingClientRect().bottom ?? 0
+  const bottom = root.querySelector('.bottom')?.getBoundingClientRect().top || innerHeight
+  if (box.top >= bottom || box.bottom <= top) link.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  return true
+}
 window.addEventListener('hashchange', () => {
   if (toast.dataset.route !== route()) toast.classList.remove('show')
   if (history.state === null) history.replaceState({ inSiteBack: true }, '')
   render()
+  if (restoreList()) return
   root.querySelector('#content')?.focus({ preventScroll: true })
   window.scrollTo(0, 0)
   framePlayer()

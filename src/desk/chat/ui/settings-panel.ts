@@ -19,12 +19,17 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
 
     let origin: "PRESET" | "TYPED" | undefined;
     let originalAddress = "";
+    let untouched = true;
+    let keyEdited = false;
     let preview: ReturnType<ByokChat["review"]>;
     let revision = 0;
     function review() {
       revision++;
       button.disabled = false;
       if (provider.value !== originalAddress) {
+        key.value = "";
+        originalAddress = provider.value;
+        untouched = false;
         choice.value = "";
         origin = undefined;
       }
@@ -37,6 +42,10 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
 
     choice.addEventListener("change", () => {
       const preset = presets.find(item => item.name === choice.value);
+      const first = untouched && keyEdited && !originalAddress && !provider.value && !name.value &&
+        !preview && !session.view().keyHeld && preset?.provider.startsWith("https://");
+      if (!first) key.value = "";
+      untouched = false;
       provider.value = preset?.provider ?? "";
       name.value = preset?.model ?? "";
       originalAddress = provider.value;
@@ -45,19 +54,27 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     });
     provider.addEventListener("input", event => {
       choice.value = "";
+      if (provider.value !== originalAddress) key.value = "";
+      untouched = false;
       originalAddress = provider.value;
       origin = event.isTrusted ? "TYPED" : undefined;
       review();
     });
     name.addEventListener("input", () => {
+      untouched = false;
       choice.value = "";
       // Editing only the model never turns a preset address into a typed one.
       review();
     });
-    key.addEventListener("input", review);
+    key.addEventListener("input", () => {
+      keyEdited = true;
+      review();
+    });
     form.addEventListener("reset", () => {
       revision++;
       button.disabled = false;
+      untouched = true;
+      keyEdited = false;
       origin = preview = undefined;
       originalAddress = "";
       note.textContent = destination.textContent = keyLine.textContent = "";

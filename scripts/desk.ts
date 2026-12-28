@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { extname, join } from "node:path";
 
 const TYPES: Record<string, string> = {
-  ".wasm": "application/wasm", ".mjs": "text/javascript",
+  ".webp": "image/webp", ".wasm": "application/wasm", ".mjs": "text/javascript",
   ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".gz": "application/gzip", ".txt": "text/plain",
 };
 export async function serveDesk(request: IncomingMessage, response: ServerResponse, root = "dist/desk") {
@@ -16,7 +16,8 @@ export async function serveDesk(request: IncomingMessage, response: ServerRespon
   if (metadata) response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
-  const type = metadata ? "application/json" : /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
+  const sample = path === "/copy-sample.jpg" || root === "dist/local/desk" && /^\/(?:face-[123]|original|scene)\.jpg$/.test(path);
+  const type = sample ? "image/jpeg" : metadata ? "application/json" : /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
     ? "application/octet-stream" : TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");

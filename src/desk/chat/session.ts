@@ -1,5 +1,5 @@
-import { clear, emptyView } from "./session/clear.ts";
-import { confirmChange, pendingChange, notePeerChange, saveKey, saveSettings } from "./session/model.ts";
+import { cancelCalls, clear, emptyView } from "./session/clear.ts";
+import { reset, confirmChange, pendingChange, notePeerChange, saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
 import { modelCaller } from "./session/call-model.ts";
 import { showReport } from "./session/show-report.ts";
@@ -8,7 +8,7 @@ import { resetOnAbort } from "../write/reset-signal.ts";
 import type { ChatDependencies, ChatSession, ChatStore } from "./types.ts";
 
 /** One open chat. Every action lives in its own file under `session/`. */
-export function createChatSession(deps: ChatDependencies): ChatSession {
+export function createChatSession(deps: ChatDependencies): ChatSession & { retire(): void; rejectKey(): void } {
   const store: ChatStore = {
     deps,
     epoch: 0,
@@ -22,7 +22,26 @@ export function createChatSession(deps: ChatDependencies): ChatSession {
     view: emptyView(),
   };
   return {
-    send: (message) => send(store, message),
+    rejectKey() {
+      // Drop a rejected credential without discarding the draft message. Saving
+      // a replacement still retires the previous grants and requires consent.
+      store.moves++;
+      store.changes++;
+      delete store.route;
+      delete store.key;
+      store.view.keyHeld = false;
+      store.view.model = { route: "none", ready: false };
+      cancelCalls(store);
+    },
+    retire() {
+      if (!store.setUp && !store.settings && !store.saving && !store.key) return;
+      store.saves++;
+      store.saving = false;
+      delete store.settings;
+      delete store.provider;
+      reset(store);
+    },
+    send: (message, suggest) => send(store, message, suggest),
     async askForLookup(messages, signal) {
       if (signal.aborted) return { state: "STOP", calls: 0 };
       if (store.saving || store.route?.route !== "BYOK") return { state: "SETUP", calls: 0 };

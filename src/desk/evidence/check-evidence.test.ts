@@ -169,7 +169,9 @@ const syntheticCases: [string, Record<string, unknown>, unknown][] = [
   ["both reasons are kept in order", { change: "my face was added" }, qualifiedResult("NCII", "SYNTHETIC")],
   ["denial alone is HOLD", { private: false }, HOLD],
   ["private material alone is HOLD", { denied: false }, HOLD],
-  ...["", "  ", "모름", "미확인", "unknown", " Not Sure ", "I don't know", "I DON’T KNOW"].map(
+  ...["", "  ", "모름", "미확인", "unknown", " Not Sure ", "I don't know", "I DON’T KNOW", "unknown.", " 모르겠어요 ", "잘   모르겠어요…",
+    "NOT  SURE?!", "I don't know 。", "모르겠습니다", "i do not know", "?!", "...", "Unknown！", "“Unknown”", "잘 모르겠음",
+    "I’m not sure…", "  (Not sure)  "].map(
     (change): [string, Record<string, unknown>, unknown] => [
       `${JSON.stringify(change)} is not a description of a change`,
       { private: false, change },

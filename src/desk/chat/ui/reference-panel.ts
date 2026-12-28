@@ -1,3 +1,4 @@
+import { connectionControl } from "./connection-control.ts";
 import type { SiteWindow } from "../../drafting/preview.ts";
 import type { Eligible } from "../../eligibility/check-eligibility.ts";
 import type { ReadLedger } from "../../executor/read-ledger.ts";
@@ -25,7 +26,9 @@ const reasons = { NCII: "Intimate images shared without permission", SYNTHETIC: 
   IMPERSONATION: "Impersonation" };
 
 export function referencePanel(root: HTMLElement, eligible: Eligible | undefined, sessions: LoginMap,
-    ledger: ReadLedger, resetSignal: () => ResetSignal, peer?: SiteWindow, device?: Device, summary?: import("./live-case.ts").LiveCase) {
+    ledger: ReadLedger, resetSignal: () => ResetSignal, peer?: SiteWindow, device?: Device & import("../../write/submission-device.ts").Inputs, summary?: import("./live-case.ts").LiveCase,
+    links?: import("../../executor/demo-connections.ts").DemoConnections,
+    searches?: ReadonlyMap<"SOCIAL" | "VIDEO", unknown>) {
   if (!eligible) return { reset() {}, close() {} };
   const usage = ledger.purposes;
   const flow = referenceFlow(eligible, { changed: () => queueMicrotask(showResults), device, sessions, peer, resetSignal, availableMs: ledger.remainingMs,
@@ -62,6 +65,8 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
       const status = delivery.view();
       if (status.entry) summary?.book.observe(sent, { entry: status.entry }, status.failed ? "FAILED" : undefined);
       line.append(node("strong", names[site] + " · " + sent.body.kind + " · " + requestId), node("p", status.message));
+      if (status.protection) line.append(node("p", "Registration " + status.protection.registration +
+        " · Open Manage protection to check coverage or cancel this registration."));
       if (status.canCheck) {
         const check = button("Check original number", async () => {
           check.disabled = true;
@@ -75,16 +80,34 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
   }
 
   root.hidden = false;
-  root.replaceChildren(node("h3", "Optional demo requests"),
+  const requests = node("details");
+  requests.open = !device?.selectSamples || !searches?.size;
+  root.replaceChildren(requests);
+  requests.append(node("summary", "Fingerprint submission and future protection"),
     node("p", "You can apply without finding a post or filing a report. Each request needs its own consent and approval."),
     node("p", "Fictional sites and sample references only. No real report, fingerprint submission or face protection. Choose Manage protection separately to check a registration."));
+  if (device?.selectSamples) requests.append(node("p",
+    "Use the U1 demo account and the original sample files. Other accounts and edited copies cannot be registered."));
+  const logins = node("div");
+  requests.append(logins);
+  function connections() {
+    if (!links) return;
+    logins.replaceChildren();
+    for (const site of ["SOCIAL", "VIDEO"] as const) {
+      if (searches?.has(site) || !eligible?.types.some(reason =>
+        supports({ site, reason, purpose: "HASH" }) || supports({ site, reason, purpose: "PROTECT" }))) continue;
+      logins.append(connectionControl(links, site));
+    }
+  }
+  connections();
+  const unsubscribe = links?.subscribe(connections);
   for (const purpose of ["HASH", "PROTECT"] as const) {
     const slot = flow[purpose];
     const title = purpose === "HASH" ? "Fingerprint submission" : "Future protection";
     const box = node("fieldset");
     box.dataset.purpose = purpose;
     box.append(node("legend", title));
-    root.append(box);
+    requests.append(box);
     const choices = (["SOCIAL", "VIDEO"] as const).flatMap(site =>
       eligible.types.map(reason => ({ purpose, site, reason }))).filter(supports);
     if (!choices.length) {
@@ -100,6 +123,21 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     const allow = node("label");
     allow.append(consent, purpose === "HASH" ? " Allow this site connection and a separate copy check for fingerprint submission."
       : " Allow this site connection and a separate face check for future protection using at least two approved samples.");
+    const samples = node("input");
+    samples.type = "file";
+    samples.multiple = purpose === "PROTECT";
+    samples.accept = "image/jpeg";
+    const picker = node("label");
+    const hint = node("span");
+    picker.append(hint, samples);
+    picker.hidden = !device?.selectSamples;
+    function explain() {
+      hint.textContent = purpose === "PROTECT"
+        ? "Choose two or three different Riley face photos (face-1, face-2, face-3) for this registration only."
+        : "Choose the fictional " + (choices[select.selectedIndex].reason === "NCII" ? "scene.jpg" : "original.jpg") +
+          " for this request only.";
+    }
+    explain();
     const result = node("div");
     result.setAttribute("aria-live", "polite");
     let revision = 0;
@@ -107,6 +145,8 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     function clear(message: string) {
       revision++;
       clearTimeout(expiry);
+      samples.value = "";
+      samples.disabled = false;
       slot.withdraw();
       consent.checked = false;
       prepare.disabled = true;
@@ -137,18 +177,40 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
       const choice = choices[select.selectedIndex];
       if (!choice || !consent.checked) return;
       if (!device) return clear("On hold. A verified processing module is unavailable. Nothing sent.");
-      if (!peer || !sessions.has(choice.site)) return clear("On hold. A connected demo site window and current login are required.");
+      const login = sessions.get(choice.site);
+      const target = peer?.(choice.site);
+      if (!target || target.closed || !login || login.expires <= Date.now())
+        return clear("Connect to " + names[choice.site] + " and keep its window open. Nothing sent.");
+      if (device.selectSamples && login.account !== "U1")
+        return clear("This account cannot register sample files. Reconnect to " + names[choice.site] + " as U1.");
+      if (!(ledger.remainingMs() > 0)) return clear("The case time limit was reached. No request sent.");
       const seq = ++revision;
       prepare.disabled = true;
       cancel.hidden = false;
       result.replaceChildren(node("p", "Checking the selected material…"));
-      const draft = await slot.prepare(choice, true);
+      const files = Array.from(samples.files ?? []);
+      if (device.selectSamples) {
+        if (purpose === "PROTECT" ? files.length < 2 || files.length > 3 : files.length !== 1)
+          return clear(purpose === "PROTECT" ? "Choose two or three different Riley face samples." : "Choose one original sample file.");
+        if (files.some(file => file.type !== "image/jpeg" || !file.size || file.size > 10485760))
+          return clear("Choose the original sample JPEG files, up to 10 MB each.");
+      }
+      samples.disabled = true;
+      samples.value = "";
+      const drop = device.selectSamples?.(purpose, files);
+      const draft = await slot.prepare(choice, true).finally(drop);
       if (closed || revision !== seq) return;
       if (draft) review(draft, seq);
-      else clear("On hold. Check the site, permission and verified material. No request sent.");
+      else if (slot.alreadySent(choice, login.account)) clear("An earlier request already exists. Check its original number below. Nothing sent again.");
+      else if (!(ledger.remainingMs() > 0)) clear("The case time limit was reached. No request sent.");
+      else clear("Could not verify the sample or site. Check your connection and use the exact files listed above. No request sent.");
     });
     prepare.disabled = true;
-    select.onchange = () => clear("Confirm the new choice before preparing.");
+    select.onchange = () => { clear("Confirm the new choice before preparing."); explain(); };
+    samples.onchange = () => {
+      consent.checked = false;
+      prepare.disabled = true;
+    };
     consent.onchange = () => {
       if (consent.checked) prepare.disabled = false;
       else clear("Permission withdrawn. Check any attempted request below.");
@@ -156,7 +218,7 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     resetters.push(site => {
       if (!site || choices[select.selectedIndex]?.site === site) clear("Previous permission ended.");
     });
-    box.append(field, allow, prepare, cancel, result);
+    box.append(field, picker, allow, prepare, cancel, result);
   }
   root.append(history);
   function reset(site?: "SOCIAL" | "VIDEO") {
@@ -166,6 +228,7 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
   }
   return { reset, close() {
     closed = true;
+    unsubscribe?.();
     reset();
     flow.close();
     deliveries.clear();

@@ -117,9 +117,10 @@ export function normCrop(img, kps) {
 }
 
 /** 얼굴 찾기 + 정렬. 얼굴만 꽉 차게 자른 사진은 둘레에 여백을 붙여 한 번 더 찾음 */
-export async function detectAndAlign(img) {
+export async function detectAndAlign(img, signal) {
   let dets = await detectRaw(img), src = img, off = 0, padded = null;
   try {
+  signal?.throwIfAborted();
   if (!dets.length) {
     const pad = Math.trunc(Math.max(img.w, img.h) * 0.4);
     padded = padConstant(img, pad, meanColor(img));
@@ -155,7 +156,8 @@ export function l2norm(v) {
 async function embedWith(name, tensor) {
   const inName = (await models.inputNames(name))[0];
   const r = await models.run(name, { [inName]: tensor });
-  return l2norm(r.outputs[r.order[0]].data);
+  try { return l2norm(r.outputs[r.order[0]].data); }
+  finally { for (const output of Object.values(r.outputs)) output.data.fill(0); }
 }
 /** AuraFace v1 (512차원): RGB, (x − 127.5) / 127.5 — insightface ArcFaceONNX 와 같음 */
 export const embedAuraFace = aligned => embedWith("auraface", faceTensor(aligned, 127.5, 127.5));
@@ -168,13 +170,14 @@ export async function extract(img, signal) {
   const out = [];
   let found = [];
   try {
-    found = await detectAndAlign(img);
+    found = await detectAndAlign(img, signal);
     for (const f of found) {
       signal?.throwIfAborted();
       if (f.det_score < MIN_DET_SCORE) continue;
       const face = { bbox: f.bbox, kps: f.kps, det_score: f.det_score, pose: facePose(f.kps),
                      auraface: await embedAuraFace(f.aligned), sface: new Float32Array() };
       out.push(face);
+      signal?.throwIfAborted();
       face.sface = await embedSFace(f.aligned);
     }
     signal?.throwIfAborted();
@@ -193,7 +196,8 @@ const center = kps => [kps.reduce((s, p) => s + p[0], 0) / kps.length, kps.reduc
  *  1) 5점: 원본 · 좌우로 뒤집은 사진 · 둘레에 여백을 붙인 사진 2가지에서 다시 찍어 평균
  *  2) 임베딩: 그 점으로 정렬한 얼굴을 조금씩 옮기고 키워 7번 뽑아 평균
  *  얼굴 하나에 임베딩을 7번 뽑아 느리므로, 꼭 필요한 얼굴에만 씀 (service.js) */
-export async function remeasure(img, face) {
+export async function remeasure(img, face, signal) {
+  signal.throwIfAborted();
   const [x1, y1, x2, y2] = face.bbox, size = Math.max(x2 - x1, y2 - y1), c0 = center(face.kps);
   const sets = [uncrossKps(face.kps)];
   const add = (dets, back) => {   // 여러 얼굴 중 같은 얼굴(점들의 가운데가 가장 가까운 얼굴)만 씀
@@ -206,25 +210,37 @@ export async function remeasure(img, face) {
     const s = (y * img.w + img.w - 1 - x) * 3, d = (y * img.w + x) * 3;
     flipped.data[d] = img.data[s]; flipped.data[d + 1] = img.data[s + 1]; flipped.data[d + 2] = img.data[s + 2];
   }
-  add(await detectRaw(flipped), k => [k[1], k[0], k[2], k[4], k[3]].map(([x, y]) => [img.w - 1 - x, y]));
-  flipped.data.fill(0);
+  try { add(await detectRaw(flipped), k => [k[1], k[0], k[2], k[4], k[3]].map(([x, y]) => [img.w - 1 - x, y]));
+  } finally { flipped.data.fill(0); }
   for (const r of [0.35, 0.8]) {
+    signal.throwIfAborted();
     const pad = Math.trunc(Math.max(img.w, img.h) * r), padded = padConstant(img, pad, [0, 0, 0]);
-    add(await detectRaw(padded), k => k.map(([x, y]) => [x - pad, y - pad]));
-    padded.data.fill(0);
+    try { add(await detectRaw(padded), k => k.map(([x, y]) => [x - pad, y - pad]));
+    } finally { padded.data.fill(0); }
   }
   const kps = sets[0].map((_, i) => [0, 1].map(d => sets.reduce((s, k) => s + k[i][d], 0) / sets.length));
   const M = similarityTransform(kps, ARCFACE_DST), sum = { auraface: null, sface: null };
-  for (const [dx, dy, s] of JITTER) {
-    const al = warpAffine(img, [M[0] * s, M[1] * s, (M[2] - 56) * s + 56 + dx, M[3] * s, M[4] * s, (M[5] - 56) * s + 56 + dy], 112, 112);
-    for (const [name, v] of [["auraface", await embedAuraFace(al)], ["sface", await embedSFace(al)]]) {
-      sum[name] ??= new Float64Array(v.length);
-      for (let i = 0; i < v.length; i++) sum[name][i] += v[i];
-      v.fill(0);
+  try {
+    for (const [dx, dy, s] of JITTER) {
+      signal.throwIfAborted();
+      const al = warpAffine(img, [M[0] * s, M[1] * s, (M[2] - 56) * s + 56 + dx, M[3] * s, M[4] * s, (M[5] - 56) * s + 56 + dy], 112, 112);
+      try {
+        for (const [name, embed] of [["auraface", embedAuraFace], ["sface", embedSFace]]) {
+          signal.throwIfAborted();
+          const v = await embed(al);
+          try {
+            sum[name] ??= new Float64Array(v.length);
+            for (let i = 0; i < v.length; i++) sum[name][i] += v[i];
+          } finally { v.fill(0); }
+        }
+      } finally { al.data.fill(0); }
     }
-    al.data.fill(0);
+    signal.throwIfAborted();
+    return { auraface: l2norm(sum.auraface), sface: l2norm(sum.sface) };
+  } finally {
+    sum.auraface?.fill(0);
+    sum.sface?.fill(0);
   }
-  return { auraface: l2norm(sum.auraface), sface: l2norm(sum.sface) };
 }
 
 export const dot = (a, b) => { let s = 0; for (let i = 0; i < a.length; i++) s += a[i] * b[i]; return s; };

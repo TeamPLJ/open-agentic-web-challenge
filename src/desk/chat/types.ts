@@ -46,6 +46,9 @@ export type ChatFields = Record<string, unknown>;
 /** One rule of the contract. `undefined` means the next rule decides. */
 export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
 
+/** Closed vocabulary only. Never a transcript, statement, account or permission. */
+export type ChatTopic = "SYNTHETIC" | "IMPERSONATION" | "INTIMATE" | "Weave" | "Frame" | "post link";
+
 /**
  * R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read.
  * `signal` aborts when the settings or the key change or the tab is cleared: nothing
@@ -53,7 +56,8 @@ export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
  */
 export type RunAgent = (
   input: { agent: "Intake"; message: string },
-  options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel },
+  options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel; topics?: readonly ChatTopic[];
+    onInvalidReply?: (stage: "Intake" | "Planner") => void },
 ) => Promise<unknown>;
 
 /** The one way to ask the model for a message. It holds the route and the key itself. */
@@ -103,6 +107,8 @@ export type ChatView = {
 export type ChatStore = {
   deps: ChatDependencies;
   view: ChatView;
+  /** Conversation-only hints for the same approved connection. Never sent through askForLookup. */
+  topics?: readonly ChatTopic[];
   /** How many times the tab was cleared. */
   epoch: number;
   /** How many times settings were given to R04. */
@@ -133,7 +139,7 @@ export type ChatStore = {
 
 export type ChatSession = {
   /** Whether a reply was shown. If not, the message is still the visitor's to send. */
-  send(message: string): Promise<boolean>;
+  send(message: string, suggest?: (types: import("../eligibility/check-eligibility.ts").HarmType[]) => void): Promise<boolean>;
   /** One bounded R05 call, isolated from chat history. */
   askForLookup(messages: readonly ModelMessage[], signal: AbortSignal): Promise<ModelCallResult>;
   showState(result: { state: unknown; code?: unknown }): void;

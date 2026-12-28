@@ -13,10 +13,20 @@ import { protectionStatus, selectedRegistration } from "../../restore/protection
 import { cancelFlow } from "../../write/cancel-flow.ts";
 import { protectionPort } from "../../write/protection-channel.ts";
 import type { ResetSignal } from "../../write/send-write.ts";
+import type { NoticeLookup } from "../../executor/notice-lookup.ts";
 import { noticePanel } from "./notice-panel.ts";
 import type { Runtime } from "./lookup-panel.ts";
 
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
+// A well-formed receipt is not enough. The cancellation resolver also checks
+// the viewer, registration, original protection and the local attempt.
+export function cancellationReceipt(history: ReturnType<typeof settleStatusReply>["history"], reply: StatusReply) {
+  if (history !== "PENDING" && history !== "DECLINED" && history !== "RESOLVED") return;
+  if (history === reply.code) return readReceipt(reply);
+}
+export function cancellationWait(history: ReturnType<typeof settleStatusReply>["history"]) {
+  return history === "PENDING" ? "Cancellation pending. Do not resend." : "Result unconfirmed. Do not resend.";
+}
 type Rejection = { sequence: number; viewer: CancelViewer } & ({ outcome: WriteOutcome } | { reply: StatusReply });
 function note(text: string) {
   const item = document.createElement("p");
@@ -32,12 +42,13 @@ function button(label: string, click: () => void) {
 }
 
 export function protectionPanel(root: HTMLElement, caseId: string, sessions: LoginMap, usage: ReturnType<typeof purposeUsage>,
-    resetSignal: () => ResetSignal, runtime?: Runtime, summary?: import("./live-case.ts").LiveCase) {
+    resetSignal: () => ResetSignal, runtime?: Runtime, summary?: import("./live-case.ts").LiveCase, lookup?: NoticeLookup,
+    recipient?: () => string | undefined) {
   summary?.track(usage);
   const peer = runtime?.drafts?.siteWindow;
   const status = protectionStatus(usage);
   const alerts = document.createElement("div");
-  const notices = noticePanel(alerts, status, summary);
+  const notices = noticePanel(alerts, status, summary, lookup, recipient);
   let selection: AbortController | undefined;
   let selectedSite: Site | undefined;
   let reserve: ReturnType<typeof protectionPort>["reserve"] | undefined;
@@ -45,7 +56,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   const flow = cancelFlow({ usage, resetSignal, remaining: 12, restored: false,
     changed(row) {
       if (!summary || !row.space || !row.version) return;
-      const { site, requestId, target, account } = row.attempt;
+      const { site, target, account } = row.attempt;
       if (site !== "SOCIAL" && site !== "VIDEO") return;
       const card = row.result && updateCard({ caseId, accountVerified: true, attempts: [row.attempt],
         sites: [site], entries: [], waiting: [], ...row.result.outcome });
@@ -118,13 +129,14 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const { reason } = selected;
     const scope: CancelScope = selected.scope;
     const { registration, protectionRequestId, protectionReceiptId } = scope;
-    summary?.bind(site);
+    if (summary && !summary.bind(site)) return show("Return to the original account and demo space.");
     function coverage(state: "PENDING" | "INACTIVE" | "ACTIVE", version: number) {
       summary?.book.protection(scope, { site, registration, requestId: protectionRequestId,
         receiptId: protectionReceiptId, state, version });
       summary?.refresh();
     }
-    const title = names[site] + " · " + registration;
+    const title = names[site] + " · Registration " + registration + " · Protection request " + protectionRequestId;
+    const requestTitle = () => title + (scope.cancelRequestId ? " · Cancellation request " + scope.cancelRequestId : "");
     const attempt = () => flow.attempts().find(e => e.attempt.requestId === scope.cancelRequestId &&
       e.attempt.account === account && e.attempt.site === site && e.attempt.target === registration &&
       e.protectionRequestId === protectionRequestId && e.protectionReceiptId === protectionReceiptId)?.attempt;
@@ -136,7 +148,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     let rejection: Rejection | undefined;
     function ask(message: string) {
       const number = (!rejection && scope.cancelRequestId) || protectionRequestId;
-      show(title + " · " + message, note("Allow one status check for " + number + " on " + siteOrigin(site) + "?"), checkButton());
+      show(requestTitle() + " · " + message, note("Allow one status check for " + number + " on " + siteOrigin(site) + "?"), checkButton());
     }
     async function check() {
       if (!current()) return expire();
@@ -154,7 +166,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (!result) return ask("Result unconfirmed. Do not resend.");
       if (result.kind === "blocked" || result.kind === "failed") {
         if (result.kind === "failed" && result.retry) return ask("No confirmed result. You can check once more.");
-        return show(title + " · Check directly on the site. Do not resend.");
+        return show(requestTitle() + " · Check directly on the site. Do not resend.");
       }
       const known = attempt();
       const base = { registration, account, protectionRequestId, protectionReceiptId,
@@ -165,7 +177,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         if (known) {
           const pending: Entry = { site, requestId: known.requestId, code: "UNKNOWN_OUTCOME", revision: 0 };
           const entry = settled.history === "CANCEL_NOT_PROCESSED_FINAL" ?
-            { ...pending, code: "REJECTED" as const, rejectCode: settled.history } : readReceipt(reply);
+            { ...pending, code: "REJECTED" as const, rejectCode: settled.history } : cancellationReceipt(settled.history, reply);
           if (entry) summary?.book.observe({ attempt: known, space }, { entry });
           else if (settled.history === "AWAITING_CLOSE" && reply.code === "AWAITING_CLOSE")
             summary?.book.observe({ attempt: known, space }, { entry: pending, progress: reply.code, expiresAt: reply.expiresAt });
@@ -174,19 +186,28 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
           summary?.book.protection(scope, { site, registration, requestId: protectionRequestId,
             receiptId: protectionReceiptId, state: "CANCELLED" });
           notices.end(scope);
-          return show(title + " · Cancellation confirmed. Receipt " + reply.receiptId);
+          return show(requestTitle() + " · Cancellation confirmed. Receipt " + reply.receiptId);
         }
         if (settled.history === "AWAITING_CLOSE" && reply.code === "AWAITING_CLOSE")
           return ask(Date.now() < reply.expiresAt ? "Waiting for cancellation delivery. Do not resend."
             : "Checking cancellation closure. Do not resend.");
-        if (!settled.rejection) return ask("Cancellation pending. Do not resend.");
+        if (!settled.rejection) {
+          if (known && settled.history !== "PENDING") summary?.book.markFailed({ attempt: known, space });
+          return ask(cancellationWait(settled.history));
+        }
         rejection = { viewer, reply, sequence: ++sequence };
         return ask("Cancellation was not processed. Check the original protection before a new request.");
       }
       const { context, tag } = result;
       coverage(context.pending ? "PENDING" : context.receipt.enabled ? "ACTIVE" : "INACTIVE", context.version);
-      if (!context.receipt.enabled) return show(title + " · Protection is inactive. This does not confirm a cancellation request.");
-      if (context.pending) return show(title + " · Cancellation pending. Select this registration again to check the cancellation number.");
+      if (!context.receipt.enabled) {
+        notices.end(scope);
+        return show(title + " · Protection is inactive. This does not confirm a cancellation request.");
+      }
+      if (context.pending) {
+        notices.hold(scope);
+        return show(title + " · Cancellation pending. Select this registration again to check the cancellation number.");
+      }
       if (rejection) {
         const viewer = rejection.viewer;
         const input = { ...base, viewer, current: context, currentViewer: result.viewer,
@@ -203,6 +224,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         if (!draft) return expire();
         const approve = button("Approve cancellation", async () => {
           if (!current()) return expire();
+          notices.hold(scope);
           show(title + " · Checking the reservation…", withdraw);
           const sent = await flow.approve(draft);
           if (!current()) return expire();
@@ -212,7 +234,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
           const { outcome } = sent;
           if ("response" in outcome) {
             notices.end(scope);
-            return show(title + " · Cancellation confirmed. Receipt " + outcome.response.receiptId);
+            return show(requestTitle() + " · Cancellation confirmed. Receipt " + outcome.response.receiptId);
           }
           if (outcome.state === "REJECTED") {
             const viewer: CancelViewer = { caseId, account, session, site, registration, space, role: "VIEWER",
@@ -231,7 +253,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
           note("Send to " + origin + " · " + JSON.stringify(draft.body)), approve, withdraw);
       });
       show(title + " · Protection is active. Cancellation ends this registration and its alerts only.", consent,
-        notices.offer(scope, port, liveLogin, saved.expires));
+        notices.offer(scope, port, liveLogin, saved.expires, reason));
     }
     ask("No permission or approval yet.");
   }

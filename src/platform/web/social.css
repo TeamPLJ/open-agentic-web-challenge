@@ -119,6 +119,9 @@
   white-space: nowrap;
 }
 .title .sub {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
   font-weight: 600;
   color: var(--muted);
   font-size: 17px;
@@ -167,6 +170,7 @@ main article {
   justify-content: space-between;
 }
 .by {
+  min-height: 44px;
   line-height: 1.42;
 }
 .by small {
@@ -188,12 +192,13 @@ main article {
   background: var(--soft);
 }
 .actions {
-  gap: 19px;
+  gap: clamp(6px, 2vw, 14px);
 }
 .actions button {
   font-weight: 600;
   padding: 5px 0;
-  min-width: 26px;
+  min-width: 44px;
+  min-height: 44px;
   font-size: 14px;
 }
 .actions button:last-child {
@@ -442,10 +447,7 @@ main article {
 .meta {
   font-size: 12px;
 }
-.actions button {
-  min-width: 34px;
-  min-height: 38px;
-}
+
 .nav {
   overflow-y: auto;
   scrollbar-width: none;
@@ -460,7 +462,7 @@ main article {
     font-size: 11px;
   }
   .bottom .create {
-    min-height: 43px;
+    min-height: 44px;
   }
   .mobile .sandbox {
     gap: 4px;
@@ -498,4 +500,44 @@ main article {
     top: 0;
     max-height: 100dvh;
   }
+}
+
+/* Detail and zoom always show the entire image, even for portrait posts. */
+.picture-full {
+  position: relative;
+  aspect-ratio: auto;
+  min-height: 8rem;
+}
+button.picture-full { cursor: zoom-in; }
+.picture-full img {
+  height: auto;
+  max-height: max(160px, 100dvh - 17rem);
+  object-fit: contain;
+}
+.zoom {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: white;
+  background: #17181bd9;
+  border-radius: 24px;
+}
+dialog:has(.full-preview) {
+  width: min(100vw - 12px, 90rem);
+  max-width: none;
+  max-height: 96dvh;
+}
+.full-preview {
+  height: calc(96dvh - 66px);
+  object-fit: contain;
+}
+@media (max-width: 740px) {
+  .title { gap: 10px; }
+  .title h1 { white-space: normal; }
+  .byline { flex-wrap: wrap; }
 }

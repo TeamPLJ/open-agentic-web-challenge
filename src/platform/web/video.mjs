@@ -42,6 +42,7 @@ export function videoPage({
     brand() +
     badge() +
     '<div class="search-row">' +
+    (page === 'post' || page === 'channel' ? '<button type="button" data-act="back" aria-label="Back">' + icon('back', 22) + '</button>' : '') +
     search('Search') +
     '</div><div class="top-act">' +
     composeButton() +
@@ -174,7 +175,7 @@ export function videoPage({
   function watch(p) {
     const k = key(p)
     const player = p.previewRef
-      ? '<video controls playsinline preload="metadata" poster="' +
+      ? '<video controls tabindex="0" playsinline preload="metadata" poster="' +
         localPath(p.previewRef) +
         '" src="' +
         localPath(p.previewRef.replace('/preview/', '/play/')) +
@@ -197,18 +198,24 @@ export function videoPage({
       postOptions(p) +
       '</span>'
     const jump = p.previewRef
-      ? '<form id="seek-form"><label>' +
-        icon('clock', 18) +
-        'Jump to<input name="time" aria-label="Jump to time" placeholder="00:12" maxlength="7"></label><button type="submit">Go</button><small class="clock"><span id="elapsed" aria-live="off">00:00</span> / ' +
-        stamp(p.duration).padStart(5, '0') +
-        '</small></form>'
+      ? `<form id="seek-form">
+          <label>${icon('clock', 18)}Jump to
+            <input name="time" aria-label="Jump to time" aria-describedby="seek-format seek-error" placeholder="00:12" maxlength="7">
+          </label>
+          <button type="submit">Go</button>
+          <small id="seek-format">MM:SS</small>
+          <small class="clock"><span id="elapsed" aria-live="off">00:00</span> / <span id="duration">${stamp(p.duration).padStart(5, '0')}</span></small>
+          <span id="seek-error" role="alert"></span>
+        </form>`
       : ''
     return (
       '<div class="watch"><main data-post="' +
       k +
       '"><div class="player">' +
       player +
-      '</div><h1>' +
+      '</div>' +
+      jump +
+      '<h1>' +
       esc(p.caption) +
       '</h1><div class="view-meta"><span>' +
       count(p.metric) +
@@ -218,7 +225,6 @@ export function videoPage({
       info(p) +
       saved +
       '</div>' +
-      jump +
       operator(p) +
       owner(p) +
       '<p class="bio">' +

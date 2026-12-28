@@ -1,5 +1,6 @@
 import type { FaceCore } from "../../desk/investigation/face-adapter.ts";
 import type { ImageResult } from "../../desk/investigation/photographs.ts";
+import { comparisonRetry } from "../engine/quality.js";
 import { installed, release } from "./release.ts";
 import { isTurned, needsRecheck, verdictOf, type FaceVerdict, type Pose } from "./rule.ts";
 import { FaceVault, type Features } from "./vault.ts";
@@ -8,10 +9,10 @@ type Picture = { w: number; h: number; data: Uint8Array };
 type Found = Features & { bbox: number[]; det_score: number; pose: Pose };
 /** 이미지와 모델 계산. 화면에서는 browser-engine.ts 가, 시험에서는 가짜가 들어옵니다. */
 export type Engine = {
-  load(name: "det" | "auraface" | "sface", bytes: ArrayBuffer): Promise<void>;
+  load(name: "det" | "auraface" | "sface", bytes: ArrayBuffer, signal: AbortSignal): Promise<void>;
   decode(photo: Blob): Promise<Picture>;
   extract(picture: Picture, signal: AbortSignal): Promise<Found[]>;
-  remeasure(picture: Picture, face: Found): Promise<Features>;
+  remeasure(picture: Picture, face: Found, signal: AbortSignal): Promise<Features>;
   passed(picture: Picture, faces: Found[]): boolean;
 };
 
@@ -35,7 +36,7 @@ export function faceCore(engine: Engine, approval = release, ttl = lifetime): Fa
   const vault = new FaceVault(ttl);
   return {
     approved: () => ({ ready: true, faceValidation: approval.validated, modelVersion: approval.modelVersion, installed }),
-    loadModel: (name, bytes) => engine.load(name, bytes),
+    loadModel: (name, bytes, signal) => engine.load(name, bytes, signal),
 
     async createCase({ consent }, signal) {
       if (consent !== true) throw Error("Consent required");
@@ -97,7 +98,8 @@ export function faceCore(engine: Engine, approval = release, ttl = lifetime): Fa
           let recheck = needsRecheck(verdict, face.pose, sface);
           if (recheck) {
             onRecheck?.();
-            const again = await engine.remeasure(picture, face);
+            signal.throwIfAborted();
+            const again = await engine.remeasure(picture, face, signal);
             // 다시 잰 얼굴은 후보로 올리지 않습니다.
             if (verdictOf(dot(own.auraface, again.auraface), dot(own.sface, again.sface), true) !== "no_match") {
               verdict = "human_review";
@@ -108,7 +110,12 @@ export function faceCore(engine: Engine, approval = release, ttl = lifetime): Fa
           seen.push({ verdict, recheck });
         }
         signal.throwIfAborted();
-        return decision(seen);
+        const result = decision(seen);
+        if (result.verdict !== "MATCH" || seen.some(face => face.recheck)) {
+          const retry = comparisonRetry(picture, faces);
+          if (retry) result.retry = retry;
+        }
+        return result;
       } finally {
         picture?.data.fill(0);
         wipe(own, ...faces);
