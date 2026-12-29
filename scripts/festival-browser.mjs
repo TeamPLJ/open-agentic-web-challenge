@@ -272,6 +272,13 @@ async function checkPhotoLayout(page) {
       const selector = 'main [data-post="' + post + '"] .picture img';
       const feed = page.locator('#root[data-page="home"] ' + selector);
       await feed.scrollIntoViewIfNeeded();
+      // Native lazy images start fetching on a later intersection tick. Calling
+      // decode() before that tick can reject even with a valid JPEG.
+      const waitForImage = scope => page.waitForFunction(selector => {
+        const img = document.querySelector(selector);
+        return img?.complete && img.naturalWidth > 0;
+      }, '#root[data-page="' + scope + '"] ' + selector);
+      await waitForImage("home");
       const source = await feed.evaluate(async img => {
         await img.decode();
         const box = img.parentElement.getBoundingClientRect();
@@ -289,6 +296,7 @@ async function checkPhotoLayout(page) {
       await feed.click();
       const y = await page.evaluate(() => window.scrollAtClick);
       const detail = page.locator('#root[data-page="post"] ' + selector);
+      await waitForImage("post");
       const full = await detail.evaluate(async img => {
         await img.decode();
         const box = img.parentElement.getBoundingClientRect();
@@ -316,6 +324,7 @@ async function checkPhotoLayout(page) {
       }
       await page.locator("[data-act=back]").click();
       await feed.waitFor();
+      await waitForImage("home");
       await feed.evaluate(img => img.decode());
       assert.ok(await feed.evaluate(img => img.parentElement === document.activeElement),post);
       assert.ok(Math.abs(await page.evaluate(() => scrollY) - y) <= 2,post + " scroll restoration");
