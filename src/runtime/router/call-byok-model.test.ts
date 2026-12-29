@@ -220,3 +220,21 @@ test("a call that is already cancelled sends nothing", async () => {
   assert.deepStrictEqual(result, { state: "STOP", calls: 0 });
   assert.equal(requests.length, 0);
 });
+
+test("partial, refused, ambiguous and contradictory completions cannot answer or authorize a tool", async () => {
+  const message = { role: "assistant", content: '{"reply":"status"}' };
+  const tool = { content: null, tool_calls: [{ id:"tool", type:"function",
+    function:{ name:"get_desk_options", arguments:"{}" } }] };
+  for (const choices of [
+    [{ finish_reason: "length", message }], [{ finish_reason: "content_filter", message }],
+    [{ finish_reason: "tool_calls", message }], [{ finish_reason: null, message }],
+    [{ message: { ...message, refusal: "no" } }], [{ message: { ...message, role: "user" } }],
+    [{ message }, { message }], [{ finish_reason: "stop", message: tool }],
+    [{ finish_reason: "length", message: tool }], [{ message: { ...message, function_call: {} } }],
+  ]) {
+    const { fetch, requests } = fakeFetch(() => Response.json({choices}));
+    assert.deepEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, undefined,
+      undefined, "get_desk_options"), { state: "STOP", calls: 0 });
+    assert.equal(requests.length, 1);
+  }
+});

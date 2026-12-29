@@ -381,7 +381,14 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.clear();
   }
 
-  return { request, refreshFace, forget, run, progress, withdraw, close, sameContent, matched,
+  // Skipping an unregistered input changes the search scope. Withdrawing
+  // an active permission keeps the record that its requested work was held.
+  function skip(kind: Kind) {
+    withdraw(kind);
+    requested.delete(kind);
+  }
+
+  return { request, skip, refreshFace, forget, run, progress, withdraw, close, sameContent, matched,
     prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),
     prepareFaces: (photos: Uint8Array[], progress?: Progress) => prepare("FACE_PAST", photos, progress) };
 }

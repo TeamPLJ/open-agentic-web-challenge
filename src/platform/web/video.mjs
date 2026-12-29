@@ -1,5 +1,5 @@
 import { localPath } from './session.mjs'
-import { icon, avatar, esc } from './icons.mjs'
+import { icon, avatar, esc, postTime, postComment } from './icons.mjs'
 const stamp = (seconds) => Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
 const viewCount = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 })
 const count = (v) => (v === 0 ? 'No views' : viewCount.format(v) + (v === 1 ? ' view' : ' views'))
@@ -61,7 +61,7 @@ export function videoPage({
           '" ' +
           (page === 'channel' && id === p.alias ? 'aria-current="page"' : '') +
           '>' +
-          avatar(p.alias, 26) +
+          avatar(p.alias, 26, p.displayName) +
           '<span>' +
           esc(p.displayName) +
           '</span></a>',
@@ -76,6 +76,7 @@ export function videoPage({
     '<span>Account</span></button></nav>'
   const cats = [
     ['home', 'All'],
+    ...(state.posts.some(p => p.vertical) ? [['tag/vertical', 'Vertical']] : []),
     ['tag/scenery', 'Nature'],
     ['tag/city', 'City'],
     ['tag/travel', 'Travel'],
@@ -111,15 +112,15 @@ export function videoPage({
     return (
       '<article data-post="' +
       key(p) +
-      '"><a class="thumb" aria-label="' +
+      '"><a class="thumb' + (p.vertical ? ' vertical' : '') + '" aria-label="' +
       key(p) +
       ' ' +
       (p.previewRef ? 'Play · ' + stamp(p.duration) : 'Unavailable') +
-      '" href="#post/' +
+      ' · ' + esc(p.caption) + '" href="#post/' +
       key(p) +
       '">' +
       (p.previewRef
-        ? '<img alt="' +
+        ? '<img loading="lazy" decoding="async" alt="' +
           esc(p.caption) +
           '" src="' +
           localPath(p.previewRef) +
@@ -134,7 +135,7 @@ export function videoPage({
       '" aria-label="@' +
       p.alias +
       '">' +
-      avatar(p.alias, 36) +
+      avatar(p.alias, 36, p.displayName) +
       '</a><div><a class="card-title" href="#post/' +
       key(p) +
       '">' +
@@ -148,7 +149,7 @@ export function videoPage({
       '</span></a><p>' +
       count(p.metric) +
       ' · ' +
-      p.age +
+      postTime(p) +
       '</p><div class="card-options">' +
       info(p) +
       postOptions(p) +
@@ -157,12 +158,26 @@ export function videoPage({
       '</article>'
     )
   }
+  // Keep search, watch history and newly published items in their original order.
+  // Adjacent videos with the same shape can share a grid without cropping posters.
+  function gallery() {
+    if (!posts.length) return empty
+    const groups = []
+    for (const p of posts) {
+      if (!groups.length || groups.at(-1)[0].vertical !== p.vertical) groups.push([])
+      groups.at(-1).push(p)
+    }
+    return groups.map(group =>
+      `<div class="grid${group[0].vertical ? ' portrait' : ''}">${group.map(card).join('')}</div>`
+    ).join('')
+  }
+
   function owner(p, large = false) {
     return (
       '<div class="owner"><a href="#channel/' +
       p.alias +
       '">' +
-      avatar(p.alias, large ? 70 : 44) +
+      avatar(p.alias, large ? 70 : 44, p.displayName) +
       '<div><b>' +
       esc(p.displayName) +
       '</b><small>@' +
@@ -211,7 +226,7 @@ export function videoPage({
     return (
       '<div class="watch"><main data-post="' +
       k +
-      '"><div class="player">' +
+      '"><div class="player' + (p.vertical ? ' vertical' : '') + '">' +
       player +
       '</div>' +
       jump +
@@ -220,7 +235,7 @@ export function videoPage({
       '</h1><div class="view-meta"><span>' +
       count(p.metric) +
       ' · ' +
-      p.age +
+      postTime(p) +
       '</span>' +
       info(p) +
       saved +
@@ -229,7 +244,7 @@ export function videoPage({
       owner(p) +
       '<p class="bio">' +
       esc(p.bio) +
-      '</p></main><aside class="queue"><h2>Up next</h2>' +
+      '</p>' + postComment(p) + '</main><aside class="queue"><h2>Up next</h2>' +
       state.posts
         .filter((o) => key(o) !== k)
         .map(card)
@@ -270,7 +285,7 @@ export function videoPage({
     side +
     '<main>' +
     intro +
-    (posts.length ? '<div class="grid">' + posts.map(card).join('') + '</div>' : empty) +
+    gallery() +
     '</main></div>' +
     bottom
   )

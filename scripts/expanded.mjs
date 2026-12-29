@@ -43,6 +43,11 @@ export async function stageModels() {
 }
 
 if (import.meta.main) {
+  if (process.env.PLJ_SAMPLES_DIR) {
+    const { checkRiley } = await import("./riley-media.mjs");
+    checkRiley(true);
+    process.env.PLJ_LOCAL_RILEY ??= join(process.env.PLJ_SAMPLES_DIR,"Riley");
+  }
   if (!process.env.PLJ_LOCAL_RILEY || !process.env.PLJ_MEDIA_DIR)
     throw Error("The expanded rehearsal requires PLJ_LOCAL_RILEY and PLJ_MEDIA_DIR");
   const { execFileSync } = await import("node:child_process");
@@ -50,5 +55,5 @@ if (import.meta.main) {
   run("scripts/build-ocr.ts");
   run("scripts/build-chat.ts", "--local");
   run("scripts/build-comparison.ts");
-  run("scripts/local.mjs", "--expanded", ...(process.argv[2] === "--preview" ? ["--preview"] : []));
+  run("scripts/local.mjs", "--expanded", ...process.argv.slice(2));
 }

@@ -5,6 +5,7 @@ type Fetcher = { fetch(request: Request): Promise<Response> }
 export type Env = {
   SPACE_SECRET: string
   DEMO_END_AT?: string
+  FEED_EDITION?: 'classic' | 'festival'
   SITE: Site
   SITE_ORIGIN: string
   DESK_ORIGIN: string

@@ -1,5 +1,5 @@
 import { localPath } from './session.mjs'
-import { icon, avatar, esc } from './icons.mjs'
+import { icon, avatar, esc, postTime, postComment } from './icons.mjs'
 export function socialPage({
   state,
   page,
@@ -48,7 +48,7 @@ export function socialPage({
     labels[path] +
     '</span></a>'
   const recent = state.posts.slice().sort((a, b) => Number(b.age === 'Just now') - Number(a.age === 'Just now'))
-  const people = recent.filter((p, i) => recent.findIndex(other => other.alias === p.alias) === i)
+  const people = [...new Map(recent.map(p => [p.alias, p])).values()]
   const identity =
     '<button class="me" ' + accountAttrs() + '>' +
     avatar(state.alias, 34) +
@@ -83,18 +83,13 @@ export function socialPage({
     composeButton() +
     nav.slice(3).map(navLink).join('') +
     '</nav>'
-  const image = (p, attr = '') =>
-    p.previewRef
-      ? '<img alt="' +
-        esc(p.tag) +
-        ' · ' +
-        esc(p.caption) +
-        '" src="' +
-        localPath(p.previewRef) +
-        '" ' +
-        attr +
-        '>'
-      : '<span class="removed">' + icon('hidden') + 'Preview unavailable</span>'
+  function image(p) {
+    if (!p.previewRef) return '<span class="removed">' + icon('hidden') + 'Preview unavailable</span>'
+    const src = localPath(p.previewRef)
+    const size = local.sizes.get(src)
+    const dimensions = size ? `width="${size[0]}" height="${size[1]}"` : ''
+    return `<img loading="lazy" decoding="async" alt="${esc(p.tag)} · ${esc(p.caption)}" src="${src}" ${dimensions}>`
+  }
   const where = (p) => '<span class="meta">' + key(p) + ' <span>· v' + p.version + '</span></span>'
   const follow = (p) =>
     '<button class="follow" aria-pressed="' +
@@ -109,12 +104,12 @@ export function socialPage({
       '<a class="by" href="#channel/' +
       p.alias +
       '">' +
-      avatar(p.alias, wide ? 52 : 40) +
+      avatar(p.alias, wide ? 52 : 40, p.displayName) +
       '<span><b>' +
       esc(p.displayName) +
       '</b><small>@' +
       p.alias +
-      (wide ? '' : ' · ' + p.age) +
+      (wide ? '' : ' · ' + postTime(p)) +
       '</small></span></a>'
     )
   }
@@ -168,6 +163,7 @@ export function socialPage({
       icon('pin', 15) +
       esc(p.tag) +
       '</p>' +
+      postComment(p) +
       operator(p) +
       '</article>'
     )
@@ -215,7 +211,7 @@ export function socialPage({
     people
       .map(
         (p) =>
-          '<a href="#channel/' + p.alias + '"><span>' + avatar(p.alias, 53) + '</span>@' + p.alias + '</a>',
+          '<a href="#channel/' + p.alias + '"><span>' + avatar(p.alias, 53, p.displayName) + '</span>@' + p.alias + '</a>',
       )
       .join('') +
     '</div>'

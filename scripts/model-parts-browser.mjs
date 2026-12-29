@@ -5,6 +5,17 @@ import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
 
+import { assembleParts } from "./build-models.ts";
+import { models } from "../src/desk/investigation/model-versions.ts";
+import { fileURLToPath } from "node:url";
+
+// A broken fixture must not masquerade as a browser cache or network regression.
+try {
+  assembleParts(models, fileURLToPath(new URL("../dist/desk/models", import.meta.url)));
+} catch (cause) {
+  throw new Error("Model fixture missing or invalid. Check the approved files from npm run build:models.", { cause });
+}
+
 const origin = "http://127.0.0.1:4397";
 const server = spawn(process.execPath, ["scripts/desk.ts", "4397"], { stdio: ["ignore", "pipe", "inherit"] });
 let browser;

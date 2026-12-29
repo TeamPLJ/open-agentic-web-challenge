@@ -1,5 +1,7 @@
 import { describesChange } from "../../../change-description.ts";
-import type { LiveCase } from "./live-case.ts";
+import { paintDrafts, paintAttempts, type BoardAttempt } from "./case-board.ts";
+import type { caseProgress } from "./case-progress.ts";
+import { verifiedLogin, type LiveCase } from "./live-case.ts";
 import { draftBook, type Ports } from "../../drafting/book.ts";
 import type { Field } from "../../drafting/facts.ts";
 import { readPreview, type SiteWindow } from "../../drafting/preview.ts";
@@ -85,7 +87,7 @@ function answerControl(field: Field) {
 
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
   resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase,
-  refreshLookup?: () => void) {
+  refreshLookup?: () => void, progress?: ReturnType<typeof caseProgress>) {
   const area = element("#drafts");
   let closed = false;
   let running = false;
@@ -199,14 +201,17 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const attempts = allAttempts.filter(row => {
       const { site, account } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") return false;
-      const login = sessions.get(site);
-      return !!login && login.expires > Date.now() && account === login.account && login.space === row.space;
+      const login = verifiedLogin(sessions, site);
+      return !!login && account === login.account && login.space === row.space;
     });
+    const boardAttempts: BoardAttempt[] = [];
     for (const row of attempts) {
       const { requestId, target } = row.attempt;
       const delivery = originalReport(row);
       const { site, caseId } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") continue;
+      const boardRow: BoardAttempt = { site, target, pending: !row.result };
+      boardAttempts.push(boardRow);
       const pair = { site, requestId } as const;
       if (!row.result) summary?.book.observe(row);
       summary?.refresh();
@@ -218,6 +223,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       else {
         statuses.draw(line, caseId, pair, row);
         const latest = statuses.value(pair);
+        if (latest) {
+          boardRow.delivery = latest;
+          boardRow.previous = statuses.previous(pair);
+          progress?.delivery(allAttempts.indexOf(row), site, latest, boardRow.previous);
+        }
         if (latest?.entry.code === "NEED_INFO" && report(row.body)) {
           const entry = latest.entry;
           const body = row.body;
@@ -289,6 +299,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       deliveries.append(line);
     }
     for (const key of supplements.keys()) if (!active.has(key)) supplements.delete(key);
+    paintAttempts(boardAttempts);
     statuses.save(deliveries, allAttempts);
   }
 
@@ -341,6 +352,24 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const attempts = reports.attempts();
     area.hidden = !list.length && !attempts.length;
     area.append(deliveries);
+    const posts = list.filter(item => !reports.occupied(item.target) && !!verifiedLogin(sessions, item.site) &&
+      (!summary || summary.bind(item.site)));
+    paintDrafts(posts.map(item => ({
+      site: item.site, target: item.target, allowed: book.allowed(item.site), checking: checking.has(item.site),
+      outcome: item.outcome === "READY" && !item.draft ? "HELD" : item.outcome,
+      reasonCode: item.outcome === "READY" && !item.draft ? "DRAFT_NOT_READY" : item.reasonCode,
+      questions: item.questions,
+    })));
+    if (!busy && !checking.size && !approving.size) {
+      const items = posts.filter(item => book.allowed(item.site));
+      const count = (outcome: typeof items[number]["outcome"]) => items.filter(item => item.outcome === outcome).length;
+      progress?.drafts({
+        prepare: [...new Set(posts.filter(item => !book.allowed(item.site)).map(item => item.site))],
+        questions: questions.length, invalid: items.some(item => item.reasonCode === "INVALID_FIELDS"),
+        ready: items.filter(item => item.outcome === "READY" && item.draft).length,
+        held: count("HELD"), excluded: count("EXCLUDED"), guidance: count("UNAVAILABLE"),
+      });
+    }
     showDeliveries();
     if (area.hidden) return;
     if (!list.some(item => !reports.occupied(item.target))) return;
@@ -351,6 +380,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         const allow = button("Allow " + names[site] + " preparation", () => {
           if (!running && book.allow(site)) void prepare(site);
         });
+        allow.className = "prepare-report";
         allow.disabled = running;
         area.append(allow);
       } else {

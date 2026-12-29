@@ -191,6 +191,7 @@ test("a lost status check keeps the receipt but stops presenting an earlier revi
   original.children.find(c => c.textContent === "Allow one status check")!.onclick!();
   await new Promise<void>(resolve => setImmediate(resolve));
   const failed = render();
+  assert.ok(rows.previous(pair));
   assert.match(failed.textContent, /Previous result · Receipt confirmed · RV · Pending review/);
   assert.match(failed.textContent, /Status not verified/);
   assert.doesNotMatch(failed.textContent, /WAIT ·|The demo site is reviewing this report/);
@@ -273,4 +274,30 @@ test("unknown delivery, missing receipts and rejected cancellations cannot show 
   assert.match(text, /Request Q1 .*Do not resend.*Request Q2 .*Do not resend/);
   assert.match(text, /Registration Z12 · Request Q3 .*not processed/);
   assert.doesNotMatch(text, /Receipt R1|Receipt R3|In review|VIDEO\/52/);
+});
+
+test("a saved summary with an unknown attempt never implies a successful delivery", t => {
+  setup(t);
+  const view = reportView({ counts: {}, items: [], receipts: [], sends: {
+    REPORT: { sent: 1, confirmed: 0, rejected: 0, unknown: 1 },
+  } });
+  assert.ok(view);
+  const text = drawReport(view).map(row => row.textContent).join(" ");
+  assert.match(text, /1 sent, 0 confirmed, 0 rejected, 1 unknown/);
+  assert.match(text, /no confirmed receipt.*Do not resend/);
+  assert.doesNotMatch(text, /Receipt confirmed/);
+});
+
+test("a human-readable reason replaces the internal code without exposing arbitrary text", t => {
+  setup(t);
+  const view = reportView({ counts: {}, receipts: [], items: [
+    { target: "VIDEO/52", outcome: "HELD", reasonCode: "INSUFFICIENT_EVIDENCE" },
+    { target: "VIDEO/51", outcome: "HELD", reasonCode: "private_reason" },
+  ] });
+  assert.ok(view);
+  const text = drawReport(view, { protections: [], rows: [],
+    reasons: [{ target: "VIDEO/52", reasons: ["SYNTHETIC", "private_value"] }],
+  }).map(row => row.textContent).join(" ");
+  assert.match(text, /VIDEO\/52 · More evidence is needed for this post. · Altered image or video/);
+  assert.doesNotMatch(text, /SYNTHETIC|INSUFFICIENT_EVIDENCE|private_/);
 });

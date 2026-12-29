@@ -4,11 +4,12 @@
  * key is held; the key itself is not an input, so no result can carry it.
  */
 
+import { isLocal } from "./model-profiles.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
 export type RouterInput = {
-  /** "DEFAULT" or "BYOK". Anything else stops. */
+  /** "DEFAULT", "LOCAL" or "BYOK". Anything else stops. */
   mode: string;
   /** Only legacy callers opt in. The desk has no default inference service. */
   defaultAvailable?: boolean;
@@ -25,6 +26,7 @@ export type RouterInput = {
 };
 
 export type RouterResult =
+  | { route: "LOCAL"; provider: string; model: string; ready: true }
   | { route: "BYOK"; provider: string; model: string; ready: true }
   | { route: "DEFAULT"; ready: true }
   | { state: "SETUP" | "STOP"; calls: 0 }
@@ -41,6 +43,8 @@ export function decideModelRoute(input: RouterInput): RouterResult {
   if (input.peerChange) return halt("STOP");
   // The visitor's own provider and key play no part on the default route.
   if (mode === "DEFAULT") return defaultAvailable === true ? { route: "DEFAULT", ready: true } : halt("SETUP");
+  if (mode === "LOCAL") return isLocal(provider) && direct && model.trim()
+    ? { route: "LOCAL", provider, model, ready: true } : halt("SETUP");
   if (mode !== "BYOK" || namesUser(provider)) return halt("STOP");
   if (!keyReady || !direct || !provider.trim() || !model.trim()) return halt("SETUP");
   return { route: "BYOK", provider, model, ready: true };

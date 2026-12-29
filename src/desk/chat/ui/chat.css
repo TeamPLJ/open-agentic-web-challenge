@@ -217,3 +217,24 @@ main[data-home=true] .connection, #model-settings:has(#setup[open]) .connection 
 #intake:has(#eligibility-help:not([hidden])) .eligibility > label:last-child { display:none }
 #eligibility-help { color:var(--ink); background:#fff3e0; padding:1rem; border-radius:.8rem }
 #clarify-type { margin:.85rem 0; padding:.8rem; border-left:3px solid var(--teal) }
+
+/* Keep navigation compact so narrow screens still show the focused field. */
+#case-travel {
+  display:flex; align-items:center; gap:.5rem; position:sticky; top:0; z-index:2;
+  margin:0; padding-block:.45rem; background:#f6f9f7; border-bottom:1px solid var(--line)
+}
+#case-travel select { flex:1; min-width:0; margin:0 }
+#case-travel button { margin:0; padding-inline:clamp(.45rem,2vw,1rem); font-size:.925rem }
+html:has(#case-travel:not([hidden])) { scroll-padding-top:4.75rem }
+#case-board { background:white; border:1px solid var(--line); border-radius:16px; padding:1rem; margin:1rem 0 }
+#case-board .board-counts { display:flex; justify-content:space-between; flex-wrap:wrap; gap:.25rem .75rem }
+.board-sites { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(12rem,100%),1fr)); gap:.625rem; margin-top:.75rem }
+.board-sites > div { padding:.7rem; background:var(--mint); border-radius:.65rem }
+.board-sites :is(span,code) { display:block; font-size:.9rem; overflow-wrap:anywhere }
+.board-posts { list-style:none; margin:.75rem 0; padding:0; max-height:16rem; overflow:auto }
+.board-posts li { display:grid; grid-template-columns:1fr auto; gap:0 .5rem; padding:.6rem .15rem; border-top:1px solid var(--line) }
+.board-posts span { grid-column:1 / -1; color:var(--muted); font-size:.9rem }
+.board-posts b { color:var(--teal) }
+.board-posts :is([data-status=held],[data-status=unknown]) b { color:#884018 }
+#case-board summary { margin-top:.65rem }
+#case-guidance { border-left:3px solid var(--teal); padding:.5rem .85rem; color:var(--ink) }

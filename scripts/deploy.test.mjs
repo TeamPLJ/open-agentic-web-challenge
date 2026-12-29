@@ -2,13 +2,46 @@ import { names, settings, publicFiles, workers } from "./sites.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, renameSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { digest, files } from "../src/platform/compare/manifest.ts";
-import { models } from "../src/desk/investigation/model-versions.ts";
+import { digest, files, mediaFor } from "../src/platform/compare/manifest.ts";
+import { assembleParts, splitModels } from "./build-models.ts";
+import { rehearsalModels } from "./deploy-rehearsal.mjs";
+import { verifyWasm } from "./check-worker.mjs";
+import { spawnSync } from "node:child_process";
+import { localModels } from "../src/site-config.ts";
+import { models, partSize } from "../src/desk/investigation/model-versions.ts";
 import { installNotices, checkNoticeVersions, verifyNotices } from "./deploy-notices.mjs";
 import { configuration, headers, inspectSite, verifyConfig, verifyMediaEdition, verifyModelFiles, deskPolicy, platformPolicy } from "./deploy-files.mjs";
 import { authorize, parseEnd, checkRecord, checkRecovery, options, order, publishEnvironment, readRecord, rehearseRecovery, rollout, verifySource } from "./deploy-guard.mjs";
+
+test("the offline OCR build serves the worker's referenced license and third-party terms", t => {
+  for (const name of ["tesseract.js", "tesseract.js-core"]) {
+    const {version} = JSON.parse(readFileSync("node_modules/" + name + "/package.json", "utf8"));
+    assert.equal(version, "7.0.0", "Check the prebuilt worker and native credits when updating " + name);
+  }
+  const dir = mkdtempSync(join(tmpdir(), "ocr-notices-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const build = spawnSync(process.execPath, ["scripts/build-ocr.ts", dir], { encoding:"utf8" });
+  assert.equal(build.status, 0, build.stderr);
+  const read = name => readFileSync(join(dir, name), "utf8");
+  const linked = read("worker.min.js").match(/see ([\w.-]+\.LICENSE\.txt)/)?.[1];
+  assert.equal(linked, "worker.min.js.LICENSE.txt");
+  assert.equal(read(linked), readFileSync("node_modules/tesseract.js/dist/" + linked, "utf8"));
+  if (!process.env.PLJ_NOTICE_DIR) {
+    assert.ok(!existsSync(join(dir,"THIRD_PARTY_NOTICES.txt")));
+    return;
+  }
+  const notices = read("THIRD_PARTY_NOTICES.txt");
+  assert.equal(digest(notices),"997ee61f345b485140f3dee64befabb0f72b498e16f4e186bd9532ce46afc6bc");
+  for (const file of ["tesseract.js-core/LICENSE", "bmp-js/LICENSE", "regenerator-runtime/LICENSE",
+      "is-url/LICENSE-MIT", "idb-keyval/LICENCE", "zlibjs/LICENSE"]) {
+    assert.ok(notices.includes(readFileSync("node_modules/" + file, "utf8").trim()), file);
+  }
+  for (const name of ["base64-js", "ieee754", "buffer", "Independent JPEG Group", "WebP", "Leptonica",
+      "OpenLibm", "tessdata", "wasm-feature-detect"]) assert.ok(notices.includes(name), name);
+  assert.doesNotMatch(notices, /\/Users\/|\/Volumes\/|node_modules\/|^#!|BEGIN PRIVATE KEY/m);
+});
 
 test("a release requires both reviewed external notices and the matching runtime versions", t => {
   checkNoticeVersions();
@@ -29,6 +62,8 @@ test("the published inventory must bind both linked notices and the worker credi
   ];
   const html = '<a href="/model-notices.txt">Models</a><a href="/ocr/THIRD_PARTY_NOTICES.txt">OCR</a>';
   verifyNotices(entries,html);
+  assert.throws(() => verifyNotices(entries,html.replace("Models"," ")),/MISSING_NOTICE_LINK/);
+  assert.throws(() => verifyNotices(entries,html.replace("<a ","<div ")),/MISSING_NOTICE_LINK/);
   for (const row of entries) {
     assert.throws(() => verifyNotices(entries.filter(item => item !== row),html), /NOTICE_DRIFT/);
     assert.throws(() => verifyNotices(entries.map(item => item === row ? {...row,sha256:digest("bad")} : item),html), /NOTICE_DRIFT/);
@@ -58,9 +93,94 @@ function temporary(t, prefix = "deployment-test-") {
   return dir;
 }
 
+test("only the isolated rehearsal tree can receive substitute inputs; the release catalog rejects it", t => {
+  const root = temporary(t,"rehearsal-");
+  const bad = temporary(t,"release-");
+  assert.throws(() => rehearsalModels(bad), /ISOLATED/);
+  const versions = rehearsalModels(root);
+  const source = resolve(root,"desk/public/models");
+  for (const key of Object.keys(models)) assert.notEqual(versions[key].id,models[key].id);
+  assert.equal(versions.auraface.parts.length,2);
+  assert.equal(readFileSync(join(source,versions.auraface.id,"0.bin")).length,20*1024*1024);
+  assert.equal(readFileSync(join(source,versions.auraface.id,"1.bin")).length,258);
+  assembleParts(versions,source);
+  assert.throws(() => assembleParts(models,source,join(bad,"models")),/UNEXPECTED/);
+  assert.ok(!existsSync(join(bad,"models")));
+  const mixed = resolve(bad,"mixed");
+  mkdirSync(mixed);
+  for (const model of Object.values(models)) mkdirSync(join(mixed,model.id));
+  writeFileSync(join(mixed,"unexpected.bin"),"substitute");
+  assert.throws(() => assembleParts(models,mixed),/UNEXPECTED/);
+  rmSync(join(mixed,"unexpected.bin"));
+  writeFileSync(join(mixed,models.det.id,"0.bin"),Buffer.alloc(models.det.size));
+  assert.throws(() => assembleParts(models,mixed),/MODEL_PART_MISMATCH/);
+});
+
+test("splitter checks input size, part manifest, total digest and exact count", t => {
+  const root = resolve(temporary(t));
+  const path = join(root,"input");
+  const bytes = Buffer.from("rehearsal");
+  writeFileSync(path,bytes);
+  const model = {id:digest(bytes),size:bytes.length,parts:[digest(bytes)]};
+  function split(dir, change = {}, inputs = [path]) {
+    splitModels({test:{...model,...change}},inputs,join(root,dir));
+  }
+  assert.throws(() => split("missing",{},[]),/COUNT/);
+  assert.throws(() => split("size",{size:model.size+1}),/WRONG_MODEL_SIZE/);
+  assert.throws(() => split("id",{id:digest("v2")}),/WRONG_MODEL_VERSION/);
+  assert.throws(() => split("parts",{parts:[digest("other")]}),/PART_MISMATCH/);
+  assert.throws(() => split("count",{size:partSize+1}),/INVALID_MODEL_VERSION/);
+  assert.throws(() => split("escape",{id:"../"}),/INVALID_MODEL_VERSION/);
+  symlinkSync(path,join(root,"linked"));
+  assert.throws(() => split("symbolic",{},[join(root,"linked")]),/MODEL_INPUT_LINK/);
+  linkSync(path,join(root,"other-name"));
+  assert.throws(() => split("hard",{},[path]),/MODEL_INPUT_LINK/);
+  rmSync(join(root,"other-name"));
+  split("ok");
+  const source = join(root,"ok");
+  const dir = join(source,model.id);
+  const file = join(dir,"0.bin");
+  const check = () => assembleParts({test:model},source);
+  check();
+  writeFileSync(file,"x");
+  assert.throws(check,/PART_SIZE/);
+  writeFileSync(file,Buffer.alloc(model.size));
+  assert.throws(check,/PART_MISMATCH/);
+  rmSync(file);
+  assert.throws(check,/MISSING/);
+  symlinkSync(path,file);
+  assert.throws(check,/PART_SIZE/);
+  rmSync(file);
+  linkSync(path,file);
+  assert.throws(check,/PART_SIZE/);
+  rmSync(file);
+  writeFileSync(file,bytes);
+  writeFileSync(join(dir,"1.bin"),"extra");
+  assert.throws(check,/UNEXPECTED/);
+  rmSync(join(dir,"1.bin"));
+  const other = digest("v2");
+  renameSync(dir,join(source,other));
+  assert.throws(() => assembleParts({test:{...model,id:other}},source),/MODEL_MISMATCH/);
+  const alias = join(root,"alias");
+  symlinkSync(source,alias);
+  assert.throws(() => assembleParts({test:model},alias),/MODEL_DIRECTORY/);
+});
+
 const env = {PLJ_WORKERS_SUBDOMAIN:"candidate-2", DEMO_END_AT:"2099-01-01T00:00:00Z"};
 const release = {...options(["--publish"],env), commit:"1".repeat(40)};
 const {sites,end} = release;
+
+test("chat builds reject impossible UTC cutoffs before compiling into the new directory", t => {
+  const out = join(temporary(t,"release-"),"desk/public");
+  const result = spawnSync(process.execPath,["scripts/build-chat.ts","--production",out],{
+    encoding:"utf8",env:{PATH:process.env.PATH, PLJ_WORKERS_SUBDOMAIN:env.PLJ_WORKERS_SUBDOMAIN,
+      DEMO_END_AT:"2099-02-29T12:00:00Z"}
+  });
+  assert.notEqual(result.status,0);
+  assert.match(result.stderr,/INVALID_DEMO_END_AT/);
+  assert.ok(!existsSync(out));
+});
+
 
 test("only the publication CLI inherits the operator's OAuth location, transport and trust settings", () => {
   const sandbox = {HOME:"scratch",PATH:"bin",TMPDIR:"scratch",WRANGLER_SEND_METRICS:"false",
@@ -130,6 +250,35 @@ test("account switch changes generated addresses, definitions and both SPACES co
   }
 });
 
+test("only an explicit festival flag selects the additional media and matching Worker edition", () => {
+  assert.equal(release.edition,"classic");
+  const expanded = options(["--check"],{...env,PLJ_FEED_EDITION:"festival"});
+  assert.equal(expanded.edition,"festival");
+  assert.throws(() => options(["--check"],{...env,PLJ_FEED_EDITION:"other"}),/INVALID_FEED_EDITION/);
+  const entries = {};
+  for (const site of ["SOCIAL","VIDEO"]) {
+    const visible = ["agent-manifest.json","site.mjs"];
+    const config = configuration(site,sites,end,visible,expanded.edition);
+    assert.equal(config.vars.FEED_EDITION,"festival");
+    verifyConfig(config,site,sites,end,visible,"festival");
+    assert.throws(() => verifyConfig(config,site,sites,end,visible),/CONFIG_DRIFT/);
+    assert.deepEqual(mediaFor(site),files);
+    assert.throws(() => mediaFor(site,"expanded"),/INVALID_FEED_EDITION/);
+    const all = mediaFor(site,"festival");
+    assert.ok(all.length > files.length);
+    const originals = all.flatMap(id => (site === "VIDEO" ? ["jpg","mp4"] : ["jpg"]).map(ext => {
+      const file = id + "." + ext;
+      return {path:"public/_internal/media/" + file, sha256:files.includes(id)
+        ? digest(readFileSync("src/platform/media/" + file)) : digest("unreviewed")};
+    }));
+    entries[site] = {files:originals};
+  }
+  assert.throws(() => verifyMediaEdition(entries),/MEDIA_INVENTORY_MISMATCH/);
+  assert.throws(() => verifyMediaEdition(entries,"festival"),/MEDIA_EDITION_MISMATCH festival/);
+  entries.VIDEO.files.pop();
+  assert.throws(() => verifyMediaEdition(entries,"festival"),/MEDIA_INVENTORY_MISMATCH/);
+});
+
 test("classic media edition pins the original files and video posters", () => {
   const sites = {};
   for (const site of ["SOCIAL","VIDEO"]) {
@@ -193,7 +342,7 @@ test("inventory covers config, bundled worker, route rules, media and scripts; r
   assert.throws(() => verifyModelFiles([{...file,bytes:file.bytes-1}],{det:models.det}),/MISMATCH/);
 });
 
-test("CSP allows DESK's import map and embedded WASM while retaining the two-site opener", () => {
+test("CSP allows DESK's import map and embedded WASM while retaining the two-site opener", async () => {
   const policy = deskPolicy(readFileSync("src/desk/chat/ui/index.html","utf8"));
   assert.equal(policy["Cross-Origin-Opener-Policy"],"same-origin-allow-popups");
   assert.match(policy["Content-Security-Policy"],/script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
@@ -201,6 +350,12 @@ test("CSP allows DESK's import map and embedded WASM while retaining the two-sit
   const peer = platformPolicy(sites.VIDEO.origin);
   assert.equal(peer["Cross-Origin-Opener-Policy"],"unsafe-none");
   assert.ok(peer["Content-Security-Policy"].includes("wss://" + sites.VIDEO.host));
+  const dev = deskPolicy(readFileSync("src/desk/chat/ui/index.html","utf8"),true);
+  assert.doesNotMatch(policy["Content-Security-Policy"],/localhost|127\.0\.0\.1/);
+  for (const base of localModels) assert.ok(dev["Content-Security-Policy"].includes(base + "/chat/completions"));
+  for (const suffix of ["","-simd","-relaxedsimd"])
+    await verifyWasm(readFileSync("node_modules/tesseract.js-core/tesseract-core" + suffix + "-lstm.wasm.js"));
+  await assert.rejects(verifyWasm(Buffer.from("invalid")),/missing OCR/);
 });
 
 const artifact = "b".repeat(64);
@@ -333,4 +488,25 @@ test("first deployment stops at every failure, redeploy returns to each prior ve
   },n => deployed.push(n),a => actions = a),/changed SHA/);
   assert.deepEqual(deployed,["SOCIAL"]);
   assert.deepEqual(actions,[{name:"SOCIAL",action:"verify-and-rollback",version:versions.SOCIAL}]);
+});
+
+test("Desk links the complete reviewed notices when provided", t => {
+  const page = readFileSync("src/desk/chat/ui/index.html","utf8");
+  const out = temporary(t,"model-notices-");
+  const index = join(out,"index.html");
+  writeFileSync(index,page);
+  if (!process.env.PLJ_NOTICE_DIR) {
+    assert.throws(() => installNotices(out),/EXTERNAL_NOTICE/);
+    assert.equal(readFileSync(index,"utf8"),page);
+    return;
+  }
+  installNotices(out,process.env.PLJ_NOTICE_DIR);
+  const body = readFileSync(join(out,"model-notices.txt"));
+  for (const name of ["ONNX Runtime Web and Common","THIRD PARTY SOFTWARE NOTICES","YuNet",
+      "SFace","AuraFace","Meta Platforms","Chad Loder"]) assert.ok(body.includes(name),name);
+  assert.doesNotMatch(body.toString(),/\/Users\/|\/Volumes\/|node_modules\/|BEGIN PRIVATE KEY/);
+  const files = ["model-notices.txt","ocr/THIRD_PARTY_NOTICES.txt","ocr/worker.min.js.LICENSE.txt"].map(file =>
+    ({path:"public/"+file,sha256:digest(readFileSync(join(out,file)))}));
+  verifyNotices(files,readFileSync(index,"utf8"));
+  assert.throws(() => verifyNotices(files,page),/MISSING_NOTICE_LINK/);
 });

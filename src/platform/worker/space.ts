@@ -1,7 +1,7 @@
 import { randomInt } from 'node:crypto'
 import { exact, positive, serviceAt, validId, type Site } from '../common.ts'
 import { comparisonAuthority } from '../compare/authority.ts'
-import { comparisonAssets, digest, type Resolve } from '../compare/manifest.ts'
+import { comparisonAssets, digest, mediaFor, type Resolve } from '../compare/manifest.ts'
 import { Library, accounts, type Session } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
 import { body, json, type Req } from '../server/json.ts'
@@ -13,8 +13,8 @@ import { closeSocket, connect, synchronize, type Socket, type Sockets } from './
 import { publicRead } from './public-read.ts'
 import { Store, type Snapshot, type Storage } from './storage.ts'
 
-function visitor(site: Site, resolve: Resolve, owner: string, saved?: Snapshot) {
-  const db = new Library(site)
+function visitor(site: Site, resolve: Resolve, owner: string, saved?: Snapshot, expanded = false) {
+  const db = new Library(site, expanded)
   if (saved) db.restore(saved.library)
   const session: Session = saved?.session ?? { identity: 'VIEWER', epoch: 1 }
   const inbox = attachInbox(db, { now: () => Date.now(), schedule: () => {} })
@@ -131,7 +131,8 @@ export class PlatformSpace {
       if (!saved && !access?.create) return
       if (saved && access?.create) throw Error('Address already in use')
       const owner = saved?.owner ?? digest(access!.id)
-      this.#visitor = visitor(this.#env.SITE, (name, quality) => this.#resolve?.(name, quality), owner, saved)
+      this.#visitor = visitor(this.#env.SITE, (name, quality) => this.#resolve?.(name, quality),
+        owner, saved, this.#env.FEED_EDITION === 'festival')
     }
     const v = this.#visitor
     if (Date.now() >= endAt(this.#env)) {
@@ -331,7 +332,7 @@ export class PlatformSpace {
       this.#resolve = comparisonAssets(await manifest.json(), async id => {
         const file = await asset(this.#env, '/_internal/compare/' + id + '.jpg')
         return new Uint8Array(await file.arrayBuffer())
-      })
+      }, mediaFor(this.#env.SITE, this.#env.FEED_EDITION))
     }
     const pending = await this.#serial(async () => {
       if (!this.#authorized(v, grant)) return

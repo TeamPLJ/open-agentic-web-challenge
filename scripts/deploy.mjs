@@ -2,11 +2,14 @@
 // directory. Neither an old build.json nor a caller-supplied bundle is input.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
-  rmSync, writeFileSync } from "node:fs";
+  renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, dirname, resolve } from "node:path";
-import { files, digest } from "../src/platform/compare/manifest.ts";
-import { models, publicPart } from "../src/desk/investigation/model-versions.ts";
-import { createHash } from "node:crypto";
+import { files, digest, mediaFor } from "../src/platform/compare/manifest.ts";
+import { models } from "../src/desk/investigation/model-versions.ts";
+import { pathToFileURL } from "node:url";
+import { assembleReleaseModels } from "./build-models.ts";
+import { buildImages } from "./build-comparison.ts";
+import { checkRiley } from "./riley-media.mjs";
 import { installNotices } from "./deploy-notices.mjs";
 import { checkWorker } from "./check-worker.mjs";
 import { names, publicFiles } from "./sites.ts";
@@ -18,11 +21,18 @@ const node = (...args) => execFileSync(process.execPath, args, {stdio:"inherit"}
 const json = (path,data) => writeFileSync(path, JSON.stringify(data,null,2) + "\n");
 const candidate = {...options(process.argv.slice(2),process.env), commit:git("rev-parse","HEAD"),
   clean:!git("status","--porcelain"), visible:{}};
-const {publish, sites, rehearsal, end, commit} = candidate;
+const {publish, sites, rehearsal, end, commit, edition} = candidate;
+candidate.notices = !rehearsal || !!process.env.PLJ_NOTICE_DIR;
+if (edition === "festival") {
+  if (!process.env.PLJ_MEDIA_DIR || !process.env.PLJ_SAMPLES_DIR) throw Error("FESTIVAL_INPUTS_REQUIRED");
+  const pending = checkRiley(rehearsal);
+  if (pending.length) console.log("Local only. Pending media slots:",pending);
+}
 const record = publish ? authorize(process.env,candidate,git) : undefined;
 mkdirSync("dist", {recursive:true});
 if (realpathSync("dist") !== resolve("dist")) throw Error("UNSAFE_DIST");
-const root = mkdtempSync("dist/release-");
+const stage = mkdtempSync("dist/release-");
+const root = rehearsal ? mkdtempSync("dist/rehearsal-") : stage;
 const desk = root + "/desk/public";
 const scratch = mkdtempSync(join(realpathSync(root), "local-"));
 const wrangler = resolve("node_modules/wrangler/bin/wrangler.js");
@@ -45,7 +55,7 @@ function copy(source, target) {
   copyFileSync(source, target);
 }
 
-function platform(name, folder) {
+async function platform(name, folder) {
   const web = "src/platform/web/";
   for (const file of git("ls-files",web).split("\n").map(path => path.slice(web.length))) {
     if (/^[a-z-]+\.(css|mjs)$/.test(file)) copy(web + file, join(folder,file));
@@ -55,19 +65,22 @@ function platform(name, folder) {
     "; export const shareOrigin = " + JSON.stringify(sites[name].origin) + ";\n");
   for (const [file,data] of Object.entries(publicFiles(name, sites))) json(join(folder,file), data);
   const visible = readdirSync(folder).filter(f => f !== "index.html");
-  const keys = files;
-  for (const key of keys) for (const ext of name === "VIDEO" ? ["jpg","mp4"] : ["jpg"])
-    copy("src/platform/media/" + key + "." + ext, join(folder,"_internal/media",key + "." + ext));
-  const manifest = JSON.parse(text("dist/compare/manifest.json"));
+  const keys = mediaFor(name,edition);
+  const source = join(folder,"_internal/media");
+  const output = join(folder,"_internal/compare");
+  for (const key of keys) for (const ext of name === "VIDEO" ? ["jpg","mp4"] : ["jpg"]) {
+    const home = files.includes(key) ? "src/platform/media" : process.env.PLJ_MEDIA_DIR;
+    copy(join(home,key + "." + ext), join(source,key + "." + ext));
+  }
+  const manifest = await buildImages(keys,pathToFileURL(resolve(source) + "/"),pathToFileURL(resolve(output) + "/"));
   const expected = keys.flatMap(key => [key + ".SMALL", key + ".DETAIL"]);
-  if (Object.keys(manifest).length !== files.length * 2) throw Error("INVALID_COMPARISON_LIST");
+  if (Object.keys(manifest).length !== keys.length * 2) throw Error("INVALID_COMPARISON_LIST");
   for (const key of expected) {
     const entry = manifest[key];
     if (!/^[a-f0-9]{64}$/.test(entry?.id)) throw Error("INVALID_ASSET");
     const file = entry.id + ".jpg";
-    const data = readFileSync("dist/compare/" + file);
+    const data = readFileSync(join(output,file));
     if (entry.id !== digest(data) || entry.length !== data.length) throw Error("ASSET_MISMATCH");
-    copy("dist/compare/" + file, join(folder,"_internal/compare",file));
   }
   json(join(folder,"_internal/compare/manifest.json"),Object.fromEntries(expected.map(k => [k, manifest[k]])));
   return visible;
@@ -89,38 +102,24 @@ function bundle(dir, config) {
   rmSync(out,{recursive:true});
 }
 
-function assembleReleaseModels() {
-  for (const [key,model] of Object.entries(models)) {
-    const hash = createHash("sha256");
-    let total = 0;
-    for (const [i,expected] of model.parts.entries()) {
-      const part = publicPart(key,i);
-      const target = join(desk,part);
-      copy(join("dist/desk",part),target);
-      const bytes = readFileSync(target);
-      if (digest(bytes) !== expected) throw Error("MODEL_PART_MISMATCH");
-      hash.update(bytes);
-      total += bytes.length;
-    }
-    if (total !== model.size || hash.digest("hex") !== model.id) throw Error("MODEL_MISMATCH");
+async function assemble() {
+  node("scripts/build-chat.ts","--production",stage + "/desk/public");
+  if (rehearsal) {
+    renameSync(stage + "/desk",root + "/desk");
+    const { rehearsalModels } = await import("./deploy-rehearsal.mjs");
+    candidate.versions = rehearsalModels(root);
+  } else {
+    candidate.versions = models;
+    assembleReleaseModels(desk);
   }
-}
-
-function assemble() {
-  node("scripts/build-chat.ts","--production",desk);
   node("scripts/build-ocr.ts",desk + "/ocr");
-  candidate.versions = rehearsal ? {} : models;
-  if (!rehearsal) {
-    installNotices(desk, process.env.PLJ_NOTICE_DIR);
-    assembleReleaseModels();
-  }
-  node("scripts/build-comparison.ts");
+  if (candidate.notices) installNotices(desk,process.env.PLJ_NOTICE_DIR);
   for (const name of names) {
     const dir = join(root,name.toLowerCase());
     const folder = join(dir,"public");
-    const visible = name === "DESK" ? [] : platform(name,folder);
+    const visible = name === "DESK" ? [] : await platform(name,folder);
     candidate.visible[name] = visible;
-    const config = configuration(name,sites,end,visible);
+    const config = configuration(name,sites,end,visible,edition);
     writeFileSync(join(folder,"_headers"), headers(name,sites,folder));
     if (name !== "DESK") bundle(dir,config);
     configs[name] = join(dir,"wrangler.json");
@@ -129,7 +128,7 @@ function assemble() {
 }
 
 async function check() {
-  assemble();
+  await assemble();
   const build = inventoryRelease(root,candidate);
   if (publish) checkRecord(record,candidate,build.artifact);
   const stable = () => {
@@ -145,7 +144,7 @@ async function check() {
   assembled = true;
   console.log("Assembled",build.mode,root,build.artifact,"No uploads. Local checks pending.");
   for (const name of names)
-    await checkWorker(configs[name],sites[name],sites.DESK.origin,env);
+    await checkWorker(configs[name],sites[name],sites.DESK.origin,env,build.sites[name].files,end,edition,candidate.notices);
   stable();
   json(file,{...evidence,localWorkers:true});
   console.log("Checked", build.mode, root, commit, "No upload during checks.");
@@ -164,6 +163,7 @@ async function check() {
 
 try { await check(); }
 finally {
+  if (stage !== root) rmSync(stage,{recursive:true,force:true});
   rmSync(scratch,{recursive:true,force:true});
   // A failed build or bundle must not leave a partial release candidate.
   // Retain a completed inventory if only the loopback probes failed.

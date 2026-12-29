@@ -1,3 +1,4 @@
+import { pruneBoard } from "./case-board.ts";
 import { caseReport } from "../../card/case-report.ts";
 import { siteOrigin, type createPublicLookup } from "../../executor/public-lookup.ts";
 import type { purposeUsage } from "../../executor/purpose-usage.ts";
@@ -41,6 +42,8 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     clearTimeout(timer);
     section.dataset.live = "";
     const result = book.screenSnapshot();
+    if ("state" in result) pruneBoard(() => false);
+    else if (result.partial) pruneBoard(site => sites.has(site) && book.bind(site));
     if ("state" in result) {
       section.textContent = result.state === "HIDDEN" ?
         "This case cannot be verified in the current account or demo space." :
@@ -112,6 +115,8 @@ export function liveCase(caseId: string, sessions: LoginMap) {
       view.emptyLists.length ? "No posts found in the permitted lists checked." : "No posts checked in this search yet.";
     scope = [extent, visited.length ? "Lookups: " + visited.join(", ") + "." : "",
       "Investigation calls: " + stats.used.remote + ".", cause,
+      view.emptyLists.length ? "Empty public lists: " + view.emptyLists.map(site => site === "SOCIAL" ? "Weave" : "Frame").join(", ") + "." : "",
+      view.representativeOnly ? "Frame checks representative images only. Video footage remains unchecked." : "",
       pending.length ? "Remaining sources: " + pending.join(", ") + "." : "",
       remote ? "Outstanding public checks: " + remote + "." : "",
       local ? "Outstanding local checks: " + local + "." : "",

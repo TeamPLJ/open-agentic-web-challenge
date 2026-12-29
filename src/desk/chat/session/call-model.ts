@@ -24,8 +24,8 @@ export function modelCaller(store: ChatStore, call: AbortController): CallModel 
     if (over()) return halt("STOP");
     if (stopped) return { ...stopped };
     const { provider, model } = route ?? {};
-    if (route?.route !== "BYOK" || !provider || !model || !address) return halt("SETUP");
-    const result = await callByokModel({ route: "BYOK", ready: true, provider, model }, messages, readKey,
+    if ((route?.route !== "BYOK" && route?.route !== "LOCAL") || !provider || !model || !address) return halt("SETUP");
+    const result = await callByokModel({ route: route.route, ready: true, provider, model }, messages, readKey,
       (url, init) => globalThis.fetch(url, init),
       address, call.signal, failure => { if (!over()) onModelFailure?.(failure); }, guide);
     if (over()) return halt("STOP");

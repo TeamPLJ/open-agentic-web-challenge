@@ -2,7 +2,10 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import { digest } from "../src/platform/compare/manifest.ts";
+import { digest, files as classic, mediaFor } from "../src/platform/compare/manifest.ts";
+import { festival, scheduled, festivalEdition } from "../src/platform/fixtures/festival.ts";
+import { platformPolicy } from "../src/platform/worker/transport.ts";
+import { localModels } from "../src/site-config.ts";
 import { partSize } from "../src/desk/investigation/model-versions.ts";
 import { verifyNotices } from "./deploy-notices.mjs";
 import { names, publicFiles, workers } from "./sites.ts";
@@ -10,17 +13,17 @@ import { names, publicFiles, workers } from "./sites.ts";
 export const text = path => readFileSync(path, "utf8");
 export const sha = path => digest(readFileSync(path));
 
-import { platformPolicy } from "../src/platform/worker/transport.ts";
 export { platformPolicy };
 
-export function deskPolicy(html) {
+export function deskPolicy(html, development = false) {
+  const loopback = development ? localModels.map(base => " " + base + "/chat/completions").join("") : "";
   const imports = html.match(/<script type="importmap">([^<]+)<\/script>/)?.[1];
   if (!imports) throw Error("MISSING_IMPORT_MAP");
   const hash = createHash("sha256").update(imports).digest("base64");
   return {
     "Cross-Origin-Opener-Policy":"same-origin-allow-popups",
     "Content-Security-Policy":"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; " +
-      "form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https:; " +
+      "form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https:" + loopback + "; " +
       "worker-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-" + hash + "'",
   };
 }
@@ -38,7 +41,8 @@ export function headers(name, sites, folder) {
   ].join("\n");
 }
 
-export function configuration(name, sites, end, visible) {
+export function configuration(name, sites, end, visible, edition = "classic") {
+  if (edition !== "classic" && edition !== "festival") throw Error("INVALID_FEED_EDITION");
   const common = { name:workers[name], compatibility_date:"2026-01-15", workers_dev:true, preview_urls:false };
   const assets = {directory:"./public", not_found_handling:"none"};
   if (name === "DESK") return {...common, assets};
@@ -48,7 +52,7 @@ export function configuration(name, sites, end, visible) {
     ...common, main:"./worker.mjs", no_bundle:true, find_additional_modules:false,
     compatibility_flags:["nodejs_compat"],
     secrets:{required:["SPACE_SECRET"]},
-    vars:{SITE:name, SITE_ORIGIN:sites[name].origin, DESK_ORIGIN:sites.DESK.origin, DEMO_END_AT:end},
+    vars:{FEED_EDITION:edition, SITE:name, SITE_ORIGIN:sites[name].origin, DESK_ORIGIN:sites.DESK.origin, DEMO_END_AT:end},
     assets:{...assets, binding:"ASSETS", run_worker_first:["/*","!/", ...visible.sort().map(f => "!/" + f)]},
     durable_objects:{bindings:[{name:"SPACES",class_name:"PlatformSpace"}]},
     migrations:[{tag:"v1",new_sqlite_classes:["PlatformSpace"]}],
@@ -57,8 +61,8 @@ export function configuration(name, sites, end, visible) {
 
 // An exact match also rejects unexpected routes, extra bindings, build commands,
 // embedded secrets and any attempt to change the module or assets directory.
-export function verifyConfig(config, name, sites, end, visible) {
-  if (!isDeepStrictEqual(config, configuration(name, sites, end, visible))) throw Error("CONFIG_DRIFT " + name);
+export function verifyConfig(config, name, sites, end, visible, edition = "classic") {
+  if (!isDeepStrictEqual(config, configuration(name, sites, end, visible, edition))) throw Error("CONFIG_DRIFT " + name);
 }
 
 function inventory(dir) {
@@ -107,20 +111,23 @@ export function verifyModelFiles(files, versions) {
   if (expected.size) throw Error("INCOMPLETE_MODEL_INVENTORY");
 }
 
-export function inspectSite(dir, name, sites, end, versions, visible) {
+export function inspectSite(dir, name, sites, end, versions, visible, edition = "classic", notices = true) {
   const files = inventory(dir);
   const desk = name === "DESK";
   const folder = join(dir, "public");
   const top = files.filter(f => !f.path.startsWith("public/")).map(f => f.path);
   if (!isDeepStrictEqual(top, desk ? ["wrangler.json"] : ["worker.mjs","wrangler.json"]))
     throw Error("UNEXPECTED_UPLOAD_INPUT");
-  verifyConfig(JSON.parse(text(join(dir,"wrangler.json"))), name, sites, end, visible);
+  verifyConfig(JSON.parse(text(join(dir,"wrangler.json"))), name, sites, end, visible, edition);
   verifyModelFiles(files, desk ? versions : {});
-  if (desk && Object.keys(versions).length) verifyNotices(files,text(join(folder,"index.html")));
+  const html = desk && text(join(folder,"index.html"));
+  if (desk && notices) verifyNotices(files,html);
+  if (desk && html.includes('data-feed="expanded"') !== (edition === "festival"))
+    throw Error("DESK_EDITION_DRIFT");
   if (text(join(folder,"_headers")) !== headers(name, sites, folder)) throw Error("HEADERS_DRIFT");
-  if (desk && (!text(join(folder,"index.html")).includes('datetime="' + new Date(end).toISOString() + '"') ||
+  if (desk && (!html.includes('datetime="' + new Date(end).toISOString() + '"') ||
       text(join(folder,"site-config.js")) !== "export const sites = " + JSON.stringify(sites) +
-        ";\nexport const standalone = false;\n")) throw Error("DESK_CONFIG_DRIFT");
+        ";\nexport const standalone = false;\nexport const localModels = [];\n")) throw Error("DESK_CONFIG_DRIFT");
   for (const [file,value] of Object.entries(publicFiles(name,sites)))
     if (!isDeepStrictEqual(JSON.parse(text(join(folder,file))),value)) throw Error("PUBLIC_FILE_DRIFT");
   return {
@@ -136,25 +143,46 @@ const media = {
   SOCIAL:"0e1de879822903d5f28a12c880af394f8bf3360d25414bf0596945b4d71f936e",
   VIDEO:"cf42492f83ef0800f6d51fc6502b36438b235a6b7e90e6a1e7e02f9c0a652586",
 };
-export function verifyMediaEdition(inventories) {
+export function verifyMediaEdition(inventories, edition = "classic") {
   const prefix = "public/_internal/media/";
+  const hashes = {};
   for (const site of ["SOCIAL","VIDEO"]) {
-    const entries = inventories[site].files.filter(f => f.path.startsWith(prefix))
-      .map(f => [f.path.slice(prefix.length), f.sha256]).sort();
-    if (digest(JSON.stringify(entries)) !== media[site]) throw Error("MEDIA_EDITION_MISMATCH " + site);
+    const expected = new Set(mediaFor(site,edition).flatMap(id =>
+      (site === "VIDEO" ? ["jpg","mp4"] : ["jpg"]).map(ext => id + "." + ext)));
+    const entries = [];
+    hashes[site] = new Map();
+    for (const {path,sha256} of inventories[site].files) {
+      if (!path.startsWith(prefix)) continue;
+      const file = path.slice(prefix.length);
+      if (!expected.delete(file)) throw Error("MEDIA_INVENTORY_MISMATCH " + site);
+      if (classic.includes(file.split(".")[0])) entries.push([file,sha256]);
+      else hashes[site].set(file,sha256);
+    }
+    if (expected.size) throw Error("MEDIA_INVENTORY_MISMATCH " + site);
+    if (digest(JSON.stringify(entries.sort())) !== media[site]) throw Error("MEDIA_EDITION_MISMATCH " + site);
+  }
+  if (edition === "festival") {
+    // The edition binds metadata AND original files. Do not depend solely on
+    // the local input check: an asset might have changed during assembly.
+    const entries = [...festival,...scheduled].sort((a,b) => Number(a.postId) - Number(b.postId));
+    const assets = entries.map(({service,media}) => service === "VIDEO"
+      ? [hashes.VIDEO.get(media + ".jpg"),hashes.VIDEO.get(media + ".mp4")]
+      : [hashes.SOCIAL.get(media + ".jpg")]);
+    if (!festivalEdition.endsWith("-" + digest(JSON.stringify([festival,scheduled,assets])).slice(0,16)))
+      throw Error("MEDIA_EDITION_MISMATCH festival");
   }
 }
 
-export function inventoryRelease(root, {commit, clean, sites, end, versions, rehearsal, visible}) {
+export function inventoryRelease(root, {commit, clean, sites, end, versions, rehearsal, visible, edition, notices}) {
   const tools = {node:process.version};
   for (const pkg of ["typescript","sharp","wrangler","esbuild","workerd"])
     tools[pkg] = JSON.parse(text("node_modules/" + pkg + "/package.json")).version;
   const build = {
-    commit, clean, mode:rehearsal ? "rehearsal" : "release", end, tools,
+    commit, clean, edition, mode:rehearsal ? "rehearsal" : "release", end, tools,
     lockfile:sha("package-lock.json"), models:versions, partSize, sites:{},
   };
   for (const name of names)
-    build.sites[name] = inspectSite(join(root,name.toLowerCase()), name, sites, end, versions, visible[name]);
-  verifyMediaEdition(build.sites);
+    build.sites[name] = inspectSite(join(root,name.toLowerCase()), name, sites, end, versions, visible[name], edition, !rehearsal || notices);
+  verifyMediaEdition(build.sites,edition);
   return {...build, artifact:digest(JSON.stringify(build))};
 }

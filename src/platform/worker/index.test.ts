@@ -676,3 +676,128 @@ test('parallel tabs retain separate grants capped by login expiry, even across e
   for (const { view } of grants) assert.equal((await read(view)).status, 403)
   assert.equal(calls.length, before)
 })
+
+test('reversed Continue responses retire only the stale login and still require explicit viewer login', async () => {
+  const { post, send, login, objects } = platform()
+  const initial = await login()
+  const space = { cookie: initial.cookie.split('; ')[0] }
+  const resume = async () => {
+    const response = await post('/private/continue', undefined, space)
+    assert.equal(response.status, 204)
+    return { cookie: space.cookie + '; ' + response.headers.getSetCookie()[0].split(';')[0] }
+  }
+  const older = await resume(), newer = await resume()
+  objects.clear()
+  assert.equal((await send('/private/state', older)).status, 401)
+  assert.equal((await post('/private/continue', undefined, older)).status, 403)
+  const stale = await post('/private/session', undefined, older)
+  assert.equal(stale.status, 401)
+  const cleared = stale.headers.getSetCookie()
+  assert.equal(cleared.length, 1)
+  assert.match(cleared[0], /^__Secure-plj=; Path=\/private\/; HttpOnly; Secure; SameSite=Strict; Max-Age=0$/)
+  assert.equal((await send('/private/state', newer)).status, 200)
+  assert.equal((await post('/private/session', undefined, space)).status, 401)
+  const current = await resume()
+  assert.equal((await send('/private/work/context', current)).headers.get('X-Local-Account'), 'U1')
+  for (const prior of [initial, older, newer]) assert.equal((await send('/private/state', prior)).status, 401)
+})
+
+test('both SQLite spaces retain deletions, original receipts and visitor boundaries after a compatible restart', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  for (const site of ['SOCIAL', 'VIDEO'] as const) {
+    const { env, login, send, post, calls, databases, objects } = platform(site)
+    const target = site === 'VIDEO' ? video : { service: 'PROFILE', postId: '17', version: 2 }
+    const path = '/private/visibility/' + target.service + '/' + target.postId
+    const visibility = async (who: { cookie: string }) => (await (await send(path, who)).json()).status
+    const owner = await login(), other = await login()
+    const context = await send('/private/work/context', owner)
+    const generation = context.headers.get('x-local-space')
+    const { reportTag, service, postId } = (await context.json()).posts.find(
+      (item: typeof target) => item.postId === target.postId && item.service === target.service)
+    const headers = { ...owner, 'if-match': reportTag }
+    const { requestId } = await (await post('/private/work/report-number', {}, headers)).json()
+    const formId = service === 'VIDEO' ? 'Y1' : 'F1'
+    const receipt = await (await post('/private/work/report', { postId, formId, requestId, category: 'NCII' }, headers)).json()
+    assert.equal(receipt.code, 'PENDING')
+    assert.equal((await post('/private/role', { epoch: 1, identity: 'OPERATOR' }, owner)).status, 200)
+    assert.equal((await post('/private/moderate', { ...target, operation: 'DELETE', epoch: 2 }, owner)).status, 200)
+    assert.equal((await post('/private/role', { epoch: 2, identity: 'VIEWER' }, owner)).status, 200)
+    const status = async (who: typeof owner) => {
+      const ctx = await send('/private/work/status-context', who)
+      return (await post('/private/work/restore-status', { requestId }, { ...who, 'if-match': ctx.headers.get('etag')! })).json()
+    }
+    objects.clear()
+    assert.equal(await visibility(owner), 'DELETED')
+    assert.equal(await visibility(other), 'PUBLIC')
+    assert.equal((await send('/private/state', owner)).headers.get('x-local-space'), generation)
+    assert.deepEqual(await status(owner), receipt)
+    assert.equal((await status(other)).code, 'NOT_FOUND')
+    const { storage, sql } = databases.get(calls[0])!
+    const saved = String(sql.prepare('SELECT data FROM space').get()!.data)
+    const incompatible = JSON.stringify({ ...JSON.parse(saved), version: 2 })
+    const update = sql.prepare('UPDATE space SET data=? WHERE id=1')
+    update.run(incompatible)
+    objects.clear()
+    assert.equal((await send('/private/state', owner)).status, 503)
+    assert.equal(sql.prepare('SELECT data FROM space').get()!.data, incompatible)
+    // Simulate returning the reader to a compatible copy. No production
+    // rollback is permitted to overwrite a newer database with a backup.
+    update.run(saved)
+    objects.clear()
+    assert.equal(await visibility(owner), 'DELETED')
+    assert.deepEqual(await status(owner), receipt)
+    now = Date.parse(env.DEMO_END_AT!)
+    assert.equal((await send('/private/state', owner)).status, 410)
+    await new PlatformSpace({ storage }, env).alarm()
+    assert.equal(await storage.getAlarm(), null)
+    assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name IN ('space','jobs')").all().length, 0)
+  }
+})
+
+test('a missing secret closes the session route, and shared links keep the correct WebSocket and opener policy', async () => {
+  for (const site of ['SOCIAL', 'VIDEO'] as const) {
+    const { env, post, send, calls } = platform(site)
+    env.SPACE_SECRET = ''
+    assert.equal((await post('/private/session', undefined)).status, 503)
+    assert.equal(calls.length, 0)
+    const result = await send(site === 'VIDEO' ? '/VIDEO/51' : '/PROFILE/17')
+    assert.equal(result.headers.get('cross-origin-opener-policy'), 'unsafe-none')
+    assert.ok(result.headers.get('content-security-policy')!.includes('wss://' + new URL(env.SITE_ORIGIN).host))
+    env.DEMO_END_AT = '2027-02-29T12:00:00Z'
+    env.SPACE_SECRET = 'unit-test-only-secret-value-for-routing'
+    assert.equal((await post('/private/session', undefined)).status, 503)
+    assert.equal(calls.length, 0)
+  }
+})
+
+test('SQLite switches between the expanded feed and a compatible rollback reader without resurrecting posts', async () => {
+  const { env, login, send, post, objects } = platform('VIDEO')
+  const owner = await login(), neighbor = await login()
+  const state = async (user: typeof owner) => (await send('/private/state',user)).json()
+  const has = (data: {posts:{postId:string}[]}, id: string) => data.posts.some(p=>p.postId===id)
+  const change = async (identity:string, epoch:number) =>
+    assert.equal((await post('/private/role',{identity,epoch},owner)).status,200)
+  const moderate = async (postId:string,epoch:number,operation:string) =>
+    assert.equal((await post('/private/moderate',{service:'VIDEO',postId,version:1,epoch,operation},owner)).status,200)
+  const prior = await state(owner)
+  assert(!has(prior,'2001'))
+  await change('OPERATOR',1)
+  await moderate('51',2,'DELETE')
+  await moderate('52',2,'PRIVATE')
+  env.FEED_EDITION = 'festival'
+  objects.clear()
+  assert(has(await state(owner),'2001'))
+  await moderate('2001',2,'DELETE')
+  await moderate('2002',2,'PRIVATE')
+  await change('VIEWER',2)
+  for (const edition of ['festival','classic','classic','festival'] as const) {
+    env.FEED_EDITION = edition
+    objects.clear()
+    const view = await state(owner)
+    for (const id of ['51','52','2001','2002']) assert(!has(view,id))
+    assert.equal(has(view,'2003'),edition==='festival')
+    assert(has(await state(neighbor),'51'))
+    assert.equal(has(await state(neighbor),'2001'),edition==='festival')
+  }
+})

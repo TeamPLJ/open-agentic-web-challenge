@@ -6,3 +6,8 @@ export const sites = {
   VIDEO: { site: "VIDEO", origin: "https://video.example", host: "video.example", services: ["VIDEO"] },
 } as const;
 export const standalone = true;
+// Production builds emit an empty allowlist. Only development builds may contact these services.
+export const localModels: readonly string[] = [
+  "http://127.0.0.1:11434/v1", "http://localhost:1234/v1",
+  "http://localhost:11434/v1", "http://127.0.0.1:1234/v1",
+];

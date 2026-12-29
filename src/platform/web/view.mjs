@@ -68,9 +68,25 @@ export function checkView(data, site, withChoices) {
     return id
   }
   for (const x of data.posts) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return invalid()
     const tagged = !withChoices && data.role === 'VIEWER' && Object.hasOwn(x, 'reportTag')
     if (tagged && !text(x.reportTag, 256)) return invalid()
-    const id = target(x, tagged ? [...post, 'reportTag'] : post)
+    const fields = tagged ? [...post, 'reportTag'] : [...post]
+    if (Object.hasOwn(x,'comment')) {
+      if (!exact(x.comment,['by','text']) || !text(x.comment.by,30) ||
+          !/^[a-zA-Z0-9_.]+$/.test(x.comment.by) || !text(x.comment.text,240)) return invalid()
+      fields.push('comment')
+    }
+    if (Object.hasOwn(x,'postedAt')) {
+      if (!text(x.postedAt,24) || !Number.isFinite(Date.parse(x.postedAt)) ||
+          new Date(x.postedAt).toISOString() !== x.postedAt) return invalid()
+      fields.push('postedAt')
+    }
+    if (Object.hasOwn(x,'vertical')) {
+      if (!video || x.vertical !== true) return invalid()
+      fields.push('vertical')
+    }
+    const id = target(x, fields)
     if (
       !positive(x.version) ||
       !text(x.alias, 30) ||

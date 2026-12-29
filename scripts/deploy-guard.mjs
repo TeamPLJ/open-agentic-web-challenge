@@ -2,17 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { models } from "../src/desk/investigation/model-versions.ts";
-import { defaultEnd } from "../src/platform/worker/routing.ts";
+import { defaultEnd, parseEnd } from "../src/platform/worker/routing.ts";
 import { digest } from "../src/platform/compare/manifest.ts";
 import { names, settings, workers } from "./sites.ts";
 
-export function parseEnd(value) {
-  const end = Date.parse(value)
-  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value) ||
-      !Number.isSafeInteger(end) || new Date(end).toISOString() !== value.replace(/(\d\d:\d\d:\d\d)Z$/, '$1.000Z'))
-    throw Error('INVALID_DEMO_END_AT')
-  return end
-}
+export { parseEnd };
 
 export const order = ["SOCIAL", "VIDEO", "DESK"];
 const versionId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -38,7 +32,9 @@ export function options(args, env) {
   if (publish && rehearsal) throw Error("REHEARSAL_NOT_PUBLISHABLE");
   const end = env.DEMO_END_AT ?? (rehearsal ? defaultEnd : "");
   if (parseEnd(end) <= Date.now()) throw Error("EXPIRED_DEMO");
-  return {publish, sites, rehearsal, end};
+  const edition = env.PLJ_FEED_EDITION ?? "classic";
+  if (!["classic","festival"].includes(edition)) throw Error("INVALID_FEED_EDITION");
+  return {publish, sites, rehearsal, end, edition};
 }
 
 export function readRecord(file, project) {

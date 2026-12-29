@@ -13,7 +13,7 @@ const video = document.body.dataset.site === 'VIDEO',
   modal = document.querySelector('#modal'),
   toast = document.querySelector('#toast')
 const roles = { VIEWER: 'Viewer', AUTHOR: 'Creator', OPERATOR: 'Moderator' }
-const stored = () => ({ liked: new Set(), saved: new Set(), history: new Set(), following: new Set(), returns: new Map() })
+const stored = () => ({ liked: new Set(), saved: new Set(), history: new Set(), following: new Set(), returns: new Map(), sizes: new Map() })
 let state,
   local = stored(),
   busy = false,
@@ -302,6 +302,7 @@ function render(keepStatus = false) {
       if (page === 'saved' || page === 'history' || page === 'liked') return local[page].has(key(p))
       if (page === 'following') return local.following.has(p.alias)
       if (page === 'channel') return p.alias === id
+      if (video && page === 'tag' && id === 'vertical') return p.vertical
       if (page === 'tag') return p.tag === { scenery: 'Nature', travel: 'Travel', city: 'City' }[id]
       if (page === 'search')
         return (
@@ -380,8 +381,8 @@ function showGuide() {
     </div>`)
   }
   const intro = video
-    ? 'Frame is a demo video site with fictional channels and animated clips.'
-    : 'Weave is a demo social network with fictional accounts and original illustrations.'
+    ? 'Frame is a demo video site with fictional channels, animations and AI-generated clips.'
+    : 'Weave is a demo social network with fictional accounts, illustrations and AI-generated photos.'
   const trigger = accountButton()
   const where = trigger?.closest('.bottom') ? 'Account at the bottom right' : 'your profile icon at the top right'
   const steps = video
@@ -462,7 +463,7 @@ function showComposer() {
                 i +
                 '" ' +
                 (i === 0 ? 'checked' : '') +
-                '><img alt="" src="' +
+                '><img loading="lazy" decoding="async" alt="" src="' +
                 localPath(p.thumbnail) +
                 '"><span><b>' +
                 esc(p.caption) +
@@ -932,6 +933,14 @@ if (history.state === null) history.replaceState({ inSiteBack: false }, '')
 // A post can be opened from several independently scrolled lists. Only an
 // opaque entry number survives navigation. The login owns the return points.
 history.scrollRestoration = 'manual'
+// Reserve the decoded dimensions on subsequent renders, even when the
+// browser defers loading the images above a deep return point.
+if (!video) root.addEventListener('load', ({ target }) => {
+  if (!(target instanceof HTMLImageElement) || !target.naturalWidth) return
+  if (target.closest('.picture')) {
+    local.sizes.set(target.getAttribute('src'), [target.naturalWidth, target.naturalHeight])
+  }
+}, true)
 let entry = 0
 root.addEventListener('click', e => {
   const link = e.target.closest('a[href^="#"]')

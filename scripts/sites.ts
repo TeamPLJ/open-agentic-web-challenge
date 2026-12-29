@@ -7,7 +7,10 @@ import { checkPublicNetworks } from "../src/runtime/network/index.mjs";
 export const names = ["DESK", "SOCIAL", "VIDEO"] as const;
 type Site = typeof names[number];
 export const workers = { DESK: "plj-desk", SOCIAL: "plj-weave", VIDEO: "plj-frame" };
-const loopback = { DESK: "desk.test:4440", SOCIAL: "weave.test:4441", VIDEO: "frame.test:4442" };
+// A separate trio of loopback ports lets a rehearsal coexist with a live tab.
+const start = Number(process.env.PLJ_LOCAL_PORT ?? 4440);
+if (!Number.isInteger(start) || start < 1024 || start > 65533) throw Error("INVALID_LOCAL_PORT");
+const loopback = { DESK: "desk.test:" + start, SOCIAL: "weave.test:" + (start+1), VIDEO: "frame.test:" + (start+2) };
 const starts = { DESK: "Intake", SOCIAL: "SocialAgent", VIDEO: "VideoAgent" };
 export type Mode = "standalone" | "local" | "production";
 

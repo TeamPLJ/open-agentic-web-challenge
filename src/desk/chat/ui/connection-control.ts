@@ -12,6 +12,7 @@ export function connectionControl(links: DemoConnections, site: Site, lookup?: (
   const name = names[site];
   const action = document.createElement("button");
   action.type = "button";
+  if (lookup && state !== "waiting") action.className = "connect-site";
   const login = links.sessions.get(site);
   const waiting = state === "waiting";
   const disconnect = waiting || (login && !lookup);

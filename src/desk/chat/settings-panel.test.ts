@@ -140,3 +140,31 @@ test("key-first keeps only the initial HTTPS selection, never transfers a key to
   assert.equal(session.view().model?.ready, false);
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test("the optional connection check times out at 30 seconds without losing a key or draft", async t => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { field, fetch, session, key, input, form } = screen(t);
+  field("#provider-choice").enter(preset.name, "change");
+  key.enter(token);
+  await form.submit();
+  input.value = "unsent draft";
+  fetch.mock.restore();
+  let signal: AbortSignal | null | undefined;
+  t.mock.method(globalThis, "fetch", async (_: string, init: RequestInit) => {
+    signal = init.signal;
+    return new Promise<Response>((_, reject) => signal?.addEventListener("abort", () => reject(Error("stopped"))));
+  });
+  field("#test-model").dispatchEvent(new Event("click"));
+  await new Promise(setImmediate);
+  t.mock.timers.tick(29_999);
+  assert.equal(signal?.aborted, false);
+  assert.equal(field("#test-model").disabled, true);
+  t.mock.timers.tick(1);
+  await new Promise(setImmediate);
+  assert.equal(signal?.aborted, true);
+  assert.equal(field("#test-model").disabled, false);
+  assert.match(field("#test-result").textContent, /timed out/);
+  assert.equal(input.value, "unsent draft");
+  assert.equal(session.view().keyHeld, true);
+  assert.deepEqual(session.view().replies, []);
+});

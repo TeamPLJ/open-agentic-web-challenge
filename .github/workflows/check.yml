@@ -18,11 +18,28 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
-      - run: npm run build
       - run: npm test
-      - run: node --test "src/runtime/network/**/*.test.mjs"
       - run: npm run test:contracts
-      - run: npm run test:local
+      - run: npm run pretest:flows
+        timeout-minutes: 10
+      - run: node scripts/model-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/public-lookup-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/direct-guide-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/draft-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/investigation-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/layout-browser.mjs
+        timeout-minutes: 10
+      - run: node scripts/local.mjs
+        timeout-minutes: 10
+      - run: node scripts/local.mjs --festival
+        timeout-minutes: 10
+      - run: node scripts/local.mjs --preview --festival --team --smoke-preview
+        timeout-minutes: 10
       - run: npm run deploy:check
         env:
           PLJ_WORKERS_SUBDOMAIN: localcheck

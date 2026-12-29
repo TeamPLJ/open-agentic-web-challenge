@@ -1,6 +1,9 @@
 import { element, type Panel } from "./panel.ts";
 
-const modelHints = {
+export const modelHints = {
+  INCOMPLETE: "The provider cut the answer short. No partial answer was used.",
+  FILTERED: "The provider declined this request. No answer was used.",
+  TIMEOUT: "The reply timed out after 60 seconds. Check the provider before trying again.",
   SETTINGS: "Check the destination, model and key. Keep the key out of messages.",
   REFUSED: "Your provider refused access. Check model permissions and enter your key again.",
   DIRECT: "A direct request failed. Browser access (CORS), a redirect or the network may be involved.",

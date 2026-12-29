@@ -38,7 +38,9 @@ for (const action of ["Pause investigation", "View current results"]) {
         return roots.get(s);
       },
     } });
+    let close: (() => void) | undefined;
     t.after(() => {
+      close?.();
       if (saved) Object.defineProperty(globalThis, "document", saved);
       else Reflect.deleteProperty(globalThis, "document");
     });
@@ -75,7 +77,7 @@ for (const action of ["Pause investigation", "View current results"]) {
     const consent = { scope: "LIST", explore: true, lookup: true } as const;
     const ui = lookupPanel(desk, new Map([["SOCIAL", consent], ["VIDEO", consent]]), () => {},
       () => assert.fail(), sessions, { links, ledger });
-    t.after(ui.end);
+    close = ui.end;
     let started!: () => void, release!: () => void;
     const first = new Promise<void>(resolve => { started = resolve; });
     const reply = new Promise<void>(resolve => { release = resolve; });
@@ -95,6 +97,7 @@ for (const action of ["Pause investigation", "View current results"]) {
     click(action);
     assert.equal(waiting, false);
     assert.equal(find("Connect Frame"), undefined);
+    assert.equal(find("Use only the connected site for now"), undefined);
     assert.ok(find("Withdraw Weave permission"));
     assert.equal(reserve(() => assert.fail("No dispatch while paused")), false);
     sessions.set("VIDEO", login("VIDEO"));

@@ -54,25 +54,51 @@ export const esc = (v) =>
     /[&<>"']/g,
     (k) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[k],
   )
-export function avatar(alias, size = 38) {
-  const [a, b, symbol] = {
-    guest: ['#38b9aa', '#136562', '◇'],
-    demo: ['#ffbd62', '#ed6860', '✳'],
-    orbit: ['#9598ff', '#48368b', '◎'],
-    noon: ['#ffc77d', '#e05f46', '✿'],
-    halflight: ['#8b92c9', '#2b3666', '☾'],
-    tide: ['#54c3bd', '#116172', '≈'],
-    mod: ['#8694ad', '#465975', '✓'],
-  }[alias] ?? ['#67c4ed', '#5055a1', '✦']
+const designs = {
+  guest: ['#38b9aa', '#136562', '◇'],
+  demo: ['#ffbd62', '#ed6860', '✳'],
+  orbit: ['#9598ff', '#48368b', '◎'],
+  noon: ['#ffc77d', '#e05f46', '✿'],
+  halflight: ['#8b92c9', '#2b3666', '☾'],
+  tide: ['#54c3bd', '#116172', '≈'],
+  mod: ['#8694ad', '#465975', '✓'],
+  visitor: ['#67c4ed', '#5055a1', '✦'],
+}
+const colors = [
+  ['#a6523e','#6b2736'], ['#2d8b86','#124557'], ['#7564b1','#4b347c'], ['#63824c','#284c3e'],
+  ['#387cba','#223a79'], ['#a8568a','#70284a'], ['#ab6d22','#754021'], ['#536277','#283441'],
+]
+export function avatar(alias, size = 38, displayName = '') {
+  const custom = Object.hasOwn(designs, alias)
+  const index = [...alias].reduce((i,c) => (i * 31 + c.charCodeAt(0)) % colors.length, 0)
+  const [a,b,symbol] = custom ? designs[alias] : colors[index]
+  const letters = (displayName || alias).trim().split(/\s+/).slice(0,2).map(word => word[0]).join('').toUpperCase()
   return (
-    '<span class="avatar" aria-hidden="true" style="--s:' +
+    '<span class="avatar' + (custom ? '' : ' initials') + '" aria-hidden="true" style="--s:' +
     size +
     'px;--a:' +
     a +
     ';--b:' +
     b +
     '">' +
-    symbol +
+    (symbol || esc(letters)) +
     '</span>'
   )
+}
+
+export function postTime(p, now = Date.now()) {
+  if (!p.postedAt) return esc(p.age)
+  const minutes = Math.floor((now - Date.parse(p.postedAt)) / 60000)
+  const hours = Math.floor(minutes / 60)
+  const days = Math.floor(hours / 24)
+  const label = minutes < 1 ? 'Just now' : minutes < 60 ? minutes + (minutes === 1 ? ' minute ago' : ' minutes ago') :
+    hours < 24 ? hours + (hours === 1 ? ' hour ago' : ' hours ago') : days === 1 ? 'Yesterday' :
+      days < 7 ? days + ' days ago' : new Date(p.postedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return '<time title="' + esc(new Date(p.postedAt).toLocaleString('en-US')) + '" datetime="' + esc(p.postedAt) + '">' + esc(label) + '</time>'
+}
+
+export function postComment(p) {
+  return p.comment
+    ? `<p class="post-comment"><span class="sr">Comment by </span><b>@${esc(p.comment.by)}</b> ${esc(p.comment.text)}</p>`
+    : ''
 }

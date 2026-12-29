@@ -1,3 +1,4 @@
+import { caseReady } from "./panel.ts";
 import { accountExclusions } from "./account-exclusions.ts";
 import { chatLink, clarification } from "../suggestions.ts";
 import { createReadLedger, localLimits } from "../../executor/read-ledger.ts";
@@ -51,6 +52,10 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     photoArea.id = "photo-checks";
     element("#site-access").after(photoArea);
     let requestedKinds: Kind[] = [];
+    function photoSelected() {
+      return requestedKinds.some(kind => canRegister(device, kind) &&
+        !!photoArea.querySelector('fieldset[data-kind="' + kind + '"]:not([data-phase="skipped"])'));
+    }
     let copySites: Site[] = [];
     let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
@@ -100,7 +105,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     const links = runtime?.links;
     const extra = links ? createDemoConnections() : undefined;
     const provider = network && runtime?.useProvider ? caseModel(network, session, redraw) : runtime?.provider;
-    const ready = () => !session.pendingChange() && session.view().model?.ready === true;
+    const ready = () => !session.pendingChange() && caseReady(session.view());
     const peerChanged = () => { void session.notePeerChange().then(redraw); redraw(); };
     let ledger: ReturnType<typeof createReadLedger> | undefined;
     const limits = () => ledger ??= createReadLedger(runtime?.config ?? localLimits(), 12);
@@ -111,7 +116,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       protection = protectionPanel(element("#protection"), caseId, sessions,
         lookup?.usage ?? limits().purposes, () => session.resetSignal(), runtime, report,
         network && provider && links && extra ? noticeLookup(network, provider, limits(), links, extra, ready, peerChanged) : undefined,
-        () => session.view().model?.route);
+        () => session.view().recipient ?? session.view().model?.route);
       element("#protection").scrollIntoView({ block: "start" });
     };
     let lookup: ReturnType<typeof lookupPanel> | undefined;
@@ -283,7 +288,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     });
 
     element("#start-intake").addEventListener("click", event => {
-      if (network && caseId && !restore && (lookup || protection || session.view().keyHeld ||
+      if (network && caseId && !restore && (lookup || protection || session.view().keyHeld || caseReady(session.view()) ||
         form.querySelector("input:checked, select:valid[required], #excluded-list li") || addresses.value || pending ||
         element<HTMLTextAreaElement>("#chat-message").value) &&
         !window.confirm("Start a new case? Save your report file first. Your key, messages, photos and unfinished work will be cleared.")) {
@@ -291,7 +296,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
         return;
       }
       open(false);
-      if (session.view().model?.ready) element("#chat-message").focus();
+      if (ready()) element("#chat-message").focus();
       else {
         element<HTMLDetailsElement>("#setup").open = true;
         element("#provider-choice").focus();
@@ -515,7 +520,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       if (kinds.length) {
         const active = lookup;
         photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
-          active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
+          active.refreshPhotos(photoSelected());
           status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
         }, copySites);
       }
@@ -559,7 +564,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       if (!back.hidden) {
         const invalidate = (event: Event) => {
           if (active !== lookup || back.hidden) return;
-          if ((event.target as Element)?.closest("#site-access button, #references button, #photo-checks button, #checks button, #manage-protection")) release();
+          if ((event.target as Element)?.closest("#site-access button, #references button, #photo-checks button:not([data-skip]), #checks button, #manage-protection")) release();
         };
         document.addEventListener("click", invalidate, { capture: true, signal: desk.closed });
       }
@@ -587,7 +592,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
             photoArea.append(area);
             const active = lookup;
             const panel = photoPanel(area, desk, device, [kind], active.advance,
-              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))), copySites);
+              () => active.refreshPhotos(photoSelected()), copySites);
+            active.refreshPhotos(photoSelected());
             const previous = photos;
             photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
           };

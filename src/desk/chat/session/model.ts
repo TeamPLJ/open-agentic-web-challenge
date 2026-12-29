@@ -43,7 +43,7 @@ export function pendingChange(store: ChatStore) {
   if (!store.pending) return;
   const { provider, model } = store.settings ?? {};
   return { version: store.saves, provider, model,
-    canConfirm: !!(provider && model && store.key && !store.saving) };
+    canConfirm: !!(provider && model && (store.key || store.settings?.mode === "LOCAL") && !store.saving) };
 }
 
 export async function confirmChange(store: ChatStore, version: number): Promise<boolean> {
@@ -86,7 +86,7 @@ async function configure(store: ChatStore, settings: Settings, settingsChanged: 
     if (state !== undefined || !ready) showState(store, { state: state ?? "SETUP" });
     else {
       store.pending = false;
-      store.setUp = { keyed: settings.mode === "BYOK" && !!store.key };
+      store.setUp = { keyed: settings.mode === "LOCAL" || (settings.mode === "BYOK" && !!store.key) };
       store.route = callerRoute(route, answer);
       if (store.view.error?.display === "SETUP") store.view.error = null;
     }
@@ -128,7 +128,7 @@ export async function saveSettings(store: ChatStore, input: unknown, key?: strin
   // A key typed together with the destination belongs to the new generation only.
   store.key = changed && moved && key === undefined ? undefined : next;
   store.view.keyHeld = !!store.key;
-  if (store.pending && !changed && settings.mode === "BYOK") {
+  if (store.pending && !changed && settings.mode !== "DEFAULT") {
     store.saves++;
     return;
   }

@@ -1,3 +1,4 @@
+import { isLocal } from "../../../runtime/router/model-profiles.ts";
 import { namesUser } from "../../../runtime/router/names-user.ts";
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
 import type { ChatRule, Settings } from "../types.ts";
@@ -13,7 +14,7 @@ function readSettings(value: unknown): Settings | undefined {
   const settings = { ...value };
   if (!Object.values(settings).every((text) => typeof text === "string" && text.trim())) return undefined;
   const { mode } = settings;
-  if (mode !== "BYOK" && !(mode === "DEFAULT" && Object.keys(settings).length === 1)) return undefined;
+  if (mode !== "BYOK" && !(mode === "LOCAL" && typeof settings.provider === "string" && isLocal(settings.provider) && settings.model) && !(mode === "DEFAULT" && Object.keys(settings).length === 1)) return undefined;
   const { provider } = settings as Settings;
   if (provider !== undefined && namesUser(provider)) return undefined;
   return settings as Settings;

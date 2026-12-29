@@ -90,10 +90,15 @@
       <p>Return to this case or save your report file and note other request numbers before leaving. Ending the session clears this tab, including the key and unfinished work.</p>
       <form method="dialog"><button autofocus>Return to case</button><button id="park-case" type="button">Keep open and go home</button><button id="leave-case" type="button">End session and go home</button></form>
     </dialog>
+    <nav id="case-travel" aria-label="Case steps" hidden>
+      <button type="button" id="step-back">Previous</button>
+      <select id="case-jump" aria-label="Go to a step · check marks show visited steps"></select>
+      <button type="button" id="step-forward">Next</button>
+    </nav>
     <section id="model-settings" aria-label="Model settings">
       <details id="setup" open>
         <summary>Model settings</summary>
-        <p>Choose the AI that will read your message. You can describe what happened after saving your key.</p>
+        <p>Choose who will receive your message. These editable examples do not guarantee access. Check the destination and model before saving.</p>
       <details class="help"><summary>Which models can I use?</summary>
       <p id="model-notice">To start, choose a provider or enter its OpenAI-compatible HTTPS base URL and model name.
         Direct browser access (CORS) is required. Check the provider’s documentation before using a key.
@@ -113,7 +118,8 @@
             <input id="model-recipient" type="text" autocomplete="off" spellcheck="false" maxlength="100">
           </label>
           <label for="model-key">API key</label>
-          <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice" autocomplete="off" required>
+          <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice key-error" autocomplete="off" required>
+          <p id="key-error" role="alert" hidden></p>
           <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab’s memory.
             Decline browser offers to save it. Use a key with a low spending limit.
             Editing pauses model access. Save the settings and key to use the model again.
@@ -125,6 +131,12 @@
         </fieldset>
       </form>
       </details>
+      <div id="connection-test" hidden>
+        <p id="test-notice">Optional. Sends only “Reply with OK.” to <bdi id="test-target"></bdi>. Your provider may charge for this test.</p>
+        <button id="test-model" type="button" aria-describedby="test-notice" disabled>Test connection</button>
+        <button id="cancel-model-test" type="button" hidden>Cancel test</button>
+        <p id="test-result" role="status"></p>
+      </div>
       <div class="connection"><span id="key-status" role="status"></span>
       <span id="model-status" role="status"></span></div>
     </section>
@@ -258,10 +270,14 @@
         <p>Use the viewer account and return here without closing the site window. The viewer is separate from accounts you exclude. Drafts require your permission.</p>
       </div>
       <section id="case-exclusions" aria-label="Manage excluded accounts" hidden></section>
+      <section id="case-board" aria-label="Case overview" tabindex="-1" hidden></section>
+      <p id="case-guidance" role="status" hidden></p>
+      <button id="case-next" type="button" hidden></button>
       <div id="site-access"></div>
       <p id="lookup-error" role="alert"></p>
       <div id="checks" aria-live="polite"></div>
       <div id="drafts" hidden></div>
+      <button type="button" id="return-board" hidden>↑ Case overview</button>
       <section id="references" hidden aria-label="Optional requests"></section>
     </section>
 
