@@ -2,15 +2,18 @@ import assert from "node:assert/strict";
 
 // Exercise the shipped entry point. Intercept the provider only. The three
 // HTTPS origins, login windows, MCP reads and receipt channels are real.
-export async function checkByok(context, sites) {
+export async function checkByok(context, sites, clip) {
   const page = await context.newPage();
   const provider = "https://model.example/v1";
   let key = "fixture-key-B11";
   const privateText = "private-canary-629";
   const calls = [], reads = [], windows = [], leaks = [];
+  const reports = [], numbers = [];
   const endpoint = provider + "/chat/completions";
   const observe = request => {
     if (request.url() === endpoint) return;
+    if (request.url() === sites.VIDEO.origin + "/private/work/report") reports.push(request.postDataJSON());
+    if (request.url() === sites.VIDEO.origin + "/private/work/report-number") numbers.push(request.method());
     if (request.headers().authorization || (request.postData() ?? "").includes(key) || request.url().includes(key))
       leaks.push(new URL(request.url()).pathname);
     if (request.url().endsWith("/mcp") && request.method() === "POST") {
@@ -71,14 +74,14 @@ export async function checkByok(context, sites) {
     await page.selectOption("[name=region]", "US");
     await page.check("[name=reason][value=NCII]");
     await page.selectOption("[name=intimate]", "yes");
-    await page.fill("[name=addresses]", [sites.SOCIAL.origin + "/PROFILE/17",
+    await page.fill("[name=addresses]", clip ? sites.VIDEO.origin + "/VIDEO/" + clip.postId : [sites.SOCIAL.origin + "/PROFILE/17",
       sites.VIDEO.origin + "/VIDEO/51?t=12", sites.VIDEO.origin + "/VIDEO/52"].join("\n"));
     await page.locator("#intake details").first().evaluate(el => { el.open = true; });
     await page.selectOption("[name=creationStatement]", "ADULT");
     await page.check("[name=denial]");
-    for (const site of ["SOCIAL", "VIDEO"]) await page.check("#lookup-options [name=" + site + "]");
+    for (const site of clip ? ["VIDEO"] : ["SOCIAL", "VIDEO"]) await page.check("#lookup-options [name=" + site + "]");
     await click("Review investigation");
-    for (const site of ["Weave", "Frame"]) {
+    for (const site of clip ? ["Frame"] : ["Weave", "Frame"]) {
       const popup = page.waitForEvent("popup");
       await click("Connect " + site);
       windows.push(await popup);
@@ -91,6 +94,38 @@ export async function checkByok(context, sites) {
     assert.equal(calls.length, 2);
     assert.deepEqual(reads, []);
     await click("Allow model for this investigation");
+    if (clip) {
+      const area = page.locator("#drafts");
+      const target = "VIDEO/" + clip.postId;
+      const input = name => area.locator("form label").filter({ hasText:target + " — " }).locator('[name="' + name + '"]');
+      const send = area.locator('article[data-target="' + target + '"]').getByRole("button",
+        {name:"Approve and send demo report",exact:true});
+      await input("medium").selectOption("IMAGE");
+      await input("description").fill(privateText);
+      await input("timeRange").fill("00:" + clip.duration);
+      await click("Check my answers");
+      await area.locator('form [name="timeRange"][aria-invalid=true]').waitFor();
+      assert.equal(numbers.length + reports.length + await send.count(),0);
+      await input("timeRange").fill("00:08");
+      await click("Check my answers");
+      await send.waitFor();
+      assert.equal(numbers.length,1);
+      assert.equal(reports.length,0);
+      await send.click();
+      await page.locator("#case-report").filter({hasText:"Reports: 1 sent, 1 confirmed"}).waitFor();
+      assert.deepEqual(reports.map(r=>[r.postId,r.formId]),[[clip.postId,"Y1"]]);
+      assert.deepEqual(Object.keys(reports[0]).sort(),["category","formId","postId","requestId"]);
+      assert.deepEqual(reads,[{service:"VIDEO",postId:clip.postId}]);
+      assert.deepEqual(leaks,[]);
+      const viewer = windows[0];
+      await viewer.locator("[data-act=accounts]:visible").first().click();
+      await viewer.locator("dialog [data-act=role][data-id=OPERATOR]").click();
+      await viewer.locator("#root[data-role=OPERATOR]").waitFor();
+      const queue = await viewer.evaluate(async () => (await (await fetch("/private/work/queue")).json()).queue);
+      assert.deepEqual(queue.map(row => row.postId),[clip.postId]);
+      console.log("PASS newly published",target,"exclusive end rejected, 00:08 approved once, Y1 receipt and queue.");
+      return;
+    }
     await page.locator("#checks").getByText(/Public posts checked: 3/).first().waitFor();
     assert.deepEqual(reads, [{ service: "PROFILE", postId: "17" },
       { service: "VIDEO", postId: "51" }, { service: "VIDEO", postId: "52" }]);

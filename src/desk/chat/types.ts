@@ -6,7 +6,7 @@ import type { ResetSignal } from "../write/send-write.ts";
 
 export type Stop = { state: "STOP"; calls: 0 };
 
-export type Settings = { mode: "DEFAULT" | "BYOK"; provider?: string; model?: string };
+export type Settings = { mode: "DEFAULT" | "BYOK" | "LOCAL"; provider?: string; model?: string };
 
 /** The report D13 makes. It is shown as received. */
 export type Report = ReportOutput["report"];
@@ -67,7 +67,7 @@ export type ModelRoute = { route: string; ready: boolean; state?: string; provid
 
 /**
  * The route R04 answered ready for, for R05 and its sub-agents to ask the model the same
- * way. `provider` and `model` come with BYOK only. It never holds the key.
+ * way. `provider` and `model` come with BYOK or LOCAL. It never holds the key.
  */
 export type CallerRoute = { route: string; ready: true; provider?: string; model?: string };
 
@@ -101,6 +101,8 @@ export type ChatView = {
   model: Pick<ModelRoute, "route" | "ready"> | null;
   keyHeld: boolean;
   modelFailure?: ModelFailure;
+  caseAllowed?: boolean;
+  recipient?: string;
 };
 
 /** What the session actions share. */

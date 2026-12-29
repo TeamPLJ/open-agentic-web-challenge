@@ -735,3 +735,39 @@ video {
   .owner, .owner a { flex-wrap: wrap; }
   .owner a { min-width: 0; }
 }
+
+/* Keep each run of vertical clips in catalog order alongside wide videos. */
+.grid + .grid { margin-top: 32px; }
+.grid.portrait {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 192px), 1fr));
+  column-gap: 16px;
+}
+.thumb.vertical { aspect-ratio: 9/16; }
+.thumb.vertical img { object-fit: contain; transform: none; }
+.queue article:has(.thumb.vertical) { grid-template-columns: 88px minmax(0, 1fr); }
+.desc > div { min-width: 0; }
+.portrait .card-title { font-size: 16px; }
+.player.vertical {
+  aspect-ratio: auto;
+  height: min(64dvh, calc(100dvh - 208px));
+  display: flex;
+  justify-content: center;
+}
+.player.vertical video {
+  width: auto;
+  max-width: 100%;
+  aspect-ratio: 9/16;
+  object-fit: contain;
+}
+@media (max-width: 740px) {
+  .grid.portrait { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; }
+  .player.vertical { height: min(56dvh, calc((100vw - 30px) * 16 / 9)); }
+}
+@media (max-width: 500px) {
+  .portrait .desc > a { display: none; }
+  .portrait .desc p, .portrait .channel { display: block; margin-right: 0; }
+  .portrait .card-title { font-size: 15px; }
+}
+@media (orientation: landscape) and (max-height: 620px) {
+  .player.vertical { height: calc(100dvh - 84px - env(safe-area-inset-bottom)); }
+}

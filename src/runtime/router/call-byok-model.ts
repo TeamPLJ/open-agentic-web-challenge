@@ -12,7 +12,8 @@
 
 import type { RouterResult } from "./decide-model-route.ts";
 import { deskOptions } from "../public/desk-options.ts";
-import { anthropic, router, supportedEndpoint, validRecipient } from "./model-profiles.ts";
+import { localModels } from "../../site-config.ts";
+import { anthropic, router, supportedEndpoint, validRecipient, isLocal, probeOnly } from "./model-profiles.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
@@ -31,7 +32,7 @@ export type ModelFailure = {
   attempted: boolean;
   /** Parsed locally. No raw header or response text enters the view. */
   retryAt?: number;
-  kind: "SETTINGS" | "REFUSED" | "DIRECT" | "LIMIT" | "PROVIDER" | "RESPONSE";
+  kind: "SETTINGS" | "REFUSED" | "DIRECT" | "LIMIT" | "PROVIDER" | "RESPONSE" | "INCOMPLETE" | "FILTERED" | "TIMEOUT";
 };
 
 /**
@@ -87,7 +88,7 @@ function retryAfter(response: Response): number | undefined {
 }
 
 export async function callByokModel(
-  route: ByokRoute,
+  route: ByokRoute | Extract<RouterResult, { route: "LOCAL" }>,
   messages: readonly ModelMessage[],
   /** The reader R04 was given (D17). It gives nothing once the key was dropped. */
   readKey: () => string | undefined,
@@ -104,7 +105,8 @@ export async function callByokModel(
   };
   const { provider, model } = route;
   if (signal?.aborted) return halt("STOP");
-  if (route.route !== "BYOK" || route.ready !== true || typeof model !== "string" || !model.trim())
+  const local = route.route === "LOCAL" && isLocal(provider);
+  if ((!local && route.route !== "BYOK") || route.ready !== true || typeof model !== "string" || !model.trim())
     return fail("SETUP", "SETTINGS");
   // Fixed before the visitor is asked, so what they confirm is what gets the key.
   let destination: string | undefined;
@@ -114,18 +116,21 @@ export async function callByokModel(
     return fail("SETUP", "SETTINGS");
   }
   const recipient = address?.recipient;
-  if (!destination || !supportedEndpoint(destination) || !validRecipient(destination, model, recipient))
-    return fail("SETUP", "SETTINGS");
-  {
-    const held = readKey()?.trim();
-    if (!held || !/^[!-~]+$/.test(held)) return fail("SETUP", "SETTINGS");
-    if (destination.includes(held) || model.includes(held)) return fail("STOP", "SETTINGS");
-  }
+  if (!destination || (!localModels.length && !destination.startsWith("https://")) ||
+      !validRecipient(destination, model, recipient)) return fail("SETUP", "SETTINGS");
+  // Otari has no fixed downstream recipient. Reconstruct the one allowed test
+  // request here so no extra fields, tool calls, or case details can be forwarded.
+  const probe = probeOnly(destination);
+  if (probe ? guide || messages.length !== 1 || messages[0]?.role !== "user" ||
+      messages[0].content !== "Reply with OK." : !supportedEndpoint(destination)) return fail("SETUP", "SETTINGS");
+  const held = readKey()?.trim();
+  if ((!held && !local) || (held && !/^[!-~]+$/.test(held))) return fail("SETUP", "SETTINGS");
+  if (held && (destination.includes(held) || model.includes(held))) return fail("STOP", "SETTINGS");
   if (!(await mayReceiveKey(address, destination))) return fail("STOP", "SETTINGS");
   let body: string;
   try {
     const tools = guide === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
-    body = JSON.stringify({ model, messages, tools,
+    body = JSON.stringify({ model, messages: probe ? [{ role: "user", content: "Reply with OK." }] : messages, tools,
       ...(destination === router ? { provider: { only: [recipient], allow_fallbacks: false } } : {}),
       ...(tools && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
         ? { reasoning_effort: "none" } : {}),
@@ -136,13 +141,13 @@ export async function callByokModel(
   // Read after the answer: the key may have been dropped while the visitor was asked.
   if (signal?.aborted) return halt("STOP");
   const key = readKey()?.trim();
-  if (!key || !/^[!-~]+$/.test(key)) return fail("SETUP", "SETTINGS");
-  if (destination.includes(key) || body.includes(key)) return fail("STOP", "SETTINGS");
+  if (key !== held || (!key && !local)) return fail("SETUP", "SETTINGS");
+  if (key && (destination.includes(key) || body.includes(key))) return fail("STOP", "SETTINGS");
   let response: Response;
   try {
     response = await fetch(destination, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}`,
+      headers: { "content-type": "application/json", ...(key ? { authorization: `Bearer ${key}` } : {}),
         ...(destination === anthropic ? { "anthropic-dangerous-direct-browser-access": "true" } : {}) },
       body,
       credentials: "omit",
@@ -165,7 +170,9 @@ export async function callByokModel(
     if (signal?.aborted) return halt("STOP");
     const choice = Array.isArray(data?.choices) && data.choices.length === 1 && data.choices[0];
     const message = choice?.message;
-    if (!message || message.refusal || message.function_call != null ||
+    if (choice?.finish_reason === "length") return fail("STOP", "INCOMPLETE", true);
+    if (choice?.finish_reason === "content_filter" || message?.refusal) return fail("STOP", "FILTERED", true);
+    if (!message || message.function_call != null ||
         (message.role !== undefined && message.role !== "assistant") ||
         (choice.finish_reason !== undefined && choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls") ||
         (choice.finish_reason === "tool_calls" && !message.tool_calls?.length))
@@ -173,15 +180,16 @@ export async function callByokModel(
     const calls = message?.tool_calls;
     if (calls != null && !(Array.isArray(calls) && !calls.length)) {
       const one = Array.isArray(calls) && calls.length === 1 && calls[0];
-      if (guide !== deskOptions.name || one?.type !== "function" ||
-          typeof one.id !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(one.id) || one.id.includes(key) ||
+      if ((choice.finish_reason !== undefined && choice.finish_reason !== "tool_calls") ||
+          guide !== deskOptions.name || one?.type !== "function" ||
+          typeof one.id !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(one.id) || (key && one.id.includes(key)) ||
           one.function?.name !== deskOptions.name || typeof one.function.arguments !== "string" ||
           (one.function.arguments !== "" && !/^\s*\{\s*\}\s*$/.test(one.function.arguments)))
         return fail("STOP", "RESPONSE", true);
       return { reply: "", guideCall: one.id };
     }
     const reply = message?.content;
-    return typeof reply === "string" && reply.trim() && !reply.includes(key)
+    return typeof reply === "string" && reply.trim() && (!key || !reply.includes(key))
       ? { reply } : fail("STOP", "RESPONSE", true);
   } catch {
     return fail("STOP", "RESPONSE", true);

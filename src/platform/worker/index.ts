@@ -7,7 +7,10 @@ export { PlatformSpace } from './space.ts'
 
 // Only the immutable examples and their short-lived page cursors are anonymous.
 // There is no fallback here from a personal read, even for an expired view.
-const examples = { SOCIAL: new Library('SOCIAL'), VIDEO: new Library('VIDEO') }
+const examples = {
+  classic: { SOCIAL: new Library('SOCIAL'), VIDEO: new Library('VIDEO') },
+  festival: { SOCIAL: new Library('SOCIAL', true), VIDEO: new Library('VIDEO', true) },
+}
 
 function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) {
   const h = request.headers, source = h.get('origin')
@@ -60,7 +63,7 @@ async function route(request: Request, env: Env, res: Reply) {
     if (response) return response
     if (!compare && !h.has('x-demo-view')) {
       const read = await publicRead(env)
-      return read(incoming(request), res, examples[env.SITE])
+      return read(incoming(request), res, examples[env.FEED_EDITION ?? 'classic'][env.SITE])
     }
   } else {
     // No fall-through to the asset binding, including for internal files.

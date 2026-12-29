@@ -9,11 +9,16 @@ const attributes = '; Path=/private/; HttpOnly; Secure; SameSite=Strict'
 export const createHeader = 'X-PLJ-Create'
 export const defaultEnd = '2027-01-19T01:00:00Z'
 
-export function endAt(env: Env) {
-  const value = env.DEMO_END_AT ?? defaultEnd
+export function parseEnd(value: string) {
   const end = Date.parse(value)
-  if (!value.endsWith('Z') || !Number.isSafeInteger(end)) throw Error('Invalid DEMO_END_AT')
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/.test(value) ||
+      !Number.isSafeInteger(end) || new Date(end).toISOString() !== value.replace(/(\d\d:\d\d:\d\d)Z$/, '$1.000Z'))
+    throw Error('INVALID_DEMO_END_AT')
   return end
+}
+
+export function endAt(env: Env) {
+  return parseEnd(env.DEMO_END_AT ?? defaultEnd)
 }
 
 // One random address per lifetime. Reset never assigns a second generation

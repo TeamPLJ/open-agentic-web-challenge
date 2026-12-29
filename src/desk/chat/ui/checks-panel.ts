@@ -55,8 +55,12 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     report.skipped.filter(item => item.missing === "SSCD").length;
   if (partial) {
     const note = document.createElement("p");
-    note.textContent = "PDQ checked " + partial + " image(s) without SSCD. Edited or cropped copies may be missed.";
-    area.append(note);
+    const details = document.createElement("details");
+    const label = document.createElement("summary");
+    label.textContent = "Edited or cropped copies may be missed.";
+    note.textContent = "PDQ checked " + partial + " image(s) without SSCD.";
+    details.append(label, note);
+    area.append(details);
   }
   if (report.performed.length || report.skipped.length) {
     const counts = document.createElement("p");

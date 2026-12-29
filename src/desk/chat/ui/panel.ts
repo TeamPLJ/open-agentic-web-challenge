@@ -9,3 +9,7 @@ export function element<T extends Element = HTMLElement>(selector: string): T {
   if (!found) throw new Error(`Missing element ${selector}`);
   return found;
 }
+
+export function caseReady(view: ChatView) {
+  return !!view.model?.ready && view.caseAllowed !== false && (view.keyHeld || view.model.route === "LOCAL");
+}

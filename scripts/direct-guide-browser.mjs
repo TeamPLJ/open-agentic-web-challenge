@@ -16,18 +16,17 @@ try {
     const initial = versionOf(id)
     const base = origin + '/local/' + new URL(origin).port
 
-    // A separate moderator can check the inbox and invalidate a public version.
+    // Both actions must use the same visitor space. A second visitor is isolated.
+    // Switch roles through the private API after exercising the viewer menus.
     const mod = await browser.newContext()
     const write = async (path, data) => {
       const response = await mod.request.post(base + path, { headers: { Origin: origin }, data })
       assert.ok(response.ok(), path + ' ' + response.status())
     }
     await write('/session')
-    await write('/role', { identity: 'OPERATOR', epoch: 1 })
     const queue = async () => (await (await mod.request.get(base + '/work/queue')).json()).queue
-    assert.deepEqual(await queue(), [])
-
-    const page = await browser.newPage({ viewport: { width: frame ? 1180 : 360, height: 800 } })
+    const page = await mod.newPage()
+    await page.setViewportSize({width:frame ? 1180 : 360, height:800})
     page.setDefaultTimeout(5000)
     const unexpected = []
     const media = []
@@ -85,6 +84,11 @@ try {
     await dialog.getByRole('button', { name: 'Close' }).click()
     await change('post/' + id)
     await menu()
+    await change('report/' + id + '/' + initial)
+    await write('/role', { identity: 'OPERATOR', epoch: 1 })
+    await page.locator('#root[data-role="OPERATOR"]').waitFor({state:'attached'})
+    await guide(id)
+    assert.deepEqual(await queue(), [])
     await write('/moderate', { service, postId, operation: 'REVISE', version: initial, epoch: 2 })
     await unavailable()
     await change('report/' + id + '/' + (initial + 1))

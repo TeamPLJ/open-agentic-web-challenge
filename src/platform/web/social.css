@@ -185,7 +185,7 @@ main article {
 .picture {
   display: block;
   width: 100%;
-  aspect-ratio: 1.54;
+  container-type: inline-size;
   margin: 16px 0 10px;
   border-radius: 20px;
   overflow: hidden;
@@ -417,7 +417,6 @@ main article {
   .picture {
     border-radius: 15px;
     margin-top: 12px;
-    aspect-ratio: 1.18;
   }
   main article {
     padding: 15px 0 20px;
@@ -502,6 +501,16 @@ main article {
   }
 }
 
+/* A square placeholder keeps distant lazy photos out of the viewport.
+   Known dimensions reserve the original ratio on a return to the feed. */
+.picture img {
+  height: auto;
+  object-fit: contain;
+}
+.picture:not(.picture-full) img { max-height: 125cqi; }
+.picture:not(.picture-full) img:not([width]) { aspect-ratio: auto 1; }
+.picture .removed { min-height: 12rem; }
+
 /* Detail and zoom always show the entire image, even for portrait posts. */
 .picture-full {
   position: relative;
@@ -510,14 +519,13 @@ main article {
 }
 button.picture-full { cursor: zoom-in; }
 .picture-full img {
-  height: auto;
-  max-height: max(160px, 100dvh - 17rem);
-  object-fit: contain;
+  width: auto;
+  max-width: 100%;
+  max-height: max(140px, 100dvh - 280px);
+  margin: auto;
 }
 .zoom {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
+  margin-block: 8px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -537,6 +545,7 @@ dialog:has(.full-preview) {
   object-fit: contain;
 }
 @media (max-width: 740px) {
+  .picture-full img { max-height: max(140px, 100dvh - 344px - env(safe-area-inset-bottom)); }
   .title { gap: 10px; }
   .title h1 { white-space: normal; }
   .byline { flex-wrap: wrap; }

@@ -1,10 +1,32 @@
+import { localModels } from "../../site-config.ts";
+
+export const bases = {
+  openai: "https://api.openai.com/v1",
+  google: "https://generativelanguage.googleapis.com/v1beta/openai",
+  anthropic: "https://api.anthropic.com/v1",
+  otari: "https://api.otari.ai/api/v1",
+  eu: "https://eu.api.otari.ai/api/v1",
+  router: "https://openrouter.ai/api/v1",
+} as const;
+
+export const isLocal = (provider: string) => localModels.includes(provider);
+export function profile(destination: string) {
+  return Object.entries(bases).find(([, base]) => destination === base + "/chat/completions")?.[0];
+}
+
+export const probeOnly = (destination: string) => destination === bases.otari + "/chat/completions" ||
+  destination === bases.eu + "/chat/completions";
+
 // Only exact API endpoints receive provider-specific options. In particular,
 // an unrecognized path on a known relay must not skip recipient checks.
-export const router = "https://openrouter.ai/api/v1/chat/completions";
-export const anthropic = "https://api.anthropic.com/v1/chat/completions";
+export const router = bases.router + "/chat/completions";
+export const anthropic = bases.anthropic + "/chat/completions";
 
 export function supportedEndpoint(destination: string) {
-  const host = new URL(destination).hostname.replace(/\.+$/, "");
+  const url = new URL(destination);
+  const host = url.hostname;
+  if (host.endsWith(".") || (url.protocol === "https:" &&
+      /^(?:localhost|.*\.localhost|.*\.local|\[.*\]|[\d.]+)$/i.test(host))) return false;
   if (/(^|\.)openrouter\.ai$/.test(host)) return destination === router;
   if (/(^|\.)anthropic\.com$/.test(host)) return destination === anthropic;
   // No general-guidance-only mode in this Desk. Do not silently send case

@@ -1,6 +1,6 @@
 // Keep the original third-party texts in the operator's release inputs.
 // Only reviewed bytes may be copied into the public build.
-import { lstatSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { models } from "../src/desk/investigation/model-versions.ts";
 import { digest } from "../src/platform/compare/manifest.ts";
@@ -41,37 +41,48 @@ export function verifyNotices(files, html) {
   for (const [name,hash] of Object.entries(pinned)) {
     if (!files.some(file => file.path === "public/" + name && file.sha256 === hash))
       throw Error("NOTICE_DRIFT " + name);
-    if (!name.endsWith(".LICENSE.txt") && !html.includes('href="/' + name + '"'))
-      throw Error("MISSING_NOTICE_LINK " + name);
+    if (!name.endsWith(".LICENSE.txt")) {
+      const links = html.matchAll(/<a\s+href="([^"]+)"[^>]*>([^<]+)<\/a>/g);
+      if (![...links].some(([,href,label]) => href === "/" + name && label.trim()))
+        throw Error("MISSING_NOTICE_LINK " + name);
+    }
   }
 }
 
-export function installNotices(desk, source) {
-  checkNoticeVersions();
+function approvedText(source,file) {
   if (!source || !lstatSync(source,{throwIfNoEntry:false})?.isDirectory() ||
       !relative(realpathSync("."),realpathSync(source)).startsWith(".." + sep)) throw Error("EXTERNAL_NOTICE_DIR_REQUIRED");
-  const load = file => {
-    const path = join(source,file);
-    if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) throw Error("MISSING_NOTICE " + file);
-    const bytes = readFileSync(path);
-    if (digest(bytes) !== approved[file]) throw Error("UNREVIEWED_NOTICE " + file);
-    return bytes;
-  };
-  const model = load("model-notices.txt");
-  const credits = load("ocr-credits.txt");
-  const ocr = [
+  const path = join(source,file);
+  if (!lstatSync(path,{throwIfNoEntry:false})?.isFile()) throw Error("MISSING_NOTICE " + file);
+  const bytes = readFileSync(path);
+  if (digest(bytes) !== approved[file]) throw Error("UNREVIEWED_NOTICE " + file);
+  return bytes;
+}
+
+// The prebuilt worker also contains native code without a standalone npm
+// license. Keep the full operator-provided credits bound to the OCR build.
+export function ocrNotices(source) {
+  const credits = approvedText(source,"ocr-credits.txt");
+  return [
     "Third-party notices for browser text recognition",
     "Tesseract.js, Tesseract.js Core, Tesseract, wasm-feature-detect and the naptha/tessdata language data",
     "https://github.com/naptha/tessdata (4.0.0_best_int)",
     ...terms.map(file => file.split("/")[0] + "\n" + read(join("node_modules",file)).trim()),
     credits.toString("utf8").trim(),
   ].join("\n\n") + "\n";
+}
+
+export function installNotices(desk, source, folder = join(desk,"ocr")) {
+  checkNoticeVersions();
+  const model = approvedText(source,"model-notices.txt");
+  const ocr = ocrNotices(source);
   const page = join(desk,"index.html");
   const html = read(page);
   if (!html.includes("</main>")) throw Error("MISSING_NOTICE_LINK_TARGET");
   writeFileSync(join(desk,"model-notices.txt"), model);
-  writeFileSync(join(desk,"ocr/THIRD_PARTY_NOTICES.txt"), ocr);
-  writeFileSync(join(desk,"ocr/worker.min.js.LICENSE.txt"), read("node_modules/tesseract.js/dist/worker.min.js.LICENSE.txt"));
+  mkdirSync(folder,{recursive:true});
+  writeFileSync(join(folder,"THIRD_PARTY_NOTICES.txt"), ocr);
+  writeFileSync(join(folder,"worker.min.js.LICENSE.txt"), read("node_modules/tesseract.js/dist/worker.min.js.LICENSE.txt"));
   writeFileSync(page, html.replace("</main>", '<footer><a href="/model-notices.txt">Model and runtime notices</a> · ' +
     '<a href="/ocr/THIRD_PARTY_NOTICES.txt">Text recognition notices</a></footer>\n  </main>'));
 }

@@ -44,7 +44,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession & { retir
     send: (message, suggest) => send(store, message, suggest),
     async askForLookup(messages, signal) {
       if (signal.aborted) return { state: "STOP", calls: 0 };
-      if (store.saving || store.route?.route !== "BYOK") return { state: "SETUP", calls: 0 };
+      if (store.saving || (store.route?.route !== "BYOK" && store.route?.route !== "LOCAL")) return { state: "SETUP", calls: 0 };
       const call = new AbortController();
       const abort = () => call.abort();
       signal.addEventListener("abort", abort, { once: true });

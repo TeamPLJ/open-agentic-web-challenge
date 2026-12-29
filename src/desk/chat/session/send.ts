@@ -47,16 +47,25 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
   const dropped = () => store.epoch !== epoch || store.changes !== changes;
   const call = new AbortController();
   store.calls.add(call);
+  // One deadline for the entire consultation turn, including tool use and delegation.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<undefined>(resolve => {
+    timer = setTimeout(() => {
+      if (!dropped() && !call.signal.aborted) store.deps.onModelFailure?.({ kind: "TIMEOUT", attempted: true });
+      resolve(undefined);
+      call.abort();
+    }, 60_000);
+  });
   try {
     // A copy: what R05 does to it does not reach the next call.
     const modelRoute = store.route && { ...store.route };
-    const consultation = !!suggest && modelRoute?.route === "BYOK";
+    const consultation = !!suggest && (modelRoute?.route === "BYOK" || modelRoute?.route === "LOCAL");
     const topics = consultation ? store.topics : undefined;
     let invalidStage: "Intake" | "Planner" | undefined;
-    const result = await store.deps.runAgent(output, { signal: call.signal,
+    const result = await Promise.race([deadline, store.deps.runAgent(output, { signal: call.signal,
       onInvalidReply: stage => { invalidStage = stage; },
       ...(topics?.length && { topics: [...topics] }),
-      callModel: modelCaller(store, call), ...(modelRoute && { modelRoute }) });
+      callModel: modelCaller(store, call), ...(modelRoute && { modelRoute }) })]);
     if (dropped()) return false;
     if (!isPlainRecord(result)) return refuse(store, { state: "STOP" });
     const { reply, state, code } = result;
@@ -79,6 +88,7 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     if (!dropped()) showCallFailure(store);
     return false;
   } finally {
+    clearTimeout(timer);
     store.calls.delete(call);
   }
 }

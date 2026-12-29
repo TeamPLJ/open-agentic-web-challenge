@@ -1,3 +1,5 @@
+import { caseReady } from "./panel.ts";
+import { caseActions, caseTravel } from "./case-travel.ts";
 import { installGuide } from "./demo-guide.ts";
 import { localLimits } from "../../executor/read-ledger.ts";
 import { createDemoConnections } from "../../executor/demo-connections.ts";
@@ -75,6 +77,7 @@ if (network === null) {
     if (network && history.state?.deskView !== "open") history.pushState({ deskView: "open" }, "");
   }
   const finished = () => {
+    travel.reset();
     resting = false;
     lastFocus = null;
     opened = manual = false;
@@ -107,6 +110,7 @@ if (network === null) {
       markOpen();
       return;
     }
+    if (travel.restore(event.state)) return;
     scroll = window.scrollY;
     lastFocus = document.activeElement as HTMLElement | null;
     document.getElementById("park-case")!.click();
@@ -128,7 +132,7 @@ if (network === null) {
   };
   function viewHasWork() {
     const view = session.view();
-    return view.keyHeld || view.replies.length || !!document.querySelector("#site-access:not(:empty), #references:not([hidden]), #protection:not([hidden])") ||
+    return view.keyHeld || caseReady(view) || view.replies.length || !!document.querySelector("#site-access:not(:empty), #references:not([hidden]), #protection:not([hidden])") ||
       Array.from(intake.querySelectorAll<HTMLInputElement>("textarea, input:not([type=checkbox])")).some(el => el.value);
   }
   document.getElementById("leave-case")!.onclick = () => endSession.click();
@@ -152,6 +156,7 @@ if (network === null) {
     el.addEventListener("click", () => {
       if (homeDialog.open) return;
       resting = false;
+      travel.reset();
       opened = true;
       markOpen();
       manual = false;
@@ -167,10 +172,18 @@ if (network === null) {
   };
 
 
+  const travel = caseTravel(main);
+  caseActions();
+  document.getElementById("return-board")!.onclick = () => {
+    const board = document.getElementById("case-board")!;
+    board.focus({ preventScroll: true });
+    board.scrollIntoView({ block: "start" });
+  };
+
   function redraw(): void {
     const view = session.view();
     for (const draw of draws) draw(view);
-    const next = !!view.model?.ready && view.keyHeld && !session.pendingChange();
+    const next = caseReady(view) && !session.pendingChange();
     title.hidden = form.hidden = !next;
     // Keep follow-up questions next to the answer, including on narrow screens.
     form.classList.toggle("follow-up", !!view.replies.length);
@@ -180,7 +193,7 @@ if (network === null) {
       log.scrollTop = log.scrollHeight;
     }
     document.getElementById("story-help")!.hidden = !next || !!turns;
-    const atHome = resting || !opened && !next && !view.keyHeld && !view.replies.length && intake.hidden;
+    const atHome = resting || !opened && !next && !view.keyHeld && !caseReady(view) && !view.replies.length && intake.hidden;
     const managing = !document.getElementById("protection")!.hidden && intake.hidden &&
       document.getElementById("references")!.hidden && !view.replies.length;
     const ineligible = !document.getElementById("eligibility-help")!.hidden;
@@ -218,10 +231,11 @@ if (network === null) {
     welcome.hidden = !atHome;
 
     if (ready !== next) {
-      setup.open = !next && !atHome;
+      setup.open = !next && (!network || !atHome);
       if (next && !resting && !privateRoute && !view.replies.length) input.focus();
     }
     ready = next;
+    travel.refresh();
   }
   redraw();
 }

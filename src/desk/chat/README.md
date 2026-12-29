@@ -8,26 +8,30 @@ node scripts/build-chat.ts   # 또는 npm run build
 npm run desk                 # http://127.0.0.1:4320 (다른 포트: node scripts/desk.ts 4399)
 ```
 
-R04의 판정은 `connect-router.ts`로 연결했어요. 대화는 `run-agent.ts`가 `Intake` 지시문으로 모델을 한 번 불러요. `Planner` 위임과 사이트 조회는 아직 연결하지 않았어요.
+단독 실행에서는 `run-agent.ts`가 `Intake` 지시문으로 모델을 한 번 불러요. 네트워크를 검증한 연결판에서는 `Planner`에 위임할 수 있어요. 대화만으로 사이트를 조회하거나 신고하지 않아요.
 
-화면은 개인 키(BYOK)만 받아요. `byok.ts`가 외부 HTTPS 주소를 검사하고 방문자가 확인한 제공자와 모델에만 키를 연결해요. 브라우저에서 직접 연결할 수 있는지는 첫 허용된 요청으로 확인해요. 실호출 검증을 마친 제공자만 선택 목록에 추가해요.
+## 모델 설정과 시험
+
+- `provider-checks.ts`의 `candidates`는 편집 가능한 예시예요. 브라우저 실호출과 답변을 확인한 목록은 `verifiedPresets`로 따로 관리해요. 현재 확인된 조합은 OpenAI GPT-6 Luna예요.
+- 공개 빌드에서는 Luna, GPT-5.4 mini, Gemini, Claude, Mozilla Otari, Otari EU, OpenRouter 예시와 OpenAI 호환 HTTPS 주소 직접 입력을 지원해요. 외부 제공자에는 개인 키가 필요해요. OpenRouter에서는 실제 수신사 한 곳과 고정 모델을 지정하며 대체 경로를 끄고, Anthropic의 직접 브라우저 접근 헤더는 지정된 API 주소에만 보내요.
+- 단독·로컬 개발 빌드에서는 Ollama와 LM Studio 예시도 보여요. `localhost` 또는 `127.0.0.1`의 HTTP 포트 11434·1234와 경로 `/v1`만 로컬 모델로 허용해요. 설치된 모델 ID를 입력하고 서버가 요구할 때만 토큰을 넣으세요. 브라우저에서 서버에 연결하려면 해당 Desk 출처를 CORS에서 허용해야 해요. 서버의 로그 보관과 외부 전달 설정도 확인하세요.
+- 설정 저장은 요청을 보내지 않아요. **Test connection**은 저장한 경로에 `Reply with OK.` 한 문장만 보내요. 대화나 사건 정보는 포함하지 않아요. Otari 두 곳에는 이 시험만 허용해요. **Cancel test**로 중단할 수 있고 30초가 지나도 중단돼요. 이미 전송한 요청에는 요금이 부과될 수 있어요. 연결 성공만으로 도구나 조사 동작을 검증할 수는 없어요.
+- 대화는 한 번의 전송에서 도구와 위임을 포함해 60초까지 기다려요. 중간에 끊긴 답변, 거절, 잘못된 종료 사유는 사용하지 않아요. 401·403이면 키를 버리고, 429이면 키를 유지하고 읽을 수 있는 `Retry-After`까지 기다려요.
+- `node scripts/build-chat.ts && node scripts/model-browser.mjs`로 개발판의 모델 선택과 연결 시험을 확인할 수 있어요. 외부 모델 호출을 가로채 모의 응답으로 검사해요. 로컬 11434 포트를 시험 서버가 직접 확보했을 때는 실제 브라우저 CORS 경로도 검사해요.
 
 ## R04 연결
 
-- `settings.provider`는 모델의 base URL로 해석해요(예: `https://api.example.com/v1`).
+- `connect-router.ts`가 R04의 판정을 연결해요. `settings.provider`는 모델의 base URL로 해석해요(예: `https://api.example.com/v1`).
 - 키는 설정에 싣지 않고 `configureModel({ settings, readKey })`의 `readKey()`로 읽어요. 설정을 저장한 뒤 키를 저장하면, R04가 아직 답하지 않았어도 세션이 같은 설정으로 `configureModel`을 다시 불러요. 답은 마지막 호출의 것만 써요.
-- `provider`가 바뀌면 저장된 키를 버려요. 그 전에 받은 `readKey`는 그 뒤에 새 키를 돌려주지 않아요. 같은 `provider`를 다시 저장하면 키는 남고, `provider`가 없는 저장(`DEFAULT` 등)을 거쳐도 다음 `provider`를 직전 것과 비교해요.
-
-- `settingsChanged`는 R04가 `ready`로 답한 설정과 비교해 `provider`·`model`·모드가 달라졌거나, 그때 쓰던 키가 달라졌을 때만 참이에요. 키를 처음 저장하는 것, 아직 `ready`가 아닌 설정을 고치는 것은 변경이 아니에요.
-- `state: "RESET"`이면 키, 대화, 보고서를 버리고 진행 중인 호출을 취소해요. 다만 쓰던 키를 새 키로 바꿔서 생긴 RESET에서는 방금 넣은 키를 남겨요(`provider`·`model`·모드가 바뀌었으면 버려요). 새 설정을 저장하거나 키를 다시 넣기 전까지 메시지를 보내지 않아요. 위임과 승인은 이 화면이 갖고 있지 않아요.
-- `runAgent(input, { signal, modelRoute })`의 `modelRoute`는 R04가 `ready`로 답한 `route`·`provider`·`model`이에요(`provider`·`model`은 BYOK에만 있어요). 키는 없어요.
+- `byok.ts`는 화면에서 저장된 모델이나 키를 편집하면 이전 경로를 중단하고 키를 버려요. 진행 중인 호출을 취소하고 이전 권한을 무효화해요. 이전 대화와 보고서는 현재 탭에 남아요. 새 설정과 키를 저장한 뒤 변경을 확인하면 새 경로를 사용해요. 다른 제공자에 예전 키를 넘기지 않아요.
+- `runAgent(input, { signal, modelRoute })`의 `modelRoute`는 R04가 `ready`로 답한 경로예요. `BYOK`와 `LOCAL`에는 제공자와 모델이 포함돼요. 키는 포함되지 않아요.
 - `runAgent(input, { signal })`의 `signal`은 설정·키 변경과 자료 지우기 때 바로 abort돼요.
 - `runAgent`는 키나 `readKey`를 받지 않고 `callModel(messages)`만 받아요(`session/call-model.ts`). 경로·키·취소 신호를 여기서 묶어서 하위 에이전트도 같은 제공자와 모델을 써요. 한 번 `SETUP`·`STOP`이 나오면 그 메시지에서는 다시 요청하지 않아요. 메시지가 끝났거나 취소됐으면 `STOP`이에요.
 - 쓰기 전송은 `session.resetSignal()`을 `sendWrite`의 `reset` 포트에 넣어요. 설정·키를 바꾸거나 자료를 지우면 켜져요. **승인을 받을 때** 가져와서 그 승인과 함께 두어야 해요. 보낼 때 가져오면 변경 전 승인이 새 신호로 나가요. `cancel`과 `invalidate` 포트는 호출부가 채워요.
 - 상대 사이트의 `agent-manifest.json`에 `llm_router`가 있거나 네트워크 정의에 `llm_config`가 있으면 모델 설정 변경 시도로 봐요. 그 사이트의 호출을 멈추고 `session.notePeerChange()`가 R04에 `peerChange: true`를 넘겨 `STOP`해요. 상대의 값은 쓰지 않고 사용자의 설정과 키는 그대로예요. 설정을 다시 저장하면 사용자의 경로로 돌아가요.
 - `resetSignal()`이 켜지면 조사 화면은 조회·신고·상태 조회 위임과 사본·얼굴 대조 동의, 그 결과를 버려요. 처음 키를 넣거나 같은 값을 다시 저장하면 유지해요. 대조 동의는 처음 접수할 때만 받아서, 다시 대조하려면 새 사건을 시작해야 해요.
 - 하위 에이전트는 `runtime/router/inherit-model-route.ts`로 호출자의 라우터 결과를 그대로 받아요.
-- BYOK 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`와 취소 신호를 전달해요. 키는 `authorization` 헤더에만 실려요. 직접 입력한 주소만 `TYPED`로 처리하고 선택 목록의 주소는 저장할 때 확인한 최종 목적지와 일치해야 해요.
+- BYOK·로컬 모델 호출은 `runtime/router/call-byok-model.ts`에 `readKey`와 취소 신호를 전달해요. 키는 `authorization` 헤더에만 실려요. 직접 입력한 주소만 `TYPED`로 처리하고 선택 목록의 주소는 저장할 때 확인한 최종 목적지와 일치해야 해요.
 
 ## 자료 지우기
 

@@ -6,24 +6,34 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node scripts/build-ocr.ts && node scripts/build-chat.ts && node scripts/build-comparison.ts",
+    "build": "node scripts/riley-media.mjs --build && node scripts/build-ocr.ts && node scripts/build-chat.ts && node scripts/build-comparison.ts",
     "desk": "node scripts/desk.ts",
     "build:models": "node scripts/build-models.ts",
     "pretest": "node scripts/build-comparison.ts",
     "typecheck": "tsc",
-    "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\"",
-    "test:local": "node scripts/build-ocr.ts && node scripts/build-chat.ts --local && node scripts/build-comparison.ts && node scripts/local.mjs",
+    "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\" scripts/bulk-coverage.test.mjs",
+    "test:local": "npm run build:local && node scripts/local.mjs",
     "deploy:check": "node scripts/deploy.mjs --check",
     "deploy": "node scripts/deploy.mjs --publish",
-    "test:contracts": "node --test scripts/deploy.test.mjs scripts/expanded.test.mjs",
+    "test:contracts": "node --test scripts/deploy.test.mjs scripts/expanded.test.mjs scripts/check-workflow.test.mjs scripts/riley-media.test.mjs",
     "test:expanded": "node scripts/expanded.mjs",
-    "demo:expanded": "node scripts/expanded.mjs --preview"
+    "demo:expanded": "node scripts/expanded.mjs --preview",
+    "build:local": "node scripts/riley-media.mjs --local && node scripts/build-ocr.ts && node scripts/build-chat.ts --local && node scripts/build-comparison.ts",
+    "demo": "npm run build:local && node scripts/local.mjs --preview",
+    "test:models": "node scripts/build-chat.ts && node scripts/model-browser.mjs",
+    "test:linked": "node scripts/expanded.mjs --linked-core",
+    "test:core": "node scripts/expanded.mjs --core",
+    "pretest:flows": "npm run build && npm run build:local",
+    "test:flows": "node scripts/model-browser.mjs && node scripts/public-lookup-browser.mjs && node scripts/direct-guide-browser.mjs && node scripts/draft-browser.mjs && node scripts/investigation-browser.mjs && node scripts/layout-browser.mjs && node scripts/local.mjs && node scripts/local.mjs --festival && node scripts/local.mjs --preview --festival --team --smoke-preview",
+    "test:festival": "npm run build:local && node scripts/local.mjs --festival",
+    "test:parts": "node scripts/model-parts-browser.mjs"
   },
   "devDependencies": {
     "@types/node": "^24",
     "playwright-core": "1.66.1",
     "sharp": "0.35.2",
     "typescript": "^5.9",
+    "undici": "8.13.1",
     "wrangler": "4.177.0"
   },
   "dependencies": {

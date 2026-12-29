@@ -1,3 +1,5 @@
+import { clearBoard, paintSites, siteActivity } from "./case-board.ts";
+import { caseProgress, comparisonMilestone, guideCase } from "./case-progress.ts";
 import { lookupControls, showListCoverage } from "./lookup-controls.ts";
 import { connectionControl } from "./connection-control.ts";
 import type { LiveCase } from "./live-case.ts";
@@ -48,6 +50,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   resetSignal: () => import("../../write/send-write.ts").ResetSignal, sessions: import("../../restore/status-channel.ts").LoginMap, runtime?: Runtime, summary?: LiveCase, photos = false,
   canResume: () => boolean = () => true) {
   const area = element("#site-access");
+  const progress = caseProgress(guideCase);
+  const offsets = new Map<Site, { reads: number; decisions: number }>();
+  let proceedWithConnected = false;
+  let announced = "";
   const warning = element("#lookup-error");
   const ledger = runtime?.ledger ?? createReadLedger(runtime?.config ?? localLimits(), 12);
   const links = runtime?.links;
@@ -72,7 +78,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   for (const site of permissions.keys()) summary?.bind(site);
   const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary, () => {
     queueMicrotask(draw);
-  });
+  }, progress);
   const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
     runtime?.drafts?.siteWindow, runtime?.references, summary, links, permissions);
   let consentPending = !canResume();
@@ -109,6 +115,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (accepted) {
       summary?.bind(site);
       waiting.delete(site);
+      const { attempts, decisions } = reads.report();
+      offsets.set(site, { reads: attempts.length, decisions: decisions.length });
       const access = desk.access(site);
       if (access && photoConsent.has(site)) links?.bindPhoto(site, access.grant.grant, access.signal);
     } else waiting.add(site);
@@ -118,6 +126,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const unsubscribe = links?.subscribe((site, state, purpose) => {
     if (ended) return;
     if (state === "ended") {
+      progress.reset();
+      proceedWithConnected = false;
+      offsets.delete(site);
       if (purpose === "lookup") photoConsent.delete(site);
       forms.stop(site);
       references.reset(site);
@@ -166,6 +177,21 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     consentPending = !canResume();
     const stats = reads.report();
     const onHold = paused();
+    const report = reads.progress();
+    const sites: Parameters<typeof paintSites>[0] = [];
+    for (const site of permissions.keys()) {
+      const start = offsets.get(site);
+      sites.push({ site, activity: desk.publicScope(site) && start && !consentPending ?
+        siteActivity(site, stats.attempts.slice(start.reads), stats.decisions.slice(start.decisions)) : undefined });
+    }
+    const connected = sites.filter(row => row.activity);
+    if (connected.length && !consentPending && !running && report.state === "REPLAN" && !onHold) {
+      guideCase("Review the remaining checks below. No additional permissions are granted automatically.");
+    } else if (connected.length && !consentPending) progress.search({
+      investigated: report.investigated, outstanding: report.unchecked.length + report.skipped.length,
+      running, state: onHold ? "PAUSED" : report.state,
+    });
+    paintSites(sites);
     // Pause discovery without locking separate, user-initiated report actions.
     forms.draw(running);
     area.replaceChildren();
@@ -186,7 +212,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         if (preparation) line.append(preparation);
         line.append(button("Withdraw " + names[site] + " permission", () => {
           if (links) links.disconnect(site);
-          else { forms.stop(site); reads.withdraw(site); }
+          else { progress.reset(); forms.stop(site); reads.withdraw(site); }
           message = "";
           if (running && !paused()) rerun = true;
           draw();
@@ -227,7 +253,30 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       }
       area.append(line);
     }
-    const report = reads.progress();
+    const singleSite = !!links && !onHold && !consentPending && connected.length === 1 && sites.length > 1;
+    area.toggleAttribute?.("data-photo-ready", photos && !onHold &&
+      connected.some(row => !!links?.photoScope(row.site)));
+    area.toggleAttribute?.("data-single-site", singleSite && proceedWithConnected);
+    if (links && singleSite) {
+      const site = connected[0].site;
+      const single = document.createElement("p");
+      if (proceedWithConnected) {
+        single.textContent = "Using only " + names[site] + " for now. You can connect the other site above.";
+      } else {
+        single.append(button("Use only the connected site for now", () => {
+          if (ended || paused() || !canResume() || !desk.publicScope(site)) return;
+          for (const other of permissions.keys()) {
+            if (other !== site && links.state(other) === "waiting") links.disconnect(other);
+          }
+          proceedWithConnected = true;
+          draw();
+          const focus = photos && links.photoScope(site) ?
+            document.querySelector<HTMLElement>("#photo-checks label:not([hidden]) input[type=file]:enabled") : undefined;
+          (focus ?? document.querySelector<HTMLElement>("#case-board"))?.focus();
+        }));
+      }
+      area.append(single);
+    }
     if (runtime && !viewing) lookupControls(area, reads, report, {
       running, canResume, draw, stop, onPause: cancelPending,
       advance: () => { viewing = false; message = ""; void advance(); },
@@ -239,7 +288,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       notice.textContent = "Allow your selected model to plan the remaining checks for this case. " +
         "It receives site names, temporary clue references, confirmed public handles or post identifiers, " +
         "and lookup outcomes. No photos or private statements. Provider charges may apply.";
-      area.append(notice, button("Allow model for this investigation", () => {
+      const grantModel = button("Allow model for this investigation", () => {
         if (ended || paused() || running || model) return;
         if (!runtime?.ready?.()) {
           message = "Set up your model and key, then allow the remaining checks.";
@@ -249,7 +298,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         model = provider.choose;
         message = "";
         void advance();
-      }));
+      });
+      grantModel.className = "allow-model";
+      area.append(notice, grantModel);
     }
     const item = reads.continuation();
     // A paused plan is not a request for more allowance. Reuse the live
@@ -271,13 +322,23 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       area.append(button("End investigation", stop));
     }
     if (running) {
-      const progress = document.createElement("p");
-      progress.className = "working";
-      progress.textContent = reads.hasPhotoCheck() ? "Comparing images on this device…" : "Checking the sites you allowed…";
-      area.append(progress);
-    }
+      const activity = document.createElement("p");
+      activity.className = "working";
+      const milestone = comparisonMilestone(report.performed);
+      activity.textContent = onHold ? "Pausing after the current check…" :
+        reads.hasPhotoCheck() || milestone ? "Comparing images on this device…" : "Checking the sites you allowed…";
+      if (milestone) activity.textContent += " At least " + milestone + " posts compared so far.";
+      if (activity.textContent !== announced) {
+        announced = activity.textContent;
+        activity.setAttribute?.("role", "status");
+      }
+      guideCase("");
+      area.append(activity);
+    } else announced = "";
     warning.textContent = notes.join("\n");
     summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
+    const checks = element("#checks");
+    checks.setAttribute?.("aria-live", running ? "off" : "polite");
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
@@ -387,6 +448,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     running = false;
     rerun = false;
     waiting.clear();
+    offsets.clear();
+    progress.reset();
+    proceedWithConnected = false;
     if (provider) model = undefined;
     photoConsent.clear();
     summary?.pause(reads.progress());
@@ -408,6 +472,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     desk.close();
     warning.textContent = "";
     area.replaceChildren();
+    area.removeAttribute?.("data-photo-ready");
+    area.removeAttribute?.("data-single-site");
+    clearBoard();
+    progress.reset();
   }
 
   function refreshConsent() {

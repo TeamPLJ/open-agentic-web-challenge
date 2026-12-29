@@ -1,8 +1,18 @@
 import { createHash } from "node:crypto";
 import { allowedImage, imageCap, type Quality } from "./contracts.ts";
-import { exact, positive } from "../common.ts";
+import { exact, positive, type Site } from "../common.ts";
+import { festival, scheduled } from "../fixtures/festival.ts";
 
 export const files = ["harbour", "rail", "isle", "forest", "drift", "lasttrain", "polar"] as const;
+/** Classic assets are always available. A festival Worker resolves only its own extra media. */
+export function mediaFor(site: Site, edition: "classic" | "festival" = "classic"): readonly string[] {
+  if (edition === "classic") return files;
+  if (edition !== "festival") throw Error("INVALID_FEED_EDITION");
+  const extras = [...festival, ...scheduled].filter(e => (e.service === "VIDEO") === (site === "VIDEO")).map(e => e.media);
+  if (extras.some(id => !/^m[a-f0-9]{12}$/.test(id)) || new Set(extras).size !== extras.length)
+    throw Error("Invalid media id");
+  return [...files, ...extras];
+}
 export const digest = (data: string | Uint8Array) => createHash("sha256").update(data).digest("hex");
 
 export type Asset = { length: number; id: string; load(): Promise<Uint8Array> };

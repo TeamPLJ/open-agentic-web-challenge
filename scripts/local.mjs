@@ -101,15 +101,30 @@ async function routes() {
   }
 }
 
-const expanded = process.argv.includes("--expanded");
-const preview = expanded && process.argv.includes("--preview");
+const festival = process.argv.includes("--festival");
+const expanded = process.argv.includes("--expanded") || festival;
+const team = process.argv.includes("--team");
+const smoke = process.argv.includes("--smoke-preview");
+const core = process.argv.includes("--core");
+const coverage = festival && !process.env.PLJ_MEDIA_DIR;
+if (coverage && (core || process.argv.includes("--preview") && !smoke))
+  throw Error("The interactive expanded feed requires PLJ_MEDIA_DIR");
+if (team && (!expanded || !process.argv.includes("--preview"))) throw Error("Team preview requires --festival --preview");
+if (smoke && !team) throw Error("Smoke preview requires --team");
+const preview = process.argv.includes("--preview");
 let feed;
-if (expanded) {
+if (coverage) {
+  const { coverageFeed } = await import("./coverage-feed.mjs");
+  const { readAssets, root } = await import("../src/platform/compare/assets.ts");
+  feed = await coverageFeed(readAssets(JSON.parse(readFileSync(new URL("manifest.json", root), "utf8"))));
+} else if (expanded) {
   const { loadFeed, stageModels } = await import("./expanded.mjs");
-  await stageModels();
+  if (!festival || core || (preview && !team)) await stageModels();
   feed = await loadFeed();
 }
-const policy = deskPolicy(readFileSync("dist/local/desk/index.html","utf8"));
+const policy = deskPolicy(readFileSync("dist/local/desk/index.html","utf8"), !team);
+if (team) policy["Content-Security-Policy"] = policy["Content-Security-Policy"].replace("connect-src 'self' https:",
+  "connect-src 'self' " + sites.SOCIAL.origin + " " + sites.VIDEO.origin);
 const apps = [{ server: createServer(tls, (req,res) => {
     if (req.headers.host !== new URL(desk).host) return res.writeHead(403).end();
     for (const [name,value] of Object.entries(policy)) res.setHeader(name,value);
@@ -124,18 +139,49 @@ try {
     await once(server, "listening");
   }
   await routes();
-  browser = await chromium.launch({channel:"chrome", headless:!preview, args:["--no-proxy-server",
+  browser = await chromium.launch({channel:"chrome", headless:!preview || smoke, args:["--no-proxy-server",
     "--ignore-certificate-errors-spki-list=" + pin,
     "--host-resolver-rules=" + rows.map(r => "MAP " + r.host + " 127.0.0.1").join(", ")]});
   if (preview) {
-    const page = await browser.newPage();
-    await page.goto(desk);
+    const context = await browser.newContext({serviceWorkers:"block"});
+    const { openTeamPreview, checkTeamFeeds } = await import("./team-preview.mjs");
+    if (team) await openTeamPreview(context, sites);
+    const page = await context.newPage();
+    const response = await page.goto(desk);
+    if (team) {
+      const csp = await response.headerValue("content-security-policy");
+      assert.equal(csp.split(";").find(s=>s.trim().startsWith("connect-src")).trim(),
+        "connect-src 'self' " + sites.SOCIAL.origin + " " + sites.VIDEO.origin);
+    }
     await page.waitForSelector("main:not([inert])");
-    console.log("Local expanded preview. Close this tab to stop.");
-    await page.waitForEvent("close", {timeout:0});
+    if (smoke) await checkTeamFeeds(context,page,sites);
+    else {
+      if (team) await page.click("#show-guide");
+      console.log("Local preview at",desk,"Close this tab to stop.");
+      await page.waitForEvent("close", {timeout:0});
+    }
+  } else if (process.argv.includes("--linked-core") && expanded && !coverage) {
+    const { checkCore } = await import("./core-browser.mjs");
+    await checkCore(browser,sites);
+  } else if (process.argv.includes("--media-check") && festival) {
+    const { checkFestival } = await import("./festival-browser.mjs");
+    await checkFestival(browser,sites,coverage);
+  } else if (festival && !core) {
+    const { checkListPause } = await import("./festival-lookup.mjs");
+    await checkListPause(browser, sites, process.argv.includes("--cursor-wait"));
+    const { checkProtection } = await import("./protection-browser.mjs");
+    await checkProtection(browser,sites,["1020","1087"]);
+    const { checkPeople } = await import("./riley-browser.mjs");
+    await checkPeople(browser,sites);
+    const { checkFestival } = await import("./festival-browser.mjs");
+    await checkFestival(browser,sites,coverage);
   } else if (expanded) {
     const { checkFaceSearch } = await import("./face-search-browser.mjs");
-    await checkFaceSearch(browser, sites);
+    if (core && festival && !process.argv.includes("--scan")) {
+      const { checkCore } = await import("./core-browser.mjs");
+      await checkCore(browser,sites);
+    }
+    await checkFaceSearch(browser, sites, core && !festival);
   } else await checkStandard(browser);
 } finally {
   await browser?.close();
@@ -199,6 +245,10 @@ async function checkStandard(browser) {
   await checkByok(b, sites);
   await checkStatements(browser, sites);
   await checkPeerLayout(browser, sites);
+  const { checkJourney } = await import("./journey-browser.mjs");
+  await checkJourney(browser,sites);
+  const { checkProtection } = await import("./protection-browser.mjs");
+  await checkProtection(browser,sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");
 }

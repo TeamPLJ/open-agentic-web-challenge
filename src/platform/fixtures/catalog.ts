@@ -1,5 +1,6 @@
 import type { Site, Service, Row, Versioned, Position, PublicPost } from '../common.ts'
 import { exact, key, positive, publicPost, same, validAlias } from '../common.ts'
+import { festival, scheduled, festivalEdition as currentEdition } from './festival.ts'
 import { solve } from './index.ts'
 
 export const accounts = {
@@ -154,7 +155,8 @@ const choices: Record<Site, Entry[]> = {
   ],
 }
 function display(e: Entry) {
-  return { caption: e.caption, tag: e.tag, age: e.age, metric: e.metric }
+  return { caption: e.caption, tag: e.tag, age: e.age, metric: e.metric,
+    ...(e.vertical ? { vertical: true } : {}), ...(e.comment ? { comment: { ...e.comment } } : {}), ...(e.postedAt ? { postedAt: e.postedAt } : {}) }
 }
 function row(e: Entry): Row {
   const { service, postId, alias, version, duration } = e
@@ -188,7 +190,23 @@ const examples = new Map([
   ['SOCIAL/PHOTO/20', 'face-a'], ['SOCIAL/PROFILE/20', 'face-a'], ['SOCIAL/PHOTO/23', 'face-a'],
   ['SOCIAL/PHOTO/22', 'face-b'], ['VIDEO/VIDEO/53', 'face-a'],
 ])
+function atSite(entries: Entry[], site: Site) {
+  return entries.filter(e => (e.service === 'VIDEO') === (site === 'VIDEO'))
+}
+// Both the expanded reader and its rollback must recognize the same immutable
+// media set. A new catalog needs its own explicit forward migration.
+const rollbackEdition = currentEdition + '-classic'
+const onPublish = new Set(scheduled.map(key))
+const additions = new Set([...festival, ...scheduled].map(key))
+for (const item of scheduled) {
+  const site = item.service === 'VIDEO' ? 'VIDEO' : 'SOCIAL'
+  // Scenario notifications are emitted only by explicitly publishing a reserved post.
+  examples.set(site + '/' + key(item), item.alias === 'orbit' ? 'face-b' : 'face-a')
+}
 export class Library {
+  readonly #expanded: boolean
+  #upgraded: boolean
+  #retracted(p: Position) { return !this.#expanded && additions.has(key(p)) }
   readonly #published = new Set<(target: string, position: Position) => void>()
   onExample(listener: (target: string, position: Position) => void) {
     this.#published.add(listener)
@@ -201,17 +219,17 @@ export class Library {
   // Reusing a removed sample's ID would make its old v1 links valid again.
   #deleted = new Map<string, number>()
   revision = 1
-  readonly #edition: string | number
-  readonly #initial: Entry[]
-  readonly #choices: Entry[]
-  constructor(site: Site, feed?: LocalFeed) {
+  constructor(site: Site, config: boolean | LocalFeed = false) {
+    // An external media directory may supply bytes but cannot redefine the
+    // catalog, owners or the six events associated with this edition.
+    if (typeof config !== 'boolean' && (config.edition !== currentEdition ||
+        config.posts !== festival || config.scheduled !== scheduled)) throw Error('Invalid local feed')
+    const expanded = config !== false
     this.site = site
-    const here = (e: Entry) => (e.service === 'VIDEO') === (site === 'VIDEO')
-    this.#edition = feed?.edition ?? 1
-    this.#initial = feed ? [...feed.posts.filter(here), ...initial[site]] : initial[site]
-    this.#choices = feed ? [...choices[site], ...feed.scheduled.filter(here)] : choices[site]
-    this.#rows = this.#initial.map(row)
-    for (const e of this.#initial) this.#info.set(key(e), e)
+    this.#expanded = this.#upgraded = expanded
+    const entries = expanded ? [...atSite(festival, site), ...initial[site]] : initial[site]
+    this.#rows = entries.map(row)
+    for (const e of entries) this.#info.set(key(e), e)
   }
   // Persist only the ordered fixture keys and user changes. The edition pins
   // the immutable source of captions/media. Never republish while loading.
@@ -219,17 +237,25 @@ export class Library {
     const rows = this.#rows.map(r => {
       const id = key(r)
       return { id, version: r.version, hidden: this.#private.has(id),
+        ...(onPublish.has(id) ? { postedAt: this.#info.get(id)!.postedAt } : {}),
         edited: this.#info.get(id)!.caption.endsWith(' · Edited') }
     })
-    return { site: this.site, edition: this.#edition, revision: this.revision, rows, deleted: [...this.#deleted] }
+    return { site: this.site, edition: this.#upgraded ? (this.#expanded ? currentEdition : rollbackEdition) : 1, revision: this.revision, rows, deleted: [...this.#deleted] }
   }
 
   restore(data: unknown): void {
     const invalid = Error('Invalid catalog snapshot')
     if (!exact(data, ['site', 'edition', 'revision', 'rows', 'deleted']) || data.site !== this.site ||
-        data.edition !== this.#edition || !positive(data.revision) || !Array.isArray(data.rows) || !Array.isArray(data.deleted))
+        (data.edition !== 1 && data.edition !== currentEdition && data.edition !== rollbackEdition) || !positive(data.revision) || !Array.isArray(data.rows) || !Array.isArray(data.deleted))
       throw invalid
-    const source = new Map([...this.#initial, ...this.#choices].map(e => [key(e), e]))
+    // v1 is the original catalog. Festival and its compatible rollback view
+    // retain the entire partition, including tombstones and unpublished choices.
+    // Unknown rows or a partial catalog are corruption, never a reason to repopulate.
+    const legacy = data.edition === 1
+    const extras = atSite(festival, this.site)
+    const stored = [...initial[this.site], ...(legacy ? [] : extras)]
+    const source = new Map([...stored, ...choices[this.site], ...(legacy ? [] : atSite(scheduled, this.site))]
+      .map(e => [key(e), e]))
     const rows: Row[] = [], info = new Map<string, Entry>(), hidden = new Set<string>(), deleted = new Map<string, number>()
     for (const pair of data.deleted) {
       if (!Array.isArray(pair) || pair.length !== 2 || !source.has(pair[0]) || deleted.has(pair[0]) ||
@@ -237,31 +263,42 @@ export class Library {
       deleted.set(pair[0], pair[1])
     }
     for (const item of data.rows) {
-      if (!exact(item, ['id', 'version', 'hidden', 'edited']) || typeof item.id !== 'string' ||
+      const timed = typeof item?.id === 'string' && onPublish.has(item.id)
+      if (!exact(item, ['id', 'version', 'hidden', 'edited', ...(timed ? ['postedAt'] : [])]) || typeof item.id !== 'string' ||
           !positive(item.version) || typeof item.hidden !== 'boolean' || typeof item.edited !== 'boolean') throw invalid
+      if (timed && (typeof item.postedAt !== 'string' || !Number.isFinite(Date.parse(item.postedAt)) ||
+          new Date(item.postedAt).toISOString() !== item.postedAt)) throw invalid
       const { id, version } = item
       const e = source.get(id)
       if (!e || deleted.has(id) || info.has(id)) throw invalid
       rows.push({ ...row(e), version })
-      info.set(id, item.edited ? { ...e, caption: e.caption + ' · Edited' } : e)
+      const saved = timed ? { ...e, postedAt: item.postedAt as string } : e
+      info.set(id, item.edited ? { ...saved, caption: e.caption + ' · Edited' } : saved)
       if (item.hidden) hidden.add(id)
     }
-    if (this.#initial.some(e => !info.has(key(e)) && !deleted.has(key(e)))) throw invalid
+    if (stored.some(e => !info.has(key(e)) && !deleted.has(key(e)))) throw invalid
+    if (legacy && this.#expanded) {
+      for (const e of extras) info.set(key(e), e)
+      rows.unshift(...extras.map(row))
+    }
+    const transitioned = this.#expanded !== (data.edition === currentEdition)
+    if (transitioned && !positive(data.revision + 1)) throw invalid
+    this.#upgraded = this.#expanded || !legacy
     this.#rows = rows
     this.#info = info
     this.#private = hidden
     this.#deleted = deleted
-    this.revision = data.revision
+    this.revision = data.revision + Number(transitioned)
   }
   // Private rows remain available for restoration. Only public rows leave the catalog.
   rows() {
-    return this.#rows.filter(r => !this.#private.has(key(r))).map(r => ({ ...r }))
+    return this.#rows.filter(r => !this.#retracted(r) && !this.#private.has(key(r))).map(r => ({ ...r }))
   }
   #entry(position: Position) {
     return this.#rows.find(r => same(r, position))
   }
   find(position: Position) {
-    if (this.#private.has(key(position))) return
+    if (this.#retracted(position) || this.#private.has(key(position))) return
     // A saved result must keep the version the caller saw, even after moderation.
     const row = this.#entry(position)
     return row && { ...row }
@@ -272,14 +309,15 @@ export class Library {
     if (version !== undefined) return { status: 'DELETED', version }
     const row = this.#entry(position)
     if (!row) return null
-    return { status: this.#private.has(id) ? 'PRIVATE' : 'PUBLIC', version: row.version }
+    return { status: this.#retracted(position) || this.#private.has(id) ? 'PRIVATE' : 'PUBLIC', version: row.version }
   }
   preview(p: Versioned) {
-    return solve({ allowed: !this.#private.has(key(p)), synthetic: true, rows: this.#rows, preview: p })
+    return solve({ allowed: !this.#retracted(p) && !this.#private.has(key(p)), synthetic: true, rows: this.#rows, preview: p })
   }
   options(session: Session) {
     const actor = accounts[session.identity]
-    return this.#choices.filter(
+    const entries = this.#expanded ? [...choices[this.site], ...atSite(scheduled, this.site)] : choices[this.site]
+    return entries.filter(
       (e) =>
         actor.role === 'AUTHOR' &&
         validAlias(actor.alias) &&
@@ -297,7 +335,7 @@ export class Library {
       epoch: session.epoch,
       revision: this.revision,
       ...(role === 'OPERATOR' ? {
-        privatePosts: this.#rows.filter(r => this.#private.has(key(r)))
+        privatePosts: this.#rows.filter(r => !this.#retracted(r) && this.#private.has(key(r)))
           .map(({ service, postId, version }) => ({ service, postId, version })),
       } : {}),
       posts: this.rows().map((r) => ({
@@ -334,7 +372,7 @@ export class Library {
     })
     if (out.state || out.rows.at(-1)?.alias !== alias) return false
     this.#rows = out.rows
-    this.#info.set(key(item), item)
+    this.#info.set(key(item), onPublish.has(key(item)) ? { ...item, postedAt: new Date().toISOString() } : item)
     this.revision++
     const target = examples.get(this.site + '/' + key(item))
     if (target) for (const notify of this.#published) notify(target, { service, postId })
@@ -342,7 +380,7 @@ export class Library {
   }
   moderate(session: Session, p: Versioned, operation: unknown) {
     const found = this.#entry(p)
-    if (accounts[session.identity].role !== 'OPERATOR' || !found || found.version !== p.version) return false
+    if (this.#retracted(p) || accounts[session.identity].role !== 'OPERATOR' || !found || found.version !== p.version) return false
     if (operation === 'DELETE') {
       this.#deleted.set(key(p), found.version + 1)
       this.#private.delete(key(p))

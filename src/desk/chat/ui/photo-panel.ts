@@ -74,6 +74,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     const name = title[kind];
     desk.request(kind, { consented: true, source, direct: face });
     const box = document.createElement("fieldset");
+    box.dataset.kind = kind;
     const legend = document.createElement("legend");
     legend.textContent = name + " comparison on this device";
     const label = document.createElement("label");
@@ -96,21 +97,51 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     const apply = document.createElement("input");
     apply.type = "checkbox";
     apply.name = "copyStatement";
+    const scope = document.createElement("label");
     if (!face && copySites.length) {
-      const scope = document.createElement("label");
       const names = copySites.map(site => site === "SOCIAL" ? "Weave" : "Frame").join(" and ");
       scope.append(apply, " Apply my statement to exact copies of this image on " + names +
         ". Similar images and faces alone do not qualify. I can exclude authorized posts before approval.");
       box.insertBefore(scope, register);
       input.onchange = () => { apply.checked = false; };
     }
+    const skip = control("Skip " + name.toLowerCase() + " comparison");
+    skip.dataset.skip = kind;
+    const details = document.createElement("details");
+    const detailLabel = document.createElement("summary");
+    detailLabel.textContent = "Photo processing details";
+    const detail = document.createElement("p");
+    details.append(detailLabel, detail);
+    box.append(skip, details);
     root.append(box);
+    function display(phase: "choose" | "reading" | "ready" | "skipped") {
+      box.dataset.phase = phase;
+      details.hidden = phase !== "reading" && phase !== "ready";
+      if (details.hidden) { details.open = false; detail.textContent = ""; }
+      scope.hidden = label.hidden = register.hidden = limits.hidden = phase !== "choose";
+      skip.hidden = phase === "ready" || phase === "reading" || !canRegister(device, kind);
+      skip.textContent = phase === "skipped" ? "Choose " + name.toLowerCase() + " photos" : "Skip " + name.toLowerCase() + " comparison";
+    }
+    skip.onclick = () => {
+      if (closed || skip.hidden) return;
+      if (box.dataset.phase === "skipped") {
+        display("choose");
+        status.textContent = "";
+        input.focus();
+      } else {
+        reset("Skipped. You can add photos later.");
+        display("skipped");
+        desk.revoke(kind);
+        refresh();
+      }
+    };
     let revision = 0;
     function reset(message: string) {
       revision++;
       input.value = "";
       apply.checked = false;
       apply.disabled = register.disabled = input.disabled = !canRegister(device, kind);
+      display("choose");
       stop.hidden = true;
       status.textContent = input.disabled ? name + " check not performed: module unavailable." : message;
     }
@@ -128,7 +159,9 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     });
     stop.onclick = () => {
       if (closed || stop.hidden) return;
+      // Leave manual re-registration available without prompting for it again.
       reset("Permission withdrawn. No further comparisons will use these photos.");
+      display("skipped");
       desk.revoke(kind);
       refresh();
     };
@@ -155,20 +188,22 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         queueMicrotask(() => { if (!closed) refresh(); });
       }, { once: true });
       apply.disabled = register.disabled = input.disabled = true;
+      display("reading");
       stop.hidden = false;
       stop.textContent = "Cancel " + name.toLowerCase() + " check";
       status.textContent = "Reading photos on this device…";
       const progress: Progress = (step, done, total) => {
         if (!current()) return;
-        if (step === "READY") {
-          stop.textContent = "Withdraw " + name.toLowerCase() + " permission";
-          status.textContent = "Reference registered. See the investigation below for results and outstanding checks.";
-          return;
-        }
         const label = { MODELS: "Preparing models", REGISTER: "Registering photos",
           TILES: "Checking image sections", COMPARE: "Checking a permitted post and comparing its image",
-          RECHECK: "Rechecking a face" }[step];
-        status.textContent = label + (total ? " (" + done + " of " + total + ")" : "") + "…";
+          RECHECK: "Rechecking a face", READY: "Ready" }[step];
+        detail.textContent = label + (total ? " (" + done + " of " + total + ")" : "");
+        if (box.dataset.phase === "ready") return;
+        if (step === "READY") {
+          display("ready");
+          stop.textContent = "Withdraw " + name.toLowerCase() + " permission";
+          status.textContent = "Reference registered. " + (face ? "Face photos" : "Shared image") + " ready on this device.";
+        } else if (step === "REGISTER") status.textContent = "Preparing your photos on this device…";
       };
       const ready = await readPhotos(desk, kind, files, signal, progress);
       if (!current()) return;

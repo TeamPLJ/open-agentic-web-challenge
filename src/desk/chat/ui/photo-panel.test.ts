@@ -7,6 +7,8 @@ import { photoDevice, photoPanel } from "./photo-panel.ts";
 // Only the file controls use this document. No browser, storage, peer, or real photo.
 class Control {
   children: Control[] = [];
+  dataset: Record<string,string> = {};
+  focus() {}
   disabled = false;
   hidden = false;
   multiple = false;
@@ -37,8 +39,8 @@ function panel(t: TestContext, device = photoDevice()) {
   const ui = photoPanel(root as unknown as HTMLElement, desk, device, ["COPY", "FACE_PAST"],
     async () => { calls.advance++; }, () => { calls.refresh++; });
   function controls(i: number) {
-    const [, label, , register, withdraw, status] = root.children[i].children;
-    return { input: label.children[0], register, withdraw, status };
+    const [, label, , register, withdraw, status, skip] = root.children[i].children;
+    return { input: label.children[0], register, withdraw, status, skip };
   }
   return { desk, root, device, ui, calls, copy: controls(0), face: controls(1) };
 }
@@ -171,4 +173,22 @@ test("a stalled registration cannot retain bytes or block a new module", { timeo
   assert.equal(calls.advance, 1);
   assert.equal(fresh.prepared.length, 1);
   assert.notEqual(fresh.prepared[0].grant, old.destroyed[0].grant);
+});
+
+test("skipping a reference clears only its selection and reopening grants no permission", t => {
+  const a = mockModule(), b = mockModule();
+  const { copy, face, calls } = panel(t, new Device({ COPY: a.module, FACE_PAST: b.module }));
+  copy.input.value = face.input.value = "private.png";
+  copy.skip.onclick();
+  assert.equal(copy.input.value, "");
+  assert.equal(face.input.value, "private.png");
+  assert.ok(copy.register.hidden && !face.register.hidden);
+  assert.match(copy.skip.textContent, /Choose copy photos/);
+  copy.skip.onclick();
+  assert.equal(copy.register.hidden, false);
+  face.skip.onclick();
+  assert.equal(face.input.value, "");
+  assert.ok(face.register.hidden && !copy.register.hidden);
+  face.skip.onclick();
+  assert.equal(a.prepared.length + b.prepared.length + calls.advance, 0);
 });

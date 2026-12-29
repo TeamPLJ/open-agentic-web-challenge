@@ -133,6 +133,10 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     const login = verifiedLogin(sessions, site);
     if (!disposed && login && owner === login.account && verifiedSpace === login.space) return delivery;
   }
+  function previous() {
+    const state = engine.view();
+    return !!error || mismatch || state.busy || state.history === "LOOKUP_FAILED" || state.history === "NOT_FOUND";
+  }
   function render(line: HTMLElement) {
     // Files preserve opaque IDs verbatim. This demo's status tool accepts a
     // narrower format. Do not present a check it can never perform.
@@ -153,13 +157,13 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
       options.summary?.refresh();
     }
     if (delivery && !(delivery.progress && state.history === "NOT_FOUND")) {
-      const previous = unverified || mismatch || state.busy;
-      line.append(note((previous && entry?.receiptId ? "Previous result · " : "") + (entry?.receiptId && !delivery.progress ?
+      const prior = previous();
+      line.append(note((prior && entry?.receiptId ? "Previous result · " : "") + (entry?.receiptId && !delivery.progress ?
         "Receipt confirmed · " + entry.receiptId + " · " + ({
           PENDING:"Pending review", NEED_INFO:"More information requested", RESOLVED:"Resolved. Removal unverified",
           DECLINED:"Declined", NO_ACTION:"Reviewed without action", UNKNOWN_OUTCOME:"Outcome unknown", REJECTED:"Rejected"
         }[entry.code]) : describeDelivery(delivery))));
-      const next = !previous && entry && followupText(pair, entry, sent?.attempt.target);
+      const next = !prior && entry && followupText(pair, entry, sent?.attempt.target);
       if (next) line.append(note(next));
     }
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
@@ -196,7 +200,7 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (!restored && remaining > 1 && ["PENDING", "UNKNOWN", "RECEIVING"].includes(state.history))
       line.append(button("Allow up to " + Math.min(3, remaining) + " checks, 15 seconds apart", () => void check("enable")));
   }
-  return { site, render, stop, value, dispose() { disposed = true; stop(); } };
+  return { site, render, stop, value, previous, dispose() { disposed = true; stop(); } };
 }
 
 export function reportRows(options: Options) {
@@ -251,6 +255,7 @@ export function reportRows(options: Options) {
     }
   }
   return { draw, save, value: (pair: CaseRequest) => rows.get(key(pair))?.value(),
+    previous: (pair: CaseRequest) => !!rows.get(key(pair))?.previous(),
     stop(site?: Site) {
       for (const [id, row] of rows) {
         if (site && row.site !== site) continue;

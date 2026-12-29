@@ -1,4 +1,4 @@
-import { supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
+import { isLocal, probeOnly, supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
 import { sites } from "../../site-config.ts";
 import { completionsUrl, type ModelFailure, type ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 import { connectRouter } from "./connect-router.ts";
@@ -16,11 +16,12 @@ type Choice = Readonly<{
 const reserved = new Set<string>(Object.values(sites).map(site => site.host));
 
 /** A base URL only. Never accept a desk, peer, MCP path, or query carrying credentials. */
-export function deskDestination(provider: string): string | undefined {
+export function deskDestination(provider: string, allowProbe = false): string | undefined {
+  if (isLocal(provider)) return completionsUrl(provider);
   if (!/^https:\/\/[^/]/i.test(provider) || /[?#%\p{C}]/u.test(provider)) return;
   try {
     const destination = completionsUrl(provider);
-    if (!destination || !supportedEndpoint(destination)) return;
+    if (!destination || (!supportedEndpoint(destination) && !(allowProbe && probeOnly(destination)))) return;
     const url = new URL(destination);
     const host = url.hostname.replace(/\.+$/, "");
     if (!host || reserved.has(host) || host === globalThis.location?.hostname ||
@@ -38,7 +39,7 @@ export function createByokChat(runAgent: RunAgent) {
   let approved: Choice | undefined;
   let address: ProviderAddress | undefined;
   let failure: ModelFailure | undefined;
-  const configureModel = connectRouter({ direct: provider => deskDestination(provider) !== undefined });
+  const configureModel = connectRouter({ direct: provider => deskDestination(provider, true) !== undefined });
   const chat = createChatSession({
     runAgent, configureModel,
     modelAddress: route => approved && route.provider === approved.provider && route.model === approved.model
@@ -54,7 +55,7 @@ export function createByokChat(runAgent: RunAgent) {
     invalidate();
     // Editing an already saved route immediately retires its key and requests.
     chat.retire();
-    const destination = deskDestination(provider);
+    const destination = deskDestination(provider, true);
     if (!destination || !model || !validRecipient(destination, model, recipient) || /[\s\p{C}]/u.test(model)) return;
     const token = entered.trim();
     if (token && [provider, destination, model, recipient ?? ""].some(value => value.includes(token))) return;
@@ -65,14 +66,14 @@ export function createByokChat(runAgent: RunAgent) {
   async function save(choice: Choice | undefined, entered: string) {
     if (choice !== preview) return;
     const key = entered.trim();
-    if (!choice || !/^[!-~]+$/.test(key) ||
-        [choice.provider, choice.destination, choice.model, choice.recipient ?? ""].some(value => value.includes(key))) {
+    if (!choice || (!key && !isLocal(choice.provider)) || (key && (!/^[!-~]+$/.test(key) ||
+        [choice.provider, choice.destination, choice.model, choice.recipient ?? ""].some(value => value.includes(key))))) {
       invalidate();
       const dropping = chat.saveKey("");
       chat.showState({ state: "SETUP" });
       return dropping;
     }
-    await chat.saveSettings({ mode: "BYOK", provider: choice.provider, model: choice.model }, key);
+    await chat.saveSettings({ mode: isLocal(choice.provider) ? "LOCAL" : "BYOK", provider: choice.provider, model: choice.model }, key);
     if (preview !== choice) return;
     preview = undefined;
     if (chat.pendingChange()) pending = choice;
@@ -81,7 +82,8 @@ export function createByokChat(runAgent: RunAgent) {
 
   function activate(choice: Choice) {
     const view = chat.view();
-    if (view.model?.route !== "BYOK" || !view.model.ready || !view.keyHeld) return false;
+    if (!view.model?.ready || (isLocal(choice.provider) ? view.model.route !== "LOCAL" :
+        view.model.route !== "BYOK" || !view.keyHeld)) return false;
     approved = choice;
     address = { origin: choice.origin, recipient: choice.recipient, confirm: target => approved === choice && target === choice.destination };
     pending = undefined;
@@ -120,11 +122,15 @@ export function createByokChat(runAgent: RunAgent) {
     view() {
       const view = chat.view();
       if (!approved && view.model?.ready) view.model = { route: "none", ready: false };
+      if (approved) {
+        view.caseAllowed = !probeOnly(approved.destination);
+        view.recipient = [approved.destination, approved.model, approved.recipient].filter(Boolean).join(" · ");
+      }
       if (failure) view.modelFailure = { ...failure };
       return view;
     },
     async askForLookup(messages, signal) {
-      if (!approved) return { state: "SETUP", calls: 0 };
+      if (!approved || probeOnly(approved.destination)) return { state: "SETUP", calls: 0 };
       if (waiting()) return { state: "STOP", calls: 0 };
       const current = approved;
       failure = undefined;
@@ -135,7 +141,8 @@ export function createByokChat(runAgent: RunAgent) {
     async send(message, suggest) {
       if (waiting()) return false;
       const { model, keyHeld } = chat.view();
-      if (!approved || model?.route !== "BYOK" || !model.ready || !keyHeld) {
+      if (!approved || probeOnly(approved.destination) || !model?.ready ||
+          (model.route !== "LOCAL" && (model.route !== "BYOK" || !keyHeld))) {
         chat.showState({ state: "SETUP" });
         return false;
       }
@@ -146,7 +153,17 @@ export function createByokChat(runAgent: RunAgent) {
       return taken;
     },
   };
-  return { session, review, save };
+  // Connection checks have no access to the conversation, tools or investigation.
+  async function testConnection(signal: AbortSignal) {
+    if (!approved || signal.aborted || waiting()) return false;
+    const current = approved;
+    failure = undefined;
+    const result = await chat.askForLookup([{ role: "user", content: "Reply with OK." }], signal);
+    if (current !== approved || signal.aborted) return false;
+    finish(current);
+    return "reply" in result;
+  }
+  return { session, review, save, testConnection };
 }
 
 export type ByokChat = ReturnType<typeof createByokChat>;

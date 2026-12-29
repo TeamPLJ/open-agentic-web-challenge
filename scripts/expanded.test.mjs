@@ -15,8 +15,17 @@ test("expanded feed and saved visitor spaces stay distinct from the default feed
     assert.equal(rows.length, site === "SOCIAL" ? 103 : 34);
     assert.equal(rows.some(row => row.postId === "1080"),site === "SOCIAL");
     assert.equal(new Set(rows.map(e=>e.service+"/"+e.postId)).size,rows.length);
-    assert.throws(() => standard.restore(expanded.snapshot()));
-    assert.throws(() => expanded.restore(standard.snapshot()));
+    // An approved edition change hides additions on rollback, never
+    // grants access to another visitor or blindly accepts unknown data.
+    const classic = standard.rows();
+    standard.restore(expanded.snapshot());
+    assert.deepEqual(standard.rows(), classic);
+    assert.equal(standard.find({service:"PHOTO",postId:"1080"}),undefined);
+    expanded.restore(standard.snapshot());
+    assert.deepEqual(expanded.rows(), rows);
+    assert.throws(() => expanded.restore({...standard.snapshot(), edition:"unknown"}));
+    assert.throws(() => new Library(site,{...feed,posts:[]}));
+    assert.throws(() => new Library(site === "VIDEO" ? "SOCIAL" : "VIDEO",feed).restore(expanded.snapshot()));
     const visitor = new Library(site,feed);
     visitor.restore(expanded.snapshot());
     assert.deepEqual(visitor.rows(),rows);

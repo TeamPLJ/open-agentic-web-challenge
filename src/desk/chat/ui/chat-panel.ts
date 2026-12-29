@@ -1,3 +1,4 @@
+import { probeOnly } from "../../../runtime/router/model-profiles.ts";
 import { completionsUrl } from "../../../runtime/router/call-byok-model.ts";
 import type { HarmType } from "../../eligibility/check-eligibility.ts";
 import { element, type Panel } from "./panel.ts";
@@ -69,7 +70,10 @@ export function consultation(suggest?: Suggest): Panel {
         const description = document.createElement("p");
         let destination: string | undefined;
         try { if (change.provider) destination = completionsUrl(change.provider); } catch { /* Incomplete address. */ }
-        description.textContent = (destination && change.model
+        description.textContent = destination && probeOnly(destination)
+          ? "Allow only a fixed connection test for " + change.model + " at " + destination +
+            "? The provider may charge you and forward the test. No messages or case information will be shared."
+          : (destination && change.model
           ? "Continue with " + change.model + " at " + destination + (change.recipient ? " via " + change.recipient : "") + "? This provider may charge you and retain requests. "
           : "Save the new model and provider first. ") +
           "Previous messages, reports and request numbers stay here. Only new public messages and, after fresh site permission, " +
