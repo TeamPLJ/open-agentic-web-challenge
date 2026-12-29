@@ -10,6 +10,7 @@ import { createServer, request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { deskPolicy } from "./deploy-files.mjs";
 import { serveDesk } from "./desk.ts";
 import { settings, names, publicFiles } from "./sites.ts";
 import { createSite } from "../src/platform/server/site.ts";
@@ -108,8 +109,12 @@ if (expanded) {
   await stageModels();
   feed = await loadFeed();
 }
-const apps = [{ server: createServer(tls, (req,res) => req.headers.host === new URL(desk).host
-    ? serveDesk(req,res,expanded && req.url?.startsWith("/models/") ? "dist/expanded" : "dist/local/desk") : res.writeHead(403).end()) },
+const policy = deskPolicy(readFileSync("dist/local/desk/index.html","utf8"));
+const apps = [{ server: createServer(tls, (req,res) => {
+    if (req.headers.host !== new URL(desk).host) return res.writeHead(403).end();
+    for (const [name,value] of Object.entries(policy)) res.setHeader(name,value);
+    return serveDesk(req,res,expanded && req.url?.startsWith("/models/") ? "dist/expanded" : "dist/local/desk");
+  }) },
   ...rows.slice(1).map(row => createSite(row.site, port(row), desk,
     row.site === "SOCIAL" ? socialMcp : videoMcp, attachInbox, {origin:row.origin,tls,feed}))];
 let browser;

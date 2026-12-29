@@ -9,7 +9,7 @@ import { videoMcp } from "../../platform/video-mcp/server.ts";
 import { allowedImage } from "../../platform/compare/contracts.ts";
 import type { Site } from "../../platform/common.ts";
 import { siteOrigin, createPublicLookup } from "./public-lookup.ts";
-import { localLimits } from "./read-ledger.ts";
+import { createReadLedger, localLimits } from "./read-ledger.ts";
 import { startInvestigation } from "../investigation/investigation.ts";
 import { Device, type DeviceModule, type LocalScope, type Receipt } from "../investigation/device.ts";
 import type { ImageResult, PhotoModule } from "../investigation/photographs.ts";
@@ -85,7 +85,8 @@ async function scene(t: TestContext, options: Settings = {}) {
   config.maximum.remote = options.max ?? 48;
   config.add.remote = 1;
   if (options.seconds) config.limits.seconds = options.seconds;
-  const q = createPublicLookup(desk, { config, propose: async ({ target }) => {
+  const ledger = createReadLedger(config);
+  const q = createPublicLookup(desk, { ledger, propose: async ({ target }) => {
     counts.model++;
     return { action: "get_post_public", args: target };
   }, demoView: key => server(key).view, photoScope: key => ({ ...context(key), ...server(key).scope,
@@ -164,7 +165,7 @@ async function scene(t: TestContext, options: Settings = {}) {
   };
   const pictures = () => traffic.filter(event => event.path.startsWith("/compare/"));
   const match = (candidateRef: string, kind: "COPY" | "FACE_PAST" = "COPY") => q.match({ kind, candidateRef });
-  return { desk, db, session, q, counts, one, list, match, pictures, buffers, traffic, replace: () => revision++,
+  return { desk, db, session, q, ledger, counts, one, list, match, pictures, buffers, traffic, replace: () => revision++,
     expireScope: () => { local.scope.expiresAt = Date.now(); } };
 }
 
@@ -625,4 +626,32 @@ test("DETAIL cannot erase an unresolved face in the original comparison", async 
   assert.deepEqual(pictures().filter(p => p.path === "/compare/ticket").map(p => p.args.quality), ["SMALL", "DETAIL"]);
   assert.equal(q.progress().performed[0].finding?.recheck, true);
   assert.equal(q.progress().state, "HOLD");
+});
+
+test("only a detail-specific denial preserves report and status access", async t => {
+  for (const phase of ["ticket", "image"]) for (const status of [422, 429]) {
+    await t.test(phase + " " + status, async t => {
+      let count = 0;
+      const { desk, one, match, ledger, counts, q } = await scene(t, {
+        match: async () => ({ verdict: "NO_MATCH", performed: ["face"], retry: "SMALL_FACE" }),
+        inspect: async (path, response) => {
+          if (path !== "/compare/" + phase || ++count !== 2) return response;
+          await response.body?.cancel();
+          return Object.defineProperty(new Response(null, { status }), "url", { value: response.url });
+        },
+      });
+      desk.request("FACE_PAST", face);
+      const ref = await one();
+      const result = await match(ref, "FACE_PAST");
+      assert.equal(count, 2);
+      assert.equal(counts.face, 1);
+      assert.equal(result, undefined);
+      if (status === 422) assert.equal(q.progress().state, "HOLD");
+      assert.deepEqual(desk.evidence(ref), hold);
+      for (const purpose of ["REPORT", "STATUS"] as const) {
+        assert.equal(ledger.purposes.prepare({ site: "SOCIAL", purpose, requestId: "one",
+          expires: Date.now() + 10000, valid: () => true }, "session"), status === 422);
+      }
+    });
+  }
 });

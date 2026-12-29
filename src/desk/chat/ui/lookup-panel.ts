@@ -166,7 +166,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     consentPending = !canResume();
     const stats = reads.report();
     const onHold = paused();
-    forms.draw(running || onHold);
+    // Pause discovery without locking separate, user-initiated report actions.
+    forms.draw(running);
     area.replaceChildren();
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
     if (stats.hardLimit) notes.push("The shared service limit has been reached.");
@@ -284,7 +285,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       } else if (choice === "VIEW") {
         viewing = true;
         cancelPending();
-        message = "Showing current results. Further calls are paused.";
+        message = "Showing current results. Automatic lookup is paused. You can still review and approve reports.";
         draw();
       } else if (item && runtime) {
         if (!canResume() || item !== reads.continuation()) return draw();

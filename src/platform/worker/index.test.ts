@@ -407,6 +407,27 @@ test('interrupted reset leaves no usable login, jobs or comparison grant and ret
   assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name='space'").all().length, 0)
 })
 
+test('a damaged or superseded login can be cleared without losing the visitor space', async () => {
+  const { login, post } = platform()
+  const user = await login()
+  const space = user.cookie.split('; ')[0]
+  const damaged = { cookie: space + '; __Secure-plj=invalid' }
+  const cross = await post('/private/session', undefined, { ...damaged, origin: desk })
+  assert.equal(cross.status, 403)
+  assert.deepEqual(cross.headers.getSetCookie(), [])
+  for (const stale of [damaged, user]) {
+    const reply = await post('/private/session', undefined, stale)
+    assert.equal(reply.status, 401)
+    const cleared = reply.headers.getSetCookie()
+    assert.equal(cleared.length, 1)
+    assert.match(cleared[0], /^__Secure-plj=; .*Max-Age=0/)
+    const resume = await post('/private/continue', undefined, { cookie: space })
+    assert.equal(resume.status, 204)
+    const cookie = space + '; ' + resume.headers.getSetCookie()[0].split(';')[0]
+    assert.equal((await post('/private/session', undefined, { cookie })).status, 204)
+  }
+})
+
 test('a lost session cookie requires explicit U1 re-login, invalidating the former session and tags', async () => {
   const { send, post, login } = platform()
   const user = await login()

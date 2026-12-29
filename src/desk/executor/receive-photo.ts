@@ -1,5 +1,5 @@
 import { exact, positive, serviceAt, validId, type Site } from "../../platform/common.ts";
-import { allowedImage, imageCap, scopePattern, ticketLifetime, ticketPattern, type Quality } from "../../platform/compare/contracts.ts";
+import { allowedImage, detailUnavailable, imageCap, scopePattern, ticketLifetime, ticketPattern, type Quality } from "../../platform/compare/contracts.ts";
 import { checkBeforeSend } from "../../runtime/read/read-check.ts";
 import { filterLookupRequest } from "../profile-filter/filter-lookup-request.ts";
 import { finding, type PhotoInput, type Ticket, type Verified } from "../investigation/photographs.ts";
@@ -117,6 +117,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       if (reply.status !== 200 || reply.headers.get("content-type")?.split(";")[0].trim() !== expected ||
           reply.headers.get("cache-control") !== "no-store") {
         void reply.body?.cancel().catch(() => {});
+        if (quality === "DETAIL" && reply.status === detailUnavailable) return;
         if (reply.status === 429) throw new PeerError("RATE_LIMIT");
         if (reply.status === 409 && ready()) desk.unavailable(row.candidate, version);
         if (reply.status === 409 || reply.status === 404) throw new PeerError("LOOKUP_FAILED");
@@ -158,6 +159,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       if (!work.permission) {
         const asked = Date.now();
         const bytes = await remoteResult(request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality));
+        if (!bytes) return failure("HOLD");
         const permission = parsePermission(bytes, expires, asked);
         if (!ready()) return failure("HOLD");
         work.permission = permission;
@@ -170,6 +172,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         continue;
       }
       const bytes = await remoteResult(request("image", { ticket: work.permission.ticket }, quality));
+      if (!bytes) return failure("HOLD");
       const clear = () => bytes.fill(0);
       life.addEventListener("abort", clear, { once: true });
       try {

@@ -177,10 +177,10 @@ test("per-space detail limits survive renewal and do not spend the standard imag
   const { auth, issue, image } = setup();
   const issued = await Promise.all(Array.from({ length: 24 }, () => issue("DETAIL")));
   const replies = await Promise.all(issued.map(image));
-  assert.equal(replies.filter(r => r.status === 200).length, 16);
-  assert.equal(replies.filter(r => r.status === 429).length, 8);
+  assert.equal(replies.filter(r => r.status === 200).length, 20);
+  assert.equal(replies.filter(r => r.status === 422).length, 4);
   const { scope } = auth.authorize(visitor())!;
-  assert.equal((await auth.request("ticket", scope, { ...request, quality: "DETAIL" })).status, 429);
+  assert.equal((await auth.request("ticket", scope, { ...request, quality: "DETAIL" })).status, 422);
   assert.equal((await image(await issue())).status, 200);
 });
 

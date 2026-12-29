@@ -72,6 +72,7 @@ async function route(request: Request, env: Env, res: Reply) {
   const access = address(request, env, path)
   if (typeof access === 'number') {
     if (!external && access === 410) clearCookies(res.headers, true)
+    if (access === 401 && request.method === 'POST' && path === '/private/session') clearCookies(res.headers, false)
     return res.deny(access)
   }
   // Reject non-empty opening requests before allocating an object. workerd
