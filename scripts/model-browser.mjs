@@ -49,7 +49,7 @@ try {
   page.setDefaultTimeout(10000);
   const errors = [], intercepted = [];
   page.on("pageerror", e => errors.push(e.message));
-  let pause;
+  let pause, limited = false;
   await page.route("**/*",async route => {
     const request = route.request();
     const url = request.url();
@@ -59,6 +59,7 @@ try {
       return route.abort();
     }
     intercepted.push({url, body:request.postDataJSON(), auth:request.headers().authorization});
+    if (limited) return route.fulfill({status:429,headers:{"Retry-After":"60","Access-Control-Expose-Headers":"Retry-After"},body:""});
     const reply = completion(intercepted.at(-1).body);
     if (pause) await pause;
     return route.fulfill({json:reply});
@@ -163,6 +164,18 @@ try {
   await page.fill("#model-name","custom");
   assert.match(await page.innerText("#destination"),/model\.example\/v1\/chat\/completions/);
   assert.equal(count(),before + 1);
+  await ready();
+  await page.selectOption("#provider-choice",{label:candidates[0].name});
+  await page.fill("#model-key","test-only-credential");
+  await page.click(save);
+  limited = true;
+  const prior = count();
+  await page.click("#test-model");
+  await page.locator("#test-result").filter({hasText:"429"}).waitFor();
+  assert.match(await page.innerText('[data-testid="chat-error"]'), /429/);
+  await page.click("#test-model");
+  assert.equal(count(),prior+1);
+  assert.match(await page.innerText("#test-result"),/429/);
   assert.deepEqual(errors,[]);
   console.log("PASS cancellation, key isolation, whitespace, custom HTTPS");
 } finally {

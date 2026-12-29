@@ -17,7 +17,8 @@ function expand(command) {
 const commands = runs.flatMap(expand);
 
 test("CI checks types and exercises both site editions, draft and direct reporting", () => {
-  for (const command of ["tsc", "node scripts/local.mjs", "node scripts/local.mjs --festival",
+  // Split the local suite into named CI steps so failures identify the exact browser flow.
+  for (const command of [...scripts["test:flows"].split(" && "), "tsc", "node scripts/local.mjs", "node scripts/local.mjs --festival",
     "node scripts/local.mjs --preview --festival --team --smoke-preview",
     "node scripts/layout-browser.mjs", "node scripts/model-browser.mjs", "node scripts/draft-browser.mjs", "node scripts/direct-guide-browser.mjs"]) {
     assert.ok(commands.includes(command), "Missing CI step: " + command);

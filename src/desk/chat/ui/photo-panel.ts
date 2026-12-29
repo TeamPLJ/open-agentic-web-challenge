@@ -125,13 +125,15 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     skip.onclick = () => {
       if (closed || skip.hidden) return;
       if (box.dataset.phase === "skipped") {
+        desk.request(kind, { consented:true, source, direct:face });
         display("choose");
         status.textContent = "";
+        refresh();
         input.focus();
       } else {
         reset("Skipped. You can add photos later.");
         display("skipped");
-        desk.revoke(kind);
+        desk.skipPhoto(kind);
         refresh();
       }
     };
@@ -148,7 +150,9 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     reset("Waiting for reference material.");
     const unsubscribe = device.onChange(changed => {
       if (kind === changed) {
+        const skipped = box.dataset.phase === "skipped";
         reset("Module changed. Select photos and renew site permission before comparing.");
+        if (skipped) display("skipped");
         refresh();
       }
     });

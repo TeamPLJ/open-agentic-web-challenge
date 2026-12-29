@@ -81,8 +81,10 @@ export function caseTravel(main: HTMLElement) {
     const before = current;
     if (intake.hidden && index >= 2 && index < 9 &&
         !(name === "accounts" && !element("#case-exclusions").hidden)) {
-      // A browser history traversal must never clear a selected file.
-      if (replay || Array.from(photos.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input => input.files?.length)) {
+      // Keep a changed comparison choice or a selected file until the
+      // visitor explicitly uses Back to answers. History only moves focus.
+      if (replay || photos.querySelector('[data-phase="skipped"]') ||
+          sites.querySelector('input[type=checkbox]:not(:checked)') || Array.from(photos.querySelectorAll<HTMLInputElement>('input[type="file"]')).some(input => input.files?.length)) {
         edit.focus();
         return refresh();
       }

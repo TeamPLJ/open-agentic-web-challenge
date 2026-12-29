@@ -52,6 +52,10 @@ export function investigationPanel(sessions: import("../../restore/status-channe
     photoArea.id = "photo-checks";
     element("#site-access").after(photoArea);
     let requestedKinds: Kind[] = [];
+    function photoSelected() {
+      return requestedKinds.some(kind => canRegister(device, kind) &&
+        !!photoArea.querySelector('fieldset[data-kind="' + kind + '"]:not([data-phase="skipped"])'));
+    }
     let copySites: Site[] = [];
     let photos: ReturnType<typeof photoPanel> | undefined;
     let caseId: string | undefined;
@@ -516,7 +520,7 @@ export function investigationPanel(sessions: import("../../restore/status-channe
       if (kinds.length) {
         const active = lookup;
         photos = photoPanel(photoArea, desk, device, kinds, active.advance, () => {
-          active.refreshPhotos(kinds.some(kind => canRegister(device, kind)));
+          active.refreshPhotos(photoSelected());
           status.textContent = notes.filter(line => !line.includes("module unavailable")).join("\n");
         }, copySites);
       }
@@ -588,7 +592,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
             photoArea.append(area);
             const active = lookup;
             const panel = photoPanel(area, desk, device, [kind], active.advance,
-              () => active.refreshPhotos(requestedKinds.some(item => canRegister(device, item))), copySites);
+              () => active.refreshPhotos(photoSelected()), copySites);
+            active.refreshPhotos(photoSelected());
             const previous = photos;
             photos = { close() { previous?.close(); panel.close(); photoArea.replaceChildren(); } };
           };

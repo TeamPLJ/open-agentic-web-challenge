@@ -1050,5 +1050,5 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
     prepareCopy: checks.prepareCopy, prepareFaces: checks.prepareFaces,
-    revoke: checks.withdraw, closed: lifetime.signal, close };
+    skipPhoto: checks.skip, revoke: checks.withdraw, closed: lifetime.signal, close };
 }

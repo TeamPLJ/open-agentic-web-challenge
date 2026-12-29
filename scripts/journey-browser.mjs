@@ -60,6 +60,17 @@ export async function checkJourney(browser, sites) {
       await focused(input);
       assert.equal(await page.locator(input).evaluate(node => node.files.length), 0);
     }
+    await click("Skip face comparison");
+    assert.equal(await page.getByText(/Allow image comparison on/).count(),2);
+    await click("Skip copy comparison");
+    assert.equal(await page.getByText(/Allow image comparison on/).count(),0);
+    await jump("region");
+    await focused("#edit-intake");
+    assert.equal(await page.isVisible("#case-board"),true);
+    await click("Choose face photos");
+    assert.equal(await page.getByText(/Allow image comparison on/).count(),2);
+    assert.equal(await page.getByLabel("Allow image comparison on Weave").isChecked(),false);
+    await click("Skip face comparison");
     await page.click("#case-next");
     await focused(".connect-site");
     assert.equal(connections, 0);
@@ -77,6 +88,7 @@ export async function checkJourney(browser, sites) {
     await board.locator("summary").click();
     assert.match(await board.innerText(), /MCP reads/);
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.doesNotMatch(await page.textContent("#checks"),/Face checks still needed|permission missing or withdrawn/);
     await click("Withdraw Weave permission");
     await page.locator('#case-board [data-site="SOCIAL"]').filter({ hasText: "No active search permission" }).waitFor();
     await page.click("#end-session");

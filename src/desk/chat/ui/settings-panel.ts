@@ -1,6 +1,7 @@
 import { isLocal, router } from "../../../runtime/router/model-profiles.ts";
 import { deskDestination } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
+import { modelHints } from "./error-panel.ts";
 import { stopText } from "../messages.ts";
 import { disclosure, candidates, type ProviderPreset } from "../provider-checks.ts";
 import { element, type Panel } from "./panel.ts";
@@ -177,8 +178,10 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       try {
         const ok = await chat.testConnection(controller.signal);
         if (testing !== controller) return;
+        const failure = session.view().modelFailure;
         result.textContent = ok ? "Chat completion received. Tools and investigations still need separate tests."
           : controller.signal.aborted ? "Test timed out. Check the provider before retrying."
+          : failure ? modelHints[failure.kind]
           : "No usable reply. Check the endpoint, model permissions, credentials and browser access.";
       } finally {
         clearTimeout(timer);
