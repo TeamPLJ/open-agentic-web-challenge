@@ -21,3 +21,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: node --test "src/runtime/network/**/*.test.mjs"
+      - run: npm run test:contracts
+      - run: npm run test:local
+      - run: npm run deploy:check
+        env:
+          PLJ_WORKERS_SUBDOMAIN: localcheck

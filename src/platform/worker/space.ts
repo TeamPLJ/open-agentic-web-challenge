@@ -253,7 +253,10 @@ export class PlatformSpace {
         logout(v)
       }
       if (!valid) {
-        if (!access.create && path !== '/continue') return res.deny(401)
+        if (!access.create && path !== '/continue') {
+          clearCookies(res.headers, false)
+          return res.deny(401)
+        }
         if (access.create) setSpace(res.headers, this.#env, access.id)
         const expires = Math.min(Date.now() + 3_600_000, endAt(this.#env))
         const hash = digest(setLogin(res.headers, this.#env, access.id, expires))

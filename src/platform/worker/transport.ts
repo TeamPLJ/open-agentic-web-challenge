@@ -12,6 +12,15 @@ export type Env = {
   SPACES: { idFromName(name: string): unknown; get(id: unknown): Fetcher }
 }
 
+export function platformPolicy(origin: string) {
+  return {
+    "Cross-Origin-Opener-Policy": "unsafe-none",
+    "Content-Security-Policy": "default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; " +
+      "form-action 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self' wss://" +
+      new URL(origin).host,
+  };
+}
+
 export function incoming(request: Request): Req {
   return {
     method: request.method,

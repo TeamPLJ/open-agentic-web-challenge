@@ -1,14 +1,15 @@
 import { readFileSync } from "node:fs";
 import type { Library } from "../fixtures/catalog.ts";
 import { comparisonAuthority } from "../compare/authority.ts";
-import { readAssets, root } from "../compare/assets.ts";
+import { readAssets, root, type Resolve } from "../compare/assets.ts";
 import { body, fail, json, type Req, type Res } from "./http.ts";
 
-export function compareEndpoint(db: Library, desk: string, valid = () => true, persist = () => {}) {
+export function compareEndpoint(db: Library, desk: string, valid = () => true, persist = () => {}, expanded?: Resolve) {
   let manifest: unknown;
   try { manifest = JSON.parse(readFileSync(new URL("manifest.json", root), "utf8")); }
   catch { /* missing or damaged assets leave comparison unavailable */ }
-  const auth = comparisonAuthority(db, readAssets(manifest));
+  const classic = readAssets(manifest);
+  const auth = comparisonAuthority(db, (name, quality) => expanded?.(name, quality) ?? classic(name, quality));
   async function handle(req: Req, res: Res) {
     const path = req.url === "/compare/ticket" ? "ticket" : req.url === "/compare/image" ? "image" : undefined;
     if (!path || !desk || req.headers.origin !== desk || req.headers.cookie !== undefined ||

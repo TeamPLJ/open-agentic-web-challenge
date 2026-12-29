@@ -12,6 +12,7 @@
 
 import type { RouterResult } from "./decide-model-route.ts";
 import { deskOptions } from "../public/desk-options.ts";
+import { anthropic, router, supportedEndpoint, validRecipient } from "./model-profiles.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
@@ -38,6 +39,7 @@ export type ModelFailure = {
  * the address or from what a link, a peer or a query says about itself.
  */
 export type ProviderAddress = {
+  readonly recipient?: string;
   /** "TYPED" only if the visitor typed the address in. Anything else, or nothing, is external. */
   readonly origin?: "TYPED" | "PRESET" | "LINK" | "PEER" | "QUERY";
   /**
@@ -111,7 +113,9 @@ export async function callByokModel(
   } catch {
     return fail("SETUP", "SETTINGS");
   }
-  if (!destination) return fail("SETUP", "SETTINGS");
+  const recipient = address?.recipient;
+  if (!destination || !supportedEndpoint(destination) || !validRecipient(destination, model, recipient))
+    return fail("SETUP", "SETTINGS");
   {
     const held = readKey()?.trim();
     if (!held || !/^[!-~]+$/.test(held)) return fail("SETUP", "SETTINGS");
@@ -122,6 +126,7 @@ export async function callByokModel(
   try {
     const tools = guide === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
     body = JSON.stringify({ model, messages, tools,
+      ...(destination === router ? { provider: { only: [recipient], allow_fallbacks: false } } : {}),
       ...(tools && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
         ? { reasoning_effort: "none" } : {}),
     });
@@ -137,7 +142,8 @@ export async function callByokModel(
   try {
     response = await fetch(destination, {
       method: "POST",
-      headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+      headers: { "content-type": "application/json", authorization: `Bearer ${key}`,
+        ...(destination === anthropic ? { "anthropic-dangerous-direct-browser-access": "true" } : {}) },
       body,
       credentials: "omit",
       redirect: "error",

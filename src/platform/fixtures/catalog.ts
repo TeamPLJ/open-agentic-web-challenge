@@ -12,7 +12,11 @@ export const accounts = {
 export type Identity = keyof typeof accounts
 export type Actor = (typeof accounts)[Identity]
 export type Session = { identity: Identity; epoch: number }
-type Entry = {
+export type LocalFeed = { edition: string; posts: Entry[]; scheduled: Entry[] }
+export type Entry = {
+  comment?: { by: string; text: string }
+  postedAt?: string
+  vertical?: true
   alias: string
   name: string
   bio: string
@@ -197,10 +201,17 @@ export class Library {
   // Reusing a removed sample's ID would make its old v1 links valid again.
   #deleted = new Map<string, number>()
   revision = 1
-  constructor(site: Site) {
+  readonly #edition: string | number
+  readonly #initial: Entry[]
+  readonly #choices: Entry[]
+  constructor(site: Site, feed?: LocalFeed) {
     this.site = site
-    this.#rows = initial[site].map(row)
-    for (const e of initial[site]) this.#info.set(key(e), e)
+    const here = (e: Entry) => (e.service === 'VIDEO') === (site === 'VIDEO')
+    this.#edition = feed?.edition ?? 1
+    this.#initial = feed ? [...feed.posts.filter(here), ...initial[site]] : initial[site]
+    this.#choices = feed ? [...choices[site], ...feed.scheduled.filter(here)] : choices[site]
+    this.#rows = this.#initial.map(row)
+    for (const e of this.#initial) this.#info.set(key(e), e)
   }
   // Persist only the ordered fixture keys and user changes. The edition pins
   // the immutable source of captions/media. Never republish while loading.
@@ -210,15 +221,15 @@ export class Library {
       return { id, version: r.version, hidden: this.#private.has(id),
         edited: this.#info.get(id)!.caption.endsWith(' · Edited') }
     })
-    return { site: this.site, edition: 1, revision: this.revision, rows, deleted: [...this.#deleted] }
+    return { site: this.site, edition: this.#edition, revision: this.revision, rows, deleted: [...this.#deleted] }
   }
 
   restore(data: unknown): void {
     const invalid = Error('Invalid catalog snapshot')
     if (!exact(data, ['site', 'edition', 'revision', 'rows', 'deleted']) || data.site !== this.site ||
-        data.edition !== 1 || !positive(data.revision) || !Array.isArray(data.rows) || !Array.isArray(data.deleted))
+        data.edition !== this.#edition || !positive(data.revision) || !Array.isArray(data.rows) || !Array.isArray(data.deleted))
       throw invalid
-    const source = new Map([...initial[this.site], ...choices[this.site]].map(e => [key(e), e]))
+    const source = new Map([...this.#initial, ...this.#choices].map(e => [key(e), e]))
     const rows: Row[] = [], info = new Map<string, Entry>(), hidden = new Set<string>(), deleted = new Map<string, number>()
     for (const pair of data.deleted) {
       if (!Array.isArray(pair) || pair.length !== 2 || !source.has(pair[0]) || deleted.has(pair[0]) ||
@@ -235,7 +246,7 @@ export class Library {
       info.set(id, item.edited ? { ...e, caption: e.caption + ' · Edited' } : e)
       if (item.hidden) hidden.add(id)
     }
-    if (initial[this.site].some(e => !info.has(key(e)) && !deleted.has(key(e)))) throw invalid
+    if (this.#initial.some(e => !info.has(key(e)) && !deleted.has(key(e)))) throw invalid
     this.#rows = rows
     this.#info = info
     this.#private = hidden
@@ -268,7 +279,7 @@ export class Library {
   }
   options(session: Session) {
     const actor = accounts[session.identity]
-    return choices[this.site].filter(
+    return this.#choices.filter(
       (e) =>
         actor.role === 'AUTHOR' &&
         validAlias(actor.alias) &&

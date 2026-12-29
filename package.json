@@ -14,7 +14,10 @@
     "test": "node --test \"src/**/*.test.ts\" \"src/runtime/peer/**/*.test.mjs\" \"src/runtime/public/**/*.test.mjs\"",
     "test:local": "node scripts/build-ocr.ts && node scripts/build-chat.ts --local && node scripts/build-comparison.ts && node scripts/local.mjs",
     "deploy:check": "node scripts/deploy.mjs --check",
-    "deploy": "node scripts/deploy.mjs --publish"
+    "deploy": "node scripts/deploy.mjs --publish",
+    "test:contracts": "node --test scripts/deploy.test.mjs scripts/expanded.test.mjs",
+    "test:expanded": "node scripts/expanded.mjs",
+    "demo:expanded": "node scripts/expanded.mjs --preview"
   },
   "devDependencies": {
     "@types/node": "^24",

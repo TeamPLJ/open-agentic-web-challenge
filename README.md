@@ -2,6 +2,14 @@
 
 피해자가 한 번 설명하면 에이전트가 가상의 소셜미디어와 동영상 플랫폼을 조사합니다. 근거가 충분한 건부터 신고서를 준비하고, 피해자가 건별로 승인하면 모의 신고를 접수합니다. 신고한 건이 없어도 조사 결과와 보류 이유를 알려 줍니다.
 
+## 연결 시험과 가상 광고 검색
+
+- Node 24와 Chrome을 준비하고 `npm ci` 후 `npm run test:local`로 기본 13건의 두 사이트와 상담·접수·복구를 확인합니다. [조사 한도](scripts/B09.md#b10-데스크-연결-확인)는 모든 구성에서 1,000회와 180초로 시작합니다.
+- [얼굴 사진만으로 광고를 찾는 시험](scripts/face-search-browser.mjs)은 가상 사진 100장·영상 30편 중 예약 게시물 6건을 제외한 124건과 기본 13건을 함께 조회합니다. Weave 103건과 Frame 34건입니다. 영상은 대표 이미지만 대조합니다.
+- 이 시험에는 저장소 밖의 승인된 가상 미디어와 기기 대조 모델이 필요합니다. `PLJ_MEDIA_DIR`은 [표본 목록](scripts/festival.ts)의 JPEG·MP4 폴더, `PLJ_LOCAL_RILEY`는 가상 성인 Riley의 face-1.jpg, face-2.jpg, face-3.jpg, original.jpg, scene.jpg 폴더, `PLJ_MODEL_ROOT`는 [모델 빌드](scripts/build-models.ts)로 만든 models 폴더의 상위 경로입니다. 기본 모델 경로는 `dist/desk`입니다. 개인 사진이나 API 키를 사용하지 마세요.
+- 세 경로를 설정하고 `npm run test:expanded`를 실행합니다. 제공자 대화만 모의 응답으로 처리합니다. 링크·사본 입력 없이 얼굴 사진 3장으로 두 목록을 검사하고, 가상 광고에서 바뀐 부분을 확인한 뒤 그 한 건만 승인해 접수증을 확인합니다. 외부 표본과 모델은 Git에 추가하거나 일반 배포에 복사하지 않습니다.
+- 직접 시연할 때는 같은 경로에서 `npm run demo:expanded`를 실행합니다. 새 Chrome에서 Demo guide의 Photo samples and protection을 열어 사진을 준비합니다. 대화에는 본인이 직접 입력한 키와 실제 제공자를 사용하며 요금이 발생할 수 있습니다. 제공자와 양쪽 사이트의 권한은 각각 확인합니다. Desk 탭을 닫으면 로컬 서버가 종료됩니다.
+
 ## GitHub에서 설계 읽기
 
 - [공모전 위키](https://github.com/TeamPLJ/open-agentic-web-challenge/wiki)에서 기획, 공모전 규격과 기술 조사 자료를 확인합니다.

@@ -10,9 +10,9 @@ export type Resolve = (name: string, quality: Quality) => Asset | undefined;
 
 /** No path from a request or an MCP response reaches asset storage. A missing
  * derivative is an unavailable check. Never fall back to the original file. */
-export function comparisonAssets(manifest: unknown, load: (id: string) => Promise<Uint8Array>): Resolve {
+export function comparisonAssets(manifest: unknown, load: (id: string) => Promise<Uint8Array>, allowed: readonly string[] = files): Resolve {
   return (name, quality) => {
-    if (!files.some(file => name === file) || !manifest || typeof manifest !== "object") return;
+    if (!allowed.includes(name) || !manifest || typeof manifest !== "object") return;
     const key = name + "." + quality;
     const entry = (manifest as Record<string, unknown>)[key];
     if (!exact(entry, ["length", "id"]) || !positive(entry.length) || entry.length > imageCap[quality] ||

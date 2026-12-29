@@ -159,6 +159,11 @@ try {
   assert.ok(sent.every(item => item.origin === "https://video.example"));
   assert.match(await checks.innerText(), /tools\/list.*Known unfinished tasks: 1.*tools\/call.*2 more remote calls.*charge extra/);
   await click("View current results");
+  const prepareFrame = page.getByRole("button", { name: "Allow Frame preparation", exact: true });
+  assert.equal(await prepareFrame.isEnabled(), true);
+  await prepareFrame.click();
+  await page.getByRole("button", { name: "Recheck Frame", exact: true }).waitFor();
+  await click("Withdraw Frame preparation");
   assert.equal(sent.length, 6);
   await click("Continue");
   await see("Public posts checked: 2");

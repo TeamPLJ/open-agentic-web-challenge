@@ -6,6 +6,9 @@ export const scopePattern = /^cmp_[A-Za-z0-9_-]{43}$/;
 export const ticketPattern = /^img_[A-Za-z0-9_-]{43}$/;
 export const imageCap = { SMALL: 256 * 1024, DETAIL: 768 * 1024 } as const;
 export const longestSide = { SMALL: 480, DETAIL: 1024 } as const;
+// A valid request whose optional larger rendition cannot be supplied.
+// Site-wide throttling is still 429 and stops all operations on that site.
+export const detailUnavailable = 422;
 export const ticketLifetime = 20_000;
 export function validTicketRequest(site: Site, data: unknown): data is TicketRequest {
   return exact(data, ["service", "postId", "version", "purpose", "quality"]) && data.purpose === "COMPARE" &&

@@ -118,7 +118,10 @@ test('only canonical links use the shared HTML, never internal names or API look
   }
   assert.equal((await send('/VIDEO/51', { host: 'other.test' })).status, 403)
   assert.deepEqual([assets, calls], [[], []])
-  assert.equal(await (await send('/VIDEO/51')).text(), 'shared')
+  const shared = await send('/VIDEO/51')
+  assert.match(shared.headers.get('content-security-policy') ?? '', /frame-ancestors 'none'/)
+  assert.equal(shared.headers.get('cross-origin-opener-policy'), 'unsafe-none')
+  assert.equal(await shared.text(), 'shared')
   assert.deepEqual(assets, ['/'])
   const weave = platform('SOCIAL')
   assert.equal((await weave.send('/PROFILE/17')).status, 200)
@@ -402,6 +405,27 @@ test('interrupted reset leaves no usable login, jobs or comparison grant and ret
   assert.equal((await send('/private/state', user)).status, 410)
   assert.equal((await post('/compare/ticket', {}, { origin: desk, 'x-compare-scope': grant.scope })).status, 410)
   assert.equal(sql.prepare("SELECT name FROM sqlite_master WHERE name='space'").all().length, 0)
+})
+
+test('a damaged or superseded login can be cleared without losing the visitor space', async () => {
+  const { login, post } = platform()
+  const user = await login()
+  const space = user.cookie.split('; ')[0]
+  const damaged = { cookie: space + '; __Secure-plj=invalid' }
+  const cross = await post('/private/session', undefined, { ...damaged, origin: desk })
+  assert.equal(cross.status, 403)
+  assert.deepEqual(cross.headers.getSetCookie(), [])
+  for (const stale of [damaged, user]) {
+    const reply = await post('/private/session', undefined, stale)
+    assert.equal(reply.status, 401)
+    const cleared = reply.headers.getSetCookie()
+    assert.equal(cleared.length, 1)
+    assert.match(cleared[0], /^__Secure-plj=; .*Max-Age=0/)
+    const resume = await post('/private/continue', undefined, { cookie: space })
+    assert.equal(resume.status, 204)
+    const cookie = space + '; ' + resume.headers.getSetCookie()[0].split(';')[0]
+    assert.equal((await post('/private/session', undefined, { cookie })).status, 204)
+  }
 })
 
 test('a lost session cookie requires explicit U1 re-login, invalidating the former session and tags', async () => {

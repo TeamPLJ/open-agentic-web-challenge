@@ -6,6 +6,7 @@ import { frame } from "../../testing/frame.ts";
 import { noticeLookup } from "../../executor/notice-lookup.ts";
 import { createReadLedger, localLimits } from "../../executor/read-ledger.ts";
 import { protectionStatus } from "../../restore/protection-status.ts";
+import { caseReport } from "../../card/case-report.ts";
 import { noticePanel } from "./notice-panel.ts";
 
 class Control {
@@ -98,12 +99,14 @@ async function setup(t: TestContext, mode = "") {
   const withdrawals: AbortSignal[] = [];
   const lookup = noticeLookup(f.network, f.model, ledger, links, extra,
     () => modelReady && f.session.view().model?.ready === true, () => assert.fail());
+  const summary = { book: caseReport(f.owner.caseId, () => login), refresh() {}, checkedAlert() {} };
+  const checked = t.mock.method(summary, "checkedAlert");
   let connected = true;
   let first!: ReturnType<typeof noticePanel>;
   let again!: () => Control;
   function tab(owner: Session) {
     const root = new Control("root");
-    const panel = noticePanel(root as unknown as HTMLElement, protectionStatus(ledger.purposes), undefined, lookup);
+    const panel = noticePanel(root as unknown as HTMLElement, protectionStatus(ledger.purposes), summary, lookup);
     f.session.onReset(panel.reset);
     t.after(panel.reset);
     const repeat = () => panel.offer(scope, {
@@ -150,7 +153,7 @@ async function setup(t: TestContext, mode = "") {
     input.onchange!();
     return root.find(accept)!;
   }
-  return { ...f, root, confirm, box, viewer, registration, position, ledger, log, resume, tab, separate, withdrawals,
+  return { ...f, checked, root, confirm, box, viewer, registration, position, ledger, log, resume, tab, separate, withdrawals,
     first, again, scope, disconnect: () => { connected = false; } };
 }
 
@@ -170,6 +173,7 @@ test("P13 → fresh STATUS and D06 for only the new post, ACK allows just one ta
   assert.deepEqual(f.log.slice(4), ["context", "claim", "context"]);
   assert.deepEqual(f.reads, [f.position]);
   assert.equal(f.models.length, 1);
+  assert.equal(f.checked.mock.callCount(), 1);
   assert.deepEqual(f.proposals, [{ action: "get_post_public", args: f.position }]);
   const stats = f.ledger.report();
   assert.equal(stats.used.remote, 6);
@@ -211,6 +215,7 @@ for (const mode of ["decline", "withdraw", "pending", "expired", "bad ack", "los
     assert.deepEqual(f.reads, []);
     assert.deepEqual(f.models, []);
     assert.equal(f.ledger.report().used.remote, 0);
+    assert.equal(f.checked.mock.callCount(), 0);
   });
 }
 

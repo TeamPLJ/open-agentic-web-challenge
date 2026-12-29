@@ -25,7 +25,8 @@ export function liveCase(caseId: string, sessions: LoginMap) {
   const ledgers = new Set<Ledger>();
   const sites = new Set<Site>();
   let scope = "";
-  let previous = "";
+  const previous: { checked: number; waiting: number; held: number }[] = [];
+  let alertChecks = 0;
   let stopped = false;
   let queued = false;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -60,7 +61,9 @@ export function liveCase(caseId: string, sessions: LoginMap) {
     } else {
       const reads = [...ledgers].reduce((n, ledger) =>
         n + ledger.report().entries.filter(e => e.stage === "status").length, 0);
-      summary.textContent = previous + (scope || "No investigation started.") + " Status checks: " + reads + ".";
+      const alerts = alertChecks ? "Alert posts checked separately: " + alertChecks + "." : "";
+      const current = scope || (previous.length || alertChecks ? "" : "No investigation started.");
+      summary.textContent = [priorChecks(), alerts, current, "Status checks: " + reads + "."].filter(Boolean).join(" ");
     }
     const nodes = drawReport(report, result.details);
     section.replaceChildren(...nodes.slice(0, 2), summary, ...nodes.slice(2));
@@ -72,38 +75,61 @@ export function liveCase(caseId: string, sessions: LoginMap) {
   }
   // Revoking a grant erases its targets and draft evidence. Preserve only a local
   // count of prior work, separate from the current grant and the cumulative ledger.
-  function pause(view: ReturnType<Reads["progress"]>) {
+  function pause(view: Pick<ReturnType<Reads["progress"]>, "investigated">) {
+    scope = "";
     const snapshot = book.snapshot();
-    if (!("report" in snapshot) || !view.investigated) return;
-    const counts = snapshot.report.counts;
-    previous = "Before the settings change, " + view.investigated + " posts were checked. " +
-      (counts.WAITING ?? 0) + " waiting for details, " + (counts.HELD ?? 0) +
-      " on hold. Unsent drafts need fresh checks and approval. Current permissions: ";
+    if ("report" in snapshot && view.investigated) {
+      const counts = snapshot.report.counts;
+      previous.push({ checked: view.investigated, waiting: counts.WAITING ?? 0, held: counts.HELD ?? 0 });
+    }
+    refresh();
+  }
+  function priorChecks() {
+    if (!previous.length) return "";
+    const total = previous.reduce((sum, period) => sum + period.checked, 0);
+    const header = previous.length > 1 ?
+      "Post checks across earlier permissions: " + total + ". A post can count once per period. " : "";
+    return header + previous.map(({ checked, waiting, held }, i) =>
+      (previous.length === 1 ? "Posts checked before the settings change: " + checked + ". " :
+        "Period " + (i + 1) + ": " + checked + " checked, ") +
+      waiting + " waiting for details, " + held + " on hold. ").join("") +
+      "Unsent drafts need fresh checks and approval.";
   }
   function progress(stats: ReturnType<Reads["report"]>, view: ReturnType<Reads["progress"]>, paused: boolean) {
     const visited = [...new Set(stats.attempts.map(a => a.site === "SOCIAL" ? "Weave" : "Frame"))];
-    const remaining = view.unchecked.length + view.skipped.length;
+    // A site can still list a post whose local check is on hold. The two
+    // counts describe different work and cannot be added as distinct posts.
+    const remote = view.unchecked.length;
+    const local = view.skipped.length;
     const pending = [...new Set(view.unchecked.map(item => item.site === "SOCIAL" ? "Weave" : "Frame"))];
     const cause = stats.hardLimit || view.state === "CONTINUE" ? "Limit reached." :
-      paused || ["REPLAN", "HOLD", "STOP"].includes(view.state) ? "Investigation paused." :
+      paused || ["REPLAN", "PAUSED"].includes(view.state) ? "Investigation paused." :
+      ["STOP", "STOPPED"].includes(view.state) ? "Investigation stopped." :
+      view.state === "HOLD" ? "Some results are on hold." :
       view.state === "WAIT" ? "In progress." : "";
-    const extent = view.investigated ? "Posts checked: " + view.investigated + "." :
-      view.emptyLists.length ? "No posts found in the permitted lists checked." : "Posts not investigated.";
+    const checked = previous.length ? "Posts checked with current permissions: " : "Posts checked: ";
+    const extent = view.investigated ? checked + view.investigated + "." :
+      view.emptyLists.length ? "No posts found in the permitted lists checked." : "No posts checked in this search yet.";
     scope = [extent, visited.length ? "Lookups: " + visited.join(", ") + "." : "",
       "Investigation calls: " + stats.used.remote + ".", cause,
       pending.length ? "Remaining sources: " + pending.join(", ") + "." : "",
-      remaining ? "Outstanding checks: " + remaining + ". See the investigation for reasons." : ""].filter(Boolean).join(" ");
+      remote ? "Outstanding public checks: " + remote + "." : "",
+      local ? "Outstanding local checks: " + local + "." : "",
+      remote && local ? "These checks may concern the same posts." : ""].filter(Boolean).join(" ");
     refresh();
   }
   window.addEventListener("focus", draw);
   document.addEventListener("visibilitychange", draw);
-  return { book, bind, refresh, pause, progress, track(ledger: Ledger) { ledgers.add(ledger); refresh(); },
+  return { book, bind, refresh, pause, progress,
+    checkedAlert() { alertChecks++; refresh(); },
+    track(ledger: Ledger) { ledgers.add(ledger); refresh(); },
     close() {
       stopped = true;
       clearTimeout(timer);
       window.removeEventListener("focus", draw);
       document.removeEventListener("visibilitychange", draw);
       book.end();
+      previous.length = 0;
       ledgers.clear();
       section.replaceChildren();
       delete section.dataset.live;

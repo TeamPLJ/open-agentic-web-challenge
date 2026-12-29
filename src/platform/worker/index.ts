@@ -1,7 +1,7 @@
 import { serviceAt, validId, validSite } from '../common.ts'
 import { Library } from '../fixtures/catalog.ts'
 import { publicRead } from './public-read.ts'
-import { Reply, incoming, asset, type Env } from './transport.ts'
+import { Reply, incoming, asset, platformPolicy, type Env } from './transport.ts'
 import { address, clearCookies, createHeader, endAt } from './routing.ts'
 export { PlatformSpace } from './space.ts'
 
@@ -48,6 +48,7 @@ async function route(request: Request, env: Env, res: Reply) {
   if (share && serviceAt(env.SITE, share[1]) && validId(share[2]) && ['GET', 'HEAD'].includes(request.method)) {
     const html = await asset(env, '/')
     if (!/^text\/html(?:;|$)/i.test(html.headers.get('content-type') ?? '')) return res.deny(404)
+    for (const [name, value] of Object.entries(platformPolicy(env.SITE_ORIGIN))) res.setHeader(name, value)
     res.setHeader('Content-Type', 'text/html; charset=utf-8')
     if (request.method === 'HEAD') await html.body?.cancel()
     return res.response(request.method === 'HEAD' ? null : html.body)
@@ -71,6 +72,7 @@ async function route(request: Request, env: Env, res: Reply) {
   const access = address(request, env, path)
   if (typeof access === 'number') {
     if (!external && access === 410) clearCookies(res.headers, true)
+    if (access === 401 && request.method === 'POST' && path === '/private/session') clearCookies(res.headers, false)
     return res.deny(access)
   }
   // Reject non-empty opening requests before allocating an object. workerd

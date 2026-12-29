@@ -144,7 +144,7 @@ export type ChatSession = {
   askForLookup(messages: readonly ModelMessage[], signal: AbortSignal): Promise<ModelCallResult>;
   showState(result: { state: unknown; code?: unknown }): void;
   saveSettings(settings: unknown, key?: string): Promise<void>;
-  pendingChange(): { version: number; provider?: string; model?: string; canConfirm: boolean } | undefined;
+  pendingChange(): { version: number; provider?: string; model?: string; recipient?: string; canConfirm: boolean } | undefined;
   confirmChange(version: number): Promise<boolean>;
   /** Synchronous revocation, including before queued model or site responses can run. */
   onReset(discard: () => void): void;

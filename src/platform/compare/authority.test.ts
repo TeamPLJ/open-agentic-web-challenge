@@ -136,14 +136,51 @@ test("expired tickets stay invalid and a fresh version check is required", async
   assert.equal((await image(await issue())).status, 200);
 });
 
+test("a space supports 300 issue and image pairs per hour, including across renewals", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { auth, issue, image, scope } = setup();
+  for (let i = 0; i < 300; i++) assert.equal((await image(await issue())).status, 200);
+  assert.equal((await auth.request("ticket", scope, request)).status, 429);
+  const snapshot = auth.snapshot();
+  assert.equal(snapshot.filter(row => row.step === "attempt").length, 600);
+  auth.restore(snapshot);
+  now += 3_599_999;
+  const renewed = auth.authorize(visitor())!;
+  assert.equal((await auth.request("ticket", renewed.scope, request)).status, 429);
+  now++;
+  assert.equal((await auth.request("ticket", renewed.scope, request)).status, 200);
+});
+
+test("issuance stops at 300 even when no tickets have been redeemed", async () => {
+  const { auth, issue, scope } = setup();
+  for (let i = 0; i < 300; i++) await issue();
+  assert.equal((await auth.request("ticket", scope, request)).status, 429);
+});
+
+test("standard images respect the 32 MiB rolling transfer limit across restarts", async () => {
+  for (const extra of [0, 1]) {
+    const { auth, issue, image } = setup();
+    const first = await image(await issue());
+    assert.ok("bytes" in first && first.bytes);
+    const size = first.bytes.byteLength;
+    auth.restore([{ at: Date.now(), step: "send", quality: "SMALL", length: 32 * 1024 * 1024 - size + extra }]);
+    const { scope } = auth.authorize(visitor())!;
+    const issued = await auth.request("ticket", scope, request);
+    assert.ok("value" in issued && issued.value);
+    const response = await auth.request("image", scope, { ticket: issued.value.ticket });
+    assert.equal(response.status, extra ? 429 : 200);
+  }
+});
+
 test("per-space detail limits survive renewal and do not spend the standard image allowance", async () => {
   const { auth, issue, image } = setup();
-  const issued = await Promise.all(Array.from({ length: 12 }, () => issue("DETAIL")));
+  const issued = await Promise.all(Array.from({ length: 24 }, () => issue("DETAIL")));
   const replies = await Promise.all(issued.map(image));
-  assert.equal(replies.filter(r => r.status === 200).length, 8);
-  assert.equal(replies.filter(r => r.status === 429).length, 4);
+  assert.equal(replies.filter(r => r.status === 200).length, 20);
+  assert.equal(replies.filter(r => r.status === 422).length, 4);
   const { scope } = auth.authorize(visitor())!;
-  assert.equal((await auth.request("ticket", scope, { ...request, quality: "DETAIL" })).status, 429);
+  assert.equal((await auth.request("ticket", scope, { ...request, quality: "DETAIL" })).status, 422);
   assert.equal((await image(await issue())).status, 200);
 });
 

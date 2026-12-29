@@ -25,7 +25,7 @@ function button(label: string, act: () => void) {
   return node;
 }
 
-export function noticePanel(root: HTMLElement, status: Status, summary?: import("./live-case.ts").LiveCase,
+export function noticePanel(root: HTMLElement, status: Status, summary?: Pick<import("./live-case.ts").LiveCase, "book" | "checkedAlert" | "refresh">,
     lookup?: NoticeLookup, recipient?: () => string | undefined) {
   let investigating = false;
   const seen = new Set<string>();
@@ -206,7 +206,9 @@ export function noticePanel(root: HTMLElement, status: Status, summary?: import(
               const fresh = await protection(signal, valid);
               return valid() && fresh?.context.version === version;
             } });
-            if (valid()) finish(result === "MATCH" ? "Public post verified. No report sent." :
+            if (!valid()) return;
+            if (result === "MATCH" || result === "EMPTY") summary?.checkedAlert();
+            finish(result === "MATCH" ? "Public post verified. No report sent." :
               result === "EMPTY" ? "No public post found. No report sent." :
               "Lookup on hold. Check protection, login, model settings and limits. No report sent.");
           } catch {

@@ -63,12 +63,13 @@
           <p>To try a search without a link, use a fictional sample. Allow comparison, connect the site, then choose the file. Frame checks a representative image only.</p>
           <a href="copy-sample.jpg" download="Weave-sample.jpg">Download Weave sample for copy search</a>
           <div id="reference-kit" hidden>
+            <p id="expanded-guide" hidden>In the expanded feed, start with “My face was pasted into a fake ad. I don’t have a link.” Select both sites and face comparison only. Connect both sites and choose Face 1–3 together. Check the fictional ad before describing what changed. Approve only that post.</p>
             <p>Riley is a fictional adult. Use two or three different face references for comparison. A face match alone cannot establish misuse.</p>
             <p>For separate registrations sign in as U1. Use Original for a synthetic copy or Scene for the private image. Use two different face samples for future protection. Review each site and request before approval.</p>
             <a href="face-1.jpg" download>Face 1</a> <a href="face-2.jpg" download>Face 2</a> <a href="face-3.jpg" download>Face 3</a>
             <a href="original.jpg" download>Original</a> <a href="scene.jpg" download>Scene</a>
           </div>
-          <p id="kit-unavailable">Standalone protection and fingerprint registration require the approved Riley kit and the designated demo account. This build does not bundle the kit.</p>
+          <p id="kit-unavailable">Standalone protection and fingerprint registration require the approved Riley kit and the designated demo account. This build does not bundle the kit. The default feeds have no Riley ad. Use the copy sample for a search without a link.</p>
         </details>
         <details><summary>Sites and agent network</summary>
           <p>Explore the fictional feeds separately. Opening a site here grants no case access.</p>
@@ -108,6 +109,9 @@
           <p id="provider-note" role="status"></p></div>
           <div><label for="model-name">Model name</label>
           <input id="model-name" type="text" autocomplete="off" spellcheck="false" required></div></div>
+          <label id="recipient-field" hidden>OpenRouter upstream provider slug
+            <input id="model-recipient" type="text" autocomplete="off" spellcheck="false" maxlength="100">
+          </label>
           <label for="model-key">API key</label>
           <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice" autocomplete="off" required>
           <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab’s memory.
@@ -134,7 +138,7 @@
         <label for="chat-message">Message</label>
         <p id="chat-notice">Your AI receives this message and may keep it. Follow-ups include the recent topic, site and whether you sent a link, never earlier text.
           Keep case statements, photos, private details and keys out of chat. Withdraw or end the session to stop.</p>
-        <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="chat-notice" rows="3" placeholder="Someone used my face in an ad. I don’t have a link." autocomplete="off"></textarea>
+        <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="chat-notice" rows="3" placeholder="Someone shared my private image without permission." autocomplete="off"></textarea>
         <button type="submit" data-testid="chat-run" data-agent-check="send">Send</button>
       </form>
     </section>

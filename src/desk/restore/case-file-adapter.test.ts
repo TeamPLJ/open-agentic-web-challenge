@@ -95,6 +95,6 @@ test("parseable JSON of the wrong shape is INVALID, without rejecting", async ()
 test("the screen copy for saving is provided in English", () => {
   assert.deepStrictEqual(CASE_FILE_COPY, {
     saveButton: "Save case file",
-    saveNotice: "This file shows that you sent a report. Save it only on a device you trust.",
+    saveNotice: "This file contains request numbers for attempted demo reports. It does not confirm delivery. Save it only on a device you trust.",
   });
 });

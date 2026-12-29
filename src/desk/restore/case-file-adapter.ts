@@ -3,7 +3,7 @@ import { type CaseFile, type RestoreResult, restoreCaseFile } from "./case-file.
 /** What the screen shows where it offers to save. */
 export const CASE_FILE_COPY = {
   saveButton: "Save case file",
-  saveNotice: "This file shows that you sent a report. Save it only on a device you trust.",
+  saveNotice: "This file contains request numbers for attempted demo reports. It does not confirm delivery. Save it only on a device you trust.",
 } as const;
 
 /** The browser objects a download needs. `window` provides both. */

@@ -224,3 +224,38 @@ test("a refused credential is dropped and cannot be retried as a temporary limit
   assert.equal(await session.send("question"), false);
   assert.equal(calls.length, 1);
 });
+
+test("OpenRouter requires an explicit upstream provider and never requests a fallback", async t => {
+  const { review, save, session, calls } = open(t);
+  const relay = "https://openrouter.ai/api/v1";
+  const id = "vendor/fixture";
+  for (const url of [relay + "/other", "https://api.openrouter.ai/v1", "https://openrouter.ai./api/v1",
+      "https://api.otari.ai/api/v1", "https://eu.api.otari.ai/api/v1"]) {
+    assert.equal(deskDestination(url), undefined);
+  }
+  for (const upstream of [undefined, "two providers", "a,b", key])
+    assert.equal(review(relay, id, "TYPED", key, upstream), undefined);
+  assert.equal(review(relay, "openrouter/auto", "TYPED", key, "vendor"), undefined);
+  assert.equal(review(provider, id, "TYPED", key, "vendor"), undefined);
+  const old = review(relay, id, "TYPED", key, "old");
+  const choice = review(relay, id, "TYPED", key, "vendor");
+  assert.ok(choice && old);
+  await save(old, key);
+  assert.equal(session.view().keyHeld, false);
+  await save(choice, key);
+  assert.equal(calls.length, 0);
+  await session.askForLookup([{role:"user",content:"test"}], new AbortController().signal);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, relay + "/chat/completions");
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)).provider, {only:["vendor"], allow_fallbacks:false});
+  assert.equal(new Headers(calls[0].init.headers).has("anthropic-dangerous-direct-browser-access"), false);
+});
+
+test("the direct browser header is limited to the exact Anthropic endpoint", async t => {
+  const { setup, session, calls } = open(t);
+  assert.equal(deskDestination("https://api.anthropic.com/v2"), undefined);
+  await setup("https://api.anthropic.com/v1");
+  await session.askForLookup([{role:"user",content:"test"}], new AbortController().signal);
+  assert.equal(calls.length, 1);
+  assert.equal(new Headers(calls[0].init.headers).get("anthropic-dangerous-direct-browser-access"), "true");
+});

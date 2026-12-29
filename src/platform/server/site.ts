@@ -17,10 +17,10 @@ const asset = (file: string) => new URL('../web/' + file, import.meta.url)
 
 export function createSite(site: Site, port: number, desk = '', extend?: Extension, attach?: typeof attachInbox, secure?: { origin: string; tls: ServerOptions } & LocalOptions) {
   const { origin, host } = new URL(secure?.origin ?? 'http://127.0.0.1:' + port)
-  const db = new Library(site)
+  const db = new Library(site, secure?.feed)
   const ctx = { site, origin, desk, db }
   const pool = spaces(site, desk, attach, secure, secure ? undefined : db)
-  const anonymous = new Library(site)
+  const anonymous = new Library(site, secure?.feed)
   const preflight = compareEndpoint(anonymous, desk)
   let started = false
   const cookie = 'plj_' + site + '_' + port
@@ -111,7 +111,13 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
         res.setHeader('Set-Cookie', cookie + '=' + (secure ? '' : key + '.') + next + flags)
       } else if (!current) {
         // A returning visitor explicitly selects U1. Never recreate an old space.
-        if (key && pool.find(key)) return fail(res, 401)
+        if (key && pool.find(key)) {
+          // Expire the stale login only. Explicit re-entry must keep the original space.
+          if (login) res.setHeader('Set-Cookie', secure
+            ? cookie + '=' + flags + '; Max-Age=0'
+            : cookie + '=' + key + '.' + flags)
+          return fail(res, 401)
+        }
         if (secure && (key || raw)) {
           res.setHeader('Set-Cookie', [cookie, cookie + '_space'].map(name => name + '=' + flags + '; Max-Age=0'))
           return fail(res, 410)
@@ -189,7 +195,9 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     if (get || req.method === 'HEAD') {
       const key = mediaKey(db, session, path)
       if (!key) return fail(res, 404)
-      return serve(res, new URL('../media/' + key, import.meta.url), key.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg', req)
+      const folder = secure?.feed && /^m[a-f0-9]{12}\.(jpg|mp4)$/.test(key) ?
+        secure.feed.media : new URL('../media/', import.meta.url)
+      return serve(res, new URL(key, folder), key.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg', req)
     }
     if (req.method !== 'POST') return fail(res, 404)
     const x = await body(req)

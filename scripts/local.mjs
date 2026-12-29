@@ -10,6 +10,7 @@ import { createServer, request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium } from "playwright-core";
+import { deskPolicy } from "./deploy-files.mjs";
 import { serveDesk } from "./desk.ts";
 import { settings, names, publicFiles } from "./sites.ts";
 import { createSite } from "../src/platform/server/site.ts";
@@ -100,10 +101,22 @@ async function routes() {
   }
 }
 
-const apps = [{ server: createServer(tls, (req,res) => req.headers.host === new URL(desk).host
-    ? serveDesk(req,res,"dist/local/desk") : res.writeHead(403).end()) },
+const expanded = process.argv.includes("--expanded");
+const preview = expanded && process.argv.includes("--preview");
+let feed;
+if (expanded) {
+  const { loadFeed, stageModels } = await import("./expanded.mjs");
+  await stageModels();
+  feed = await loadFeed();
+}
+const policy = deskPolicy(readFileSync("dist/local/desk/index.html","utf8"));
+const apps = [{ server: createServer(tls, (req,res) => {
+    if (req.headers.host !== new URL(desk).host) return res.writeHead(403).end();
+    for (const [name,value] of Object.entries(policy)) res.setHeader(name,value);
+    return serveDesk(req,res,expanded && req.url?.startsWith("/models/") ? "dist/expanded" : "dist/local/desk");
+  }) },
   ...rows.slice(1).map(row => createSite(row.site, port(row), desk,
-    row.site === "SOCIAL" ? socialMcp : videoMcp, attachInbox, {origin:row.origin,tls}))];
+    row.site === "SOCIAL" ? socialMcp : videoMcp, attachInbox, {origin:row.origin,tls,feed}))];
 let browser;
 try {
   for (const [i, {server}] of apps.entries()) {
@@ -111,9 +124,29 @@ try {
     await once(server, "listening");
   }
   await routes();
-  browser = await chromium.launch({channel:"chrome", headless:true, args:["--no-proxy-server",
+  browser = await chromium.launch({channel:"chrome", headless:!preview, args:["--no-proxy-server",
     "--ignore-certificate-errors-spki-list=" + pin,
     "--host-resolver-rules=" + rows.map(r => "MAP " + r.host + " 127.0.0.1").join(", ")]});
+  if (preview) {
+    const page = await browser.newPage();
+    await page.goto(desk);
+    await page.waitForSelector("main:not([inert])");
+    console.log("Local expanded preview. Close this tab to stop.");
+    await page.waitForEvent("close", {timeout:0});
+  } else if (expanded) {
+    const { checkFaceSearch } = await import("./face-search-browser.mjs");
+    await checkFaceSearch(browser, sites);
+  } else await checkStandard(browser);
+} finally {
+  await browser?.close();
+  for (const app of apps) {
+    app.server.close();
+    app.disconnect?.();
+    app.server.closeAllConnections();
+  }
+}
+
+async function checkStandard(browser) {
   const errors = [];
   const contexts = await Promise.all([browser.newContext(), browser.newContext()]);
   for (const context of contexts) {
@@ -168,11 +201,4 @@ try {
   await checkPeerLayout(browser, sites);
   assert.deepEqual(errors, []);
   console.log("HTTPS passed", browser.version(), "2 profiles, shared tabs, public definitions, MCP 17/51, simulated report, private routes, Range");
-} finally {
-  await browser?.close();
-  for (const app of apps) {
-    app.server.close();
-    app.disconnect?.();
-    app.server.closeAllConnections();
-  }
 }

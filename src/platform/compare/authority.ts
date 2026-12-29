@@ -3,7 +3,7 @@ import { exact, type Site } from "../common.ts";
 import type { Library, Session } from "../fixtures/catalog.ts";
 import { digest, type Resolve } from "./manifest.ts";
 import {
-  allowedImage, scopePattern, ticketLifetime, ticketPattern, validTicketRequest, type Quality, type TicketRequest,
+  allowedImage, detailUnavailable, scopePattern, ticketLifetime, ticketPattern, validTicketRequest, type Quality, type TicketRequest,
 } from "./contracts.ts";
 
 type Scope = { session: Session; epoch: number; expires: number };
@@ -11,8 +11,11 @@ type Ticket = TicketRequest & { owner: string; site: Site; media: string; asset:
 type Usage = { at: number; step: "attempt" | "issue" | "send"; quality?: Quality; length: number };
 const hour = 3_600_000;
 const max = {
-  attempts: 320, issued: 100, sent: 80, bytes: 16 * 1024 * 1024,
-  detailIssued: 12, detailSent: 8, detailBytes: 4 * 1024 * 1024,
+  // Issuing a ticket and redeeming it each consume one attempt.
+  attempts: 600, issued: 300, sent: 300, bytes: 32 * 1024 * 1024,
+  // Small faces may need a second image. Keep a bounded subset of the
+  // 300 pairs and 32 MiB for those separately ticketed checks.
+  detailIssued: 24, detailSent: 20, detailBytes: 4 * 1024 * 1024,
 };
 const error = (status: number) => ({ status } as const);
 
@@ -44,15 +47,15 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
 
   function charge(step: Usage["step"], quality?: Quality, length = 0) {
     const events = usage.filter(u => u.step === step);
-    if (events.length >= (step === "attempt" ? max.attempts : step === "issue" ? max.issued : max.sent)) return false;
-    if (events.reduce((sum, e) => sum + e.length, length) > max.bytes) return false;
+    if (events.length >= (step === "attempt" ? max.attempts : step === "issue" ? max.issued : max.sent)) return 429;
+    if (events.reduce((sum, e) => sum + e.length, length) > max.bytes) return 429;
     if (quality === "DETAIL") {
       const detail = events.filter(u => u.quality === quality);
       if (detail.length >= (step === "issue" ? max.detailIssued : max.detailSent) ||
-          detail.reduce((sum, e) => sum + e.length, length) > max.detailBytes) return false;
+          detail.reduce((sum, e) => sum + e.length, length) > max.detailBytes) return detailUnavailable;
     }
     usage.push({ at: Date.now(), step, quality, length });
-    return true;
+    return 0;
   }
 
   function current(t: Ticket) {
@@ -69,14 +72,15 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     const owner = digest(raw);
     const scope = scopes.get(owner);
     if (!scope) return error(403);
-    if (!charge("attempt")) return error(429);
+    if (charge("attempt")) return error(429);
     if (path === "ticket") {
       if (!validTicketRequest(db.site, data)) return error(400);
       const row = db.find(data);
       if (!row || row.version !== data.version || !row.fixture) return error(409);
       const asset = resolve(row.fixture, data.quality);
       if (!asset) return error(404);
-      if (!charge("issue", data.quality)) return error(429);
+      const denied = charge("issue", data.quality);
+      if (denied) return error(denied);
       const expiresAt = Math.min(now + ticketLifetime, scope.expires);
       const ticket = "img_" + randomBytes(32).toString("base64url");
       tickets.set(digest(ticket), { ...data, owner, media: row.fixture, site: db.site, asset: asset.id, expires: expiresAt });
@@ -91,7 +95,8 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     tickets.delete(id);
     const asset = current(t);
     if (!asset) return error(409);
-    if (!charge("send", t.quality, asset.length)) return error(429);
+    const denied = charge("send", t.quality, asset.length);
+    if (denied) return error(denied);
     let bytes: Uint8Array;
     try { bytes = await asset.load(); } catch { return error(404); }
     cleanup();

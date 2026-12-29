@@ -38,6 +38,9 @@ if (flag === "--local") {
   }
 }
 let html = readFileSync("src/desk/chat/ui/index.html", "utf8");
+if (kitDir && process.env.PLJ_EXPANDED === "1")
+  html = html.replace('<html lang="en">', '<html lang="en" data-feed="expanded">')
+    .replace('id="expanded-guide" hidden', 'id="expanded-guide"');
 if (kitDir) html = html.replace('id="reference-kit" hidden', 'id="reference-kit"')
   .replace('id="kit-unavailable"', 'id="kit-unavailable" hidden');
 writeFileSync(out + "/index.html", html.replace("DEMO_CUTOFF", new Date(end).toISOString()));

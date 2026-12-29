@@ -8,6 +8,7 @@ type Actions = {
   draw: () => void;
   advance: () => void;
   stop: () => void;
+  onPause?: () => void;
 };
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
 
@@ -65,7 +66,10 @@ export function lookupControls(area: HTMLElement, reads: Reads, report: Report, 
   }
   if (!canResume()) return;
   if (running) {
-    button(area, "Pause investigation", () => { reads.pause(); draw(); });
+    button(area, "Pause investigation", () => {
+      if (reads.pause()) actions.onPause?.();
+      draw();
+    });
     return;
   }
   if (!report.coverage.length) return;
