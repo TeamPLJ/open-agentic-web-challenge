@@ -392,7 +392,7 @@ if (network === null || !guideNetwork) {
     document.getElementById("case-phases")!.hidden = atHome || managing || form.inert;
     fromData.hidden = atHome && !resting;
     start.textContent = resting ? "Start a new case" : "Get started";
-    start.setAttribute("aria-label", start.textContent);
+    start.setAttribute("aria-label", resting ? start.textContent : "Get started with model setup");
     manageReason.hidden = !resting;
     const writing = !!network && !ineligible && !manual && document.getElementById("suggested")!.hidden && !intake.hidden;
     document.getElementById("assistant-shell")!.hidden = resting || form.inert ||

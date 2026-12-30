@@ -5,7 +5,7 @@ import { once } from "node:events";
 import { chromium } from "playwright-core";
 import { serveDesk } from "./desk.ts";
 import { text, deskPolicy } from "./deploy-files.mjs";
-import { candidates } from "../src/desk/chat/provider-checks.ts";
+import { candidates, verifiedPresets } from "../src/desk/chat/provider-checks.ts";
 import { localModels } from "../src/site-config.ts";
 const html = text("dist/desk/index.html");
 const policy = deskPolicy(html, true);
@@ -73,13 +73,31 @@ try {
     assert.equal(await page.locator("#provider-choice option").count(),new Set(candidates.map(item => item.provider)).size + 2);
     assert.equal(await page.inputValue("#provider-choice"),"");
   };
+  await ready();
+  assert.ok(await page.isHidden(save));
+  await page.fill("#model-key","unassigned");
+  assert.equal(await page.inputValue("#provider-choice"),"");
+  await page.selectOption("#provider-choice",{label:"OpenAI"});
+  assert.equal(await page.inputValue("#model-key"),"unassigned");
+  assert.match(await page.innerText("#consent-notice"),/OpenAI.*gpt-6-luna.*Charges may apply/);
+  // Silent edits after review do not inherit the approval for the displayed values.
+  await page.evaluate(() => { document.querySelector("#model-key").value = "unseen"; });
+  await page.click(save);
+  assert.match(await page.innerText("#consent-error"), /Nothing was saved or sent/);
+  assert.ok(await page.isDisabled("#test-model"));
+  await page.selectOption("#provider-choice","custom");
+  assert.equal(await page.inputValue("#model-key"),"");
+  await page.fill("#model-key","blank-custom");
+  await page.selectOption("#provider-choice",{label:"OpenAI"});
+  assert.equal(await page.inputValue("#model-key"),"");
+  assert.equal(count(),0);
   assert.equal(candidates.length,9);
   for (const item of candidates) {
     await ready();
     const before = count();
     const local = localModels.includes(item.provider);
     const router = item.name === "OpenRouter";
-    assert.equal(await page.isVisible("#model-key"),false);
+    assert.equal(await page.isVisible("#model-key"),true);
     await page.selectOption("#provider-choice",{value:item.provider});
     if (item.model && await page.inputValue("#model-name") !== item.model) {
       await page.click("#edit-model");
@@ -96,7 +114,20 @@ try {
     assert.ok((await page.innerText("#destination")).includes(item.provider + "/chat/completions"));
     assert.equal(await page.isChecked("#provider-consent"),false);
     if (await page.isVisible("#google-use")) await page.selectOption("#google-use","eligible");
-    await page.check("#provider-consent");
+    if (verifiedPresets.includes(item)) {
+      assert.ok(await page.isHidden("#provider-consent"));
+      assert.equal(await page.innerText(save),"I agree and connect to OpenAI");
+      assert.equal(await page.getAttribute(save,"type"),"button");
+      await page.press("#model-key","Enter");
+      await page.evaluate(() => document.querySelector("#key-form").requestSubmit());
+      await page.evaluate(() => document.querySelector('[data-agent-check="key-save"]').click());
+      assert.ok(await page.isDisabled("#test-model"));
+      assert.equal(await page.inputValue("#model-key"),"test-only-credential");
+      assert.equal(count(),before);
+    } else {
+      assert.ok(await page.isVisible("#provider-consent"));
+      await page.check("#provider-consent");
+    }
     await page.click(save);
     await page.click("#connection-test > summary");
     await page.waitForSelector("#test-model:enabled");
@@ -159,7 +190,7 @@ try {
     assert.ok(await page.isDisabled("#test-model"));
   }
   await page.fill("#model-key","test-only-credential");
-  await page.check("#provider-consent");
+  assert.ok(await page.isHidden("#provider-consent"));
   await page.click(save);
   await page.click("#connection-test > summary");
   await page.waitForSelector("#test-model:enabled");
@@ -189,7 +220,7 @@ try {
   await ready();
   await page.selectOption("#provider-choice",{value:candidates[0].provider});
   await page.fill("#model-key","test-only-credential");
-  await page.check("#provider-consent");
+  assert.ok(await page.isHidden("#provider-consent"));
   await page.click(save);
   await page.click("#connection-test > summary");
   limited = true;

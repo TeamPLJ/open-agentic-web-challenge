@@ -49,7 +49,8 @@ test("one key save confirms the destination and cost, with an empty password fie
 
 test("one composer sends whole messages and keeps forms and attachments separate", () => {
   assert.doesNotMatch(page, /public chat/i);
-  assert.match(page, /data-agent-check="start">Get started/);
+  assert.match(page, /id="start-intake" type="button" aria-controls="model-settings">Get started/);
+  assert.doesNotMatch(page, /data-agent-check="start"/);
   assert.ok(page.indexOf('id="model-settings"') < page.indexOf('id="consultation"'));
   assert.ok(page.indexOf('id="consultation"') < page.indexOf('id="intake"'));
   const chat = page.slice(page.indexOf('<section id="consultation"'), page.indexOf('<section id="investigation"'));
@@ -64,7 +65,7 @@ test("one composer sends whole messages and keeps forms and attachments separate
   assert.match(chat, /role="log"[\s\S]*<form id="chat-form">[\s\S]*id="chat-message"/);
   assert.doesNotMatch(chat, /<footer\b|id="case-travel"/);
   assert.match(page, /id="withdraw-info">This clears your conversation, unsent message, key, investigation data and reports from this tab/);
-  assert.equal(page.match(/data-agent-check=/g)?.length, 5);
+  assert.equal(page.match(/data-agent-check=/g)?.length, 4);
 });
 
 test("connection consent starts unchecked and explains withdrawal without a direct entry bypass", () => {
