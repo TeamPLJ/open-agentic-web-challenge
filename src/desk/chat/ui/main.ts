@@ -303,7 +303,7 @@ if (network === null || !guideNetwork) {
       if (el === manage) protection.scrollIntoView({ block: "start" });
     });
   }
-  const guide = guidedReplies(message => receive?.(message, []), () => directQuestions);
+  const guide = guidedReplies(() => directQuestions);
   session.onReset(guide.clearDrafts);
   document.getElementById("fix-eligibility")!.onclick = () => {
     guide.openDevice(intake.querySelector<HTMLSelectElement>('[name="subject"]')?.value === "OTHER" ? "subject" : "region");
@@ -392,7 +392,7 @@ if (network === null || !guideNetwork) {
     document.getElementById("case-phases")!.hidden = atHome || managing || form.inert;
     fromData.hidden = atHome && !resting;
     start.textContent = resting ? "Start a new case" : "Get started";
-    start.setAttribute("aria-label", start.textContent);
+    start.setAttribute("aria-label", resting ? start.textContent : "Get started with model setup");
     manageReason.hidden = !resting;
     const writing = !!network && !ineligible && !manual && document.getElementById("suggested")!.hidden && !intake.hidden;
     document.getElementById("assistant-shell")!.hidden = resting || form.inert ||

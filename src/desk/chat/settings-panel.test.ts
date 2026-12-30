@@ -120,7 +120,7 @@ test("113 automatic step calls are disclosed before consent, except for a test-o
 
 test("a draft survives refusal and setup, then only Send starts a call", async t => {
   const { field, consent, fetch, saveAgreed, input, key, form, send } = screen(t);
-  field('[data-agent-check="start"]').dispatchEvent(new Event("click"));
+  field("#start-intake").dispatchEvent(new Event("click"));
   assert.equal(input.focused, true);
   input.enter("My draft");
   await send.submit();

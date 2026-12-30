@@ -26,7 +26,7 @@
       <p>Your AI can help you find your photos on Weave and Frame and prepare reports for your review. You don’t need a link to start.</p>
       <strong class="assurance">Your photos stay on this device for comparison. You approve each report before it’s sent.</strong>
       <p id="parked-note" role="status" hidden></p>
-      <div id="start-slot"><button type="button" id="resume-case" hidden>Return to case</button><button id="start-intake" type="button" data-agent-check="start">Get started</button></div>
+      <div id="start-slot"><button type="button" id="resume-case" hidden>Return to case</button><button id="start-intake" type="button" aria-controls="model-settings">Get started</button></div>
       <a class="story-link" href="how-it-works.html" target="_blank" rel="noopener noreferrer">See how it works <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
     </div>
 
@@ -177,6 +177,7 @@
             </select>
             <p id="google-limit" role="status"></p>
           </div>
+          </div>
           <label for="model-key">API key</label>
           <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice key-error" autocomplete="off" required>
           <p id="key-error" role="alert" hidden></p>
@@ -184,10 +185,11 @@
             <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab.</p>
             <p id="billing">Your provider may charge your account and keep records. Saving sends nothing.</p>
           </div>
+          <div id="setup-confirm" hidden>
           <p id="change-notice" hidden>Using a different model, destination or key ends existing permissions. Enter your key and agree again to continue.</p>
           <div id="consent-field">
             <p id="consent-notice">Choose a provider and model to see who receives your messages.</p>
-            <label><input id="provider-consent" type="checkbox" autocomplete="off" aria-describedby="consent-notice consent-stop consent-error" disabled> I agree to share the information described above with <bdi id="consent-target">this provider</bdi>.</label>
+            <label id="consent-check"><input id="provider-consent" type="checkbox" autocomplete="off" aria-describedby="consent-notice consent-stop consent-error" disabled> I agree to share the information described above with <bdi id="consent-target">this provider</bdi>.</label>
             <p id="consent-stop">To stop sharing with your AI, choose Disconnect AI in Settings. This also ends site permissions. Earlier messages cannot be recalled. You can leave without connecting.</p>
             <p id="consent-error" role="alert" hidden></p>
             <p id="consent-status" role="status"></p>

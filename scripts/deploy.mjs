@@ -1,6 +1,6 @@
 // --check never authorizes a remote read or write. Always assemble in a new
 // directory. Neither an old build.json nor a caller-supplied bundle is input.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync,
   renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, dirname, resolve } from "node:path";
@@ -14,7 +14,7 @@ import { installNotices } from "./deploy-notices.mjs";
 import { checkWorker } from "./check-worker.mjs";
 import { names, publicFiles } from "./sites.ts";
 import { configuration, headers, inventoryRelease, text } from "./deploy-files.mjs";
-import { authorize, checkRecord, options, parseEnd, publishEnvironment, rehearseRecovery, rollout, verifySource } from "./deploy-guard.mjs";
+import { authorize, checkRecord, options, parseEnd, publication, publishEnvironment, rehearseRecovery, requireAbsent, rollout, verifySource } from "./deploy-guard.mjs";
 
 const git = (...args) => execFileSync("git", args, {encoding:"utf8"}).trim();
 const node = (...args) => execFileSync(process.execPath, args, {stdio:"inherit"});
@@ -150,12 +150,19 @@ async function check() {
   console.log("Checked", build.mode, root, commit, "No upload during checks.");
   if (!publish) return;
 
-  rollout(record.recovery, () => {
+  const target = {cwd:scratch,env:publishEnvironment(env,process.env,record.accountId)};
+  const confirmAbsent = name => requireAbsent(record.accountId,name,spawnSync(process.execPath,
+    [wrangler,"deployments","list","--config",resolve(configs[name]),"--json"],
+    {...target,encoding:"utf8",timeout:30000}));
+  if (record.recovery.kind === "first") authorize(process.env,candidate,git,build.artifact,record);
+  const prepare = publication(record.recovery,confirmAbsent);
+  rollout(record.recovery, name => {
     authorize(process.env,candidate,git,build.artifact,record);
     stable();
+    if (record.recovery.kind === "first") confirmAbsent(name);
   }, name => {
-    execFileSync(process.execPath,[wrangler,"deploy","--config",resolve(configs[name])],
-      {cwd:scratch,env:publishEnvironment(env,process.env,record.accountId),stdio:"inherit"});
+    const {args,io} = prepare(name,configs[name]);
+    execFileSync(process.execPath,[wrangler,...args],{...target,...io});
   }, actions => {
     console.error("PUBLICATION STOPPED. Verify actual versions before manual recovery (scripts/B09.md).",actions);
   });

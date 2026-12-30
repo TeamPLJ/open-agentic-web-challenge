@@ -258,7 +258,7 @@ export async function checkConsultation(context, sites) {
     assert.equal(await page.isVisible("#provider-choice"),true);
     assert.equal(await page.inputValue("#provider-choice"),"");
     assert.equal(await page.inputValue("#model-key"),"");
-    assert.equal(await page.isVisible("#model-key"),false);
+    assert.equal(await page.isVisible("#model-key"),true);
     await page.click("#back-home");
     await page.click("#leave-case");
     await page.click("#manage-protection");
@@ -310,7 +310,7 @@ export async function checkLuna(context, sites) {
       await page.goto(sites.DESK.origin);
       await page.waitForSelector("main:not([inert])");
       await page.click("#start-intake");
-      assert.equal(await page.isVisible("#model-key"),false);
+      assert.equal(await page.isVisible("#model-key"),true);
       if (first) {
         await page.selectOption("#provider-choice","custom");
         await page.fill("#model-key","preselection-key");
@@ -320,7 +320,8 @@ export async function checkLuna(context, sites) {
       await page.fill("#model-key",key);
       assert.equal(await page.inputValue("#model-key"),key);
       assert.ok((await page.innerText("#destination")).includes(endpoint));
-      await page.check("#provider-consent");
+      assert.ok(await page.isHidden("#provider-consent"));
+      assert.equal(await page.innerText('[data-agent-check="key-save"]'),"I agree and connect to OpenAI");
       await page.click('[data-agent-check="key-save"]');
       await page.waitForSelector("#chat-message");
       assert.equal(await page.inputValue("#model-key"),"");

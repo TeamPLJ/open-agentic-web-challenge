@@ -2,7 +2,7 @@ import { isLocal, probeOnly, router } from "../../../runtime/router/model-profil
 import { deskDestination } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
 import { modelHints } from "./error-panel.ts";
-import { providerPolicy, policyDate, dataScope, candidates, type ProviderPreset } from "../provider-checks.ts";
+import { providerPolicy, policyDate, dataScope, candidates, verifiedPresets, type ProviderPreset } from "../provider-checks.ts";
 import { element, type Panel } from "./panel.ts";
 
 export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[] = candidates): Panel {
@@ -58,7 +58,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
 
     const connected = () => !!session.view().model?.ready && !session.pendingChange();
     // What the current connection uses. An unsaved edit never changes this.
-    let linked: (NonNullable<ReturnType<ByokChat["inspect"]>> & {host:string; selection:string; qualification:string}) | undefined;
+    let linked: (NonNullable<ReturnType<ByokChat["inspect"]>> & {host:string; selection:string; qualification:string; byCheckbox:boolean}) | undefined;
     let comparing=false;
     let reconnectFrom: typeof linked;
     const sameRecipient = (next: typeof preview) => !!reconnectFrom && !!next &&
@@ -71,7 +71,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     let beforeEdit = "";
     function presentModel(preset?: ProviderPreset, open = false) {
       const custom = choice.value === "custom";
-      element("#setup-fields").hidden=!choice.value;
+      element("#setup-fields").hidden = element("#setup-confirm").hidden = !choice.value;
       editing = open && !!preset?.model;
       element("#custom-address").hidden = !custom;
       idLine.hidden = !preset?.model || editing;
@@ -131,9 +131,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     // It lives only here and is never restored for another connection.
     let agreed: string | undefined;
     let sameKey: (() => boolean) | undefined;
+    let firstChoice = true;
+    let direct: (() => boolean) | undefined;
     let switched = false;
     const scope = () => JSON.stringify([choice.value, origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
     function clearConsent() {
+      direct = undefined;
       agreed = sameKey = undefined;
       consent.checked = false;
     }
@@ -143,7 +146,22 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       consentError.textContent = message;
     }
     function describeConsent() {
-      consent.disabled = !preview || !eligible();
+      // A verified direct preset can ask for consent on the button itself.
+      // Changes, custom routes and providers with extra conditions keep the checkbox.
+      const simple = !linked && !comparing && !reconnectFrom && origin === "PRESET" &&
+        choice.value === provider.value && conditions.hidden && field.hidden &&
+        verifiedPresets.some(p => p.provider === choice.value && p.model === name.value &&
+          !isLocal(p.provider) && !probeOnly(p.provider + "/chat/completions"));
+      element("#consent-check").hidden = simple;
+      consent.disabled = simple || !preview || !eligible();
+      button.type = simple ? "button" : "submit";
+      button.setAttribute("aria-describedby", simple ? "destination billing consent-notice consent-stop" : "destination billing");
+      if (simple) {
+        const shown = scope();
+        const entered = key.value;
+        direct = () => scope() === shown && entered === key.value;
+        button.textContent = "I agree and connect to " + labels.get(choice.value);
+      }
       element("#google-limit").textContent=eligible() ? "" :
         "Gemini is unavailable until you meet the developer, age, region and billing requirements. You can choose another provider.";
       if (!preview) {
@@ -187,7 +205,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       preview=saved;
       layout();
       clearConsent();
-      consent.checked=true;
+      consent.checked = saved.byCheckbox;
       describeConsent();
       showConsentError();
       keyError();
@@ -296,7 +314,10 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
 
     choice.addEventListener("change", () => {
       const preset = firstByURL.get(choice.value);
-      key.value = "";
+      // Only the first choice can claim an unassigned key. Switching providers,
+      // including from a blank custom address, always discards the old value.
+      if (!firstChoice || linked || !preset || !verifiedPresets.includes(preset)) key.value = "";
+      firstChoice = false;
       recipient.value = "";
       provider.value = preset?.provider ?? "";
       name.value = preset?.model ?? "";
@@ -306,6 +327,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       review();
     });
     provider.addEventListener("input", event => {
+      firstChoice = false;
       choice.value = "custom";
       presentModel();
       if (provider.value !== originalAddress) key.value = recipient.value = "";
@@ -331,6 +353,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       button.disabled = form.inert = switched = false;
       comparing=false;
       choice.value = "";
+      firstChoice = true;
       presentModel();
       element("#change-notice").hidden = true;
 
@@ -354,7 +377,15 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       element("#policy-sources").replaceChildren();
     });
 
-    form.addEventListener("submit", async event => {
+    // Enter in the password field and programmatic form submission never signal consent.
+    button.addEventListener("click", event => {
+      if (button.type === "button" && event.isTrusted) void save(event, true);
+    });
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (button.type !== "button") void save(event, false);
+    });
+    async function save(event: Event, explicit: boolean) {
       event.preventDefault();
       if (button.disabled || !choice.value || (linked && !comparing)) return;
       const local = isLocal(provider.value.trim());
@@ -381,8 +412,13 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
         googleUse.focus();
         return;
       }
-      if (!consent.checked || agreed !== scope() || !sameKey?.()) {
+      if (explicit ? !direct?.() : !consent.checked || agreed !== scope() || !sameKey?.()) {
         clearConsent();
+        if (explicit) {
+          review();
+          showConsentError("Settings changed. Review them again. Nothing was saved or sent.");
+          return;
+        }
         showConsentError("Select the checkbox to connect. Nothing was saved or sent.");
         consent.focus();
         return;
@@ -396,14 +432,14 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       const composer = reconnectFrom ? element<HTMLTextAreaElement>('[data-testid="chat-input"]') : undefined;
       const draft = composer?.value;
       const same = sameRecipient(preview);
-      const accepted = agreed;
-      const next={...preview,host:new URL(preview.destination).host,selection:choice.value,qualification:googleUse.value};
+      const accepted = explicit ? scope() : agreed;
+      const next={...preview,host:new URL(preview.destination).host,selection:choice.value,qualification:googleUse.value,byCheckbox:!explicit};
       const committed=chat.review(preview.provider,preview.model,preview.origin,key.value,preview.recipient);
       const credential = key.value;
       key.value = "";
-      sameKey = undefined;
+      direct = sameKey = undefined;
       const saving = committed && chat.saveAgreed(committed, credential,
-        () => started === revision && accepted === scope() && consent.checked && key.value === "");
+        () => started === revision && accepted === scope() && (explicit || consent.checked) && key.value === "");
       preview = undefined;
       redraw();
       const saved = await saving;
@@ -426,7 +462,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
         showConsentError("Settings were not saved. Check the destination, key and permissions before trying again.");
       }
       redraw();
-    });
+    }
 
     cancel.addEventListener("click", () => {
       if (!testing) return;

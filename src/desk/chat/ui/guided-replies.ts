@@ -41,7 +41,7 @@ export function scopeEdits(sites: readonly Pick<HTMLInputElement,"name"|"disable
   return edits;
 }
 
-export function guidedReplies(addClue: (message: string) => void, directQuestions: () => boolean) {
+export function guidedReplies(directQuestions: () => boolean) {
   const questionsForAI = new WeakMap<Event, Turn>();
   const main = element("main");
   const intake = element<HTMLFormElement>("#intake");
@@ -647,7 +647,7 @@ export function guidedReplies(addClue: (message: string) => void, directQuestion
             // Keep the local controls available. The failed model request
             // supplies neither the question nor an action.
             missingQuestion=!!next.notice;
-            renderChoices(next, fallback,missingQuestion ? new Set(["Not now"]) : undefined);
+            renderChoices(next,missingQuestion ? new Set(["Not now"]) : undefined);
             return;
           }
           if (next.available) {
@@ -681,9 +681,9 @@ export function guidedReplies(addClue: (message: string) => void, directQuestion
     if(next.notice) displayed+=" "+next.notice;
     question.textContent = limitation ? limitation+" "+displayed : displayed;
     if (step==="matches" && wantsPlan && !deferPlanning) clearBreakdown=showBreakdown(question,log);
-    renderChoices(next, displayed, offered);
+    renderChoices(next, offered);
     if (refocusPause) choices.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
-    function renderChoices(next:Task, displayed:string, visibleActions?:Set<string>) {
+    function renderChoices(next:Task, visibleActions?:Set<string>) {
       const buttons = Array.from((next.choices ?? []).entries());
       const destinations = new Map<number, HTMLElement>();
       if (next.sites) {

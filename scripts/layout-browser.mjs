@@ -106,7 +106,8 @@ async function checkDesk(page) {
 
   await enter('#start-intake')
   assert.equal(await page.inputValue('#provider-choice'), '')
-  assert.ok(await page.isHidden('#model-key'))
+  assert.ok(await page.isVisible('#model-key'))
+  assert.ok(await page.isHidden('[data-agent-check="key-save"]'))
   await page.selectOption('#provider-choice', 'custom')
   await page.locator('#setup[open] #model-name').waitFor()
   await enter('details.help > summary')

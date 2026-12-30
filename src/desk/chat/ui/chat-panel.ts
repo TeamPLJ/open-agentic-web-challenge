@@ -14,7 +14,7 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
     const input = element<HTMLTextAreaElement>('[data-testid="chat-input"]');
     const button = element<HTMLButtonElement>('[data-testid="chat-run"]');
     const log = element('[data-testid="chat-reply"]');
-    element('[data-agent-check="start"]').addEventListener("click", () => input.focus());
+    element("#start-intake").addEventListener("click", () => input.focus());
 
     if (network && !network.preview) connectPlanner(form, session, network);
     let connection = 0;
