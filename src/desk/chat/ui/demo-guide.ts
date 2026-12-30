@@ -63,7 +63,10 @@ export function installGuide() {
   element("#guide-close").onclick = () => guide.close();
   guide.addEventListener("close", () => {
     visit++;
-    if (!guide.open && open.checkVisibility()) open.focus({preventScroll:true});
+    // The browser normally restores focus before dispatching close. Do not
+    // take it back if the visitor has already moved to another control.
+    if (!guide.open && document.activeElement === document.body && open.checkVisibility())
+      open.focus({preventScroll:true});
   });
   open.onclick = () => {
     if (open.hidden || guide.open) return;
