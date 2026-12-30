@@ -70,7 +70,8 @@ try {
     await page.goto(base);
     await page.waitForSelector("main:not([inert])");
     if (!await page.isVisible("#provider-choice")) await page.click("#setup > summary");
-    assert.equal(await page.locator("#provider-choice option").count(),10);
+    assert.equal(await page.locator("#provider-choice option").count(),new Set(candidates.map(item => item.provider)).size + 2);
+    assert.equal(await page.inputValue("#provider-choice"),"");
   };
   assert.equal(candidates.length,9);
   for (const item of candidates) {
@@ -78,9 +79,13 @@ try {
     const before = count();
     const local = localModels.includes(item.provider);
     const router = item.name === "OpenRouter";
-    await page.fill("#model-key","key-first-fixture");
-    await page.selectOption("#provider-choice",{label:item.name});
-    assert.equal(await page.inputValue("#model-key"),local || router ? "" : "key-first-fixture");
+    assert.equal(await page.isVisible("#model-key"),false);
+    await page.selectOption("#provider-choice",{value:item.provider});
+    if (item.model && await page.inputValue("#model-name") !== item.model) {
+      await page.click("#edit-model");
+      await page.fill("#model-name",item.model);
+    }
+    assert.equal(await page.inputValue("#model-key"),"");
     assert.ok((await page.innerText("#provider-note")).trim());
     assert.equal(await page.inputValue("#model-provider"),item.provider);
     assert.equal(await page.inputValue("#model-name"),item.model);
@@ -89,7 +94,11 @@ try {
     if (router) await page.fill("#model-recipient","openai");
     if (!local) await page.fill("#model-key","test-only-credential");
     assert.ok((await page.innerText("#destination")).includes(item.provider + "/chat/completions"));
+    assert.equal(await page.isChecked("#provider-consent"),false);
+    if (await page.isVisible("#google-use")) await page.selectOption("#google-use","eligible");
+    await page.check("#provider-consent");
     await page.click(save);
+    await page.click("#connection-test > summary");
     await page.waitForSelector("#test-model:enabled");
     assert.equal(count(),before);
     assert.ok((await page.innerText("#test-target")).includes(item.provider + "/chat/completions"));
@@ -111,20 +120,30 @@ try {
       assert.match(await page.innerText("#model-status"),/test only/);
       continue;
     }
+    // Only the entire explicit submission goes to Intake. No input event sends it.
+    await page.fill("#chat-message", "private fixture text");
+
+    assert.equal(count(), before + 1);
+    assert.equal(await page.inputValue("#chat-message"), "private fixture text");
+    assert.ok(await page.isVisible("#chat-message"));
     for (const [input,hint] of [["short","cut the answer short"], ["refusal","declined"], ["privacy?",""]]) {
       await page.fill("#chat-message",input);
+      await page.locator("#chat-message").selectText();
       await page.click('[data-testid="chat-run"]');
       await page.waitForSelector('[data-testid="chat-run"]:enabled');
       if (hint) {
-        assert.ok((await error.innerText()).includes(hint));
-        assert.equal(await log.innerText(),"");
-        assert.equal(await page.inputValue("#chat-message"),input);
+        assert.ok((await log.innerText()).includes(hint),await log.innerText());
+        assert.equal(await error.innerText(),"");
+        assert.equal(await log.locator("[data-failed]").count(),1);
+        assert.ok(!(await log.innerText()).includes("private fixture text"));
       } else {
         assert.equal(await error.innerText(),"");
         assert.match(await log.innerText(),/Fictional reply/);
       }
     }
     assert.equal(count(),before + 4);
+    await page.click("#data-link");
+    await page.click("#data-withdraw");
     await page.click("#end-session");
     assert.equal(await log.innerText(),"");
     assert.ok(await page.isDisabled("#test-model"));
@@ -132,7 +151,7 @@ try {
   console.log("PASS",candidates.length,"model options ·",count(),"connection / chat checks ·",
     loopback ? "loopback CORS verified" : "loopback busy, intercepted");
   await ready();
-  await page.selectOption("#provider-choice",{label:candidates[0].name});
+  await page.selectOption("#provider-choice",{value:candidates[0].provider});
   for (const [value,hint] of [["   ",/Spaces alone/],["two words",/spaces inside/]]) {
     await page.fill("#model-key",value);
     await page.click(save);
@@ -140,7 +159,9 @@ try {
     assert.ok(await page.isDisabled("#test-model"));
   }
   await page.fill("#model-key","test-only-credential");
+  await page.check("#provider-consent");
   await page.click(save);
+  await page.click("#connection-test > summary");
   await page.waitForSelector("#test-model:enabled");
   const before = count();
   let release;
@@ -154,20 +175,23 @@ try {
   assert.match(await page.innerText("#test-result"),/cancelled/);
   assert.equal(count(),before + 1);
   await page.click("#setup > summary");
+  await page.click("#change-provider");
   await page.fill("#model-key","discard-before-switch");
   await page.selectOption("#provider-choice",{label:"Ollama · Local"});
   assert.equal(await page.inputValue("#model-key"),"");
-  assert.ok(await page.isDisabled("#test-model"));
+  assert.ok(!await page.isVisible("#test-model"));
   assert.equal(await page.textContent("#test-result"),"");
-  await page.selectOption("#provider-choice",{value:""});
+  await page.selectOption("#provider-choice","custom");
   await page.fill("#model-provider","https://model.example/v1");
   await page.fill("#model-name","custom");
   assert.match(await page.innerText("#destination"),/model\.example\/v1\/chat\/completions/);
   assert.equal(count(),before + 1);
   await ready();
-  await page.selectOption("#provider-choice",{label:candidates[0].name});
+  await page.selectOption("#provider-choice",{value:candidates[0].provider});
   await page.fill("#model-key","test-only-credential");
+  await page.check("#provider-consent");
   await page.click(save);
+  await page.click("#connection-test > summary");
   limited = true;
   const prior = count();
   await page.click("#test-model");

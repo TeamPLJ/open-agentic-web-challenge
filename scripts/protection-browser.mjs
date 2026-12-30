@@ -1,3 +1,5 @@
+import { panelFixture, openPanel, reviewPanel } from "./fixture-connect.mjs";
+import { fixtureDecision } from "./fixture-decision.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
@@ -33,13 +35,93 @@ const referenceDevice = allowed => `
 
 // Both suites exercise the shipped single-post lookup. Install the guard before
 // opening any page so it covers the login and lookup popups as well.
-export async function withLookupCase(browser, sites, run, main) {
+export async function withLookupCase(browser, sites, run, main, personId) {
   const desk = sites.DESK.origin, origin = sites.SOCIAL.origin;
   assert.match(desk, /^https:\/\/desk\.test:\d+$/);
   assert.match(origin, /^https:\/\/weave\.test:\d+$/);
   const endpoint = "https://api.openai.com/v1/chat/completions";
   const key = "fixture-only-lookup";
   const bodies = [], issues = [], writes = [], reads = [], models = [], visits = [];
+  // Only the published system prompts can contain the full vocabulary of
+  // harms. Match the entire request for each operation, including user data.
+  const { tools:roles, metadata } = JSON.parse(readFileSync("src/runtime/public/site/desk/desk.network.json","utf8"));
+  const role = name => roles.find(tool => tool.name === name).instructions;
+  const social = JSON.parse(readFileSync("src/platform/social-agent/social.network.json","utf8")).tools[0];
+  const suffix = "\nReturn a single JSON value only. Never submit or authorize anything.";
+  const preparations = [];
+  function decide(req) {
+    const { messages } = req.postDataJSON();
+    const data = JSON.parse(messages[1].content);
+    function expect(system, input) {
+      assert.equal(req.postData(), JSON.stringify({ model:"gpt-6-luna", messages:[
+        { role:"system", content:system }, { role:"user", content:JSON.stringify(input) }
+      ] }));
+    }
+    const planner = operation => role("Planner") + "\nOperation: " + operation + suffix;
+    if (personId && (data.available || data.step)) {
+      const { procedures } = metadata;
+      const labels = {
+        unauthorized:["Yes","No","Not now"], subject:["Yes","No"], region:["Yes","No"], intimate:["Yes","No","Unsure"],
+        issue:["Intimate images shared without permission","Altered or synthetic images","Impersonation"],
+        sites:["Weave","Frame","Both sites","No public search"], identity:["Not now"],
+        method:["No photo","Face photos","A shared copy","Face and copy"],
+        connect:["Connect Weave"], matches:["View investigation"]
+      };
+      const prompt = role("Planner")+"\nThis is a verified stage update, not a user message. Return only JSON. ";
+      const sites = data.sites.length ? ["Weave"] : [];
+      const method = "none";
+      if (data.available) {
+        const available = data.available;
+        assert.ok(available.length >= 2 && new Set(available).size === available.length);
+        assert.ok(available.every(k=>["issue","subject","region","intimate","identity","sites","method"].includes(k)));
+        const ruleFor = k => k === "identity" && personId === "1074" && data.choices.identity?.length === 3 ? "unauthorized" : k;
+        const choices = Object.fromEntries(available.map(k=>[k,labels[ruleFor(k)]]));
+        expect(prompt+"Choose one missing question from available. "+
+          available.map(id=>id+": "+procedures[ruleFor(id)]).join(" ")+" Keys: question, actions, reply.",
+          {available,choices,sites,method});
+        return {question:available[0], actions:choices[available[0]], reply:"What applies to you?"};
+      }
+      const step = data.step;
+      assert.ok(Object.hasOwn(labels,step));
+      const choices=labels[step];
+      const rule = prompt+"Question ID: "+step+". "+procedures[step];
+      if (step === "matches") {
+        const fields = ["checked","possible","held"];
+        expect(rule+" Keys: question, actions, fields. Count keys: "+JSON.stringify(fields),
+          {step,choices,sites,method,result:{checked:1,possible:0,held:0,representativeOnly:false}});
+        return {question:step,actions:choices,fields};
+      }
+      expect(rule+" Keys: question, actions, reply.", {step,choices,sites,method});
+      return {question:step,actions:choices,reply:"Which option would you like?"};
+    }
+    if (data.choices) {
+      const { clueRef } = data.choices[0];
+      assert.match(clueRef, /^[0-9a-f-]{36}$/);
+      expect(planner("chooseClue"), {choices:[{delegate:origin+"/SOCIAL",clue:"URL",clueRef}],history:[]});
+    } else if (data.target) {
+      const postId = personId ?? data.target.postId;
+      assert.match(postId, /^\d+$/);
+      expect(planner("partnerRead. Only get_post_public is available. For unsupported actions return null."),
+        {instructions:social.instructions, target:{service:"PHOTO",postId}});
+      models.push(fixtureDecision(data));
+    } else if (data.status) {
+      expect(planner("assessReads"), {status:"MATCH",count:1,history:[{site:"SOCIAL",status:"MATCH",count:1}]});
+    } else if (data.task === "bio review") {
+      assert.equal(personId,"1074");
+      expect(role("Normalizer")+suffix, {task:"bio review",profile:"official account of [identity]."});
+      preparations.push("bio");
+      return {selfClaim:true};
+    } else {
+      assert.ok(["1074","1080","1082","1083"].includes(personId));
+      const fake = personId === "1074";
+      const category = fake ? "IMPERSONATION" : "SYNTHETIC", formId = fake ? "I2" : "I1";
+      expect(role("Drafter"), {service:"PHOTO",options:{[category]:formId},
+        confirmedEvidence:[fake ? "OTHER_OPERATOR" : "ALTERATION"]});
+      preparations.push(formId);
+      return {category,formId,request:"Please review this post."};
+    }
+    return fixtureDecision(data);
+  }
   const context = await browser.newContext({ serviceWorkers: "block" });
   context.setDefaultTimeout(12000);
   context.on("page", tab => tab.on("pageerror", e => issues.push(e.name)));
@@ -50,13 +132,16 @@ export async function withLookupCase(browser, sites, run, main) {
       if (req.url() === endpoint) {
         const cors = { "access-control-allow-origin": desk, "access-control-allow-headers": "authorization,content-type" };
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
-        const body = req.postDataJSON();
-        if (req.method() !== "POST" || headers.authorization !== "Bearer " + key ||
-            headers.cookie || headers.referer || body.model !== "gpt-6-luna" ||
-            /registration|receiptId|requestId|SYNTHETIC|IMPERSONATION|NCII|caseId|fixture-only-lookup|@riley.daily|endorsement/.test(JSON.stringify(body)))
+        let allowedRead;
+        try {
+          assert.equal(req.method(),"POST");
+          assert.equal(headers.authorization,"Bearer " + key);
+          assert.ok(!headers.cookie && !headers.referer);
+          allowedRead = decide(req);
+        } catch {
           issues.push("unexpected model data");
-        const { allowedRead } = JSON.parse(body.messages.at(-1).content);
-        models.push(allowedRead);
+          return route.abort();
+        }
         const message = { role: "assistant", content: JSON.stringify(allowedRead ?? null) };
         return route.fulfill({ headers: cors, json: { choices: [{ message, finish_reason: "stop" }] } });
       }
@@ -65,17 +150,33 @@ export async function withLookupCase(browser, sites, run, main) {
         issues.push("unexpected destination or credential");
         return route.abort();
       }
-      if (main && req.url() === desk + "/desk/chat/ui/main.js")
-        return route.fulfill({ contentType: "application/javascript", body: main });
+      if (req.url() === desk + "/desk/chat/ui/main.js")
+        return route.fulfill({ contentType: "application/javascript", body: panelFixture(main || readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"), {keepThread:!!personId}) });
       if (url.origin === origin) visits.push(url.pathname);
       if (req.method() === "POST" && url.pathname === "/mcp") {
         const rpc = req.postDataJSON();
         if (rpc.method === "tools/call") reads.push(rpc.params);
       }
+      if (req.method() === "POST" && url.pathname.startsWith("/case-report/")) {
+        const op = url.pathname.split("/").at(-1);
+        const target = {service:"PHOTO",postId:personId,version:1};
+        const valid = op === "close" ? req.postData() === "{}" :
+          personId && personId !== "1053" && (op === "number" || op === "preview") &&
+          req.postData() === JSON.stringify(target);
+        if (req.url() !== origin + "/case-report/" + op || headers.origin !== desk || !headers["x-case-link"] ||
+            headers.cookie || headers.referer || !valid) {
+          issues.push("unapproved report operation");
+          return route.abort();
+        }
+        if (op === "number") {
+          writes.push("report-number");
+          bodies.push(req.postDataJSON());
+        }
+      }
       if (req.method() === "POST" && /^\/private\/work\/(hash|protect|report|report-number|cancel)$/.test(url.pathname)) {
         writes.push(url.pathname.split("/").at(-1));
         bodies.push(req.postDataJSON());
-        if (writes.at(-1) === "report") {
+        if (writes.at(-1) === "report" || personId) {
           issues.push("unapproved report");
           return route.abort();
         }
@@ -86,12 +187,14 @@ export async function withLookupCase(browser, sites, run, main) {
     const click = name => page.getByRole("button", { name, exact: true }).click();
     await page.goto(desk);
     await page.waitForSelector("main:not([inert])");
-    await click("New case");
-    await page.selectOption("#provider-choice", { label: "OpenAI · GPT-6 Luna" });
+    await page.click("#start-intake");
+    await page.selectOption("#provider-choice", { label: "OpenAI" });
     await page.fill("#model-key", key);
+    assert.equal(await page.isChecked("#provider-consent"), false);
+    await page.check("#provider-consent");
     await page.click('[data-agent-check="key-save"]');
     await page.waitForSelector("#chat-message");
-    await page.click("#private-entry");
+    await openPanel(page);
     await page.selectOption("[name=subject]", "SELF_ADULT");
     await page.selectOption("[name=region]", "US");
     function checkLookup(id) {
@@ -100,7 +203,7 @@ export async function withLookupCase(browser, sites, run, main) {
       assert.deepEqual(reads.map(p => [p.name, p.arguments]), id ? [["get_post_public", args]] : []);
     }
     checkLookup();
-    await run({ page, click, origin, visits, writes, bodies, checkLookup });
+    await run({ page, click, origin, visits, writes, bodies, checkLookup, preparations });
   } finally {
     await context.close();
   }
@@ -119,8 +222,9 @@ export async function checkProtection(browser, sites, ids = ["20", "23"]) {
       await page.check("[value=NCII]");
       await page.check("[value=SYNTHETIC]");
       await page.selectOption("[name=intimate]", "yes");
-      await click("Review investigation");
+      await reviewPanel(page);
       const requests = page.locator("#references");
+      await requests.locator("details > summary").first().click();
       const protection = page.locator("#protection");
       async function connect(panel, label) {
         const popup = page.waitForEvent("popup");
@@ -173,6 +277,9 @@ export async function checkProtection(browser, sites, ids = ["20", "23"]) {
         await viewer.waitForURL("**/#post/PHOTO/" + id);
       }
       await role("VIEWER");
+      // Leaving the connection page does not itself end a verified grant.
+      const disconnect = protection.getByRole("button",{name:"Disconnect Weave",exact:true});
+      if (await disconnect.isVisible()) await disconnect.click();
       const tab = await connect(protection, "Reconnect Weave");
       await click("Choose on Weave (" + origin + ")");
       await tab.locator("#modal details summary").click();

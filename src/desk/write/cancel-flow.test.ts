@@ -311,3 +311,16 @@ test("a real registry receives the three approved fields and only closes the sel
   assert.deepEqual(db.status("U1", "QP1"), { ...one.reply, enabled: false });
   assert.deepEqual(db.status("U1", "QP2"), two.reply);
 });
+
+test("extending exhausted cancellations neither sends nor renews a spent approval", async () => {
+  const { flow, prepare, input, sent } = setup();
+  const first = prepare();
+  assert.equal((await flow.approve(first)).state, "SENT");
+  assert.equal(flow.prepare(input, true), undefined);
+  const offer = flow.allowance.extension()!;
+  assert.ok(offer.approve());
+  assert.equal(offer.approve(), false);
+  assert.deepEqual(await flow.approve(first), stopped);
+  assert.equal(flow.allowance.remaining(), 1);
+  assert.equal(sent.length, 1);
+});

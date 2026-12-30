@@ -1,4 +1,4 @@
-import type { ChatRule } from "../types.ts";
+import type { ChatRule } from "./contract.ts";
 import { STOP } from "./stop.ts";
 
 const WITH_CODE = ["REJECTED", "VERIFY_ACCOUNT", "RETRY_CHECK"];

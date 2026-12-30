@@ -1,3 +1,4 @@
+import { showAllowance, siteResume } from "./allowance-controls.ts";
 import { connectionControl } from "./connection-control.ts";
 import { readReceipt, type Entry } from "../../card/entry.ts";
 import { updateCard } from "../../card/update-card.ts";
@@ -55,6 +56,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   let sequence = 0;
   const flow = cancelFlow({ usage, resetSignal, remaining: 12, restored: false,
     changed(row) {
+      drawLimits();
       if (!summary || !row.space || !row.version) return;
       const { site, target, account } = row.attempt;
       if (site !== "SOCIAL" && site !== "VIDEO") return;
@@ -68,6 +70,22 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       summary.refresh();
     },
     reserve: (...args) => reserve?.(...args) ?? Promise.resolve(undefined) });
+  const limits = document.createElement("div");
+  function drawLimits() {
+    limits.replaceChildren();
+    if (!selectedSite) {
+      for (const site of ["SOCIAL", "VIDEO"] as const) siteResume(limits, usage.sites, site, drawLimits);
+      return;
+    }
+    const site = selectedSite;
+    if (!usage.sites.allows(site)) return siteResume(limits, usage.sites, site, drawLimits);
+    const active = () => selectedSite === site && usage.sites.allows(site);
+    showAllowance(limits, "Status checks", usage.checks, drawLimits, active);
+    showAllowance(limits, "Cancellation requests", flow.allowance, drawLimits, active);
+  }
+  drawLimits();
+  const unsubscribeStatus = usage.onStatusChange(drawLimits);
+  const unsubscribeSites = usage.sites.subscribe(drawLimits);
   const area = document.createElement("article");
   area.setAttribute("aria-live", "polite");
   const show = (message: string, ...controls: HTMLElement[]) => area.replaceChildren(note(message), ...controls);
@@ -79,6 +97,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     selection?.abort();
     selection = undefined;
     selectedSite = undefined;
+    drawLimits();
     reserve = undefined;
     flow.withdraw();
     show("Select a registration again. Previous permissions have ended.");
@@ -89,7 +108,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const target = peer?.(site);
     const login = sessions.get(site);
     const origin = siteOrigin(site);
-    if (!peer || !target || target.closed || !login || login.origin !== origin || login.site !== site ||
+    if (!peer || !target || !("focus" in target) || target.closed || !login || login.origin !== origin || login.site !== site ||
         !Number.isSafeInteger(login.expires) || Date.now() >= login.expires) {
       const open = runtime?.openPeer;
       return show("Sign in to the demo site as a viewer. Choose the site again after connecting.",
@@ -99,6 +118,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
     const { account, session, space } = saved;
     const resetAtStart = resetSignal();
     selectedSite = site;
+    drawLimits();
     selection = new AbortController();
     const { signal } = selection;
     const liveLogin = () => {
@@ -135,7 +155,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
         receiptId: protectionReceiptId, state, version });
       summary?.refresh();
     }
-    const title = names[site] + " · Registration " + registration + " · Protection request " + protectionRequestId;
+    const title = names[site] + " · Account " + account + " · Registration " + registration + " · Protection request " + protectionRequestId;
     const requestTitle = () => title + (scope.cancelRequestId ? " · Cancellation request " + scope.cancelRequestId : "");
     const attempt = () => flow.attempts().find(e => e.attempt.requestId === scope.cancelRequestId &&
       e.attempt.account === account && e.attempt.site === site && e.attempt.target === registration &&
@@ -151,6 +171,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       show(requestTitle() + " · " + message, note("Allow one status check for " + number + " on " + siteOrigin(site) + "?"), checkButton());
     }
     async function check() {
+      if (!usage.sites.allows(site) || !usage.checks.remaining()) return drawLimits();
       if (!current()) return expire();
       flow.withdraw();
       const qc = !!scope.cancelRequestId && !rejection;
@@ -166,6 +187,8 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (!result) return ask("Result unconfirmed. Do not resend.");
       if (result.kind === "blocked" || result.kind === "failed") {
         if (result.kind === "failed" && result.retry) return ask("No confirmed result. You can check once more.");
+        if (result.kind === "failed" && !usage.checks.remaining())
+          return ask("No status checks left. Adding more does not renew a used recheck.");
         return show(requestTitle() + " · Check directly on the site. Do not resend.");
       }
       const known = attempt();
@@ -219,6 +242,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       if (!reason) return expire();
       const original = { caseId, site, account, session, registration, requestId: protectionRequestId, receiptId: protectionReceiptId };
       const consent = button("Consent to cancellation", () => {
+        if (!flow.allowance.remaining() || !usage.sites.allows(site)) return drawLimits();
         const draft = flow.prepare({ scope: original, space, reason, context, tag, valid: current,
           expiresAt: Math.min(Date.now() + 120000, saved.expires) }, true);
         if (!draft) return expire();
@@ -255,7 +279,7 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
       show(title + " · Protection is active. Cancellation ends this registration and its alerts only.", consent,
         notices.offer(scope, port, liveLogin, saved.expires, reason));
     }
-    ask("No permission or approval yet.");
+    ask("Status not checked yet. No permission or approval yet.");
   }
   const sites = (["SOCIAL", "VIDEO"] as const).map(site => button("Choose on " + names[site] + " (" + siteOrigin(site) + ")",
     () => { void select(site).catch(() => { notices.prune(); clearSelection(); }); }));
@@ -273,10 +297,10 @@ export function protectionPanel(root: HTMLElement, caseId: string, sessions: Log
   const unsubscribe = links?.subscribe(drawConnections);
   drawConnections();
   root.hidden = false;
-  root.replaceChildren(note("Manage demo protection. Connect to one fictional site to select your registration. No real report or cancellation."),
-    connections, ...sites, area, alerts);
+  root.replaceChildren(note("Manage an existing registration. Connect to one fictional site, then choose a registration there. Checking or withdrawing alerts does not cancel protection. No real report or cancellation."),
+    connections, ...sites, limits, area, alerts);
   return { reset, lost(site: Site) {
     notices.prune();
     if (site === selectedSite) clearSelection();
-  }, close() { unsubscribe?.(); reset(); root.replaceChildren(); root.hidden = true; } };
+  }, close() { unsubscribe?.(); unsubscribeStatus(); unsubscribeSites(); reset(); root.replaceChildren(); root.hidden = true; } };
 }

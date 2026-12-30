@@ -2,7 +2,8 @@ import { exact, type Site } from "../../platform/common.ts";
 import { siteOrigin } from "../executor/public-lookup.ts";
 import type { Location, Preview } from "./book.ts";
 
-export type SiteWindow = (site: Site) => Window | null;
+export type SitePeer = Window | ReturnType<typeof import("./case-peer.ts").casePeer>;
+export type SiteWindow = (site: Site) => SitePeer | null;
 
 // A fresh MessageChannel is transferred to the pinned peer for this one request.
 // No query string, answers, public-list payload, comparison ticket or image crosses this boundary.

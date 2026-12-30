@@ -3,6 +3,7 @@ const STOP_TEXT: Record<string, string> = {
   RESET: "Model settings changed. Set up and consent again.",
   STOP: "Stopped.",
   INVALID: "That response could not be used.",
+  DELEGATION_DENIED: "The desk was not allowed to pass this request to Planner. No site was contacted.",
   INTAKE_FAILED: "I couldn’t interpret the AI’s answer. No site was contacted for this message. Check your text and try again.",
   PLANNER_FAILED: "I couldn’t finish planning. No site was contacted for this message. Check your text and try again.",
   OVER_BUDGET: "Run limit reached.",

@@ -3,7 +3,8 @@ import type { Row } from "../candidates/dedup-candidate.ts";
 import type { PhotoModule } from "./photographs.ts";
 
 export type Kind = "COPY" | "FACE_PAST";
-export type Progress = (step: "MODELS" | "REGISTER" | "TILES" | "COMPARE" | "RECHECK" | "READY",
+export type Progress = (step: "MODELS" | "DOWNLOAD" | "REGISTER" | "TILES" | "COMPARE" | "RECHECK" | "READY" |
+  "MODEL_FAILED" | "REGISTRATION_FAILED" | "PHOTO_REJECTED" | "REGISTRATION_EXPIRED" | "COPY_LIMITED",
   done?: number, total?: number) => void;
 export type Choice = { material?: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
 export type Reference = {

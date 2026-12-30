@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>See how it works · Victim desk</title>
+  <link rel="stylesheet" href="how-it-works.css">
+  <script type="module" src="how-it-works.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><strong>Victim desk</strong><a href="#agents">How the agents work ↓</a></header>
+    <div class="intro">
+      <small>Read-only preview</small>
+      <h1>See how it works</h1>
+      <p>Start with a concern, even if you don’t have a link. Your AI can suggest what to look for. You decide which sites to connect, whether to compare photos on your device and which reports to send.</p>
+      <p class="return">No login or API key needed here. Close this tab to return to your original Desk tab.</p>
+    </div>
+    <section id="story" aria-label="A fictional case">
+      <article>
+        <small>Riley’s case · 1 of 6</small>
+        <h2>Start with what you know</h2>
+        <p>Riley, a fictional adult in the US, suspects someone has used their photos without permission. There’s no link. Desk explains the limits of face comparison and asks whether Riley is an adult seeking help for themself.</p>
+        <button type="button"><img src="desk-story-1.png" width="1190" height="930" alt="Riley describes the concern. Desk explains possible misses and lookalikes and offers a choice about eligibility.">Enlarge screenshot 1</button>
+      </article>
+      <article>
+        <small>Riley’s case · 2 of 6</small>
+        <h2>Ask a question before deciding</h2>
+        <p>Riley asks what would happen without Frame. That question leaves the plan unchanged. In Korean, Riley then asks to investigate both sites without preparing reports and asks about cost. Desk updates the plan and asks Riley to confirm their answer.</p>
+        <button type="button"><img src="desk-story-2.png" width="1190" height="930" alt="The chat preserves Riley’s Korean message. The response explains provider charges and shows both sites in the plan.">Enlarge screenshot 2</button>
+      </article>
+      <article>
+        <small>Riley’s case · 3 of 6</small>
+        <h2>Choose who gets access</h2>
+        <p>Riley connects Weave and Frame separately. Each connection tab closes after sign-in. In Desk, Riley chooses three photos and allows on-device comparison. Connecting alone doesn’t start a face check or send a report.</p>
+        <button type="button"><img src="desk-story-3.png" width="1190" height="930" alt="Separate connection controls for Weave and Frame describe which public posts can be checked.">Enlarge screenshot 3</button>
+      </article>
+      <article>
+        <small>Riley’s case · 4 of 6</small>
+        <h2>See what the search found</h2>
+        <p>Desk checked 99 Weave posts and 30 Frame posts. Five photos and one video preview were possible matches. Eight posts stayed on hold. Similarity alone cannot establish harm. Riley hasn’t requested any drafts yet.</p>
+        <button type="button"><img src="desk-story-4.png" width="1190" height="930" alt="Riley opens the possible matches. The panel separates results by site and notes that Frame checks only representative images.">Enlarge screenshot 4</button>
+      </article>
+      <article>
+        <small>Riley’s case · 5 of 6</small>
+        <h2>Review one report before sending</h2>
+        <p>Riley allows Desk to prepare Weave reports using the existing connection. After reviewing held posts, Riley confirms that someone cropped the flower market photo without permission. Riley checks the four fields Weave will receive and approves just this report.</p>
+        <button type="button"><img src="desk-story-5.png" width="1190" height="930" alt="The review for Weave photo 1095 shows the draft, post ID, form ID, category and a masked request ID above the approval button.">Enlarge screenshot 5</button>
+      </article>
+      <article>
+        <small>Riley’s case · 6 of 6</small>
+        <h2>Check the original receipt</h2>
+        <p>This receipt detail shows that Weave received the report for photo 1095. Riley checks the original request once. Review is still pending, so there’s no need to send the report again. Weave hasn’t decided whether to remove the photo.</p>
+        <button type="button"><img src="desk-story-6.png" width="1190" height="930" alt="Receipt detail for Weave photo 1095 with masked request and receipt numbers. The report is pending review.">Enlarge receipt detail</button>
+      </article>
+    </section>
+    <aside>
+      <h2>Other ways Desk can help</h2>
+      <p>Ask about impersonation, check copies of an image, or leave individual reports on hold. Optional fingerprint submission and future protection need their own consent. You can manage an existing registration from home.</p>
+      <p>Reporting is for adults in the US acting on their own behalf. Use fictional information only. No report goes to a real platform. If you connect your AI in Desk, your provider may charge for requests.</p>
+    </aside>
+    <section id="agents">
+      <h2>How the agents work</h2>
+      <p>Each role uses the information available for that step. A suggestion can’t grant access or approve a report.</p>
+      <dl>
+        <dt>Intake</dt><dd>Interprets your message in context and passes your request to the planner.</dd>
+        <dt>Planner</dt><dd>Chooses what to ask next, proposes a search and revises it as you answer.</dd>
+        <dt>Normalizer</dt><dd>Organizes possible matches for review and separates posts that need more information.</dd>
+        <dt>Drafter</dt><dd>Writes a draft for you to review. The demo site receives the post ID, form ID, category and request ID.</dd>
+        <dt>Desk</dt><dd>Checks permissions and runs allowed actions. It compares photos on your device and checks your approval again before sending each report.</dd>
+      </dl>
+      <h3>Public manifest</h3>
+      <p>The <a id="manifest-link" href="/agent-manifest.json" target="_blank" rel="noopener noreferrer">Desk manifest ↗</a> lists the entry agent, the network definition and allowed partners. <a href="/desk.network.json" target="_blank" rel="noopener noreferrer">View the definition ↗</a></p>
+      <div class="manifest"><input id="definition-url" readonly aria-label="Manifest URL"><button id="copy-network" type="button">Copy manifest URL</button></div>
+      <p role="status" id="copied"></p>
+    </section>
+    <footer><a href="#top">Back to top ↑</a><span>Return to Desk by closing this tab.</span></footer>
+  </main>
+  <dialog aria-label="Enlarged view">
+    <div class="toolbar"><strong>Enlarged view</strong><button type="button" autofocus>Close</button></div>
+    <div class="viewport" tabindex="0" aria-label="Scroll to explore the enlarged view"><img alt=""></div>
+  </dialog>
+</body>
+</html>

@@ -5,8 +5,9 @@ import { Device, type DeviceModule, type LocalScope, type Receipt } from "../../
 import { photoDevice, photoPanel } from "./photo-panel.ts";
 
 // Only the file controls use this document. No browser, storage, peer, or real photo.
-class Control {
+class Control extends EventTarget {
   children: Control[] = [];
+  className = "";
   dataset: Record<string,string> = {};
   focus() {}
   disabled = false;
@@ -39,7 +40,17 @@ function panel(t: TestContext, device = photoDevice()) {
   const ui = photoPanel(root as unknown as HTMLElement, desk, device, ["COPY", "FACE_PAST"],
     async () => { calls.advance++; }, () => { calls.refresh++; });
   function controls(i: number) {
-    const [, label, , register, withdraw, status, skip] = root.children[i].children;
+    const nodes = root.children[i].children;
+    const disclosure = nodes.findIndex(node => node.className === "face-notice");
+    const confirm = nodes.findIndex(node => node.className === "confirm-photos");
+    if (i === 1) {
+      assert.ok(disclosure >= 0 && disclosure < confirm);
+      const [english] = nodes[disclosure].children;
+      assert.equal(nodes[disclosure].children.length, 1);
+      assert.match(english.textContent, /lookalikes or miss you.*cannot establish harm/);
+    } else assert.equal(disclosure, -1);
+    const label = nodes[1];
+    const [register, withdraw, status, skip] = nodes.slice(confirm);
     return { input: label.children[0], register, withdraw, status, skip };
   }
   return { desk, root, device, ui, calls, copy: controls(0), face: controls(1) };
@@ -69,6 +80,29 @@ function mockModule() {
   return { module, prepared, destroyed };
 }
 const file = () => new File(["test-image"], "private-name.png", { type: "image/png" });
+
+test("112 a duplicate in a new batch keeps the previous selection and announces the entire rejection", t => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, "DataTransfer");
+  Object.defineProperty(globalThis, "DataTransfer", { configurable: true, value: class {
+    files: File[] = [];
+    items = { add: (file: File) => this.files.push(file) };
+  } });
+  t.after(() => {
+    if (saved) Object.defineProperty(globalThis, "DataTransfer", saved);
+    else Reflect.deleteProperty(globalThis, "DataTransfer");
+  });
+  const { face: { input, status }, calls } = panel(t, new Device({ FACE_PAST: mockModule().module }));
+  const a = new File(["a"], "first.jpg", { type: "image/jpeg" });
+  const b = new File(["b"], "second.jpg", { type: "image/jpeg" });
+  input.files = [a];
+  input.dispatchEvent(new Event("change"));
+  input.files = [a, a, b];
+  input.dispatchEvent(new Event("change"));
+  assert.deepEqual(input.files, [a]);
+  assert.match(status.textContent, /duplicate/i);
+  assert.match(status.textContent, /no photos were added/i);
+  assert.equal(calls.advance, 0);
+});
 
 test("missing modules read no files, grant no comparison, and remain independently replaceable", async t => {
   const { device, copy, face, calls } = panel(t);
@@ -192,3 +226,125 @@ test("skipping a reference clears only its selection and reopening grants no per
   face.skip.onclick();
   assert.equal(a.prepared.length + b.prepared.length + calls.advance, 0);
 });
+
+for (const kind of ["FACE_PAST", "COPY"] as const) for (const mode of ["cache", "fetch", "expire", "offline"]) {
+  test("112 model status during " + kind + " " + mode, { timeout: 2000 }, async t => {
+    const { models } = await import("../../investigation/model-versions.ts");
+    const { copyAdapter } = await import("../../investigation/copy-adapter.ts");
+    const { faceAdapter } = await import("../../investigation/face-adapter.ts");
+    function stub(target: object, key: string, value: unknown) {
+      const saved = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, { configurable: true, value });
+      t.after(() => {
+        if (saved) Object.defineProperty(target, key, saved);
+        else Reflect.deleteProperty(target, key);
+      });
+    }
+    // Replace only the first public part with a tiny signed fixture. Stop at local loading.
+    const data = Uint8Array.of(5);
+    const id = Buffer.from(await crypto.subtle.digest("SHA-256", data)).toString("hex");
+    stub(models, kind === "COPY" ? "sscd" : "det", { size: 1, id, parts: [id] });
+    stub(globalThis, "location", { origin: "https://models.invalid" });
+    const statuses: string[] = [];
+    const dir = { getFileHandle() {
+      statuses.push(slot.status.textContent);
+      if (mode !== "cache") throw Error("miss");
+      return { getFile: () => new Blob([data]) };
+    } };
+    stub(navigator, "storage", { getDirectory: () => ({ getDirectoryHandle: () => dir }) });
+    let fetched = 0;
+    let loaded = "";
+    let late = "";
+    stub(globalThis, "fetch", async (url: URL) => {
+      fetched++;
+      await Promise.resolve();
+      statuses.push(slot.status.textContent);
+      if (mode === "offline") throw Error("network unavailable");
+      const response = new Response(new ReadableStream({ async start(controller) {
+        await new Promise(resolve => setTimeout(resolve, 5));
+        statuses.push(slot.status.textContent);
+        if (mode === "expire") {
+          desk.revoke(kind);
+          late = slot.status.textContent;
+        }
+        controller.enqueue(data);
+        controller.close();
+      } }));
+      Object.defineProperty(response, "url", { value: url.href });
+      return response;
+    });
+    const approved = () => ({ ready: true, modelVersion: "v", installed: "v",
+      copyValidation: true, requiresSSCD: true, faceValidation: true });
+    const load = async () => { loaded = slot.status.textContent; throw Error("stop at local loading"); };
+    const unused = (): never => { throw Error("outside model test"); };
+    const device = new Device({
+      COPY: copyAdapter({ approved, loadSSCD: load, dispose() {},
+        async prepareCopy(_, scope, _signal, loaded) {
+          if (mode !== "offline" || loaded) return unused();
+          return { accepted: true, receipt: { scope, revision: 1, expiresAt: Date.now()+60_000, requiresSSCD: true,
+            evaluation: { module: "HASH", modelVersion: "v", ready: true },
+            reference: { ref: "test", allowed: true, released: true, ready: true, consented: true, installed: "v",
+              modelVersion: "v", module: "HASH", source: "COPY", purpose: "HASH" } } };
+        },
+        freeOriginal: async () => ({original_destroyed: true}), compareCopy: unused }),
+      FACE_PAST: faceAdapter({ approved, loadModel: load, createCase: unused, intake: unused,
+        makeRecord: unused, faceStatus: unused, compareFaces: unused, destroy: unused })
+    });
+    const { desk, copy, face, calls, root } = panel(t, device);
+    desk.authorize("VIDEO", { lookup: true, scope: "LIST", explore: true });
+    const slot = kind === "COPY" ? copy : face;
+    slot.input.files = kind === "COPY" ? [file()] : [file(), file()];
+    await slot.register.onclick();
+    assert.equal(fetched, Number(mode !== "cache"));
+    assert.match(statuses[0], /Preparing/);
+    if (mode !== "cache") {
+      assert.match(statuses[1], /Downloading/);
+      if (mode === "offline") {
+        if (kind === "FACE_PAST") {
+          assert.equal(calls.advance, 0);
+          assert.match(slot.status.textContent, /model.*try again/i);
+        } else {
+          assert.equal(calls.advance, 1);
+          assert.equal(root.children[0].dataset.notice, "limited");
+          assert.match(slot.status.textContent, /limited.*SSCD.*on hold/i);
+        }
+        return;
+      }
+      assert.match(statuses[2], /Downloading/);
+    }
+    if (mode === "expire") {
+      assert.equal(loaded, "");
+      assert.match(late, /permission ended/);
+      assert.equal(slot.status.textContent, late);
+    } else assert.match(loaded, /Preparing/);
+  });
+}
+
+for (const mode of ["expired", "image", "approval"]) {
+  test("112 face registration status " + mode, async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { faceAdapter } = await import("../../investigation/face-adapter.ts");
+    const unused = (): never => { throw Error("outside registration test"); };
+    let ready = true;
+    const adapter = faceAdapter({
+      approved: () => ({ ready, modelVersion: "v", installed: "v", faceValidation: true }),
+      async loadModel() { if (mode === "approval") ready = false; },
+      async createCase() { return {case_id: "0123456789abcdef", ttl_sec: 1}; },
+      async intake() {
+        if (mode === "expired") now += 1001;
+        return { accepted: false, faces: 0, original_destroyed: true, record_id: "x" };
+      },
+      makeRecord: unused, faceStatus: unused, compareFaces: unused, destroy() {}
+    }, async (_permit, load) => {
+      for (const name of ["det", "auraface", "sface"] as const) await load(name, new ArrayBuffer(1));
+    });
+    const { desk, face, calls } = panel(t, new Device({ FACE_PAST: adapter }));
+    desk.authorize("VIDEO", {lookup: true, scope: "LIST", explore: true});
+    face.input.files = [file(), file()];
+    await face.register.onclick();
+    assert.equal(calls.advance, 0);
+    assert.match(face.status.textContent, mode === "expired" ? /registration expired/i :
+      mode === "approval" ? /model.*try again/i : /one face/i);
+  });
+}

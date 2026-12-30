@@ -20,6 +20,8 @@ function interrupt(store: ChatStore): void {
 
 /** Retire readers and grants before installing any replacement key. The case belongs to the tab. */
 export function reset(store: ChatStore): void {
+  delete store.view.goal;
+  delete store.view.priority;
   store.pending = true;
   delete store.setUp;
   delete store.key;

@@ -174,7 +174,7 @@ export function noticePanel(root: HTMLElement, status: Status, summary?: Pick<im
         adult.type = "checkbox";
         confirm.append(adult, " I am the affected adult and live in the US.");
         const note = document.createElement("p");
-        note.textContent = "Decide by " + new Date(until).toLocaleTimeString() + ". Check protection again and look up only this post on " + siteOrigin(site) +
+        note.textContent = "Decide by " + new Date(until).toLocaleTimeString("en-US") + ". Check protection again and look up only this post on " + siteOrigin(site) +
           ". If a site window opens, check protection before and after connecting. " +
           (recipient?.() ? "Destination · " + recipient() + ". " : "") +
           "Your selected model can receive the site, public post ID, clue type, temporary reference, delegation target, lookup instructions, status and candidate count. Charges may apply. " +

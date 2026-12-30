@@ -1,9 +1,8 @@
-import { isLocal, router } from "../../../runtime/router/model-profiles.ts";
+import { isLocal, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
 import { deskDestination } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
 import { modelHints } from "./error-panel.ts";
-import { stopText } from "../messages.ts";
-import { disclosure, candidates, type ProviderPreset } from "../provider-checks.ts";
+import { providerPolicy, policyDate, dataScope, candidates, type ProviderPreset } from "../provider-checks.ts";
 import { element, type Panel } from "./panel.ts";
 
 export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[] = candidates): Panel {
@@ -24,56 +23,270 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     const probe = element<HTMLButtonElement>("#test-model");
     const cancel = element<HTMLButtonElement>("#cancel-model-test");
     const result = element("#test-result");
-    const testBox = element("#connection-test");
+    const testBox = element<HTMLDetailsElement>("#connection-test");
     const target = element("#test-target");
-    for (const preset of presets) choice.add(new Option(preset.name, preset.name));
+    const summary = element("#model-summary");
+    const idLine = element("#model-line");
+    const modelEntry = element("#model-entry");
+    const restore = element<HTMLButtonElement>("#reset-model");
+    const cancelEdit = element<HTMLButtonElement>("#cancel-model-edit");
+    const edit = element<HTMLButtonElement>("#edit-model");
+    const conditions=element("#google-conditions");
+    const googleUse=element<HTMLSelectElement>("#google-use");
+    const eligible=()=>conditions.hidden || googleUse.value==="eligible";
+    googleUse.onchange=()=>review();
+    const consent = element<HTMLInputElement>("#provider-consent");
+    const consentNotice = element("#consent-notice");
+    const consentTarget = element("#consent-target");
+    const consentError = element("#consent-error");
+    const consentStatus = element("#consent-status");
+    element("#chat-scope").textContent = dataScope;
+    const setup=element<HTMLDetailsElement>("#setup");
+    const change=element<HTMLButtonElement>("#change-provider");
+    const cancelComparison=element<HTMLButtonElement>("#cancel-comparison");
+    const stop=element<HTMLButtonElement>("#disconnect-provider");
+    const firstByURL = new Map<string, ProviderPreset>();
+    const labels = new Map<string, string>();
+    for (const preset of presets) {
+      if (firstByURL.has(preset.provider)) continue;
+      firstByURL.set(preset.provider, preset);
+      const label = preset.provider === "https://api.openai.com/v1" ? "OpenAI" :
+        preset.name.startsWith("Mozilla Otari") ? preset.name + " · Test only" : preset.name;
+      labels.set(preset.provider, label.split(" · ")[0]);
+      choice.add(new Option(label, preset.provider), choice.length - 1);
+    }
+
+    const connected = () => !!session.view().model?.ready && !session.pendingChange();
+    // What the current connection uses. An unsaved edit never changes this.
+    let linked: (NonNullable<ReturnType<ByokChat["inspect"]>> & {host:string; selection:string; qualification:string}) | undefined;
+    let comparing=false;
+    let reconnectFrom: typeof linked;
+    const sameRecipient = (next: typeof preview) => !!reconnectFrom && !!next &&
+      next.destination === reconnectFrom.destination && next.model === reconnectFrom.model &&
+      next.recipient === reconnectFrom.recipient;
+
+    // Editing starts from the value on screen, which may be the visitor's own
+    // model. Cancel returns to it. The provider's default is a separate choice.
+    let editing = false;
+    let beforeEdit = "";
+    function presentModel(preset?: ProviderPreset, open = false) {
+      const custom = choice.value === "custom";
+      element("#setup-fields").hidden=!choice.value;
+      editing = open && !!preset?.model;
+      element("#custom-address").hidden = !custom;
+      idLine.hidden = !preset?.model || editing;
+      element("#model-id").textContent = preset?.model && !editing ? name.value : "";
+      modelEntry.hidden = !custom && (!preset || (!!preset.model && !editing));
+      cancelEdit.hidden = !editing;
+      offerDefault();
+    }
+    function offerDefault() {
+      const preset = firstByURL.get(choice.value);
+      restore.hidden = !editing || !preset?.model || name.value.trim() === preset.model;
+    }
+    edit.onclick = () => {
+      beforeEdit = name.value;
+      presentModel(firstByURL.get(choice.value), true);
+      name.focus();
+      name.select();
+    };
+    cancelEdit.onclick = () => {
+      if (!editing) return;
+      const changed = name.value !== beforeEdit;
+      name.value = beforeEdit;
+      presentModel(firstByURL.get(choice.value));
+      // A live connection was never touched, so there is nothing to review.
+      if (changed) review();
+      edit.focus();
+    };
+    restore.onclick = () => {
+      const preset = firstByURL.get(choice.value);
+      if (!editing || !preset?.model) return;
+      name.value = preset.model;
+      offerDefault();
+      review();
+      name.focus();
+    };
 
     let origin: "PRESET" | "TYPED" | undefined;
     let originalAddress = "";
-    let untouched = true;
-    let keyEdited = false;
     let preview: ReturnType<ByokChat["review"]>;
     let revision = 0;
     let testing: AbortController | undefined;
     function resetTest() {
       testing?.abort();
       testing = undefined;
+
       result.textContent = "";
       cancel.hidden = true;
     }
-    session.onReset(resetTest);
+    session.onReset(() => { testBox.open = false; resetTest(); });
     function keyError(message = "") {
       key.setAttribute("aria-invalid", String(!!message));
       error.hidden = !message;
       error.textContent = message;
     }
+
+    // Consent covers one displayed provider, model and forwarding recipient.
+    // It lives only here and is never restored for another connection.
+    let agreed: string | undefined;
+    let sameKey: (() => boolean) | undefined;
+    let switched = false;
+    const scope = () => JSON.stringify([choice.value, origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
+    function clearConsent() {
+      agreed = sameKey = undefined;
+      consent.checked = false;
+    }
+    function showConsentError(message = "") {
+      consent.setAttribute("aria-invalid", String(!!message));
+      consentError.hidden = !message;
+      consentError.textContent = message;
+    }
+    function describeConsent() {
+      consent.disabled = !preview || !eligible();
+      element("#google-limit").textContent=eligible() ? "" :
+        "Gemini is unavailable until you meet the developer, age, region and billing requirements. You can choose another provider.";
+      if (!preview) {
+        consentTarget.textContent = "this provider";
+        consentNotice.textContent = "Choose a provider and model to see who receives your messages.";
+        return;
+      }
+      const { host } = new URL(preview.destination);
+      const label = choice.value ? labels.get(choice.value) : undefined;
+      const who = label ? label + " (" + host + ")" : host;
+      consentTarget.textContent = preview.recipient ? who + " and " + preview.recipient : who;
+      consentNotice.textContent = probeOnly(preview.destination)
+        ? "Only a fixed connection test can go to " + who + ". Chat is unavailable with this provider. It may charge you and keep a record of the test."
+        : "Allow "+consentTarget.textContent+" to use "+preview.model+
+          " for chat and this case’s investigation. Your full messages, including any sensitive details, selected requests and the public information listed above may be sent automatically during this work. Charges may apply. Connecting a site, comparing photos, preparing reports and sending each report still require separate permission.";
+    }
+    consent.addEventListener("change", () => {
+      showConsentError();
+      if (consent.checked) {
+        agreed = scope();
+        const entered = key.value;
+        sameKey = () => entered === key.value;
+        consentStatus.textContent = "";
+        return;
+      }
+      clearConsent();
+    });
+
+    function displaySaved() {
+      if (!linked) return;
+      const saved=linked;
+      comparing=false;
+      key.value="";
+      choice.value=saved.selection;
+      provider.value=originalAddress=saved.provider;
+      name.value=saved.model;
+      recipient.value=saved.recipient??"";
+      googleUse.value=saved.qualification;
+      origin=saved.origin==="PRESET" || saved.origin==="TYPED" ? saved.origin : undefined;
+      presentModel(firstByURL.get(choice.value));
+      preview=saved;
+      layout();
+      clearConsent();
+      consent.checked=true;
+      describeConsent();
+      showConsentError();
+      keyError();
+      destination.textContent=saved.destination;
+    }
+    function cancelChanges() {
+      if (!comparing || !linked || button.disabled) return;
+      revision++;
+      displaySaved();
+      redraw();
+      if (setup.open) change.focus();
+    }
+    cancelComparison.onclick=cancelChanges;
+    setup.addEventListener("toggle",()=>{if (!setup.open) cancelChanges();});
+    change.onclick=()=>{
+      if (!linked || button.disabled || !connected()) return;
+      displaySaved();
+      comparing=true;
+      review();
+      choice.focus();
+    };
+    stop.onclick=()=>{
+      if (!linked || button.disabled) return;
+      resetTest();
+      comparing=false;
+      linked=undefined;
+      clearConsent();
+      key.value="";
+      chat.disconnect();
+      review();
+      consentStatus.textContent="AI disconnected. Previous site permissions ended. Messages already sent cannot be recalled.";
+      setup.open=true;
+      choice.focus();
+    };
+
     function layout() {
       const base = provider.value.trim();
       const local = isLocal(base);
       key.required = !local;
       element('label[for="model-key"]').textContent = local ? "Server token (optional)" : "API key";
-      button.textContent = local ? "Confirm local connection" : "Confirm and save key";
+      const route=deskDestination(base,true);
+      const requiresGoogle=!!route && new URL(route).hostname==="generativelanguage.googleapis.com";
+      conditions.hidden=!requiresGoogle;
+      if (!requiresGoogle) googleUse.value="";
+      button.textContent = route && probeOnly(route) ? "Agree and save for testing" :
+        comparing ? "Agree and switch" : "Agree and connect";
       field.hidden = deskDestination(base) !== router;
       recipient.required = !field.hidden;
       if (field.hidden) recipient.value = "";
-      note.textContent = disclosure(base);
+      const entered=key.value.trim();
+      const target=entered && [base,name.value,recipient.value].some(v=>v.includes(entered))
+        ? undefined : deskDestination(base,true);
+      const more=element<HTMLDetailsElement>("#provider-policy");
+      const sources=element("#policy-sources");
+      sources.replaceChildren();
+      note.replaceChildren();
+      more.hidden=!target;
+      if (!target) { more.open=false; return; }
+      const who=recipient.value.trim();
+      const policy=providerPolicy(target,who);
+      const paragraph=(text:string)=>{
+        const p=document.createElement("p");p.textContent=text;return p;
+      };
+      const heading=document.createElement("strong");
+      heading.textContent=target;
+      note.append(heading,paragraph(policy.main),
+        paragraph("Fees may apply. Your rates and contract are unverified. Use fictional material only. Keep credentials and real private information out of chat."));
+      if (!probeOnly(target)) note.append(paragraph(dataScope));
+      sources.append(paragraph(policy.detail),paragraph("Stopping access prevents future sends. It cannot erase copies already sent. Reviewed "+policyDate+"."));
+      for (const [title,url] of policy.sources) {
+        const link=document.createElement("a");
+        link.textContent=title;
+        link.href=url;
+        link.target="_blank";
+        link.rel="noopener noreferrer";
+        sources.append(link);
+      }
     }
     function review() {
+      testBox.open = false;
       keyError();
+      showConsentError();
+      consentStatus.textContent = "";
       resetTest();
       revision++;
       button.disabled = false;
       if (provider.value !== originalAddress) {
         key.value = "";
         originalAddress = provider.value;
-        untouched = false;
-        choice.value = "";
+        choice.value = "custom";
+        presentModel();
         origin = undefined;
       }
       layout();
-      preview = chat.review(provider.value.trim(), name.value.trim(), origin, key.value, recipient.value.trim() || undefined);
+      preview = choice.value ? chat.inspect(provider.value.trim(), name.value.trim(), origin, key.value, recipient.value.trim() || undefined) : undefined;
+      clearConsent();
+      describeConsent();
 
-      destination.textContent = preview ? `Key destination: ${preview.destination} · Model: ${preview.model}` +
+      destination.textContent = preview ? `Key destination: ${preview.destination}` +
           (preview.recipient ? " · Messages forwarded only to " + preview.recipient : "")
         : isLocal(provider.value.trim()) ? "Enter the ID of a model installed on your server."
         : recipient.required ? "Specify one upstream provider slug and a fixed publisher/model ID."
@@ -82,83 +295,136 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     }
 
     choice.addEventListener("change", () => {
-      const preset = presets.find(item => item.name === choice.value);
-      const first = untouched && keyEdited && !originalAddress && !provider.value && !name.value &&
-        !preview && !recipient.value && !session.view().keyHeld;
-      if (!first || !preset?.provider.startsWith("https://") || deskDestination(preset.provider) === router) key.value = "";
+      const preset = firstByURL.get(choice.value);
+      key.value = "";
       recipient.value = "";
-      untouched = false;
       provider.value = preset?.provider ?? "";
       name.value = preset?.model ?? "";
       originalAddress = provider.value;
       origin = preset ? "PRESET" : undefined;
+      presentModel(preset);
       review();
     });
     provider.addEventListener("input", event => {
-      choice.value = "";
+      choice.value = "custom";
+      presentModel();
       if (provider.value !== originalAddress) key.value = recipient.value = "";
-      untouched = false;
       originalAddress = provider.value;
       origin = event.isTrusted ? "TYPED" : undefined;
       review();
     });
     name.addEventListener("input", () => {
-      untouched = false;
-      choice.value = "";
+      offerDefault();
+      // While connected, a listed provider keeps its saved model until the
+      // visitor enters a key for the new one. Cancel can still undo the edit.
+
       // Editing only the model never turns a preset address into a typed one.
       review();
     });
     recipient.addEventListener("input", review);
     key.addEventListener("input", () => {
-      keyEdited = true;
+
       review();
     });
     form.addEventListener("reset", () => {
       revision++;
-      button.disabled = false;
-      untouched = true;
-      keyEdited = false;
-      origin = preview = undefined;
-      originalAddress = "";
+      button.disabled = form.inert = switched = false;
+      comparing=false;
+      choice.value = "";
+      presentModel();
+      element("#change-notice").hidden = true;
+
+      origin = preview = linked = reconnectFrom = undefined;
+      originalAddress = beforeEdit = "";
+      clearConsent();
+      showConsentError();
+      consentStatus.textContent = "";
+      describeConsent();
       resetTest();
       keyError();
+      testBox.open = false;
       field.hidden = true;
       key.required = true;
       recipient.required = false;
       element('label[for="model-key"]').textContent = "API key";
-      button.textContent = "Confirm and save key";
+      button.textContent = "Agree and connect";
+      googleUse.value=""; conditions.hidden=true;
       note.textContent = destination.textContent = keyLine.textContent = "";
+      element("#provider-policy").hidden=true;
+      element("#policy-sources").replaceChildren();
     });
 
     form.addEventListener("submit", async event => {
       event.preventDefault();
-      if (button.disabled) return;
+      if (button.disabled || !choice.value || (linked && !comparing)) return;
       const local = isLocal(provider.value.trim());
-      if (/\s/u.test(key.value.trim())) {
+      if (key.value.trim() && !/^[!-~]+$/.test(key.value.trim())) {
         keyError("Remove spaces inside the key or paste it again. Nothing was saved.");
         key.focus();
         return;
       }
-      if (!local && !key.value.trim()) keyError("Enter the key for the selected provider. Spaces alone won’t work.");
+      if (!local && !key.value.trim()) {
+        keyError("Enter the key for the selected provider. Spaces alone won’t work.");
+        key.focus();
+        return;
+      }
       // Autofill or script changes without an input event were never displayed for consent.
-      if ((key.value.trim() || local) && (!preview || preview.provider !== provider.value.trim() ||
-          preview.model !== name.value.trim() || (preview.recipient ?? "") !== recipient.value.trim())) {
+      if (!preview || preview.provider !== provider.value.trim() ||
+          preview.model !== name.value.trim() || (preview.recipient ?? "") !== recipient.value.trim()) {
         review();
         session.showState({ state: "SETUP" });
         redraw();
         return;
       }
-      untouched = false;
+      if (!eligible()) {
+        clearConsent();
+        googleUse.focus();
+        return;
+      }
+      if (!consent.checked || agreed !== scope() || !sameKey?.()) {
+        clearConsent();
+        showConsentError("Select the checkbox to connect. Nothing was saved or sent.");
+        consent.focus();
+        return;
+      }
       resetTest();
       const started = revision;
-      button.disabled = true;
-      const saving = chat.save(preview, key.value);
+      button.disabled = form.inert = true;
+      const replacing = comparing || !!session.pendingChange() || !!reconnectFrom;
+      // A route reset clears the form. Restore only the separate composer,
+      // never an earlier answer, edit, permission or failed request.
+      const composer = reconnectFrom ? element<HTMLTextAreaElement>('[data-testid="chat-input"]') : undefined;
+      const draft = composer?.value;
+      const same = sameRecipient(preview);
+      const accepted = agreed;
+      const next={...preview,host:new URL(preview.destination).host,selection:choice.value,qualification:googleUse.value};
+      const committed=chat.review(preview.provider,preview.model,preview.origin,key.value,preview.recipient);
+      const credential = key.value;
       key.value = "";
+      sameKey = undefined;
+      const saving = committed && chat.saveAgreed(committed, credential,
+        () => started === revision && accepted === scope() && consent.checked && key.value === "");
       preview = undefined;
       redraw();
-      await saving;
+      const saved = await saving;
+      form.inert = false;
       if (started !== revision) return;
       button.disabled = false;
+      linked = saved && connected() ? next : undefined;
+      switched = !!linked && replacing;
+      if (composer) {
+        // A failed save can already have retired the old route. A later save
+        // may succeed without a second reset, so enforce the boundary here.
+        if (linked && !same) composer.value = "";
+        else if (draft && !composer.value) composer.value = draft;
+      }
+      if (linked) reconnectFrom = undefined;
+      comparing = false;
+      if (linked) displaySaved();
+      else {
+        review();
+        showConsentError("Settings were not saved. Check the destination, key and permissions before trying again.");
+      }
       redraw();
     });
 
@@ -189,16 +455,51 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       }
     });
 
+    presentModel();
+    describeConsent();
     return view => {
+      if (linked && !view.keyHeld && !view.model?.ready && !session.pendingChange() && !button.disabled) {
+        if (view.modelFailure?.kind === "DIRECT" || view.modelFailure?.kind === "REFUSED")
+          reconnectFrom = linked;
+        linked = undefined;
+        comparing=false;
+        clearConsent();
+      }
       probe.disabled = !!testing || !view.model?.ready || !!session.pendingChange();
-      testBox.hidden = !view.model?.ready && !result.textContent;
+      testBox.hidden = comparing || (!view.model?.ready && !result.textContent);
       target.textContent = view.recipient ?? "the saved model";
       cancel.hidden = !testing;
+      const saved = view.model?.ready && !session.pendingChange() ? linked : undefined;
+      element("#connection-current").hidden=!saved;
+      element("#active-provider").textContent=saved?"Connected to "+saved.destination+" · "+saved.model+(saved.recipient?" → "+saved.recipient:"")+".":"";
+      form.hidden=!!saved && !comparing;
+      change.hidden=stop.hidden=comparing;
+      cancelComparison.hidden=!comparing;
+      const notice = element("#change-notice");
+      notice.hidden = !comparing && !reconnectFrom;
+      const describe = (item: NonNullable<typeof preview>) =>
+        [item.destination, item.model, item.recipient].filter(Boolean).join(" · ");
+      notice.textContent = comparing && linked ?
+        "Switch from " + describe(linked) + " to " + (preview ? describe(preview) : "the new settings") +
+        ". The previous key, drafts, unsent edits and unused permissions will be cleared. Sent messages cannot be recalled. " +
+        "Earlier conversations and receipts stay here and won’t be forwarded automatically. Reconnect each site and review permissions before continuing." :
+        reconnectFrom ? "Saving ends previous site permissions and clears unsent edits to earlier messages. Reconnect each site to continue. " +
+          (sameRecipient(preview) ? "We’ll keep your unsent chat draft." :
+            "Changing the provider, model or recipient will clear your unsent chat draft.") +
+          " Nothing is resent automatically." : "";
+      summary.textContent = saved ? saved.host + " · " + saved.model + " · Settings" : session.pendingChange() ? "Review AI settings" : "No AI connected · Connect your AI";
+      const testOnly = !!saved && probeOnly(saved.destination);
+      element("#data-provider").textContent = saved
+        ? (testOnly ? "Connection test only · " : "Current AI · ") + describe(saved)
+        : "No AI connected. Choose a provider and review the terms before chatting.";
+      element("#data-scope").textContent = testOnly ? "Only a fixed test message can be sent to this destination." : dataScope;
+      element("#message-target").textContent = saved ? saved.host + (saved.recipient ? " → " + saved.recipient : "") : "Your AI";
       keyLine.textContent = view.keyHeld ? "Key held in this tab." : "No key held.";
       line.textContent = view.caseAllowed === false ? "Settings saved for the connection test only. Choose a different provider for a case."
+        : view.model?.ready && switched ? "AI settings saved. Reconnect each site to continue an investigation. No messages or reports were sent."
         : view.model?.ready ? "Settings saved. Send a message to use this provider."
-        : session.pendingChange()?.canConfirm ? "Confirm the provider change below to continue."
-        : stopText("SETUP");
+        : session.pendingChange()?.canConfirm ? "Saving the new settings…"
+        : "No AI connected. Connect your AI above to start chatting.";
     };
   };
 }

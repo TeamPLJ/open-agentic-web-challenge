@@ -78,17 +78,33 @@ export async function checkPeerLayout(browser, sites) {
     }
     await page.goto(sites.DESK.origin)
     const links = await createLinks(page)
-    for (const site of ['SOCIAL', 'VIDEO']) {
-      const {tab} = await openSite(page, links, site, 'login')
-      await tab.setViewportSize({width: 320, height: 720})
-      const back = tab.locator('[data-act=return-desk]')
-      await back.waitFor()
-      await fit(tab, '.connection button')
-      await back.click()
-      assert.equal(tab.isClosed(), false)
-      assert.equal(await page.evaluate(({links, site}) => links.state(site), {links, site}), 'connected')
-      await tab.close()
+    for (const purpose of ['login', 'lookup']) {
+      for (const site of ['SOCIAL', 'VIDEO']) {
+        const {tab} = await openSite(page, links, site, purpose)
+        await tab.setViewportSize({width: 320, height: 720})
+        const back = tab.locator('[data-act=return-desk]')
+        await back.waitFor()
+        await fit(tab, '.connection button')
+        assert.equal(await back.innerText(), purpose === 'login' ? 'Return to Desk' : 'Close and return to Desk')
+        if (purpose === 'login') {
+          await back.click()
+          assert.equal(tab.isClosed(), false)
+          await tab.close()
+        } else {
+          // In headless mode direct window focus can be refused. Complete
+          // the same return by focusing the original tab if needed.
+          const closed = tab.waitForEvent('close')
+          await back.click()
+          await page.bringToFront()
+          await closed
+        }
+        assert.equal(await page.evaluate(({links, site}) => links.state(site), {links, site}), 'connected')
+        assert.equal(await page.evaluate(({links, site}) => links.sessions.has(site), {links, site}), true)
+        assert.equal(await page.evaluate(({links, site}) => !!links.demoView(site), {links, site}), purpose === 'lookup')
+      }
+      await page.evaluate(links => links.reset(), links)
     }
+    await links.dispose()
     console.log('PASS Weave and Frame: detail, focus, scroll, inline time feedback and Desk return.')
   } finally { await context.close() }
 }

@@ -1,0 +1,205 @@
+import { changeHint } from "./change-help.ts";
+import type { HarmType } from "../../eligibility/check-eligibility.ts";
+import { stampSeconds } from "../../../platform/draft/index.ts";
+import { confirmedChange } from "../../../change-description.ts";
+
+// The caller routes free-form intent. Here only the form's own data contract applies.
+export function draftText(field: string, raw: string, confirmed?:string) {
+  const value = raw.trim();
+  if (field === "timeRange") return stampSeconds(value) === null ? undefined : value;
+  if (field === "change" && confirmedChange(value,confirmed)) return value;
+  if (field === "description" && value) return value;
+}
+
+type PublicContext = {
+  service: string;
+  title?: string;
+  body?: string;
+  caption?: string;
+  tag?: string;
+  sponsored?: boolean;
+};
+
+export type ReviewItem = {
+  ref: string;
+  version: number;
+  target?: string;
+  post: PublicContext;
+  matchedCopy: boolean;
+  followUp?: boolean;
+};
+
+import type { Disposition, ReviewPlan } from "../case-model.ts";
+
+type PublicFact = import("../case-model.ts").Group;
+
+// Only this projection may be proposed to a permitted planner. The reference
+// addresses a question group for this turn, never a post or an executable action.
+export type Proposal = {
+  refocus?: (confirmReview:()=>boolean)=>boolean;
+  facts: readonly PublicFact[];
+  apply: (ref: string, order?: readonly HarmType[], grant?:AbortSignal, plan?:ReviewPlan, question?:string) => boolean;
+};
+
+export const postQuestions = new WeakMap<HTMLTextAreaElement, {
+  text: string;
+  proposal?: Proposal;
+  current: () => boolean;
+}>();
+
+function context(item: ReviewItem) {
+  const { post } = item;
+  if (post.service !== "PHOTO" && post.service !== "VIDEO") return;
+  // 'tag' is a discrete platform label. Do not infer an ad from prose.
+  const advertised = post.sponsored === true || post.tag === "Paid partnership";
+  const excerpts = [post.title, post.caption, post.body, post.tag]
+    .filter((value): value is string => typeof value === "string" && !!value.trim())
+    .map(value => value.trim().slice(0, 180));
+  const text = [...new Set(excerpts)].map(value => "“" + value + "”").join(" · ");
+  const fact = { service: post.service, advertised, hasContext: !!text, ...(item.followUp && {followUp:true}) } as const;
+  return {
+    item, fact, text,
+    key: JSON.stringify([item.ref, item.version]),
+    group: JSON.stringify(fact),
+  };
+}
+
+// This queue only orders questions. D09 still requires a statement per
+// version, and D11 alone determines which form answers can be shared.
+export function reviewQueue() {
+  const held = new Set<string>();
+  const proposals = new Map<string,{action:Disposition;group:string;cluster?:number;question?:string;grant?:AbortSignal}>();
+  function disposition(ref:string, version:number) {
+    const entry=proposals.get(JSON.stringify([ref,version]));
+    return entry && !entry.grant?.aborted ? entry.action : undefined;
+  }
+  // Advice stays with the precise versions that were in the selected group.
+  // It cannot add evidence or select a reason unavailable on this post.
+  const ranked = new Map<string,{order:readonly HarmType[],grant?:AbortSignal}>();
+  function suggest(target:string, version:number, available:readonly HarmType[]) {
+    const advice=ranked.get(JSON.stringify([target,version]));
+    if (advice?.grant?.aborted) return;
+    return advice?.order.find(reason=>available.includes(reason) &&
+      !(reason==="IMPERSONATION" && target.startsWith("VIDEO/")));
+  }
+  let preferred = "";
+  let preferenceGrant:AbortSignal|undefined;
+  let generation = 0;
+  function reset() {
+    generation++;
+    held.clear();
+    ranked.clear();
+    proposals.clear();
+    preferred = "";
+  }
+  function next(items: ReviewItem[], redraw: () => void, guided=false) {
+    const turn = ++generation;
+    const rows = items.map(context).filter(row => !!row);
+    // The manual form lists equivalent private questions together. Guided review
+    // supplies individual anonymous rows for the model to rank and group.
+    const pending = rows.filter(row => !held.has(row.key));
+    const groups = new Map<string, typeof pending[number]>();
+    // Equally informative questions receive the same recommendation.
+    // Break a display tie locally, without leaking any post identifiers
+    // or letting delivery order choose a different version to ask about.
+    const live = new Map(pending.map(row=>[row.key,row.group]));
+    for (const [key,p] of proposals)
+      if (p.grant?.aborted || live.get(key)!==p.group) proposals.delete(key);
+    const identity = (row: typeof pending[number]) =>
+      JSON.stringify([row.item.target ?? "",row.item.version,row.key]);
+    for (const row of pending) {
+      const option=guided ? row.key : row.group;
+      const current=groups.get(option);
+      if (!current || identity(row)<identity(current))
+        groups.set(option,row);
+    }
+    if (preferenceGrant?.aborted) preferred="";
+    const selected = pending.find(row => row.key === preferred) ?? (guided ? undefined : pending[0]);
+    if (selected?.key !== preferred) preferred = "";
+    const reopen = rows.some(row => held.has(row.key)) ? () => {
+      if (turn !== generation) return;
+      generation++;
+      preferenceGrant=undefined;
+      preferred = Array.from(held).reverse().find(key => rows.some(row => row.key === key)) ?? "";
+      held.clear();
+      redraw();
+    } : undefined;
+    if (!pending.length) return { reopen };
+    const hold = () => {
+      if (turn !== generation) return;
+      generation++;
+      if (!selected) return;
+      held.add(selected.key);
+      preferred = "";
+      redraw();
+    };
+    let proposal: Proposal | undefined;
+    if (groups.size) {
+      // Keep the device's comparison-based ordering and render count private.
+      const options = Array.from(groups.values()).sort((a,b) => a.group.localeCompare(b.group));
+      const facts = Object.freeze(options.map(row =>
+        Object.freeze({ ref: crypto.randomUUID(), ...row.fact, ...(guided && row.text && {publicText:row.text}) })));
+      proposal = { facts, apply(ref,order,grant,plan,question) {
+        if (grant?.aborted || generation !== turn) return false;
+        const index = facts.findIndex(fact => fact.ref === ref);
+        if (!ref && plan?.every(part=>part.action!=="ASK")) {
+          if (plan.length!==facts.length) return false;
+        } else if (index<0) return false;
+        if (plan) {
+          const chosen=plan.some(p=>p.action==="ASK");
+          if (plan.length!==facts.length || new Set(plan.map(p=>p.choice)).size!==facts.length ||
+              plan.some(p=>!Number.isSafeInteger(p.choice) || !facts[p.choice-1] ||
+                !["ASK","FACT","GOAL","CONTEXT"].includes(p.action)) ||
+              (index<0 ? chosen : !plan.some(p=>p.choice===index+1 &&
+                (p.action==="ASK" || (p.action==="FACT" && guided && !!question))))) return false;
+        }
+        generation++;
+        proposals.clear();
+        if (plan) for (const part of plan) {
+          const option=options[part.choice-1];
+          for (const row of pending) if (guided ? row===option : row.group===option.group)
+            proposals.set(row.key,{action:part.action,cluster:part.group,group:row.group,grant,question:row===options[index] ? question : undefined});
+        }
+        if (index<0) {
+          // A hold recommends no action. Keep the optional private form
+          // deterministic without turning its display into a model choice.
+          preferenceGrant=grant;
+          preferred=guided ? "" : options.reduce((a,b)=>identity(a)<identity(b)?a:b).key;
+          redraw();
+          return true;
+        }
+        if (order) for(const row of pending) {
+          if ((guided ? row!==options[index] : row.group !== options[index].group) || !row.item.target) continue;
+          ranked.set(JSON.stringify([row.item.target,row.item.version]),{order:[...order],grant});
+        }
+        preferenceGrant=grant;
+        preferred = options[index].key;
+        redraw();
+        return true;
+      }};
+    }
+    if (!selected) {
+      const open = (ref:string) => {
+        const row=pending.find(r=>r.item.ref===ref);
+        if (!row || generation!==turn) return;
+        preferred=row.key;
+        preferenceGrant=undefined;
+        redraw();
+      };
+      return {proposal,reopen,open};
+    }
+    const cluster=proposals.get(selected.key)?.cluster;
+    const similar = pending.filter(row => guided
+      ? cluster!==undefined && proposals.get(row.key)?.cluster===cluster
+      : row.group === selected.group && row.item.matchedCopy === selected.item.matchedCopy).length;
+    const text = [
+      similar > 1 ? (guided ? "Model review group · " : "Similar public features · ") + similar + " posts. Each needs its own confirmation." : "",
+      selected.fact.advertised ? "The site marks this as a paid partnership." : "",
+      selected.text && "Public post · " + selected.text,
+      proposals.get(selected.key)?.question ?? changeHint,
+      "Only confirm facts about this version. Chat text goes to your AI provider. To keep an answer local, choose Edit on device. If unsure, leave it on hold.",
+    ].filter(Boolean).join(" ");
+    return { selected: selected.item, text, hold, reopen, proposal };
+  }
+  return { next, reset, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
+}

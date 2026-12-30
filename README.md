@@ -5,17 +5,16 @@
 ## 연결 시험과 가상 광고 검색
 
 - Node 24와 Chrome을 준비하고 `npm ci` 후 `npm run test:local`로 기본 13건의 두 사이트와 상담·접수·복구를 확인합니다. [조사 한도](scripts/B09.md#b10-데스크-연결-확인)는 모든 구성에서 1,000회와 180초로 시작합니다.
-- [얼굴 사진만으로 광고를 찾는 시험](scripts/face-search-browser.mjs)은 가상 사진 100장·영상 30편 중 예약 게시물 6건을 제외한 124건과 기본 13건을 함께 조회합니다. Weave 103건과 Frame 34건입니다. 영상은 대표 이미지만 대조합니다.
-- 이 시험에는 저장소 밖의 승인된 가상 미디어와 기기 대조 모델이 필요합니다. `PLJ_MEDIA_DIR`은 [표본 목록](scripts/festival.ts)의 JPEG·MP4 폴더, `PLJ_LOCAL_RILEY`는 가상 성인 Riley의 face-1.jpg, face-2.jpg, face-3.jpg, original.jpg, scene.jpg 폴더, `PLJ_MODEL_ROOT`는 [모델 빌드](scripts/build-models.ts)로 만든 models 폴더의 상위 경로입니다. 기본 모델 경로는 `dist/desk`입니다. 개인 사진이나 API 키를 사용하지 마세요.
-- 세 경로를 설정하고 `npm run test:expanded`를 실행합니다. 제공자 대화만 모의 응답으로 처리합니다. 링크·사본 입력 없이 얼굴 사진 3장으로 두 목록을 검사하고, 가상 광고에서 바뀐 부분을 확인한 뒤 그 한 건만 승인해 접수증을 확인합니다. 외부 표본과 모델은 Git에 추가하거나 일반 배포에 복사하지 않습니다.
-- 직접 시연할 때는 같은 경로에서 `npm run demo:expanded`를 실행합니다. 새 Chrome에서 Demo guide의 Photo samples and protection을 열어 사진을 준비합니다. 대화에는 본인이 직접 입력한 키와 실제 제공자를 사용하며 요금이 발생할 수 있습니다. 제공자와 양쪽 사이트의 권한은 각각 확인합니다. Desk 탭을 닫으면 로컬 서버가 종료됩니다.
+- 공개 CI의 확장 목록은 Weave 103건과 Frame 34건입니다. 예약 게시물 6건은 공개 시각이 지나야 보입니다. 영상에서는 대표 이미지만 대조합니다.
+- `npm run test:expanded`, `test:core`, `test:linked`는 이전 입력 화면을 사용하는 선택 시험입니다. 현재 화면에는 이 시험이 찾는 New case와 직접 입력 버튼이 없어 그대로 실행할 수 없습니다. 아래 자료를 쓰는 얼굴 인식·사본 대조 성능은 공개 CI에서 검증하지 않습니다.
+- 외부 자료를 쓰는 시험에는 저장소 밖의 승인된 가상 미디어와 기기 대조 모델이 필요합니다. `PLJ_MEDIA_DIR`은 [표본 목록](scripts/festival.ts)의 JPEG·MP4 폴더, `PLJ_LOCAL_RILEY`는 가상 성인 Riley의 face-1.jpg, face-2.jpg, face-3.jpg, original.jpg, scene.jpg 폴더, `PLJ_MODEL_ROOT`는 [모델 빌드](scripts/build-models.ts)로 만든 models 폴더의 상위 경로입니다. 기본 모델 경로는 `dist/desk`입니다. 개인 사진이나 API 키를 사용하지 마세요.
+- 직접 시연할 때는 같은 경로에서 `npm run demo:expanded`를 실행합니다. 새 Chrome에서 Get started로 들어가 제공자와 대화 전송 범위를 확인하고 동의한 뒤 연결합니다. Demo guide에서 Sample photos를 열어 사진을 준비합니다. 대화에는 본인이 직접 입력한 키와 실제 제공자를 사용하며 요금이 발생할 수 있습니다. 제공자와 양쪽 사이트의 권한은 각각 확인합니다. Desk 탭을 닫으면 로컬 서버가 종료됩니다.
 
 ### 추가 시험과 팀 미리보기
 
-- 세 사람의 [실습 자료와 대응표](samples/README.md)를 이용하려면 `PLJ_SAMPLES_DIR`을 Riley, Jordan, Casey 폴더의 상위 경로로 지정합니다. 이 경우 `PLJ_LOCAL_RILEY`는 생략할 수 있습니다. 로컬 빌드는 기준 해시를 확인한 15장만 안내 화면에서 제공합니다. 배포판에는 내려받기용 사진을 넣지 않습니다.
+- [실습 자료](samples/README.md)를 쓸 때는 Riley 폴더의 상위 경로를 `PLJ_SAMPLES_DIR`로 지정해도 됩니다. 이 경우 `PLJ_LOCAL_RILEY`는 생략할 수 있습니다. 이 경로를 지정하면 빌드에 기준 해시를 확인한 Riley 사진 5장만 포함됩니다. Demo guide의 Sample photos에 얼굴 사진 3장, More resources에 원본과 장면 사진이 있습니다. Jordan과 Casey 자료는 포함되지 않습니다.
 - `npm run test:flows`는 Chrome에서 모델 연결·취소, 직접 신고 안내, 초안, 조사와 철회, 화면 크기 10종, 기본·확장 피드와 팀 미리보기를 확인합니다. 별도 키나 유료 호출은 필요 없습니다. 공개 CI에서는 기존 미디어를 반복 사용해 137건의 목록과 6건의 새 게시를 검사합니다. 인물 식별 성능은 이 결과로 판단할 수 없습니다.
-- 위 경로와 실제 자료를 준비하면 `npm run test:festival -- --cursor-wait`로 목록 만료·재동의, 사진·세로 영상·댓글과 예약 게시를 시험합니다. `npm run test:core`는 같은 137건에서 사본과 얼굴을 모두 대조하고, `npm run test:linked`는 주소가 있는 사건에서 모델 일부를 받지 못한 경우와 본인 계정 제외·사칭 신고를 확인합니다. `npm run test:parts`는 `dist/desk/models`에 설치된 모델 조각을 확인합니다.
-- 기본 조사 시간은 180초입니다. 느린 환경에서 한도에 도달하면 기본 시험이 중단됩니다. `npm run test:core -- --allow-extension`은 시험에서만 화면의 60초 추가 승인을 최대 두 번 누르고 횟수를 출력합니다. `--scan`만 지정하면 사본, `--scan --faces`는 얼굴, `--scan --both`는 두 방법을 사용합니다. 세 경우 모두 외부 대화와 접수 없이 조사합니다.
+- 위 경로와 실제 자료를 준비하면 `npm run test:festival -- --cursor-wait`로 목록 만료·재동의, 사진·세로 영상·댓글과 예약 게시를 시험합니다. `npm run test:parts`는 `dist/desk/models`에 설치된 모델 조각을 확인합니다.
 - `npm run demo -- --festival --team`은 세 사이트만 열 수 있게 제한한 팀 미리보기입니다. 다른 시험과 함께 실행하려면 `PLJ_LOCAL_PORT`에 연속으로 쓸 수 있는 세 포트의 첫 번호를 지정합니다. 기본값은 4440입니다.
 - 모델 설정의 연결 시험은 선택한 제공자에 고정된 짧은 요청을 한 번 보냅니다. 사용료가 발생할 수 있습니다. 목록은 설정 예시이며 제공자별 호환성을 보증하지 않습니다. Otari와 EU는 연결 시험만 가능하고 Ollama와 LM Studio는 개발 환경에서만 선택할 수 있습니다. [고지·판본·승인본 점검과 복구](scripts/B09.md)를 거친 뒤에만 공개 배포를 진행합니다.
 

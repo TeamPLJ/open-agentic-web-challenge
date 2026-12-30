@@ -37,6 +37,11 @@ export function compareEndpoint(db: Library, desk: string, valid = () => true, p
     }
     persist();
     if ("value" in result) return json(res, 200, result.value);
+    if ("retryAfter" in result) {
+      res.setHeader("Retry-After", String(result.retryAfter))
+      res.setHeader("Access-Control-Expose-Headers", "Retry-After")
+      return fail(res, result.status);
+    }
     if (!("bytes" in result)) return fail(res, result.status);
     const bytes = result.bytes;
     if (res.destroyed) { bytes.fill(0); return; }

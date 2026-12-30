@@ -1,3 +1,4 @@
+import { targetChange } from "../../change-description.ts";
 import type { Eligible } from '../../desk/eligibility/check-eligibility.ts'
 import type { ShareResult } from '../../desk/questions/share-answers.ts'
 import type { DraftTarget } from '../../desk/selection/select-draft-target.ts'
@@ -34,7 +35,7 @@ export function checkDeskDraft(
   return checkDraft({
     service: target.service, postId: target.postId, type: target.type, verified: target.qualified,
     directOnly, formId: plan.formId, fields: [...plan.common, ...plan.local], answers: row.answers,
-  }, post)
+  }, post, targetChange(target))
 }
 
 export function draftFromDesk(

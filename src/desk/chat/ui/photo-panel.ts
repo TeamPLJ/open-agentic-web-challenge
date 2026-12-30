@@ -1,9 +1,18 @@
+import { faceNotice } from "./permission-guide.ts";
 import type { Desk } from "../../executor/bound-read.ts";
 import { Device, type Kind, type Progress } from "../../investigation/device.ts";
 import { copyAdapter, type CopyCore } from "../../investigation/copy-adapter.ts";
 import { faceAdapter, type FaceCore } from "../../investigation/face-adapter.ts";
 
 const maxImage = 10 * 1024 * 1024;
+export function photoSelection(files: readonly Pick<File,"type"|"size"|"name"|"lastModified">[], face: boolean) {
+  if (!files.length) return "";
+  if (!face && files.length!==1) return "Choose one copy at a time.";
+  if (files.some(f=>!/^image\/(?:jpeg|png|webp)$/i.test(f.type) || !f.size)) return "Choose a non-empty JPEG, PNG or WebP image.";
+  if (files.some(f=>f.size>maxImage) || files.reduce((sum,f)=>sum+f.size,0)>4*maxImage) return "Choose up to 10 MiB per photo and 40 MiB in total.";
+  if (new Set(files.map(f=>JSON.stringify([f.name,f.size,f.lastModified]))).size!==files.length) return "Choose different photos. No photos were added because this selection contains a duplicate.";
+  return "";
+}
 const title = { COPY: "Copy", FACE_PAST: "Face" };
 
 export function photoDevice(cores?: { copy?: CopyCore; face?: FaceCore }) {
@@ -57,7 +66,8 @@ function control(text: string) {
 
 /** Separate from intake, OCR, the model prompt and the submission form. */
 export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds: Kind[], advance: () => Promise<void>,
-  refresh: () => void = () => {}, copySites: readonly ("SOCIAL" | "VIDEO")[] = []) {
+  refresh: () => void = () => {}, copySites: readonly ("SOCIAL" | "VIDEO")[] = [],
+  access?: Pick<ReturnType<typeof import("./lookup-panel.ts").lookupPanel>,"reviewAccess"|"photosReady"|"withdrawImages"|"connectionStatus"|"observePhotos">) {
   const clear: (() => void)[] = [];
   let closed = false;
   function close() {
@@ -78,7 +88,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     const legend = document.createElement("legend");
     legend.textContent = name + " comparison on this device";
     const label = document.createElement("label");
-    label.textContent = face ? "Connect the sites first. Choose at least two photos of yourself, one face per photo."
+    label.textContent = face ? "For a face search, attach at least two photos of yourself, one face per photo. Connect a site before comparing."
       : "Choose one shared image. A face is not required.";
     const input = document.createElement("input");
     input.type = "file";
@@ -87,21 +97,24 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     input.id = face ? "face-photos" : "copy-photo";
     label.append(input);
     const limits = document.createElement("p");
-    limits.textContent = "Up to 10 MiB per image, 40 MiB total. Only for this search. " +
+    const requirements = "Up to 10 MiB per image, 40 MiB total. Only for this search. " +
       "The desk may download public models. Your files stay in this tab.";
+    limits.textContent = requirements;
     const register = control(face ? "I consent to face comparison on connected sites" : "Allow copy comparison");
+    register.className = "confirm-photos";
     const stop = control("Withdraw " + name.toLowerCase() + " permission");
     const status = document.createElement("p");
     status.setAttribute("role", "status");
-    box.append(legend, label, limits, register, stop, status);
+    box.append(legend, label, limits);
+    const disclosure = face ? faceNotice() : undefined;
+    if (disclosure) box.append(disclosure);
+    box.append(register, stop, status);
     const apply = document.createElement("input");
     apply.type = "checkbox";
     apply.name = "copyStatement";
     const scope = document.createElement("label");
     if (!face && copySites.length) {
-      const names = copySites.map(site => site === "SOCIAL" ? "Weave" : "Frame").join(" and ");
-      scope.append(apply, " Apply my statement to exact copies of this image on " + names +
-        ". Similar images and faces alone do not qualify. I can exclude authorized posts before approval.");
+      scope.append(apply);
       box.insertBefore(scope, register);
       input.onchange = () => { apply.checked = false; };
     }
@@ -116,6 +129,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     root.append(box);
     function display(phase: "choose" | "reading" | "ready" | "skipped") {
       box.dataset.phase = phase;
+      if (disclosure) disclosure.hidden = phase !== "choose";
       details.hidden = phase !== "reading" && phase !== "ready";
       if (details.hidden) { details.open = false; detail.textContent = ""; }
       scope.hidden = label.hidden = register.hidden = limits.hidden = phase !== "choose";
@@ -127,6 +141,8 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       if (box.dataset.phase === "skipped") {
         desk.request(kind, { consented:true, source, direct:face });
         display("choose");
+        shown = undefined;
+        syncSites();
         status.textContent = "";
         refresh();
         input.focus();
@@ -138,16 +154,68 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       }
     };
     let revision = 0;
-    function reset(message: string) {
+    let selection: File[] = [];
+    function reset(message: string, phase="notice") {
+      box.dataset.notice=phase;
       revision++;
+      selection=[];
       input.value = "";
       apply.checked = false;
       apply.disabled = register.disabled = input.disabled = !canRegister(device, kind);
       display("choose");
+      shown = undefined;
+      syncSites();
       stop.hidden = true;
       status.textContent = input.disabled ? name + " check not performed: module unavailable." : message;
     }
-    reset("Waiting for reference material.");
+    // A statement is bound to the grants the visitor actually saw, including
+    // their identities. Reconnecting to the same named site changes its grant.
+    const currentGrants = () => copySites.flatMap(site => {
+      const state = access?.connectionStatus(site);
+      const grant = state?.imagesSelected && state.imagesAllowed && access?.reviewAccess(site)?.signal;
+      return grant && !grant.aborted ? [{site,grant}] : [];
+    });
+    let shown: ReturnType<typeof currentGrants> | undefined;
+    const siteName = (site: "SOCIAL" | "VIDEO") => site === "SOCIAL" ? "Weave" : "Frame";
+    function syncSites() {
+      if (!access || closed || box.dataset.phase !== "choose") return true;
+      const now = currentGrants();
+      if (shown && shown.length === now.length && shown.every((row,i)=>row.grant===now[i].grant && row.site===now[i].site)) return true;
+      shown = now;
+      const names = now.map(({site})=>siteName(site)).join(" and ");
+      const scopeText = names ? "Compare public posts on " + names + " only." :
+        "No site has image access. Planned sites: " + copySites.map(siteName).join(" and ") + ".";
+      box.dataset.targets = scopeText;
+      limits.textContent = scopeText + " " + requirements;
+      register.disabled = apply.disabled = !names || !canRegister(device,kind);
+      apply.checked = false;
+      if (!face && copySites.length) {
+        scope.hidden = !names;
+        scope.replaceChildren(apply, " Apply my statement to exact copies of this image on " + names +
+          ". Similar images and faces alone do not qualify. I can exclude authorized posts before approval.");
+      }
+      return false;
+    }
+    reset("Waiting for reference material.","initial");
+    if (access) clear.push(access.observePhotos(syncSites));
+    input.addEventListener?.("change", () => {
+      if (closed || input.disabled) return;
+      const files=Array.from(input.files??[]);
+      const error=photoSelection(files,face);
+      if (error) {
+        box.dataset.notice="error";
+        const restore=new DataTransfer();
+        for (const file of selection) restore.items.add(file);
+        input.files=restore.files;
+        status.textContent=error + " " + selection.length + " selected.";
+      } else {
+        box.dataset.notice=files.length?"selection":"initial";
+        selection=files;
+        status.textContent=files.length ? files.length + " selected. " + (face && files.length<2 ? "Add another different photo." : "Waiting for your comparison consent.") : "";
+      }
+      apply.checked=false;
+    });
+    clear.push(()=>{selection=[];});
     const unsubscribe = device.onChange(changed => {
       if (kind === changed) {
         const skipped = box.dataset.phase === "skipped";
@@ -161,9 +229,11 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       reset("");
       desk.revoke(kind);
     });
+    stop.dataset.cancelCheck=kind;
     stop.onclick = () => {
       if (closed || stop.hidden) return;
       // Leave manual re-registration available without prompting for it again.
+      for(const site of copySites)access?.withdrawImages(site);
       reset("Permission withdrawn. No further comparisons will use these photos.");
       display("skipped");
       desk.revoke(kind);
@@ -171,23 +241,33 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     };
     register.onclick = async () => {
       if (closed || register.disabled || !canRegister(device, kind)) return;
+      if (!syncSites() || (access && !shown?.length)) {
+        status.textContent = "Site access changed. Review the sites before allowing comparison.";
+        refresh();
+        return;
+      }
       const files = Array.from(input.files ?? []);
-      input.value = "";
       if (face ? files.length < 2 : files.length !== 1) {
         status.textContent = face ? "Choose at least two reference photos." : "Choose one image.";
         return;
       }
+      selection=[];
+      input.value = "";
+      const grants = shown ?? [];
       const active = ++revision;
-      const sites = !face && apply.checked ? copySites : [];
+      const sites = !face && apply.checked ? grants.map(({site})=>site) : [];
       const signal = desk.request(kind, { source, direct: face, consented: true, material: crypto.randomUUID() }, sites);
       if (!signal) {
         reset(face ? "Connect a site before allowing face comparison." : "Permission unavailable.");
         return;
       }
       const current = () => !closed && active === revision && !signal.aborted;
+      let failure = "";
+      let limited = false;
       signal.addEventListener("abort", () => {
         if (closed || revision !== active) return;
-        reset("Reference unavailable or expired. Check your files and permission.");
+        if (failure) reset(failure);
+        else reset("Comparison permission ended. Reconnect the affected site and select the photos again if needed.","expired");
         // The owner may still be removing a permission during its abort event.
         queueMicrotask(() => { if (!closed) refresh(); });
       }, { once: true });
@@ -198,7 +278,17 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       status.textContent = "Reading photos on this device…";
       const progress: Progress = (step, done, total) => {
         if (!current()) return;
-        const label = { MODELS: "Preparing models", REGISTER: "Registering photos",
+        if (step === "COPY_LIMITED") { limited = true; return; }
+        if (step === "MODEL_FAILED" || step === "PHOTO_REJECTED" || step === "REGISTRATION_FAILED" || step === "REGISTRATION_EXPIRED") {
+          failure = {
+            MODEL_FAILED: "The comparison model could not be prepared. Please try again.",
+            PHOTO_REJECTED: "Photo registration failed. Use different photos with one face in each.",
+            REGISTRATION_FAILED: "Registration could not finish on this device. Check the image format and try again.",
+            REGISTRATION_EXPIRED: "Registration expired. Select the photos and confirm comparison again."
+          }[step];
+          return;
+        }
+        const label = { MODELS: "Preparing models", DOWNLOAD: "Downloading a public model", REGISTER: "Registering photos",
           TILES: "Checking image sections", COMPARE: "Checking a permitted post and comparing its image",
           RECHECK: "Rechecking a face", READY: "Ready" }[step];
         detail.textContent = label + (total ? " (" + done + " of " + total + ")" : "");
@@ -206,17 +296,24 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         if (step === "READY") {
           display("ready");
           stop.textContent = "Withdraw " + name.toLowerCase() + " permission";
-          status.textContent = "Reference registered. " + (face ? "Face photos" : "Shared image") + " ready on this device.";
-        } else if (step === "REGISTER") status.textContent = "Preparing your photos on this device…";
+          if (limited) {
+            box.dataset.notice = "limited";
+            status.textContent = "Limited copy comparison. The SSCD model is unavailable. Possible matches can still be found, but negative results stay on hold.";
+            detail.textContent = status.textContent;
+          } else status.textContent = "Reference registered. " + (face ? "Face photos" : "Shared image") + " ready on this device.";
+        } else if (step === "MODELS") status.textContent = "Preparing the on-device model…";
+        else if (step === "DOWNLOAD") status.textContent = "Downloading a public model for on-device comparison…";
+        else if (step === "REGISTER") status.textContent = "Preparing your photos on this device…";
       };
       const ready = await readPhotos(desk, kind, files, signal, progress);
       if (!current()) return;
       if (!ready) {
-        reset("Registration on hold. Check the image type, file sizes and permission.");
+        reset(failure || "Registration on hold. Check the image format and file sizes, then try again.");
         desk.revoke(kind);
         refresh();
         return;
       }
+      for(const {site,grant} of grants) if(grant)access?.photosReady(site,grant,signal);
       progress("READY");
       await advance();
     };

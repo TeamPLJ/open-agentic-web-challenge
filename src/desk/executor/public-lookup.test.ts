@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { caseModel } from "../chat/case-model.ts";
 import { loadDeskNetwork } from "./desk-network.ts";
 import { once } from "node:events";
 import { createServer } from "node:http";
@@ -60,8 +61,10 @@ function received(url: string, body: unknown, status = 200) {
 async function open(t: TestContext, options: {
   demoView?: DemoViewReader;
   review?: Parameters<typeof createPublicLookup>[1]["review"];
+  publicGoals?: string[];
+  provider?: (input: Record<string, any>) => unknown;
   addresses?: string[]; aliases?: string[]; socialAliases?: string[]; intercept?: Intercept; propose?: Propose; config?: Limits;
-  markers?: string[]; onPeerChange?: () => void; impersonation?: boolean; statement?: Record<string, unknown>;
+  markers?: string[]; onPeerChange?: () => void; discovery?: boolean; impersonation?: boolean; statement?: Record<string, unknown>;
 } = {}) {
   const calls: Call[] = [];
   const contexts = new Map<Site, Context>();
@@ -107,7 +110,8 @@ async function open(t: TestContext, options: {
     };
     return options.intercept ? options.intercept(call, send) : send();
   });
-  const desk = startInvestigation({ ...owner, type: options.impersonation ? "IMPERSONATION" : "NCII",
+  const desk = startInvestigation(options.discovery ? { ...owner, type:null, types:[], intimate:null, purpose:"FACE_DISCOVERY",
+    subject:"SELF_ADULT", region:"US", statement:{id:"s",revision:1,targets:[]} } : { ...owner, type: options.impersonation ? "IMPERSONATION" : "NCII",
     types: options.impersonation ? ["IMPERSONATION"] : ["NCII", "SYNTHETIC"], intimate: true,
     subject: "SELF_ADULT", region: "US", addresses: options.addresses ?? urls,
     ...(options.statement && { statement: options.statement }),
@@ -118,7 +122,18 @@ async function open(t: TestContext, options: {
   site => contexts.get(site), await loadDeskNetwork("https://desk.example"));
   assert.ok("authorize" in desk);
   t.after(() => desk.close());
-  const deskReads = createPublicLookup(desk, { propose: options.propose ?? exactTool, review: options.review,
+  const messages: Record<string, any>[] = [];
+  const agent = options.provider && caseModel(desk.network!, {
+    publicGoals: () => options.publicGoals ?? [],
+    async askForLookup(input) {
+      const data = JSON.parse(input[1].content);
+      messages.push(data);
+      return { reply: JSON.stringify(options.provider!(data)) };
+    },
+    showState() { assert.fail(); },
+  }, () => {});
+  const deskReads = createPublicLookup(desk, { propose: agent?.propose ?? options.propose ?? exactTool,
+    review: agent?.review ?? options.review,
     demoView: options.demoView, config: options.config, privateMarkers: options.markers, onPeerChange: options.onPeerChange });
   const { request, run } = deskReads;
   const allow = (site: Site) => deskReads.approve(site, siteOrigin(site), consent);
@@ -127,7 +142,8 @@ async function open(t: TestContext, options: {
   const candidate = (ref: string, site: Site = "VIDEO") => ({ site, type: "NCII", candidateRef: ref });
   const perform = (answer: unknown) => run(request(answer));
   const sent = () => calls.filter(call => call.phase === "tools/call");
-  return { desk, reads: deskReads, calls, contexts, allow, clues, candidate, perform, sent };
+  return { desk, reads: deskReads, calls, contexts, allow, clues, candidate, perform, sent, messages,
+    step: () => deskReads.step(agent?.choose) };
 }
 
 test("DESK delegates PROFILE 17 and VIDEO 51 exactly once to the respective approved front", async t => {
@@ -142,7 +158,7 @@ test("DESK delegates PROFILE 17 and VIDEO 51 exactly once to the respective appr
   assert.equal((await perform(clues("VIDEO")[0])).state, "MATCH");
   assert.deepEqual(sent().map(call => [call.site, call.body!.params]), [
     ["SOCIAL", { name: "get_post_public", arguments: { service: "PROFILE", postId: "17" } }],
-    ["VIDEO", { name: "get_post_public", arguments: { service: "VIDEO", postId: "51" } }],
+    ["VIDEO", { name: "get_post_public", arguments: { service: "VIDEO", postId: "51" }, _meta: { "teamplj/publicContext":true } }],
   ]);
 });
 
@@ -249,7 +265,7 @@ test("P03 sees only the public projection. Swaps, invented references and privat
     assert.deepEqual(reads.view().clues.map(c => c.tried), [[], []]);
   }
   assert.equal(sent().length, 0);
-  assert.doesNotMatch(JSON.stringify(requests), /case-A|session-|account-A|clueRef|candidateRef|requestId|NCII/);
+  assert.doesNotMatch(JSON.stringify(requests), /case-A|session-|account-A|clueRef|candidateRef|requestId|NCII|"postId":"52"/);
   assert.equal((await perform(a)).state, "MATCH");
   assert.equal(sent().length, 1);
 });
@@ -1219,7 +1235,7 @@ test("planner errors give the screen a safe reason with no site contact", async 
   assert.equal(calls.length, 0);
 });
 
-function copyFixture(t: TestContext) {
+function copyFixture(t: TestContext, record?: (ref:string)=>void) {
   const compared = new Set<string>();
   const expiresAt = Date.now() + 60_000;
   const module: DeviceModule = {
@@ -1229,6 +1245,7 @@ function copyFixture(t: TestContext) {
         installed: "m1", source: "COPY", ref: "H1", purpose: "HASH" },
     }),
     async compare(row) {
+      record?.(row.candidate);
       compared.add(row.candidate);
       return { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
     },
@@ -1392,6 +1409,38 @@ test("LIST requires explicit additional scope. A planner cannot create a page, a
   assert.equal(calls.length, 5);
 });
 
+for (const first of ["SOCIAL","VIDEO"] as const) test("face discovery starts each allowed list before advancing a cursor: " + first, async t => {
+  const second = first === "VIDEO" ? "SOCIAL" : "VIDEO";
+  const expiresAt = Date.now() + 60000;
+  let ready = false;
+  const module: DeviceModule = {
+    prepareFaces: async () => ready = true,
+    current: scope => !ready ? undefined : ({ scope, revision: 1, expiresAt, evaluation: {ready:true, modelVersion:"v", module:"FACE"},
+      reference: {allowed:true, consented:true, released:true, module:"FACE", ready:true, modelVersion:"v",
+        installed:"v", source:"SELF", ref:"T1", purpose:"FACE_PAST", faces:1, case_id:"0123456789abcdef",
+        from_records:2, expires_in:60} }),
+    compare: async () => assert.fail("lists have no photo permission"), destroy() { ready = false; },
+  };
+  t.mock.method(Device.prototype, "installed", () => module);
+  const { reads, desk, sent, calls } = await open(t, { addresses: [], discovery: true });
+  assert.ok(reads.approve(first, siteOrigin(first), explore));
+  assert.ok(reads.approve(second, siteOrigin(second), explore));
+  const pending = reads.nextList();
+  assert.equal((await reads.list(first, 2)).state, "STOP");
+  assert.equal(sent().length, 0);
+  assert.deepEqual({pending, calls:calls.map(call => call.phase)}, {pending:undefined, calls:[]});
+  desk.request("FACE_PAST", {consented:true, source:"SELF", direct:true, material:"self"});
+  assert.ok(await desk.prepareFaces([new Uint8Array([1]), new Uint8Array([2])]));
+  assert.equal(reads.nextList(), first);
+  assert.equal((await reads.list(first, 2)).state, "MATCH");
+  assert.equal(reads.nextList(), second);
+  reads.withdraw(second);
+  assert.equal(reads.nextList(), first);
+  assert.equal((await reads.step()).state, "MATCH");
+  assert.deepEqual(sent().map(call => call.site), [first,first]);
+  assert.ok(sent()[1].body!.params.arguments.cursor);
+});
+
 test("two public catalogs yield only current opaque references, including both 17s and later pages", async t => {
   const { reads, desk, sent } = await open(t, { addresses: [] });
   for (const site of ["VIDEO", "SOCIAL"] as const) {
@@ -1411,6 +1460,10 @@ test("two public catalogs yield only current opaque references, including both 1
   assert.equal(reads.progress().state, "HOLD");
   assert.equal(reads.progress().investigated, 0);
   assert.equal(reads.progress().unchecked.filter(item => item.reason === "LIST_ONLY").length, 13);
+  const book=draftBook(desk,{preview:async()=>undefined,refresh:async()=>false});
+  assert.equal(book.review().coverage.length,13);
+  assert.ok(book.review().coverage.every(item=>item.state==="UNVERIFIED"));
+  assert.equal(book.review().list.length,0);
   assert.doesNotMatch(JSON.stringify(reads.view()), /cursor|PHOTO|PROFILE|ticket/);
   for (const { body } of sent()) {
     assert.equal(body!.params.name, "list_public_posts");
@@ -1418,12 +1471,13 @@ test("two public catalogs yield only current opaque references, including both 1
   }
   reads.withdraw("SOCIAL");
   assert.equal(reads.view().publicRefs.length, 6);
+  assert.equal(book.review().coverage.length,6);
 });
 
 test("impersonation follows listed references through the verified peer before counting posts", async t => {
   const { reads, sent } = await open(t, { addresses: [], impersonation: true, config: settings(12, 25) });
   for (const site of ["SOCIAL", "VIDEO"] as const) reads.approve(site, siteOrigin(site), explore);
-  const choose = async () => assert.fail("no model-selected targets for an approved catalog");
+  const choose = async (data:ReturnType<typeof reads.view>) => data.details?.at(-1) ?? assert.fail("no model-selected pages");
   await reads.step(choose);
   assert.equal(reads.progress().investigated, 0);
   assert.equal(reads.progress().state, "REPLAN");
@@ -1517,6 +1571,24 @@ test("withdrawal while the page is in flight cannot populate a new grant", async
   assert.equal(desk.pageState("VIDEO"), "PENDING");
   assert.equal(reads.view().publicRefs.length, 0);
   assert.equal(reads.report().used.remote, 6);
+});
+
+// Direct callers must see the released slot before step() can recompute progress.
+test("a confirmed lookup failure holds its list without blocking another site", async t => {
+  const { reads, desk, sent } = await open(t, { addresses: [], intercept: async (c, send) => {
+    const r = await send();
+    if (c.site !== "VIDEO" || c.phase !== "tools/call") return r;
+    const data = await r.json();
+    data.result = { isError: true, structuredContent: { code: "LOOKUP_FAILED" } };
+    return received(r.url, data);
+  } });
+  reads.approve("VIDEO", video, explore);
+  reads.approve("SOCIAL", social, explore);
+  assert.equal((await reads.list("VIDEO")).state, "REPLAN");
+  assert.equal(desk.pageState("VIDEO"), "HOLD");
+  assert.equal((await reads.list("SOCIAL")).state, "MATCH");
+  assert.equal(sent().length, 2);
+  assert.equal(reads.progress().state, "HOLD");
 });
 
 for (const mode of ["LOOKUP_FAILED", "DENIED", "UNSUPPORTED", "403", "missing"]) {
@@ -2375,4 +2447,593 @@ test("a rate-limited length check stops that site only, including after a settin
   assert.ok(allow("VIDEO"));
   assert.equal(reads.view().clues.some(x => x.site === "VIDEO"), false);
   assert.equal(sent().length, 3);
+});
+
+test("a manual site resume retries only the refused read under a distinct metered attempt", async t => {
+  let limited = true;
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { reads, allow, clues, perform, calls, contexts } = await open(t, {
+    addresses: [video + "/VIDEO/51"],
+    intercept: (call, send) => limited && call.phase === "tools/call"
+      ? Promise.resolve(received(video + "/mcp", {}, 429)) : send() });
+  contexts.get("VIDEO")!.expires = now + 7_200_000;
+  allow("VIDEO");
+  assert.equal((await perform(clues("VIDEO")[0])).state, "RATE_LIMIT");
+  const held = reads.siteHold("VIDEO")!;
+  limited = false;
+  assert.equal(held.until, 0, "unknown reset time must not invent a delay");
+  assert.equal(reads.progress().state, "HOLD");
+  assert.ok(reads.resumeSite(held));
+  assert.equal(calls.length, 6);
+  assert.equal((await reads.step(async () => assert.fail("no new plan"))).state, "MATCH");
+  const { attempts, used } = reads.report();
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[0].requestId, attempts[1].requestId);
+  assert.notEqual(attempts[0].attemptId, attempts[1].attemptId);
+  assert.equal(used.remote, 7);
+  assert.equal(used.agent, 1);
+});
+
+// Run the real case model adapter and peer protocol. Only the provider response
+// is simulated. No answer supplies a permission or a private statement.
+function partnerRead({ service, postId }: { service: string; postId: string }) {
+  return { action: "get_post_public", args: { service, postId } };
+}
+
+test("a multi-harm clue without a public goal never defaults to a private eligibility answer", async t => {
+  const { allow, step, messages, sent } = await open(t, {
+    addresses: [urls[0]], provider: () => ({choice:1}),
+  });
+  allow("VIDEO");
+  assert.equal((await step()).state, "HOLD");
+  assert.equal(messages.length, 1);
+  assert.doesNotMatch(JSON.stringify(messages), /NCII|SYNTHETIC|INTIMATE/);
+  assert.equal(sent().length, 0);
+});
+
+test("B11: the same first result leads to another actual read or a proposed end with a visible gap", async t => {
+  for (const status of ["MATCH", "EMPTY", "DENIED", "UNSUPPORTED", "LOOKUP_FAILED"]) {
+    for (const finish of [true, false]) await t.test(status + (finish ? " finish" : " continue"), async t => {
+      const { allow, step, messages, sent, reads } = await open(t, { publicGoals: ["INTIMATE"],
+        addresses: urls.slice(0, 2),
+        intercept: async (call, send) => {
+          if (status === "MATCH" || call.body?.params?.arguments?.postId !== "51") return send();
+          return received(video + "/mcp", { jsonrpc: "2.0", id: call.body!.id,
+            result: { structuredContent: { code: status }, isError: status === "LOOKUP_FAILED" } });
+        },
+        provider({ target, choices, history, status: result }) {
+          if (target) return partnerRead(target);
+          if (result === "MATCH") return { delegate: "Normalizer" };
+          if (history[0]?.status === status && finish) return { reply: "finish" };
+          return choices.find((c: {clue: string}) => c.clue === "URL");
+        },
+      });
+      allow("VIDEO");
+      const first = await step();
+      assert.equal(first.state, status === "MATCH" ? "MATCH" : "REPLAN");
+      assert.equal(messages.length, 2);
+      const second = await step();
+      const observed = { site: "VIDEO", status, count: Number(status === "MATCH") };
+      assert.deepEqual(messages[2].history, [observed]);
+      assert.equal((messages[2].evidence ?? []).length,Number(status === "MATCH"));
+      if (status === "MATCH") assert.equal(messages[2].evidence[0].site,"VIDEO");
+      assert.equal(messages[2].choices.length, 1);
+      assert.deepEqual(sent().map(call => call.body!.params.arguments.postId), finish ? ["51"] : ["51", "52"]);
+      assert.equal(reads.report().used.agent, messages.length);
+      assert.doesNotMatch(JSON.stringify(messages), /case-A|session-|account-A|NCII|SYNTHETIC|candidateRef|cursor|grant|allowedRead/);
+      if (finish) {
+        assert.ok("finishProposed" in second && second.finishProposed);
+        assert.equal(reads.progress().state, "HOLD");
+        assert.ok(reads.progress().unchecked.some(entry => entry.reason === "PENDING"));
+        assert.equal(messages.length, 3);
+      } else {
+        assert.equal(second.state, "MATCH");
+        assert.equal(messages.length, 5);
+        assert.deepEqual(messages[4], { status: "MATCH", count: observed.count + 1,
+          history: [observed, { site: "VIDEO", status: "MATCH", count: 1 }] });
+      }
+    });
+  }
+});
+
+test("B11: a single fixed target is planned, independently proposed and assessed before completion", async t => {
+  for (const decision of ["normalize", "hold", "invalid", "decline", "swap", "budget"]) await t.test(decision, async t => {
+    const config = localLimits();
+    if (decision === "budget") config.limits.agent = config.maximum.agent = 2;
+    const { reads, desk, allow, step, sent, messages } = await open(t, { publicGoals: ["INTIMATE"],
+      addresses: [urls[1]], config,
+      provider({ choices, target }) {
+        if (choices) return decision === "decline" ? { reply: "hold" } : choices[0];
+        if (target) return partnerRead(decision === "swap" ? { service: "VIDEO", postId: "51" } : target);
+        if (decision === "invalid") return { delegate: "Drafter" };
+        return decision === "hold" ? { reply: "hold" } : { delegate: "Normalizer" };
+      },
+    });
+    const compared = copyFixture(t);
+    allow("VIDEO");
+    if (decision === "normalize") desk.request("COPY", { consented: true, source: "COPY", material: "never-send" });
+    const result = await step();
+    assert.equal(messages.length, decision === "decline" ? 1 : decision === "swap" || decision === "budget" ? 2 : 3);
+    assert.equal(messages.length, reads.report().used.agent);
+    assert.doesNotMatch(JSON.stringify(messages), /never-send|COPY|grant|candidateRef|score|cursor|allowedRead/);
+    if (decision === "decline" || decision === "swap") {
+      if (decision === "decline") assert.ok(reads.paused());
+      assert.equal(sent().length, 0);
+      return;
+    }
+    assert.deepEqual(sent().map(call => call.body!.params.arguments), [{ service: "VIDEO", postId: "52" }]);
+    assert.equal(reads.progress().investigated, 1);
+    assert.equal(reads.report().reviewUnavailable, decision === "invalid" || decision === "budget");
+    if (decision === "normalize") {
+      assert.equal(compared.size, 1);
+      assert.equal(reads.progress().state, "CHECKED");
+      assert.equal(result.state, "MATCH");
+    } else {
+      assert.equal(reads.progress().state, "HOLD");
+      assert.match(reads.report().warnings[0].message, /model/);
+      assert.equal(result.state, "HOLD");
+      if (decision !== "hold") assert.ok("plannerFailed" in result && result.plannerFailed);
+    }
+  });
+});
+
+test("B11: the last confirmed failure reaches the model even when the peer declined before dispatch", async t => {
+  for (const code of ["EMPTY", "DENIED", "UNSUPPORTED", "LOOKUP_FAILED"]) await t.test(code, async t => {
+    const { allow, step, messages, sent, reads } = await open(t, { publicGoals: ["INTIMATE"],
+      addresses: [urls[0]],
+      intercept: async (call, send) => call.phase === "tools/call" ?
+        received(video + "/mcp", { jsonrpc: "2.0", id: call.body!.id,
+          result: { structuredContent: { code }, isError: code === "LOOKUP_FAILED" } }) : send(),
+      provider({ choices, target }) {
+        if (target) return code === "UNSUPPORTED" ? null : partnerRead(target);
+        return choices ? choices[0] : { reply: "finish" };
+      },
+    });
+    allow("VIDEO");
+    const result = await step();
+    assert.deepEqual(messages[2], { status: code, count: 0, history: [{ site: "VIDEO", status: code, count: 0 }] });
+    assert.equal(sent().length, code === "UNSUPPORTED" ? 0 : 1);
+    assert.ok("finishProposed" in result && result.finishProposed);
+    assert.equal(reads.progress().state, "HOLD");
+    assert.deepEqual(reads.progress().unchecked, [{ site: "VIDEO", reason: code }]);
+  });
+});
+
+test("B11: a newer catalog revision makes a stale direct result CHANGED, never a made-up candidate", async t => {
+  const { reads, step, messages, sent } = await open(t, { publicGoals: ["INTIMATE"],
+    addresses: [urls[0]],
+    intercept: async (call, send) => {
+      const reply = await send();
+      if (call.body?.params?.name !== "list_public_posts") return reply;
+      const data = await reply.json();
+      for (const post of data.result.structuredContent.posts) if (post.postId === "51") post.version = 2;
+      return received(reply.url, data);
+    },
+    provider({ choices, target, status }) {
+      if (target) return partnerRead(target);
+      return choices ? choices[0] : status === "CHANGED" ? { reply: "hold" } : null;
+    },
+  });
+  assert.ok(reads.approve("VIDEO", video, explore));
+  assert.equal((await reads.list("VIDEO")).state, "MATCH");
+  assert.deepEqual(messages, []);
+  assert.equal((await step()).state, "HOLD");
+  assert.deepEqual(messages.at(-1), { status: "CHANGED", count: 0, history: [{ site: "VIDEO", status: "CHANGED", count: 0 }] });
+  assert.deepEqual(sent().map(call => call.body!.params.name), ["list_public_posts", "get_post_public"]);
+  assert.equal(reads.report().evidence, 0);
+  assert.ok(reads.progress().unchecked.some(item => item.reason === "CHANGED"));
+});
+
+test("B11: an ambiguous transport never becomes a model observation or retry", async t => {
+  const { allow, step, messages, sent, reads } = await open(t, { publicGoals: ["INTIMATE"],
+    addresses: [urls[0]],
+    intercept: async (call, send) => {
+      const response = await send();
+      if (call.phase === "tools/call") throw new Error("response lost");
+      return response;
+    },
+    provider: ({ target, choices }) => target ? partnerRead(target) : choices[0],
+  });
+  allow("VIDEO");
+  assert.equal((await step()).state, "HOLD");
+  assert.equal((await step()).state, "HOLD");
+  assert.equal(messages.length, 2);
+  assert.equal(sent().length, 1);
+  assert.equal(reads.report().evidence, 0);
+});
+
+test("a refused final assessment leaves the mandatory local queue executable with no model budget", async t => {
+  const config = localLimits();
+  config.limits.agent = config.maximum.agent = 3;
+  const { reads, step, allow, messages, desk } = await open(t, { publicGoals: ["INTIMATE"],
+    addresses: [urls[0]], config,
+    provider: ({ choices, target }) => target ? partnerRead(target) : choices?.[0] ?? { reply: "hold" },
+  });
+  const compared = copyFixture(t);
+  allow("VIDEO");
+  desk.request("COPY", { consented: true, source: "COPY", material: "original" });
+  await step();
+  assert.equal(reads.progress().state, "REPLAN");
+  assert.equal((await step()).state, "CHECKED_LOCAL");
+  assert.equal(compared.size, 1);
+  assert.equal(reads.progress().state, "HOLD");
+  assert.equal(messages.length, 3);
+  assert.equal(reads.report().used.agent, 3);
+});
+
+test("a listed impersonation asks for its own operator and never reuses a general denial", async t => {
+  const { reads, desk } = await open(t, { addresses: [], impersonation: true, config: settings(12, 25),
+    statement: { id:"S", revision:1, targets:[], identity:"Gaon Workshop", unauthorized:true, otherOperator:true } });
+  assert.ok(reads.approve("SOCIAL", social, explore));
+  for (let i=0;i<20;i++) {
+    const state = reads.progress().state;
+    if (state === "CONTINUE") await reads.resume(reads.continuation()!);
+    else if (state === "REPLAN") await reads.step(async data => data.details?.at(-1) ?? assert.fail("no model-selected pages"));
+    else break;
+  }
+  const book = draftBook(desk, {preview:async()=>assert.fail(), refresh:async()=>assert.fail()});
+  const pending = book.review().list;
+  assert.ok(pending.length > 0);
+  for (const item of pending) {
+    assert.ok(desk.reviewBio(item.ref));
+    assert.equal(item.reasonCode,"DRAFT_NOT_READY");
+    assert.deepEqual(item.questions,[]);
+    assert.ok(!("qualified" in desk.evidence(item.ref)));
+  }
+  const life = new AbortController();
+  for (const ref of reads.view().publicRefs) {
+    assert.ok(!desk.formSource(ref)?.askOperator);
+    const bio = desk.reviewBio(ref);
+    if (bio?.profile === "official account of [identity].") bio.confirm(life.signal);
+  }
+  const sources = reads.view().publicRefs.map(ref=>desk.formSource(ref)).filter(x=>!!x);
+  const asked = sources.filter(s=>s.askOperator);
+  assert.ok(asked.length > 0);
+  assert.ok(sources.some(s=>!s.askOperator));
+  const {assess} = await import("../drafting/facts.ts");
+  for (const source of asked) {
+    const {candidate:ref,version} = source.row;
+    assert.deepEqual(assess(desk,source,{}).questions,["operator"]);
+    assert.deepEqual(assess(desk,source,{operator:false}).reasons,[]);
+    assert.deepEqual(assess(desk,source,{operator:true}).reasons,["IMPERSONATION"]);
+    assert.ok(!("qualified" in desk.evidence(ref,{operator:{ref,version:version+1}})));
+    for(const other of sources.filter(s=>s!==source))
+      assert.ok(!("qualified" in desk.evidence(other.row.candidate,{operator:{ref,version}})));
+    assert.ok(!("qualified" in desk.evidence(ref)));
+  }
+});
+
+test("10 live session goals and current check states reach Planner after a real public read", async t=>{
+  const session=createChatSession({configureModel:connectRouter({defaultAvailable:true,direct:true}),
+    runAgent:async()=>({reply:"ok",suggestions:["SYNTHETIC"]})});
+  await session.saveSettings({mode:"BYOK",provider:"https://model.example/v1",model:"demo"},"fixture");
+  assert.ok(await session.send("private-story",()=>{}));
+  const {desk,reads,allow,perform,clues,sent}=await open(t,{addresses:urls.slice(0,2)});
+  allow("VIDEO");
+  assert.equal((await perform(clues("VIDEO")[0])).state,"MATCH");
+  const original=desk.plannerView;
+  let state="CHECKED";
+  t.mock.method(desk,"plannerView",(budget:Parameters<typeof original>[0])=>{
+    const base=original(budget);
+    return {...base,checks:[{candidateRef:base.publicRefs[0],kind:"COPY",status:state}]};
+  });
+  const inputs:Record<string,unknown>[]=[];
+  const agent=caseModel(desk.network!,{publicGoals:session.publicGoals,showState:()=>assert.fail(),
+    askForLookup:async messages=>{
+      inputs.push(JSON.parse(messages[1].content));
+      return {reply:'{"reply":"hold"}'};
+    }},()=>{});
+  for(const next of ["CHECKED","HOLD","NO_CONSENT"]){
+    state=next;
+    assert.deepEqual(await agent.choose(reads.view(),new AbortController().signal),{hold:true});
+    const data=inputs.at(-1)!;
+    assert.deepEqual(data.goals,["SYNTHETIC"]);
+    assert.deepEqual(data.evidence,[{site:"VIDEO",checks:[{kind:"COPY",status:next==="NO_CONSENT"?"UNAVAILABLE":next}]}]);
+    assert.doesNotMatch(JSON.stringify(data),/private-story|NCII|NO_CONSENT|candidateRef/);
+  }
+  assert.equal(sent().length,1);
+});
+
+test("11 one authorized account or address is evaluated and leaves all required local checks",async t=>{
+  for(const account of [true,false]) await t.test(account?"account":"post",async t=>{
+    const compared=copyFixture(t);
+    const {reads,desk,step,allow,messages,sent}=await open(t,{publicGoals:["INTIMATE"],
+      addresses:account?[]:[urls[0]],aliases:account?["demo"]:[],
+      provider:({choices,target})=>choices?{choice:1}:target?
+        ("alias" in target?{action:"lookup_profile",args:target}:partnerRead(target)):{delegate:"Normalizer"}
+    });
+    assert.equal(reads.view().clues.length,0);
+    assert.equal(sent().length,0);
+    allow("VIDEO");
+    desk.request("COPY",{consented:true,source:"COPY",material:"original"});
+    await step();
+    assert.equal(messages[0].choices.length,1);
+    assert.equal(messages[0].choices[0].clue,account?"ACCOUNT":"URL");
+    assert.equal(sent().length,1);
+    const count=reads.view().publicRefs.length;
+    assert.ok(count>0);
+    assert.equal(reads.progress().state,"CHECKED");
+    assert.equal(compared.size,count);
+    assert.equal(sent().length,1);
+  });
+});
+
+test("12 Planner detail choice is the actual post read, with no cursor or failed attempt replay",async t=>{
+  for(const mode of ["first","second","unknown","refused","stale","hold"])await t.test(mode,async t=>{
+    const {reads,desk,step,sent,messages}=await open(t,{addresses:[],impersonation:true,
+      intercept:async(call,send)=>{
+        if(call.body?.params?.name!=="get_post_public") return send();
+        if(mode==="unknown") throw Error("uncertain");
+        if(mode==="refused")return received(video+"/mcp",{jsonrpc:"2.0",id:call.body!.id,
+          result:{structuredContent:{code:"DENIED"},isError:false}});
+        return send();
+      },
+      provider:({details,target})=>{
+        if(target) return partnerRead(target);
+        if(details){
+          if(mode==="hold")return {reply:"hold"};
+          if(mode==="stale")reads.withdraw("VIDEO");
+          return {choice:details.findIndex((item:any)=>item.checks.some((c:any)=>c.status==="HOLD"))+1};
+        }
+        return {delegate:"Normalizer"};
+      }});
+    reads.approve("VIDEO",video,explore);
+    await step();
+    assert.equal(messages.length,0);
+    const original=desk.identityLookups;
+    const pair=original().slice(0,2);
+    assert.equal(pair.length,2);
+    const chosen=pair[mode==="first"?0:1].candidateRef;
+    const post=desk.candidate(chosen)!.key[3];
+    t.mock.method(desk,"identityLookups",()=>original().filter(a=>pair.some(b=>a.candidateRef===b.candidateRef)));
+    const base=desk.plannerView;
+    t.mock.method(desk,"plannerView",(budget:Parameters<typeof base>[0])=>({...base(budget),
+      checks:pair.map(p=>({candidateRef:p.candidateRef,kind:"COPY",status:p.candidateRef===chosen?"HOLD":"CHECKED"}))}));
+    await step();
+    const calls=()=>sent().filter(c=>c.body?.params?.name==="get_post_public").map(c=>c.body!.params.arguments.postId);
+    assert.deepEqual(calls(),mode==="stale"||mode==="hold"?[]:[post]);
+    assert.equal(messages[0].details.length,2);
+    if(mode==="hold")assert.ok(reads.paused());
+    assert.doesNotMatch(JSON.stringify(messages[0]),/cursor|session|postId|candidateRef|grant/);
+    if(mode==="unknown"||mode==="refused"){
+      await step();
+      assert.equal(calls().filter(p=>p===post).length,1);
+      if(mode==="unknown")assert.equal(calls().length,1);
+    }
+  });
+});
+
+test("12 Planner receives no details after the catalog exhausts remote quota",async t=>{
+  const {reads,step,sent,messages}=await open(t,{addresses:[],impersonation:true,config:settings(6),
+    provider:()=>assert.fail("no details at zero")});
+  reads.approve("VIDEO",video,explore);
+  await step();
+  assert.equal(reads.report().remaining,0);
+  await step();
+  assert.equal(messages.length,0);
+  assert.equal(sent().length,1);
+  assert.equal(reads.progress().state,"HOLD");
+});
+
+test("12 Planner sees confirmed denial and switches to a different authorized detail site",async t=>{
+  const {reads,step,sent,messages}=await open(t,{addresses:[],impersonation:true,
+    intercept:async(call,send)=>call.site==="VIDEO"&&call.body?.params?.name==="get_post_public"?
+      received(video+"/mcp",{jsonrpc:"2.0",id:call.body!.id,result:{structuredContent:{code:"DENIED"},isError:false}}):send(),
+    provider:({details,target,history})=>{
+      if(target)return partnerRead(target);
+      if(!details)return {delegate:"Normalizer"};
+      const site=history.some((row:any)=>row.status==="DENIED")?"SOCIAL":"VIDEO";
+      return {choice:1+details.findIndex((row:any)=>row.site===site)};
+    }});
+  for(const site of ["VIDEO","SOCIAL"] as const)reads.approve(site,siteOrigin(site),explore);
+  await step();await step();
+  assert.equal(messages.length,0);
+  await step();await step();
+  assert.deepEqual(sent().filter(c=>c.body?.params.name==="get_post_public").map(c=>c.site),["VIDEO","SOCIAL"]);
+});
+
+test("13 same total distinguishes independent confirmation from a superseded post",async t=>{
+  for(const mode of ["independent","changed","changed-normalize"])await t.test(mode,async t=>{
+    const changed=mode!=="independent";
+    const {reads,messages,step,sent}=await open(t,{publicGoals:["INTIMATE"],
+      addresses:changed?[urls[0],urls[1],video+"/VIDEO/24"]:[urls[0]],aliases:changed?[]:["demo"],
+      intercept:async(call,send)=>{
+        const response=await send();
+        if(call.body?.params?.name!=="list_public_posts")return response;
+        const data=await response.json();
+        for(const post of data.result.structuredContent.posts)if(post.postId==="51")post.version=2;
+        return received(response.url,data);
+      },
+      provider:({choices,target,history,overlap})=>{
+        if(choices)return {choice:1};
+        if(target)return "alias" in target?{action:"lookup_profile",args:target}:partnerRead(target);
+        return overlap?.length||mode==="changed-normalize"?{delegate:"Normalizer"}:{reply:"hold"};
+      }});
+    reads.approve("VIDEO",video,changed?explore:consent);
+    if(changed)await reads.list("VIDEO");
+    for(let i=0;i<(changed?3:2);i++)await step();
+    const summary=messages.at(-1)!;
+    assert.equal(summary.count,2);
+    assert.equal(summary.status,"MATCH");
+    assert.deepEqual(summary.overlap,changed?undefined:[[1,2]]);
+    assert.equal(summary.history.some((r:any)=>r.status==="CHANGED"),changed);
+    assert.equal(reads.progress().state==="HOLD",changed);
+    if(changed)assert.ok(reads.progress().unchecked.some(item=>item.reason==="CHANGED"));
+    assert.equal(sent().length,changed?4:2);
+    assert.doesNotMatch(JSON.stringify(summary),/candidateRef|alias|postId|version|session|grant|demo/);
+  });
+});
+
+test("14 discovery finish with candidates keeps local checks, gaps and the case available",async t=>{
+  for(const mode of ["ready","pending","missing","normalize"])await t.test(mode,async t=>{
+    const {reads,desk,step,sent,allow,messages}=await open(t,{publicGoals:["INTIMATE"],addresses:[urls[0]],
+      provider:({choices,target})=>choices?{choice:1}:target?partnerRead(target):
+        mode==="normalize"?{delegate:"Normalizer"}:{reply:"finish"}});
+    const compared=mode==="missing"?new Set<string>():copyFixture(t);
+    allow("VIDEO");
+    if(mode!=="ready")desk.request("COPY",{consented:true,source:"COPY",material:"original"});
+    const result=await step();
+    assert.equal("plannerFailed" in result,false);
+    assert.equal(reads.report().reviewUnavailable,false);
+    assert.equal("finishProposed" in result,mode!=="normalize");
+    assert.equal(sent().length,1);
+    assert.equal(messages.length,3);
+    assert.equal(reads.progress().investigated,1);
+    assert.equal(desk.formRefs().length,1);
+    assert.ok(desk.access("VIDEO"));
+    assert.equal(compared.size,mode==="pending"||mode==="normalize"?1:0);
+    if(mode==="missing"){
+      assert.equal(reads.progress().state,"HOLD");
+      assert.ok(reads.progress().skipped.length);
+    }else assert.equal(reads.progress().state,"CHECKED");
+  });
+});
+
+test("14 discovery finish preserves completed checks without repeating earlier comparisons",async t=>{
+  const {desk,reads,allow,step,sent}=await open(t,{publicGoals:["INTIMATE"],addresses:[urls[0]],aliases:["demo"],
+    provider:({choices,target})=>choices?{choice:1}:target?
+      ("alias" in target?{action:"lookup_profile",args:target}:partnerRead(target)):{reply:"finish"}});
+  const calls:string[]=[];
+  const compared=copyFixture(t,ref=>calls.push(ref));
+  allow("VIDEO");
+  desk.request("COPY",{consented:true,source:"COPY",material:"original"});
+  await step();
+  for(const ref of reads.view().publicRefs)await reads.match({kind:"COPY",candidateRef:ref});
+  const previous=compared.size;
+  assert.ok(previous>0);
+  const result=await step();
+  assert.ok("finishProposed" in result);
+  assert.equal(sent().length,2);
+  assert.equal(reads.progress().state,"CHECKED");
+  assert.equal(reads.progress().performed.length,2);
+  assert.equal(compared.size,2);
+  assert.equal(calls.length,2);
+  assert.equal(reads.report().reviewUnavailable,false);
+});
+
+for (const mode of ["url","page","pageSpent","details","withdraw","spent","done"]) test("30 finish and explicit return "+mode, async t=>{
+  const config=mode==="pageSpent"?settings(6):settings(24);
+  if(mode==="spent") config.limits.agent=config.maximum.agent=4;
+  const {reads,allow,clues,sent,desk}=await open(t,{config,impersonation:mode==="details"});
+  if(mode==="done"||mode==="pageSpent"){copyFixture(t);desk.request("COPY",{consented:true,source:"COPY",material:"original"});}
+  if(mode==="details"||mode.startsWith("page")) reads.approve("VIDEO",video,explore);
+  else allow("VIDEO");
+  if(mode==="details") assert.equal((await reads.list("VIDEO")).state,"MATCH");
+  if(mode==="details") allow("SOCIAL");
+  const [first,second]=clues(mode==="details"?"SOCIAL":"VIDEO");
+  assert.equal((await reads.step(async()=>mode==="details"?{...first,type:"IMPERSONATION"}:first)).state,"MATCH");
+  if(mode==="done") {
+    assert.equal((await reads.run(reads.request(second))).state,"MATCH");
+    const done=await reads.step(async()=>({finish:true}));
+    assert.ok("finishProposed" in done);
+    assert.equal(done.state,"CHECKED");
+    assert.equal(reads.canResumeDiscovery(),false);
+    assert.equal(reads.resumeDiscovery(),false);
+    return;
+  }
+  const result=await reads.step(async()=>({finish:true}));
+  assert.ok("finishProposed" in result);
+  const report=reads.progress();
+  console.log(mode,report.state,report.unchecked.map(x=>x.reason),report.skipped.map(x=>x.reason));
+  assert.equal(report.state,"HOLD");
+  assert.ok(report.unchecked.some(x=>x.reason===(mode.startsWith("page")?"LIST_PENDING":mode==="details"?"LIST_ONLY":"PENDING")));
+  const count=sent().length;
+  if(mode==="withdraw") reads.withdraw("VIDEO");
+  const ok=mode!=="withdraw" && mode!=="spent" && mode!=="pageSpent";
+  assert.equal(reads.canResumeDiscovery(),ok);
+  assert.equal(reads.resumeDiscovery(),ok);
+  assert.equal(sent().length,count);
+  if(!ok)return;
+  assert.deepEqual(reads.progress().unchecked,report.unchecked);
+  assert.ok(!clues(mode==="details"?"SOCIAL":"VIDEO").some(c=>c.clueRef===first.clueRef));
+  if(mode==="page") assert.equal((await reads.step()).state,"MATCH");
+  else if(mode==="details"){
+    const detail=desk.identityLookups()[0];
+    assert.ok(detail);
+    assert.equal((await reads.run(reads.request(detail)!)).state,"MATCH");
+  } else assert.equal((await reads.step(async()=>second)).state,"MATCH");
+  assert.equal(sent().length,count+1);
+});
+
+test("113 exclude one site mid-flight, keep its grant and the other site's work independently", async t => {
+  const started=deferred(), finish=deferred();
+  const {desk, reads, allow, clues, perform, sent}=await open(t,{
+    intercept:async(call,send)=>{
+      const response=await send();
+      if(call.phase==="tools/call" && call.site==="VIDEO"){started.release();await finish.ready;}
+      return response;
+    }
+  });
+  assert.ok(allow("SOCIAL") && allow("VIDEO"));
+  const first=desk.access("SOCIAL")!,second=desk.access("VIDEO")!;
+  const clue=clues("VIDEO")[0], other=clues("SOCIAL")[0];
+  const pending=perform(clue);
+  await started.ready;
+  try {
+    const supported = "exclude" in reads;
+    if (supported) assert.equal(reads.exclude("VIDEO"),true);
+    assert.equal(sent()[0].init.signal?.aborted,true);
+    assert.equal(second.signal.aborted,false);
+    assert.equal(desk.access("VIDEO")?.signal,second.signal);
+    assert.equal(desk.access("SOCIAL")?.signal,first.signal);
+    assert.equal(reads.request(clue),undefined);
+    assert.deepEqual(clues("VIDEO"),[]);
+  } finally { finish.release(); }
+  assert.equal((await pending).state,"DISCARDED");
+  assert.equal(reads.view().candidates.some(row=>row.site==="VIDEO"),false);
+  assert.equal(reads.view().history.some(row=>row.site==="VIDEO"),false);
+  assert.equal(reads.progress().unchecked.some(row=>row.site==="VIDEO"),false);
+  assert.equal((await perform(other)).state,"MATCH");
+  assert.equal(reads.view().candidates.some(row=>row.site==="SOCIAL"),true);
+  assert.equal(allow("VIDEO"),false);
+  assert.deepEqual(sent().map(call=>call.site),["VIDEO","SOCIAL"]);
+  reads.withdraw("VIDEO");
+  assert.equal(second.signal.aborted,true);
+  assert.equal(first.signal.aborted,false);
+});
+
+test("113 exclude a listing while paused, retain the other pause and bill the dispatched page",async t=>{
+  const start=deferred(),end=deferred();
+  const {reads,desk}=await open(t,{addresses:[],intercept:async(c,send)=>{
+    const reply=await send();
+    if(c.phase==="tools/call"){start.release();await end.ready;}
+    return reply;
+  }});
+  assert.ok(reads.approve("VIDEO",video,explore));
+  assert.ok(reads.approve("SOCIAL",social,explore));
+  const original=desk.access("VIDEO")!, other=desk.access("SOCIAL")!;
+  const page=reads.list("VIDEO");await start.ready;
+  const prior=reads.pause()!;
+  try {
+    assert.ok(reads.exclude("VIDEO"));
+    assert.equal(original.signal.aborted,false);
+    assert.equal(original.workSignal.aborted,true);
+    assert.equal(other.workSignal.aborted,false);
+    assert.equal(reads.resumePaused(prior),false);
+    assert.deepEqual(reads.paused()?.sites,["SOCIAL"]);
+  } finally {end.release();}
+  assert.equal((await page).state,"STOP");
+  assert.equal(reads.view().publicRefs.length,0);
+  assert.equal(reads.report().used.remote,6);
+  reads.changeSettings();
+  assert.ok(original.signal.aborted&&other.signal.aborted);
+});
+
+test("113 adding the site back needs a fresh plan action, rejects old work, and never auto-starts",async t=>{
+  const {reads,desk,clues,allow,sent}=await open(t);
+  assert.ok(allow("VIDEO"));
+  const old=desk.access("VIDEO")!, previous=clues("VIDEO")[0];
+  assert.ok(reads.exclude("VIDEO"));
+  assert.equal(allow("VIDEO"),false);
+  assert.equal(old.signal.aborted,false);
+  assert.ok(reads.include("VIDEO"));
+  assert.equal(reads.include("VIDEO"),false);
+  assert.equal(desk.publicScope("VIDEO"),undefined);
+  assert.deepEqual(clues("VIDEO"),[]);
+  assert.ok(allow("VIDEO"));
+  assert.notEqual(desk.access("VIDEO")?.signal,old.signal);
+  assert.ok(old.signal.aborted);
+  assert.equal(reads.request(previous),undefined);
+  assert.equal(sent().length,0);
 });

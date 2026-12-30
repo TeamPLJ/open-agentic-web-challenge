@@ -305,7 +305,8 @@ export class PlatformSpace {
         if (actor.role !== 'VIEWER' || !exact(data, ['epoch', 'consented']) ||
             data.epoch !== session.epoch || data.consented !== true) return res.deny()
         const purpose = path === '/demo-view' ? 'view' : 'compare'
-        const until = Math.min(endAt(this.#env), v.login.expires, Date.now() + 300_000)
+        const loginUntil = Math.min(endAt(this.#env), v.login.expires)
+        const until = purpose === 'view' ? loginUntil : Math.min(loginUntil, Date.now() + 300_000)
         const expiresAt = Math.floor(until / 1000) * 1000
         if (expiresAt <= Date.now()) return res.deny()
         const grants = v.login.grants ??= []
@@ -353,6 +354,11 @@ export class PlatformSpace {
     if ('value' in result && result.value) {
       json(res, 200, { ...result.value, expiresAt: Math.min(result.value.expiresAt, grant.expires) })
       return res.response()
+    }
+    if ("retryAfter" in result) {
+      res.setHeader("Retry-After", String(result.retryAfter))
+      res.setHeader("Access-Control-Expose-Headers", "Retry-After")
+      return res.deny(result.status)
     }
     if (!('bytes' in result) || !result.bytes) return res.deny(result.status)
     res.setHeader('Content-Type', 'image/jpeg')

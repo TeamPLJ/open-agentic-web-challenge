@@ -1,15 +1,10 @@
+import type { ConsultationLedger, ConsultationTurn } from "./session/consultation.ts";
 import type { ModelCallResult, ModelFailure, ModelMessage, ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 /** Names shared by the chat contract, the session and the screen (D17). */
 
-import type { ReportOutput } from "../card/report.ts";
+import type { Report, Settings } from "./rules/contract.ts";
+export type { ChatFields, ChatOutput, ChatRule, Report, Settings, Stop } from "./rules/contract.ts";
 import type { ResetSignal } from "../write/send-write.ts";
-
-export type Stop = { state: "STOP"; calls: 0 };
-
-export type Settings = { mode: "DEFAULT" | "BYOK" | "LOCAL"; provider?: string; model?: string };
-
-/** The report D13 makes. It is shown as received. */
-export type Report = ReportOutput["report"];
 
 type Item = Report["items"][number];
 type Receipt = Report["receipts"][number];
@@ -34,20 +29,9 @@ export type ReportView = {
   rejected: Receipt[];
 };
 
-export type ChatOutput =
-  | { agent: "Intake"; message: string }
-  | { settings: Settings }
-  | { display: string | Report; code?: string }
-  | Stop;
-
-/** The fields of one screen event, copied out of the input. */
-export type ChatFields = Record<string, unknown>;
-
-/** One rule of the contract. `undefined` means the next rule decides. */
-export type ChatRule = (fields: ChatFields) => ChatOutput | undefined;
-
 /** Closed vocabulary only. Never a transcript, statement, account or permission. */
-export type ChatTopic = "SYNTHETIC" | "IMPERSONATION" | "INTIMATE" | "Weave" | "Frame" | "post link";
+export type ChatTopic = "SYNTHETIC" | "IMPERSONATION" | "INTIMATE" | "Weave" | "Frame" | "post link"
+  | "method:face" | "method:copy" | "method:both" | "method:none";
 
 /**
  * R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read.
@@ -56,8 +40,16 @@ export type ChatTopic = "SYNTHETIC" | "IMPERSONATION" | "INTIMATE" | "Weave" | "
  */
 export type RunAgent = (
   input: { agent: "Intake"; message: string },
-  options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel; topics?: readonly ChatTopic[];
-    onInvalidReply?: (stage: "Intake" | "Planner") => void },
+  options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel; topics?: readonly ChatTopic[]; procedure?: import("./procedure.ts").Procedure; options?: readonly import("./turn.ts").Edit[];
+  answers?: string[];
+  result?: import("./review-turn.ts").Counts;
+  receiptConfirmed?:boolean;
+    checkStep?: (step: "Planner" | "get_desk_options") => ReturnType<ConsultationTurn["check"]>;
+    activeReview?: ReviewRequest;
+    onNameProposal?: (name: string) => void;
+    onReviewSelection?: (selected: ReviewRequest) => void;
+    onDelegationDenied?: () => void;
+    onInvalidReply?: (stage: "Intake" | "Planner", action?: "priority") => void },
 ) => Promise<unknown>;
 
 /** The one way to ask the model for a message. It holds the route and the key itself. */
@@ -90,10 +82,12 @@ export type ChatDependencies = {
 };
 
 /** Why the last action stopped: the code value and the English text for it. */
-export type StopNotice = { display: string; code?: string; text: string };
+export type StopNotice = { display: string; inChat?: true; action?: "priority"; code?: string; text: string };
 
 /** Everything the screen draws. The key is never part of it, only whether one is held. */
 export type ChatView = {
+  goal?: "investigate"|"prepare";
+  priority?: import("./suggestions.ts").ReasonPlan;
   replies: string[];
   error: StopNotice | null;
   report: ReportView | null;
@@ -105,12 +99,18 @@ export type ChatView = {
   recipient?: string;
 };
 
+/** Verbatim visitor messages, kept in order without the intervening chat. */
+export type ReviewRequest = readonly string[];
+
 /** What the session actions share. */
 export type ChatStore = {
   deps: ChatDependencies;
+  consultations: ConsultationLedger;
   view: ChatView;
-  /** Conversation-only hints for the same approved connection. Never sent through askForLookup. */
+  /** Same connection only. Lookup may reuse only the public goal labels. */
   topics?: readonly ChatTopic[];
+  /** Original chat request for group review only. Never exposed in ChatView. */
+  reviewRequest?: ReviewRequest;
   /** How many times the tab was cleared. */
   epoch: number;
   /** How many times settings were given to R04. */
@@ -140,9 +140,12 @@ export type ChatStore = {
 };
 
 export type ChatSession = {
-  /** Whether a reply was shown. If not, the message is still the visitor's to send. */
-  send(message: string, suggest?: (types: import("../eligibility/check-eligibility.ts").HarmType[]) => void): Promise<boolean>;
+  consultationUsage?(): ReturnType<ConsultationLedger["report"]>;
+  /** Reports an accepted request before dispatch. Resolves true only for a displayed reply. */
+  send(message: string, suggest?: (types: import("../eligibility/check-eligibility.ts").HarmType[], search?: import("./turn.ts").Search, questions?: import("./procedure.ts").IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, procedure?: import("./turn.ts").Turn, accepted?: () => void): Promise<boolean>;
   /** One bounded R05 call, isolated from chat history. */
+  publicGoals?(): readonly string[];
+  reviewRequest?(): ReviewRequest | undefined;
   askForLookup(messages: readonly ModelMessage[], signal: AbortSignal): Promise<ModelCallResult>;
   showState(result: { state: unknown; code?: unknown }): void;
   saveSettings(settings: unknown, key?: string): Promise<void>;

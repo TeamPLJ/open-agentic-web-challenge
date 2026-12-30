@@ -1,8 +1,9 @@
+import type { Progress } from "./device.ts";
 import { models, partSize, publicPart, type ModelName } from "./model-versions.ts";
 
 type Permit = {
   purpose: "FACE_PAST" | "COPY" | "PROTECT" | "HASH"; ready: boolean; modelVersion: string; installed: string;
-  current: () => boolean; signal: AbortSignal; needSSCD?: boolean;
+  current: () => boolean; signal: AbortSignal; needSSCD?: boolean; progress?: Progress;
 };
 type Load = (name: ModelName, bytes: ArrayBuffer) => Promise<void>;
 
@@ -92,13 +93,18 @@ export async function preparePublicModels(permit: Permit, load: Load) {
         if (!bytes) {
           const url = new URL("/" + publicPart(name, i), location.origin);
           check();
-          const response = await fetch(url, { signal, credentials: "omit", redirect: "error", cache: "no-store",
-            referrerPolicy: "no-referrer" });
-          if (response.url !== url.href || response.redirected || response.status !== 200) {
-            await response.body?.cancel();
-            throw Error("Missing model part");
+          permit.progress?.("DOWNLOAD");
+          try {
+            const response = await fetch(url, { signal, credentials: "omit", redirect: "error", cache: "no-store",
+              referrerPolicy: "no-referrer" });
+            if (response.url !== url.href || response.redirected || response.status !== 200) {
+              await response.body?.cancel();
+              throw Error("Missing model part");
+            }
+            bytes = await readModelPart(response, length);
+          } finally {
+            if (permit.progress && !signal.aborted && permit.current()) permit.progress("MODELS");
           }
-          bytes = await readModelPart(response, length);
           if (bytes.byteLength !== length || await hash(bytes) !== digest) throw Error("Damaged model part");
           check();
           if (dir) await remember(dir, key, bytes);

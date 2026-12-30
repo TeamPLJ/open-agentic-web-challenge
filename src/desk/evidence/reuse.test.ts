@@ -14,19 +14,20 @@ const input = { key, version: 3, site: "SOCIAL", caseId: "case", candidate: "ref
   types: ["NCII", "SYNTHETIC", "IMPERSONATION"], conflict: false, relation: "OTHER", publication };
 const proof: MaterialProof = { key, version: 3, candidate: "ref", person: "adult", facts: "facts", revision: 2,
   material: "original", reference: "copy1", basis: "SAME_CONTENT", materialRevision: 1 };
+const review={change:copies.change,profile:"official account of [identity]."};
 const held = { state: "HOLD" };
 const qualified = (...reasons: string[]) => ({ qualified: true, basisFor: "ref", basisVersion: 3, reasons,
   person: "adult", facts: "facts", evidenceVersion: 2 });
 
 test("an independently verified repost can carry the explicitly applicable reasons without editing targets", () => {
   const before = structuredClone(input);
-  const all = checkEvidence(input, proof);
+  const all = checkEvidence(input, proof, review);
   assert.deepEqual(all, qualified("NCII", "SYNTHETIC", "IMPERSONATION"));
   assert.deepEqual(input, before);
   assert.deepEqual(checkEvidence({ ...input, types: ["NCII"] }, proof), qualified("NCII"));
-  assert.deepEqual(checkEvidence({ ...input, claim: { ...claim, change: "different" } }, proof),
+  assert.deepEqual(checkEvidence({ ...input, claim: { ...claim, change: "different" } }, proof, review),
     qualified("NCII", "IMPERSONATION"));
-  assert.deepEqual(checkEvidence({ ...input, claim: { ...claim, denied: false } }, proof),
+  assert.deepEqual(checkEvidence({ ...input, claim: { ...claim, denied: false } }, proof, review),
     qualified("SYNTHETIC", "IMPERSONATION"));
   const draft = selectDraftTarget({ ...input, ...all, type: "NCII", previewRef: "/preview/PHOTO/17/3" });
   assert.ok("purpose" in draft && draft.purpose === "REPORT");
@@ -61,11 +62,11 @@ test("permitted accounts, explicit exceptions, contradictory facts and private r
 });
 
 test("another picture can only support impersonation through explicit account facts and the current bio", () => {
-  assert.deepEqual(checkEvidence(input), qualified("IMPERSONATION"));
+  assert.deepEqual(checkEvidence(input,undefined,review), qualified("IMPERSONATION"));
   for (const change of [{ relation: "COMPROMISED" }, { relation: undefined }, { claim: { ...claim, accounts: [] } },
     { publication: { ...publication, alias: "demo2" } }, { publication: { ...publication, bio: "Not Alex" } },
     { claim: { ...claim, unauthorized: false } }, { claim: { ...claim, accounts: [{ ...account, site: "VIDEO" }] } },
     { claim: { ...claim, accounts: [{ ...account, own: true, takenOver: true }] }, relation: "COMPROMISED" }]) {
-    assert.deepEqual(checkEvidence({ ...input, ...change }), held);
+    assert.deepEqual(checkEvidence({ ...input, ...change },undefined,review), held);
   }
 });

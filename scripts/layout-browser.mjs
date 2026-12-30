@@ -14,7 +14,8 @@ const save = process.env.LAYOUT_SHOTS
 if (save) mkdirSync(save, { recursive: true })
 const desk = settings('standalone').DESK.origin
 const { apps: [weave, frame], stop } = await launch(4831)
-const origins = { desk, weave: weave.ctx.origin, frame: frame.ctx.origin }
+const connected = settings('local').DESK.origin
+const origins = { desk, connected, weave: weave.ctx.origin, frame: frame.ctx.origin }
 const errors = []
 let checked = 0
 
@@ -63,14 +64,16 @@ async function checkEntrySizes(page) {
   const original = page.viewportSize()
   let previous
   for (const width of [320, 375, 390, 430, 500, 568, 600, 608, 609, 640, 660, 681, 697, 740, 760, 761, 768, 820, 960, 1024, 1280, 1440, 1920]) {
-    await page.setViewportSize({ width, height: 850 })
+    await page.setViewportSize({ width, height: 568 })
     const result = await page.evaluate(async () => {
       const rect = selector => document.querySelector(selector).getBoundingClientRect()
       await document.querySelector('.welcome-art').decode()
       const art = rect('.welcome-art')
       const body = rect('#welcome p')
       // The artwork fades at the left edge on desktop and the bottom on mobile.
+      const start=rect('#start-intake')
       return {
+        centerVisible: document.elementFromPoint(start.x+start.width/2, start.y+start.height/2)?.id === 'start-intake',
         width: art.width, fraction: art.width / rect('#welcome').width,
         clear: art.top + art.height * .8 <= body.top || art.left + art.width * .35 >= body.right,
         header: rect('header').height, start: rect('#start-intake').bottom,
@@ -80,7 +83,7 @@ async function checkEntrySizes(page) {
     const note = width + 'px ' + JSON.stringify(result)
     assert.ok(result.fraction > .33 && result.fraction < .55, note)
     assert.ok(result.clear && !result.overflow, note)
-    assert.ok(result.header < 150 && result.start < 568, note)
+    assert.ok(result.header < 150 && result.start < 568 && result.centerVisible, note)
     if (width === 609) assert.ok(Math.abs(result.width - previous.width) < 4, note)
     previous = result
   }
@@ -90,20 +93,10 @@ async function checkEntrySizes(page) {
 const active = el => document.activeElement === el
 
 async function checkDesk(page) {
-  const focused = async selector => assert.ok(await page.locator(selector).evaluate(active), selector)
+  const focused = selector => page.locator(selector + ':focus').waitFor()
   const enter = selector => page.locator(selector).press('Enter')
   const escape = () => page.keyboard.press('Escape')
-  const step = async (value, target) => {
-    await page.waitForFunction(name => document.querySelector('#case-jump').value === name, value)
-    await focused(target)
-    assert.match(await page.locator('#case-jump option:checked').innerText(), /✓/)
-  }
-  await enter('#show-guide')
-  await page.locator('#demo-guide[open] #guide-offline').waitFor()
-  await focused('#guide-close')
-  await check(page, 'desk', 'guide')
-  await escape()
-  await focused('#show-guide')
+  assert.ok(await page.isHidden('#show-guide'))
   await enter('#data-link')
   await focused('#return-data')
   await check(page, 'desk', 'retention')
@@ -112,6 +105,9 @@ async function checkDesk(page) {
   assert.ok(await page.isHidden('#retention'))
 
   await enter('#start-intake')
+  assert.equal(await page.inputValue('#provider-choice'), '')
+  assert.ok(await page.isHidden('#model-key'))
+  await page.selectOption('#provider-choice', 'custom')
   await page.locator('#setup[open] #model-name').waitFor()
   await enter('details.help > summary')
   await page.locator('details.help[open]').waitFor()
@@ -123,8 +119,18 @@ async function checkDesk(page) {
   await page.fill('#model-name', 'fixture')
   await page.fill('#model-key', 'layout-fixture')
   await check(page, 'desk', 'setup')
+  assert.ok(!await page.isChecked('#provider-consent'))
+  await page.check('#provider-consent')
   await page.click('[data-agent-check="key-save"]')
-  await page.locator('#chat-message').waitFor()
+  await focused('#chat-message')
+  await enter('#show-guide')
+  await page.locator('#demo-guide[open]').waitFor()
+  await focused('#guide-close')
+  await enter('#guide-resources summary')
+  await page.locator('#guide-offline').waitFor()
+  await check(page, 'desk', 'guide')
+  await escape()
+  await focused('#show-guide')
   await page.fill('#chat-message', 'Fictional private draft')
   await check(page, 'desk', 'compose')
   await enter('#back-home')
@@ -137,24 +143,62 @@ async function checkDesk(page) {
   await enter('#resume-case')
   assert.equal(await page.inputValue('#chat-message'), 'Fictional private draft')
 
-  await page.click('#private-entry')
-  await page.locator('#intake').waitFor()
-  await check(page, 'desk', 'intake')
-  await page.click('#intake button[type=submit]')
-  assert.ok(await page.locator('#intake :invalid').first().evaluate(active))
-  await check(page, 'desk', 'invalid')
-  await page.focus('[name=subject]')
-  await page.selectOption('[name=subject]', 'SELF_ADULT')
+  assert.equal(await page.locator('#private-entry').count(), 0)
+  assert.ok(await page.isHidden('#intake'))
+}
+
+async function checkCase(page) {
+  const focused = selector => page.locator(selector + ':focus').waitFor()
+  const enter = selector => page.locator(selector).press('Enter')
+  const step = async (value, target) => {
+    await page.waitForFunction(name => document.querySelector('#case-jump').value === name, value)
+    await focused(target)
+    const selected = page.locator('#case-jump option:checked')
+    assert.equal(await selected.getAttribute('aria-current'), 'step')
+    assert.match(await selected.innerText(), / · (Visited|Done)$/)
+  }
+  const jump = async value => {
+    if (!await page.isVisible('#case-jump')) await enter('#steps-menu summary')
+    await page.selectOption('#case-jump', value)
+  }
+  await page.click('#start-intake')
+  await page.selectOption('#provider-choice', 'custom')
+  await page.fill('#model-provider', 'https://model.example/v1')
+  await page.fill('#model-name', 'fixture')
+  await page.fill('#model-key', 'layout-fixture')
+  await page.check('#provider-consent')
+  await page.click('[data-agent-check="key-save"]')
+  await page.fill('#chat-message', 'Check a private photo on Weave.')
+  await enter('#chat-message')
+  await page.locator('#local-choices button').first().waitFor()
+  await page.fill('#chat-message', 'Fictional private draft')
+  await jump('eligibility')
+  await step('eligibility', '#device-field')
+  assert.equal(await page.inputValue('#device-field'), 'subject')
+  assert.ok(await page.isHidden('[name=subject]'))
+  await check(page, 'connected', 'intake')
+  await enter('#apply-device')
+  await focused('#apply-device')
+  assert.match(await page.innerText('#device-effect'), /Choose an answer/)
+  assert.equal(await page.inputValue('[name=subject]'), '')
+  await check(page, 'connected', 'invalid')
   await enter('#step-forward')
-  await step('region', '[name=region]')
-  await page.selectOption('[name=region]', 'US')
+  await step('region', '#device-field')
+  assert.equal(await page.inputValue('#device-field'), 'region')
   await enter('#step-back')
-  await step('eligibility', '[name=subject]')
+  await step('eligibility', '#device-field')
   await page.goBack()
-  await step('region', '[name=region]')
+  await step('region', '#device-field')
   await page.goForward()
-  await step('eligibility', '[name=subject]')
-  await page.selectOption('#case-jump', 'setup')
+  await step('eligibility', '#device-field')
+  await page.selectOption('#device-value', 'SELF_ADULT')
+  await enter('#apply-device')
+  assert.equal(await page.inputValue('[name=subject]'), 'SELF_ADULT')
+  await jump('region')
+  await page.selectOption('#device-value', 'US')
+  await enter('#apply-device')
+  assert.equal(await page.inputValue('[name=region]'), 'US')
+  await jump('setup')
   await step('setup', '#setup > summary')
   assert.equal(await page.inputValue('#model-name'), 'fixture')
   assert.equal(await page.locator('#model-key').count(), 1)
@@ -162,26 +206,37 @@ async function checkDesk(page) {
     const box = button.getBoundingClientRect()
     return box.top >= 0 && box.bottom <= innerHeight
   }))
-  await check(page, 'desk', 'saved-setup')
+  await check(page, 'connected', 'saved-setup')
   await enter('#step-forward')
   await step('compose', '#chat-message')
   assert.equal(await page.inputValue('#chat-message'), 'Fictional private draft')
-  await page.selectOption('#case-jump', 'harm')
-  await step('harm', '[value=NCII]')
+  await jump('harm')
+  await step('harm', '#device-field')
+  assert.equal(await page.inputValue('#device-field'), 'reason')
+  const issue = page.locator('#device-control [value=NCII]')
+  await issue.focus()
+  const checked = await issue.isChecked()
   await page.keyboard.press('Space')
-  await page.selectOption('[name=intimate]', 'yes')
-  await page.selectOption('#case-jump', 'permission')
+  assert.equal(await issue.isChecked(), !checked)
+  if (checked) await page.keyboard.press('Space')
+  await enter('#apply-device')
+  await jump('privacy')
+  await page.selectOption('#device-value', 'yes')
+  await enter('#apply-device')
+  await jump('permission')
   await step('permission', '#lookup-options [name=SOCIAL]')
   await page.check('#lookup-options [name=SOCIAL]')
-  await check(page, 'desk', 'visited-step')
-  await page.click('#intake button[type=submit]')
-  await page.getByRole('button', {name:'Connect Weave', exact:true}).waitFor()
-  await page.locator('#case-board [data-site="SOCIAL"]').getByText('No active search permission').waitFor()
+  await check(page, 'connected', 'visited-step')
+  await enter('#return-chat')
+  await page.locator('#local-choices').getByRole('button', { name: 'Review investigation' }).click()
+  await page.locator('#local-choices').getByRole('button', {name:'Connect Weave', exact:true}).waitFor()
+  await jump('permission')
   await enter('#return-board')
+  await page.locator('#case-board [data-site="SOCIAL"]').getByText('No active search permission').waitFor()
   await focused('#case-board')
-  await check(page, 'desk', 'permissions')
+  await check(page, 'connected', 'permissions')
   await enter('#edit-intake')
-  await page.locator('#intake').waitFor()
+  await page.waitForFunction(() => !document.querySelector('#intake').hidden)
   assert.equal(await page.inputValue('[name=subject]'), 'SELF_ADULT')
   assert.equal(await page.inputValue('[name=region]'), 'US')
   assert.ok(await page.isChecked('[value=NCII]'))
@@ -252,7 +307,7 @@ try {
   await context.route('**/*', route => {
     const url = new URL(route.request().url())
     if (url.origin === origins.weave || url.origin === origins.frame) return route.continue()
-    if (url.origin !== desk) {
+    if (url.origin !== desk && url.origin !== connected) {
       errors.push('unexpected network')
       return route.abort()
     }
@@ -260,21 +315,38 @@ try {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
     assert.ok(/^[A-Za-z0-9_./-]+$/.test(name) && !name.includes('..'))
     return route.fulfill({
-      path: resolve(name.startsWith('ocr/') ? 'dist' : 'dist/desk', name),
+      path: resolve(name.startsWith('ocr/') ? 'dist' : url.origin === connected ? 'dist/local/desk' : 'dist/desk', name),
       headers: { 'access-control-allow-origin': '*' },
     })
   })
   for (const [area, origin] of Object.entries(origins)) {
     const page = await context.newPage()
     page.on('pageerror', e => errors.push(e.message))
+    if (area === 'connected') await page.route('https://model.example/v1/chat/completions', route => {
+      const headers = { 'access-control-allow-origin': connected, 'access-control-allow-headers': 'authorization,content-type' }
+      if (route.request().method() === 'OPTIONS') return route.fulfill({status: 204, headers})
+      const { messages } = route.request().postDataJSON()
+      const system = messages[0].content
+      assert.ok(!JSON.stringify(messages).includes('Fictional private draft'))
+      let answer
+      if (system.includes('You are Intake.')) answer = {delegate:'Planner',intent:'investigate'}
+      else if (system.includes('You are Planner.')) answer = {reply:'Let’s check.',suggestions:['INTIMATE'],questions:['subject','region','intimate'],
+        search:'scope:Weave:face',prompt:{question:'subject',reply:'An adult acting for yourself?',actions:['Yes','No']}}
+      else {
+        const data = JSON.parse(messages.at(-1).content)
+        answer = {question:data.step, actions:data.choices, reply:'Please review this step.'}
+      }
+      return route.fulfill({headers, json: {choices:[{message:{content:JSON.stringify(answer)}}]}})
+    })
     for (const [width, height] of viewports) {
       await page.setViewportSize({ width, height })
       await page.goto(origin)
-      await page.locator(area === 'desk' ? 'main:not([inert])' : '#root[data-role]').waitFor()
-      if (area !== 'desk') await page.locator('main img').first().evaluate(e => e.decode())
+      await page.locator(area === 'desk' || area === 'connected' ? 'main:not([inert])' : '#root[data-role]').waitFor()
+      await page.locator('main img').first().evaluate(e => e.decode())
       if (area === 'desk' && width === 320) await checkEntrySizes(page)
       await check(page, area, 'home')
       if (area === 'desk') await checkDesk(page)
+      else if (area === 'connected') await checkCase(page)
       else await checkSite(page, area)
       console.log('checked', area, width, height)
     }

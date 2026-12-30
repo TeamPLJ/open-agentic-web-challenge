@@ -11,151 +11,250 @@
 <body>
   <main inert>
     <header>
-      <h1><svg width="29" height="33" viewBox="0 0 28 32" aria-hidden="true"><path fill="currentColor" d="M14 1Q20 5 27 5V15Q26 24 14 31Q2 24 1 15V5Q8 5 14 1"/><circle cx="14" cy="11" r="4" fill="#ffe7af"/><path d="M4 17q5-3 10 0t10 0M7 21q3-2 7 0t7 0" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg> Victim desk</h1>
-      <div class="tools"><button id="back-home" type="button" hidden>Home</button><span id="restart-slot"></span>
-      <button id="show-guide" type="button" aria-haspopup="dialog">Demo guide</button>
-      <button id="data-link" type="button">Your data</button></div>
+      <h1>
+        <span id="home-brand"><svg width="29" height="33" viewBox="0 0 28 32" aria-hidden="true"><path fill="currentColor" d="M14 1Q20 5 27 5V15Q26 24 14 31Q2 24 1 15V5Q8 5 14 1"/><circle cx="14" cy="11" r="4" fill="#ffe7af"/><path d="M4 17q5-3 10 0t10 0M7 21q3-2 7 0t7 0" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg> Victim desk</span>
+        <button type="button" id="back-home" aria-label="Victim desk home" title="Go home" hidden><svg width="29" height="33" viewBox="0 0 28 32" aria-hidden="true"><path fill="currentColor" d="M14 1Q20 5 27 5V15Q26 24 14 31Q2 24 1 15V5Q8 5 14 1"/><circle cx="14" cy="11" r="4" fill="#ffe7af"/><path d="M4 17q5-3 10 0t10 0M7 21q3-2 7 0t7 0" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg> Victim desk</button>
+      </h1>
+      <div class="tools">
+      <button hidden id="show-guide" type="button" aria-haspopup="dialog"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="M12 6C9 4 5 4 2 5v14c3-1 7-1 10 1 3-2 7-2 10-1V5c-3-1-7-1-10 1v14"/></svg> Demo guide</button>
+      <button id="data-link" type="button" aria-haspopup="dialog"><svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24"><path d="M7 10V7a5 5 0 0 1 10 0v3M5 10h14v11H5zM12 14v3"/></svg> Your data</button></div>
     </header>
     <div id="welcome">
       <img class="welcome-art" src="listening.webp" alt="">
-      <h2>Take your time.<br>Start here.</h2>
-      <p>We can help you look for your photos on Weave and Frame, even without a link.</p>
-      <div id="start-slot"><button type="button" id="resume-case" hidden>Resume case</button><button id="start-intake" type="button" aria-label="New case" data-agent-check="start">New case</button></div>
-      <small>Your photos stay on this device. You approve each report.</small>
+      <div class="welcome-title"><span class="eyebrow">Automated assistant</span>
+        <h2>Take your time.<br>Start with what<br>you know.</h2></div>
+      <p>Your AI can help you find your photos on Weave and Frame and prepare reports for your review. You don’t need a link to start.</p>
+      <strong class="assurance">Your photos stay on this device for comparison. You approve each report before it’s sent.</strong>
+      <p id="parked-note" role="status" hidden></p>
+      <div id="start-slot"><button type="button" id="resume-case" hidden>Return to case</button><button id="start-intake" type="button" data-agent-check="start">Get started</button></div>
+      <a class="story-link" href="how-it-works.html" target="_blank" rel="noopener noreferrer">See how it works <span aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>
     </div>
 
     <div id="case-actions">
-      <button id="restore-intake" type="button" aria-label="Check an existing request">Check a request<small>Open a saved report file</small></button>
-      <button id="manage-protection" type="button" aria-label="Manage protection">Manage protection<small>Registrations, alerts and cancellation</small></button>
+      <button id="restore-intake" type="button" aria-label="Check a report">Check a report<small>Open a saved report file</small></button>
+      <button id="manage-protection" type="button" aria-label="Manage protection" aria-describedby="manage-reason">Manage protection<small>Registrations, alerts and cancellation</small></button>
+      <p id="manage-reason" hidden>You have an open case. Return to it or end the session to manage protection.</p>
     </div>
 
+    <div id="home-help">
+      <details><summary>What do I need to start a new chat?</summary>
+        <p>Connect your AI with your provider’s API key or use a supported local model. Start by telling us what happened. Your provider may charge for requests.</p>
+        <p>Want a preview? <a href="how-it-works.html" target="_blank" rel="noopener noreferrer">See how it works<span class="sr-only"> (opens in a new tab)</span></a>. No API key needed.</p>
+      </details>
+      <p class="home-terms">Reporting is for adults in the US acting on their own behalf.<br>Use fictional information only. No reports are sent to real platforms.</p>
+    </div>
     <dialog id="demo-guide" aria-labelledby="guide-title">
       <div class="case-heading">
         <h2 id="guide-title">Demo guide</h2>
         <button id="guide-close" type="button" autofocus>Close</button>
       </div>
-      <p id="guide-offline" hidden>This preview has no verified partner sites. Use the connected Desk to check posts.</p>
-      <div id="guide-connected">
-        <label for="guide-path">Choose a walkthrough</label>
-        <select id="guide-path">
-          <option value="three">Three posts · one missing detail</option>
-          <option value="first">First report · one video</option>
-        </select>
-        <h3>What to watch for</h3>
-        <p>Describe the problem once. See what each site checks, what Desk can prepare and what needs your approval.</p>
-        <p>Use your own AI key and fictional details only. Your provider may charge for calls. Opening this guide sends nothing.</p>
-        <ol>
-          <li>Start a new case and connect your provider. Try “Someone shared my private image without permission.” Paste the sample links into the same message.</li>
-          <li>For this fictional case, the person is a US adult acting for themselves. The image is intimate, was created in adulthood and was shared without permission. Confirm these details privately.</li>
-          <li>Allow only the listed posts. Connect each requested site in turn and keep its window open. Allow the model to plan the checks and permit draft preparation separately.</li>
-        </ol>
-        <label for="example-links">Sample links for this build</label>
-        <textarea id="example-links" readonly spellcheck="false"></textarea>
-        <button id="copy-links" type="button">Copy links</button>
-        <div id="guide-three">
-          <h3>Can two reports proceed while one waits?</h3>
-          <p>For videos 51 and 52, choose Image and enter “Shared without permission” for each. Set video 51 to 00:12. Leave video 52’s time blank. Review and approve Weave profile 17 and video 51 separately.</p>
-          <p>Look for two receipts and one draft on hold. Add 00:35 to video 52 and approve only that report. Check that both earlier receipt numbers stay the same.</p>
+      <p class="guide-note">Use fictional information only. Reporting is for adults in the US acting on their own behalf. No report goes to a real platform. Your AI provider may charge for messages.</p>
+      <h3>Riley’s story</h3>
+      <p>Riley is a fictional adult in the US. Riley suspects someone is using their photos without permission, but has no link and doesn’t know how the photos were used. You can start with just that.</p>
+      <label for="guide-message">One way to start (optional)</label>
+      <textarea id="guide-message" rows="2" readonly>I think someone may be using my photos without permission. I don’t have a link.</textarea>
+      <button id="copy-message" type="button">Copy message</button>
+      <span id="copy-result" role="status"></span>
+      <p>Ask in your own words. Copying won’t add anything to your chat.</p>
+      <section id="reference-kit" hidden>
+        <h3>Sample photos</h3>
+        <p>These AI-generated photos show the same fictional adult. Download at least two different photos for a face comparison, one person per photo. Return to the conversation to attach them yourself. Comparing photos needs separate permission.</p>
+        <div class="samples">
+          <a href="face-1.jpg" download="face-1.jpg"><img data-sample="face-1.jpg" alt="Riley, first reference">Download 1</a>
+          <a href="face-2.jpg" download="face-2.jpg"><img data-sample="face-2.jpg" alt="Riley, second reference">Download 2</a>
+          <a href="face-3.jpg" download="face-3.jpg"><img data-sample="face-3.jpg" alt="Riley, third reference">Download 3</a>
         </div>
-        <div id="guide-one" hidden><p>For Frame video 51 choose Image, Shared without permission and 00:12. Inspect the destination and approve that report only.</p></div>
-        <p>Save the case file. Reopen it from Check a request and allow one status check. A receipt confirms delivery to a fictional site. It doesn’t confirm removal.</p>
-        <details><summary>Photo samples and protection</summary>
-          <p>To try a search without a link, use a fictional sample. Allow comparison, connect the site, then choose the file. Frame checks a representative image only.</p>
-          <a href="copy-sample.jpg" download="Weave-sample.jpg">Download Weave sample for copy search</a>
-          <div id="reference-kit" hidden>
-            <p id="expanded-guide" hidden>In the expanded feed, start with “My face was pasted into a fake ad. I don’t have a link.” Select both sites and face comparison only. Connect both sites and choose Face 1–3 together. Check the fictional ad before describing what changed. Approve only that post.</p>
-            <p>Riley is a fictional adult. Use two or three different face references for comparison. A face match alone cannot establish misuse.</p>
-            <p>For separate registrations sign in as U1. Use Original for a synthetic copy or Scene for the private image. Use two different face samples for future protection. Review each site and request before approval.</p>
-            <a href="face-1.jpg" download>Face 1</a> <a href="face-2.jpg" download>Face 2</a> <a href="face-3.jpg" download>Face 3</a>
-            <a href="original.jpg" download>Original</a> <a href="scene.jpg" download>Scene</a>
-          </div>
-          <p id="kit-unavailable">Standalone protection and fingerprint registration require the approved Riley kit and the designated demo account. This build does not bundle the kit. The default feeds have no Riley ad. Use the copy sample for a search without a link.</p>
-        </details>
-        <details><summary>Sites and agent network</summary>
-          <p>Explore the fictional feeds separately. Opening a site here grants no case access.</p>
+        <small>Fictional sample set · <span id="guide-edition">KIT_EDITION</span></small>
+      </section>
+      <p id="kit-unavailable">The Riley samples are unavailable in this build. You can still ask a question without photos.</p>
+      <details id="guide-resources"><summary>More resources</summary>
+        <h3>Copy search</h3>
+        <p>Use one image to look for copies of that image. Frame checks representative images only.</p>
+        <a href="copy-sample.jpg" download="Weave-sample.jpg">Download a fictional copy sample</a>
+        <div id="kit-resources" hidden>
+          <h3>Originals and optional protection</h3>
+          <p>Use the original to compare a possible alteration. The scene is a different fictional image for a private-image fingerprint request.</p>
+          <a href="original.jpg" download="original.jpg">Download Riley’s original</a>
+          <a href="scene.jpg" download="scene.jpg">Download Riley’s scene</a>
+          <p>For sample registration only, sign in as U1. Use the exact original or scene for the corresponding fingerprint request. For future protection, use two or three different Riley face photos above. Review each site and each request separately. Downloading does not register anything.</p>
+        </div>
+        <section id="guide-connected">
+          <h3>Explore the demo sites</h3>
+          <p>Each site opens in a new tab. Visiting gives no access to your case. If you change accounts, confirm your connection again.</p>
           <div id="guide-feeds"></div>
-          <p>The model can choose between allowed clues. The browser checks permissions, compares images and prepares drafts locally. Only you can approve each report.</p>
-          <label for="definition-url">Desk manifest</label><input id="definition-url" readonly>
-          <button id="copy-network" type="button">Copy manifest URL</button>
-        </details>
-        <p id="copy-result" role="status"></p>
-      </div>
-      <details><summary>Can I start without a link?</summary><p>Yes. A sample copy or face photos can help. You can stop at any time and no report is sent automatically.</p></details>
-      <details><summary>Who can use this demo?</summary><p>The reporting route is for adults in the US acting for themselves. No real platform receives a request. Use fictional information only.</p></details>
-      <button id="guide-action" type="button">Close guide</button>
+        </section>
+        <p id="guide-offline" hidden>There are no connected demo sites in this build.</p>
+        <a href="how-it-works.html#agents" target="_blank" rel="noopener noreferrer">How the agents work ↗</a>
+      </details>
     </dialog>
     <p id="fiction">US adults acting for themselves · Use fictional details only. No real reports.</p>
     <dialog id="home-dialog" aria-labelledby="home-title">
       <h2 id="home-title">Your case is still open</h2>
-      <p>Return to this case or save your report file and note other request numbers before leaving. Ending the session clears this tab, including the key and unfinished work.</p>
-      <form method="dialog"><button autofocus>Return to case</button><button id="park-case" type="button">Keep open and go home</button><button id="leave-case" type="button">End session and go home</button></form>
+      <form method="dialog">
+        <div class="keep-choices">
+          <button autofocus>Return to case</button>
+          <button id="park-case" type="button" aria-describedby="keep-note">Keep open and go home</button>
+          <p id="keep-note">Your chat, entries and key stay in this tab. Leaving pauses an active investigation. Requests already sent may still incur charges. Returning won’t restart it.</p>
+        </div>
+        <div class="end-choice">
+          <button id="leave-case" type="button" aria-describedby="end-note">End session and go home</button>
+          <p id="end-note">Clears this tab, including the key and unfinished work. Save your report file and note any request numbers first.</p>
+        </div>
+      </form>
     </dialog>
+    <ol id="case-phases" aria-label="Case progress" hidden>
+      <li>Start</li><li>Tell us</li><li>Access</li><li>Review</li><li>Receipt</li>
+    </ol>
+    <div id="case-bar" hidden>
     <nav id="case-travel" aria-label="Case steps" hidden>
-      <button type="button" id="step-back">Previous</button>
-      <select id="case-jump" aria-label="Go to a step · check marks show visited steps"></select>
-      <button type="button" id="step-forward">Next</button>
+      <details id="steps-menu">
+        <summary><svg width="17" height="16" viewBox="0 0 18 16" aria-hidden="true"><path stroke="currentColor" d="M1 3h2m2 0h12M1 8h2m2 0h12M1 13h2m2 0h12"/></svg> Case steps</summary>
+        <div class="step-picker">
+          <button type="button" id="step-back" aria-label="Previous" title="Previous"><span aria-hidden="true">←</span></button>
+          <label><select id="case-jump" title="Case steps" aria-label="Case steps"></select></label>
+          <button type="button" id="step-forward" aria-label="Next" title="Next"><span aria-hidden="true">→</span></button>
+        </div>
+      </details>
     </nav>
+    <div id="case-tools">
+      <button type="button" id="quick-pause" hidden>Pause</button>
+      <button type="button" id="withdraw" aria-describedby="retention-notice">Withdraw</button>
+    </div>
+    </div>
+    <div id="step-heading" hidden>
+      <div class="case-heading"><h2 id="step-title" tabindex="-1"></h2>
+        <button type="button" id="return-chat">Back to AI chat</button></div>
+      <p id="step-purpose"></p>
+    </div>
+    <div id="assistant-shell" role="group" aria-label="Case conversation">
     <section id="model-settings" aria-label="Model settings">
       <details id="setup" open>
-        <summary>Model settings</summary>
-        <p>Choose who will receive your message. These editable examples do not guarantee access. Check the destination and model before saving.</p>
-      <details class="help"><summary>Which models can I use?</summary>
-      <p id="model-notice">To start, choose a provider or enter its OpenAI-compatible HTTPS base URL and model name.
-        Direct browser access (CORS) is required. Check the provider’s documentation before using a key.
-        Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.
-        The model route also uses real tools and the network.</p></details>
+        <summary><span id="model-summary">Connect your AI</span></summary>
+        <div id="desk-intro">
+          <p>Choose who receives your messages. Then tell me what happened. You don’t need a link.</p>
+        </div>
+      <div id="connection-current" hidden>
+        <p id="active-provider"></p>
+        <button id="change-provider" type="button">Compare or change settings</button>
+        <button id="disconnect-provider" type="button">Disconnect AI</button>
+      </div>
       <form id="key-form" autocomplete="off" novalidate>
         <fieldset id="own-model">
           <legend>Connect your model</legend>
-          <div class="provider-fields"><div><label for="provider-choice">Provider</label>
-          <select id="provider-choice"><option value="">Custom provider</option></select></div>
-          <div><label for="model-provider">Model base URL</label>
-          <input id="model-provider" type="url" placeholder="https://…/v1" aria-describedby="provider-note" autocomplete="off" spellcheck="false" required>
-          <p id="provider-note" role="status"></p></div>
-          <div><label for="model-name">Model name</label>
-          <input id="model-name" type="text" autocomplete="off" spellcheck="false" required></div></div>
+          <label for="provider-choice">Provider</label>
+          <select id="provider-choice"><option value="" selected disabled>Choose a provider</option><option value="custom">Custom provider</option></select>
+          <div id="setup-fields" hidden>
+          <div id="custom-address">
+            <p>Use an external HTTPS base URL with a domain name. IP addresses, local domains, credentials, query strings, fragments, percent escapes and /mcp or /chat/completions paths are unsupported. Use a listed option for local servers. Model IDs cannot contain spaces.</p>
+            <label for="model-provider">Model base URL</label>
+            <input id="model-provider" type="url" placeholder="https://…/v1" aria-describedby="provider-note" autocomplete="off" spellcheck="false" required>
+          </div>
+          <div id="model-line" hidden>
+            <span>Model <bdi id="model-id"></bdi></span>
+            <button type="button" id="edit-model" aria-controls="model-entry">Edit</button>
+          </div>
+          <div id="model-entry">
+            <div class="case-heading"><label for="model-name">Model ID</label>
+              <span class="model-edit"><button type="button" id="cancel-model-edit" hidden>Cancel</button>
+              <button type="button" id="reset-model" hidden>Restore default</button></span></div>
+            <input id="model-name" type="text" autocomplete="off" spellcheck="false" required>
+          </div>
           <label id="recipient-field" hidden>OpenRouter upstream provider slug
             <input id="model-recipient" type="text" autocomplete="off" spellcheck="false" maxlength="100">
           </label>
+          <div id="provider-note" role="status"></div>
+          <details id="provider-policy" hidden>
+            <summary>Policy details and sources</summary>
+            <div id="policy-sources"></div>
+          </details>
+          <p id="destination" role="status"></p>
+          <div id="google-conditions" hidden>
+            <label for="google-use">Which use applies?</label>
+            <select id="google-use">
+              <option value="">Choose an eligible use</option>
+              <option value="eligible">I meet the developer, age, regional and billing terms above and will use only non-sensitive fictional data</option>
+              <option value="ineligible">Personal use, ineligible or unsure</option>
+            </select>
+            <p id="google-limit" role="status"></p>
+          </div>
           <label for="model-key">API key</label>
           <input id="model-key" type="password" data-agent-check="key" aria-describedby="key-notice key-error" autocomplete="off" required>
           <p id="key-error" role="alert" hidden></p>
-          <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab’s memory.
-            Decline browser offers to save it. Use a key with a low spending limit.
-            Editing pauses model access. Save the settings and key to use the model again.
-            Changing the saved settings or key ends the old permissions.</p>
-          <p id="destination" role="status"></p>
-          <p id="billing">Confirm that you trust this destination with your key and messages.
-            Your provider may charge your account and keep records. Saving sends nothing.</p>
+          <div class="key-warning">
+            <p id="key-notice">Your key is sent only to the provider you select. It stays in this tab.</p>
+            <p id="billing">Your provider may charge your account and keep records. Saving sends nothing.</p>
+          </div>
+          <p id="change-notice" hidden>Using a different model, destination or key ends existing permissions. Enter your key and agree again to continue.</p>
+          <div id="consent-field">
+            <p id="consent-notice">Choose a provider and model to see who receives your messages.</p>
+            <label><input id="provider-consent" type="checkbox" autocomplete="off" aria-describedby="consent-notice consent-stop consent-error" disabled> I agree to share the information described above with <bdi id="consent-target">this provider</bdi>.</label>
+            <p id="consent-stop">To stop sharing with your AI, choose Disconnect AI in Settings. This also ends site permissions. Earlier messages cannot be recalled. You can leave without connecting.</p>
+            <p id="consent-error" role="alert" hidden></p>
+            <p id="consent-status" role="status"></p>
+          </div>
           <button type="submit" data-agent-check="key-save" aria-describedby="destination billing">Confirm and save key</button>
+          </div>
+          <button id="cancel-comparison" type="button" hidden>Cancel changes</button>
         </fieldset>
       </form>
+      <details class="help"><summary>Model and key help</summary>
+      <p id="model-notice">To start, choose a provider or enter its OpenAI-compatible HTTPS base URL and model name.
+        Direct browser access (CORS) is required. Check the provider’s documentation before using a key.
+        Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.
+        The model route also uses real tools and the network.</p>
+        <p>Check model access with your provider. For example, you can edit the OpenAI model ID to use gpt-5.4-mini.
+        Use a low spending limit and decline browser prompts to save the key. Comparing providers keeps the current connection. Applying a change ends its permissions. Enter a fresh key for the new connection.</p></details>
       </details>
-      <div id="connection-test" hidden>
+      <details id="connection-test" hidden><summary>Connection test</summary>
         <p id="test-notice">Optional. Sends only “Reply with OK.” to <bdi id="test-target"></bdi>. Your provider may charge for this test.</p>
-        <button id="test-model" type="button" aria-describedby="test-notice" disabled>Test connection</button>
+        <button id="test-model" type="button" aria-describedby="test-notice" disabled>Run test</button>
         <button id="cancel-model-test" type="button" hidden>Cancel test</button>
         <p id="test-result" role="status"></p>
-      </div>
+      </details>
       <div class="connection"><span id="key-status" role="status"></span>
       <span id="model-status" role="status"></span></div>
     </section>
 
     <section id="consultation" aria-label="Case assistant">
       <h2 id="conversation-title">What happened?</h2>
-      <p id="story-help">A short description is enough. You can add details later.</p>
+      <p id="story-help">You can start without a link. Tell me what worries you or ask a question.</p>
       <div data-testid="chat-reply" role="log" aria-label="Replies"></div>
       <p data-testid="chat-error" role="alert" aria-label="Error"></p>
+      <section id="local-reply" aria-label="Current question" hidden>
+        <span class="eyebrow"><svg width="29" height="33" viewBox="0 0 28 32" aria-hidden="true"><path fill="currentColor" d="M14 1Q20 5 27 5V15Q26 24 14 31Q2 24 1 15V5Q8 5 14 1"/><circle cx="14" cy="11" r="4" fill="#ffe7af"/><path d="M4 17q5-3 10 0t10 0M7 21q3-2 7 0t7 0" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/></svg> Desk</span>
+        <p id="local-context"></p>
+        <p id="local-question" aria-live="polite"></p>
+        <p id="device-handle" role="note" hidden></p>
+        <div id="local-choices"></div>
+        <div id="local-warning" role="status"></div>
+      </section>
+      <section id="device-edit" aria-labelledby="device-label" hidden>
+        <label id="device-label" for="device-field">Only on this device</label>
+        <select id="device-field"></select>
+        <div id="device-control"></div>
+        <p role="status" id="device-effect"></p>
+        <button id="apply-device" type="button">Apply</button>
+        <button id="cancel-device" type="button">Cancel</button>
+      </section>
       <form id="chat-form">
         <label for="chat-message">Message</label>
-        <p id="chat-notice">Your AI receives this message and may keep it. Follow-ups include the recent topic, site and whether you sent a link, never earlier text.
-          Keep case statements, photos, private details and keys out of chat. Withdraw or end the session to stop.</p>
-        <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="chat-notice" rows="3" placeholder="Someone shared my private image without permission." autocomplete="off"></textarea>
-        <button type="submit" data-testid="chat-run" data-agent-check="send">Send</button>
+        <div class="composer-surface">
+        <textarea id="chat-message" data-testid="chat-input" data-agent-check="input" aria-describedby="local-warning chat-notice" rows="3" placeholder="Tell me what happened…" autocomplete="off" spellcheck="false" autocorrect="off"></textarea>
+        <div class="composer-bar">
+          <button type="button" id="attach" hidden aria-label="Attach photos">+</button>
+          <button type="button" id="composer-target" hidden disabled></button>
+          <button id="show-answers" type="button" hidden>Edit on device</button>
+          <button type="submit" data-testid="chat-run" aria-label="Send message" data-agent-check="send">Send</button>
+        </div>
+        </div>
+        <details id="chat-notice">
+          <summary><bdi id="message-target">Your AI</bdi> · Full message sent · Charges may apply</summary>
+          <p><span id="chat-scope"></span> Your provider may retain this information or process it abroad. Each call may cost extra. Never paste a key here. Enter or the arrow sends. Shift+Enter adds a line.</p>
+        </details>
       </form>
     </section>
 
-    <button type="button" id="private-entry" aria-controls="intake" hidden>Enter private details directly</button>
+    </div>
     <section id="investigation" aria-label="Investigation">
       <section id="protection" hidden aria-label="Manage protection"></section>
       <form id="intake" autocomplete="off" hidden>
@@ -179,8 +278,9 @@
         <label>Post addresses, one per line (optional)<textarea rows="2" name="addresses" spellcheck="false"></textarea></label>
         </div>
         <h2>Only you can confirm this</h2>
-        <p>Your private answers stay in this tab. Approving a lookup does not approve a report.</p>
-        <p id="eligibility-help" role="status" hidden>This demo only handles cases for adults living in the US who are acting for themselves. No search has started. Please don’t add more details or photos. You can use the original site’s Help or Report option directly. If you picked the wrong answer, change it below.</p>
+        <p id="answers-note">Answers entered here stay in this tab. Approving a lookup does not approve a report.</p>
+        <p id="eligibility-help" role="status" hidden>This demo only handles cases for adults living in the US who are acting for themselves. Search is unavailable. Please don’t add more details or photos. You can use the original site’s Help or Report option directly. If you picked the wrong answer, correct it here.</p>
+        <button type="button" id="fix-eligibility">Correct my answer</button>
         <div class="eligibility">
         <label>Are you the person affected and currently an adult?
           <select name="subject" required><option value="">Choose</option><option value="SELF_ADULT">Yes</option><option value="OTHER">No</option></select>
@@ -190,7 +290,7 @@
         </label>
 
         <label>Does this involve private intimate material?
-          <select name="intimate" required><option value="">Choose</option><option value="yes">Yes</option>
+          <select name="intimate"><option value="">Choose</option><option value="yes">Yes</option>
             <option value="no">No</option><option value="unknown">Unsure</option></select>
         </label>
         </div>
@@ -208,32 +308,37 @@
           <div id="publication-statement" hidden>
             <label><input type="checkbox" name="denial" disabled> I did not allow publication of this material within the selected scope.</label>
           </div>
-          <label id="change-field">What was altered? <input name="change" maxlength="300"></label>
-          <div id="identity-fields"><label>Name used to impersonate you <input name="identity" maxlength="64"></label>
-          <label><input type="checkbox" name="unauthorized"> Someone else runs the impersonating account without my permission.</label></div>
+          <div id="change-field">
+            <label>What did someone else alter without your permission? <input name="change" spellcheck="false" autocomplete="off"></label>
+            <p>For example, “My face was added to an ad.” Leave this blank for edits you made or allowed. Sharing the original is a separate choice.</p>
+          </div>
+          <div id="identity-fields"><label>Name used to impersonate you <input name="identity" spellcheck="false" autocorrect="off" autocapitalize="none"></label>
+          <label><input type="checkbox" name="unauthorized"> Someone else runs the impersonating account in the linked posts without my permission. For my own, permitted or possibly compromised accounts, I’ll use account exclusions.</label></div>
         </details>
         <div id="capture-area">
+        <button type="button" id="enter-account">Enter an account to look up</button>
         <label>Screenshot with an account name (optional, read on this device)
           <input id="capture" type="file" accept="image/png,image/jpeg,image/webp">
         </label>
         <fieldset id="account-review" hidden><legend>Check the account</legend>
           <label>Site<select name="captureSite"><option value="">Choose</option><option value="SOCIAL">Weave</option><option value="VIDEO">Frame</option></select></label>
-          <label>Confirm or correct the name<input name="alias" spellcheck="false"></label>
+          <label>Confirm or correct the name<input name="alias" placeholder="@handle" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
           <label><input type="checkbox" name="confirmed"> I confirm this name and site</label>
           <label><input type="checkbox" name="captureOther" disabled> This account is not mine.
             Someone else is impersonating me without permission using the name in my statement.</label>
+          <button type="button" id="remove-account-clue">Remove account clue</button>
         </fieldset>
         </div>
-        <details id="exclusions"><summary>Exclude my own or authorized accounts</summary>
+        <details id="exclusions"><summary>My accounts, permissions and suspected takeovers</summary>
         <div id="exclusion-entry">
           <fieldset id="excluded-accounts"><legend>Accounts to exclude from reports (optional)</legend>
-            <p>Exclude your accounts or people you’ve allowed to share. Only this exact site and handle will be skipped. This stays in this tab. It doesn’t prove ownership, sign you in or start a lookup. Changes can’t recall sent reports.</p>
+            <p>Exclude your accounts or people you’ve allowed to share. Only this exact site and handle will be skipped. If you suspect a takeover, only impersonation is held. Other harms are still checked. This stays in this tab. It doesn’t prove ownership, sign you in or start a lookup. Changes can’t recall sent reports.</p>
             <ul id="excluded-list"></ul>
             <button type="button" id="add-exclusion">Add an account</button>
             <div id="exclusion-editor" hidden>
               <label>Site to exclude<select name="excludedSite"><option value="">Choose</option><option value="SOCIAL">Weave</option><option value="VIDEO">Frame</option></select></label>
               <label>Exact handle, including capitalization<input name="excludedAlias" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="@handle"></label>
-              <label>Your relationship<select name="excludedRole"><option value="">Choose</option><option value="OWN">My account</option><option value="ALLOWED">Allowed account</option></select></label>
+              <label>Your relationship<select name="excludedRole"><option value="">Choose</option><option value="OWN">My account</option><option value="ALLOWED">Allowed account</option><option value="COMPROMISED">My account may have been taken over</option></select></label>
               <button type="button" id="confirm-exclusion">Confirm exclusion</button>
               <button type="button" id="cancel-exclusion">Cancel edit</button>
             </div>
@@ -241,15 +346,15 @@
           </fieldset>
         </div>
         </details>
-        <fieldset id="scope"><legend>Where should we look?</legend>
+        <fieldset id="scope" class="desk-turn"><legend>Where should I look?</legend>
           <p id="route-hint" aria-live="polite"></p>
-          <p>Connect each site separately and keep its window open.
+          <p id="scope-note">Choose only the checks you want. Connect each site separately. You can close the window once access is confirmed.
             You can withdraw access at any time.</p>
           <div id="lookup-options"></div>
           <label><input type="checkbox" name="copy"> Find copies of the shared image on this device.
             Neither the original nor its fingerprint goes to a platform.</label>
           <label><input type="checkbox" name="face"> Look for my face using at least two reference photos. I’ll choose them after connecting.</label>
-          <p>Your photos and derived features stay on this device. The desk requests a processed image
+          <p id="photo-note">Your photos and derived features stay on this device. The desk requests a processed image
             from the site for each permitted check. Frame checks a representative image, not the full video.
             These choices do not approve a report, fingerprint submission or protection.</p>
           <details><summary>What can the sites see and keep?</summary>
@@ -260,14 +365,13 @@
             whichever comes first. Reset both sites before sharing this browser.</p>
           </details>
         </fieldset>
-        <button type="submit">Review investigation</button>
         <small id="next-hint">Choose what to allow before a site is contacted.</small>
       </form>
       <p id="investigation-status" role="status" aria-live="polite"></p>
       <button type="button" id="edit-intake" hidden>Back to answers</button>
       <div id="work-intro" hidden>
         <h2>Connect your sites</h2>
-        <p>Use the viewer account and return here without closing the site window. The viewer is separate from accounts you exclude. Drafts require your permission.</p>
+        <p>Confirm a viewer account, then return to this Desk tab. You can close the connection tab once Desk confirms the connection. Keep a separate window open only if requested for another action. The viewer is separate from accounts you exclude. Drafts require your permission.</p>
       </div>
       <section id="case-exclusions" aria-label="Manage excluded accounts" hidden></section>
       <section id="case-board" aria-label="Case overview" tabindex="-1" hidden></section>
@@ -278,17 +382,30 @@
       <div id="checks" aria-live="polite"></div>
       <div id="drafts" hidden></div>
       <button type="button" id="return-board" hidden>↑ Case overview</button>
-      <section id="references" hidden aria-label="Optional requests"></section>
+      <section id="references" hidden aria-label="Optional protection"></section>
     </section>
 
     <section id="case-report" aria-label="Case report"></section>
-    <section id="retention" aria-label="Your data">
-      <div class="case-heading"><h2>Your data</h2><button id="return-data" type="button">Back to top</button></div>
-      <p id="retention-notice">Save your report file and note any other original request numbers before leaving or starting another case. Withdraw or end the session to clear the messages, replies, report and key from this tab. Neither one, nor closing the tab, deletes copies held by your model provider.</p>
-      <button type="button" id="withdraw" aria-describedby="retention-notice">Withdraw</button>
-      <button type="button" id="end-session" aria-describedby="retention-notice">End session</button>
-      <p id="clear-status" role="status"></p>
-    </section>
+    <p id="clear-status" role="status"></p>
+    <dialog id="retention" aria-labelledby="data-title">
+      <div class="case-heading"><h2 id="data-title">Your data</h2>
+        <button id="return-data" type="button" autofocus>Close</button></div>
+      <p id="data-provider">No AI connected.</p>
+      <p>Attached photos, comparison values and separate private answers stay on this device. Withdrawal stops future access. It cannot recall messages or erase copies held by providers and sites.</p>
+      <section id="permission-guide" aria-label="Permissions">
+        <p>Reading these details grants no permission. <span id="data-scope"></span> Your provider may charge per call and process data abroad under its retention policy. Check AI settings for the applicable terms.</p>
+      </section>
+      <p id="retention-notice">Save your report file and note any other original request numbers before leaving or starting another case. Withdrawing ends the session and clears the messages, replies, report and key from this tab. Your model provider may still hold copies.</p>
+      <button type="button" id="data-withdraw" aria-describedby="retention-notice">Withdraw and end session</button>
+    </dialog>
+    <dialog id="withdraw-dialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-info withdraw-state">
+      <h2 id="withdraw-title">Withdraw and end this session?</h2>
+      <p id="withdraw-info">This clears your conversation, unsent message, key, investigation data and reports from this tab. Save your report file and any request numbers first.</p>
+      <p>Desk cannot recall sent messages, cancel reports already submitted or delete copies held by sites or providers. Requests already sent may finish and incur charges.</p>
+      <p id="withdraw-state" role="status"></p>
+      <button type="button" id="cancel-withdraw" autofocus>Cancel</button>
+      <button type="button" id="end-session">Withdraw and end session</button>
+    </dialog>
 
   </main>
 </body>

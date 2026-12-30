@@ -5,7 +5,7 @@ import { sendRule } from "./rules/send.ts";
 import { settingsRule } from "./rules/settings.ts";
 import { stateRule } from "./rules/state.ts";
 import { STOP } from "./rules/stop.ts";
-import type { ChatOutput, ChatRule } from "./types.ts";
+import type { ChatOutput, ChatRule } from "./rules/contract.ts";
 
 /** In order of precedence: only the first rule that applies decides. */
 const RULES: ChatRule[] = [reportRule, settingsRule, stateRule, replyRule, sendRule];

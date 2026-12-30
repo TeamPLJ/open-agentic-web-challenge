@@ -49,7 +49,7 @@ test("K01 reports tile counts only and rejects a completion flag in place of a t
   };
   const progress: unknown[] = [];
   assert.equal(await adapter.prepareCopy(scope, source(), (...args) => progress.push(args)), false);
-  assert.deepEqual(progress, [["REGISTER"], ["TILES", 1, 3]]);
+  assert.deepEqual(progress, [["REGISTER"], ["TILES", 1, 3], ["REGISTRATION_FAILED"]]);
   assert.equal(adapter.current(scope), undefined);
   assert.equal(results.freed, 1);
   assert.equal(results.disposed, 1);

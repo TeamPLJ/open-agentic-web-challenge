@@ -89,7 +89,8 @@ export function watchDrafts(read, stream, onChange) {
       port.close()
     }
   })
-  return { invalidate, allowed: connection.allowed, returnToDesk: connection.returnToDesk }
+  return { invalidate, allowed: connection.allowed, returnToDesk: connection.returnToDesk,
+    keepOpen: connection.keepOpen, returnFailure: connection.returnFailure }
 }
 
 // One channel per target and ticket. Only the approved four fields go to P08.

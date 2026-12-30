@@ -11,6 +11,21 @@ import { caseModel } from "../chat/case-model.ts";
 import { createByokChat } from "../chat/byok.ts";
 import { publicAgent } from "../chat/run-agent.ts";
 
+// The published Planner instructions list NCII as a supported category.
+// Exempt only that exact system prefix, never visitor data or identifiers.
+export function safeProviderBody(body: string, plannerInstructions: string) {
+  if (/fixture-[AB]|caseId|requestId|receiptId|registration/.test(body)) return false;
+  const request = JSON.parse(body);
+  // The fixture transport uses JSON.stringify. Reject ambiguous duplicate keys.
+  if (JSON.stringify(request) !== body) return false;
+  const first = request?.messages?.[0];
+  if (Array.isArray(request?.messages) && first?.role === "system" &&
+      typeof first.content === "string" && first.content.startsWith(plannerInstructions + "\n")) {
+    first.content = first.content.slice(plannerInstructions.length);
+  }
+  return !JSON.stringify(request).includes("NCII");
+}
+
 // Exercise the platform's actual RPC handler without sockets. The only invented
 // replies are the provider's. An unrecognized destination never leaves the test.
 export async function frame(t: TestContext) {
@@ -30,12 +45,14 @@ export async function frame(t: TestContext) {
     const body = String(init.body ?? "");
     const reply = (response: Response) => Object.defineProperty(response, "url", { value: url });
     if (url === provider + "/chat/completions") {
-      if (headers.get("authorization") !== "Bearer " + key || /fixture-[AB]|caseId|requestId|receiptId|NCII|registration/.test(body))
+      if (headers.get("authorization") !== "Bearer " + key || !safeProviderBody(body, network.plannerInstructions))
         violations.push("provider boundary");
       models.push(key);
       const data = JSON.parse(JSON.parse(body).messages.at(-1).content);
-      proposals.push(data.allowedRead);
-      const result = data.choices?.[0] ?? data.allowedRead ?? (data.status === "MATCH" ? { delegate: "Normalizer" } : { reply: "hold" });
+      const read = data.target && { action: "get_post_public", args: data.target };
+      if (read) proposals.push(read);
+      const result = data.choices?.find((item: {clue: string}) => item.clue === "URL") ?? read ??
+        (data.status === "MATCH" ? { delegate: "Normalizer" } : { reply: "hold" });
       return Response.json({ choices: [{ message: { content: JSON.stringify(result) } }] });
     }
     if (headers.has("authorization") || /fixture-[AB]/.test(body + url)) violations.push("peer boundary");

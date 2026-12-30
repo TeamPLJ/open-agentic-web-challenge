@@ -2,7 +2,7 @@ import { parseAccountName } from "../../capture/confirm-account.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { element } from "./panel.ts";
 
-type Account = { site: Site; alias: string; own: boolean; allowed: boolean; takenOver: false };
+type Account = { site: Site; alias: string; own: boolean; allowed: boolean; takenOver: boolean };
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
 
 /** Private case facts. No entry here is a public lookup clue or a grant. */
@@ -24,7 +24,7 @@ export function accountExclusions() {
     editing = account;
     site.value = account?.site ?? "";
     handle.value = account ? "@" + account.alias : "";
-    role.value = account ? account.own ? "OWN" : "ALLOWED" : "";
+    role.value = account ? account.takenOver ? "COMPROMISED" : account.own ? "OWN" : "ALLOWED" : "";
     status.textContent = "Changes apply only after confirmation.";
     editor.hidden = false;
     add.hidden = true;
@@ -57,7 +57,9 @@ export function accountExclusions() {
       const label = "@" + account.alias;
       const name = names[account.site];
       const item = document.createElement("li");
-      item.textContent = name + " · " + label + " · " + (account.own ? "My account" : "Allowed account") + " ";
+      item.dataset.site = account.site;
+      item.dataset.relationship = account.takenOver ? "takeover" : account.own ? "own" : "allowed";
+      item.textContent = name + " · " + label + " · " + (account.takenOver ? "Possible takeover · hold impersonation only" : account.own ? "My account" : "Allowed account") + " ";
       for (const action of ["Edit", "Withdraw"]) {
         const button = document.createElement("button");
         button.type = "button";
@@ -80,7 +82,7 @@ export function accountExclusions() {
   element("#confirm-exclusion").onclick = () => {
     const alias = parseAccountName(handle.value.trim());
     const key = site.value;
-    if (!alias || (key !== "SOCIAL" && key !== "VIDEO") || !["OWN", "ALLOWED"].includes(role.value)) {
+    if (!alias || (key !== "SOCIAL" && key !== "VIDEO") || !["OWN", "ALLOWED", "COMPROMISED"].includes(role.value)) {
       status.textContent = "Check the site and exact handle and choose your relationship.";
       return;
     }
@@ -88,9 +90,10 @@ export function accountExclusions() {
       status.textContent = "This account is already listed. Edit its existing entry.";
       return;
     }
-    const own = role.value === "OWN";
-    if (editing && editing.site === key && editing.alias === alias && editing.own === own) return cancel();
-    save([...saved.filter(row => row !== editing), { site: key, alias, own, allowed: !own, takenOver: false }]);
+    const takenOver = role.value === "COMPROMISED";
+    const own = takenOver || role.value === "OWN";
+    if (editing && editing.site === key && editing.alias === alias && editing.own === own && editing.takenOver === takenOver) return cancel();
+    save([...saved.filter(row => row !== editing), { site: key, alias, own, allowed: !own, takenOver }]);
   };
 
   let investigation: AbortSignal | undefined;

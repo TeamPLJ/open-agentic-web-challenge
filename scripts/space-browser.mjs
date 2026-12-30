@@ -1,3 +1,4 @@
+import { connectFixture, panelFixture, openPanel, reviewPanel } from "./fixture-connect.mjs";
 import { readFile } from "node:fs/promises";
 import { createLinks, openSite } from "./local-flow.mjs";
 import assert from "node:assert/strict";
@@ -166,7 +167,8 @@ export async function checkViews(a, b, sites) {
     assert.equal(await query(one,first),"EMPTY");
     assert.equal(await query(two,second),"MATCH");
     await x.tab.close();
-    await one.waitForFunction(({first,site}) => !first.demoView(site) && !first.siteWindow(site), {first,site});
+    await one.waitForFunction(({first,site}) => !!first.demoView(site) && !first.siteWindow(site), {first,site});
+    assert.equal(await query(one,first),"EMPTY");
     const again = await openSite(one,first,site,"lookup",true);
     assert.ok(await one.evaluate(({first,site}) => {
       const approval = new AbortController();
@@ -176,12 +178,14 @@ export async function checkViews(a, b, sites) {
       return active && !first.photoScope(site);
     },{first,site}));
     await switchRole(original,"OPERATOR");
+    // An open login window still reports account changes. Retain no grant.
     await one.waitForFunction(({first,site}) => !first.sessions.has(site),{first,site});
+    await assert.rejects(query(one,first),/Unexpected permission/);
     await again.tab.close();
     assert.equal(await query(two,second),"MATCH");
     await y.tab.close();
   }
-  assert.deepEqual(calls,Array(6).fill(true));
+  assert.deepEqual(calls,Array(8).fill(true));
   await one.close();
   await two.close();
   console.log("Private direct links, personalized MCP and independent consent in two profiles passed");
@@ -231,7 +235,7 @@ export async function checkRestore(context, sites, receipt) {
   console.log("Downloaded D15, closed desk, login and fresh STATUS passed with no repeat submission");
 }
 
-// No model or test adapter. Use the actual entry point and ask for public
+// Stub only the initial case proposal and panel layout. Ask for public
 // page exploration on both sites, then connect only Weave.
 export async function checkConnectionControls(context, sites) {
   const p = await context.newPage();
@@ -243,9 +247,14 @@ export async function checkConnectionControls(context, sites) {
   }
   context.on("request",watch);
   try {
+    await p.route("**/ui/main.js",async route=>{
+      const source=await readFile("dist/local/desk/desk/chat/ui/main.js","utf8");
+      await route.fulfill({contentType:"application/javascript",body:panelFixture(source,{listOnly:true})});
+    });
+    await p.route("https://model.example/**",route=>route.abort());
     await p.goto(sites.DESK.origin);
-    await p.locator("#start-intake").click();
-    await p.click("#private-entry");
+    await connectFixture(p);
+    await openPanel(p);
     assert.ok(await p.locator("#demo-end").evaluate(el =>
       Number.isFinite(Date.parse(el.dateTime)) && el.textContent.length > 0));
     await p.selectOption("[name=subject]","SELF_ADULT");
@@ -253,7 +262,7 @@ export async function checkConnectionControls(context, sites) {
     await p.check("[name=reason][value=NCII]");
     await p.selectOption("[name=intimate]","yes");
     for (const site of ["SOCIAL","VIDEO"]) await p.check("#lookup-options [name="+site+"]");
-    await p.locator("#intake button[type=submit]").click();
+    await reviewPanel(p);
     const control = name => p.locator("#site-access").getByRole("button",{name,exact:true});
     await control("Connect Frame").waitFor();
     assert.deepEqual(contact,[]);

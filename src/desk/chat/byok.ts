@@ -44,7 +44,9 @@ export function createByokChat(runAgent: RunAgent) {
     runAgent, configureModel,
     modelAddress: route => approved && route.provider === approved.provider && route.model === approved.model
       ? address : undefined,
-    onModelFailure: result => { failure = result; },
+    // Keep the identity of one provider failure across redraws. A new
+    // request gets a new notice even if the provider returns the same error.
+    onModelFailure: result => { failure = Object.freeze({ ...result }); },
   });
 
   function invalidate() {
@@ -53,14 +55,18 @@ export function createByokChat(runAgent: RunAgent) {
 
   function review(provider: string, model: string, origin: Choice["origin"], entered = "", recipient?: string): Choice | undefined {
     invalidate();
-    // Editing an already saved route immediately retires its key and requests.
+    // Start a committed transition only after the visitor acts on a valid preview.
     chat.retire();
+    preview=inspect(provider,model,origin,entered,recipient);
+    return preview;
+  }
+
+  function inspect(provider:string,model:string,origin:Choice["origin"],entered="",recipient?:string):Choice|undefined {
     const destination = deskDestination(provider, true);
     if (!destination || !model || !validRecipient(destination, model, recipient) || /[\s\p{C}]/u.test(model)) return;
     const token = entered.trim();
     if (token && [provider, destination, model, recipient ?? ""].some(value => value.includes(token))) return;
-    preview = Object.freeze({ provider, model, origin, destination, ...(recipient && { recipient }) });
-    return preview;
+    return Object.freeze({ provider, model, origin, destination, ...(recipient && { recipient }) });
   }
 
   async function save(choice: Choice | undefined, entered: string) {
@@ -98,7 +104,7 @@ export function createByokChat(runAgent: RunAgent) {
     if (approved !== choice || !failure) return;
     if (failure.kind === "REFUSED" || failure.kind === "DIRECT") {
       approved = address = undefined;
-      if (failure.kind === "REFUSED") chat.rejectKey();
+      chat.rejectKey();
     }
   }
 
@@ -126,7 +132,7 @@ export function createByokChat(runAgent: RunAgent) {
         view.caseAllowed = !probeOnly(approved.destination);
         view.recipient = [approved.destination, approved.model, approved.recipient].filter(Boolean).join(" · ");
       }
-      if (failure) view.modelFailure = { ...failure };
+      if (failure) view.modelFailure = failure;
       return view;
     },
     async askForLookup(messages, signal) {
@@ -138,7 +144,7 @@ export function createByokChat(runAgent: RunAgent) {
       finish(current);
       return result;
     },
-    async send(message, suggest) {
+    async send(message, suggest, procedure, accepted) {
       if (waiting()) return false;
       const { model, keyHeld } = chat.view();
       if (!approved || probeOnly(approved.destination) || !model?.ready ||
@@ -148,7 +154,7 @@ export function createByokChat(runAgent: RunAgent) {
       }
       const current = approved;
       failure = undefined;
-      const taken = await chat.send(message, suggest);
+      const taken = await chat.send(message, suggest, procedure, accepted);
       finish(current);
       return taken;
     },
@@ -163,7 +169,21 @@ export function createByokChat(runAgent: RunAgent) {
     finish(current);
     return "reply" in result;
   }
-  return { session, review, save, testConnection };
+  // The settings form has already obtained consent for this exact preview.
+  // Never consume a replacement made by another save while configuration ran.
+  async function saveAgreed(choice: Choice, entered: string, current: () => boolean) {
+    if (!current() || preview !== choice) return false;
+    await save(choice, entered);
+    if (current() && pending === choice) {
+      const change = session.pendingChange();
+      if (change?.canConfirm) await session.confirmChange(change.version);
+    }
+    if (current() && approved === choice) return true;
+    if (pending === choice || approved === choice) disconnect();
+    return false;
+  }
+  function disconnect() { invalidate(); chat.retire(); }
+  return { session, inspect, review, save, saveAgreed, disconnect, testConnection };
 }
 
 export type ByokChat = ReturnType<typeof createByokChat>;

@@ -118,8 +118,9 @@ test('demo views are site, purpose, login and epoch scoped, including the expiry
   assert.equal(social.lookup(grant.view), undefined)
   assert.equal(video.comparison(grant.view), undefined)
   assert.equal(video.lookup(video.authorize(a)!.scope), undefined)
-  time = grant.expiresAt
-  assert.equal(video.lookup(grant.view), undefined)
+  time += 300_001
+  assert.equal(grant.expiresAt, a.loginUntil)
+  assert.equal(video.lookup(grant.view), a)
   const v = video.issueView(a)!.view
   a.session.epoch++
   assert.equal(video.lookup(v), undefined)
@@ -135,6 +136,23 @@ test('demo views are site, purpose, login and epoch scoped, including the expiry
   assert.equal(peer.expiresAt, 500_000)
   time = 500_000
   assert.equal(video.lookup(peer.view), undefined)
+  assert.equal(video.lookup(grant.view), undefined)
+  assert.equal(video.issueView(b), undefined)
+})
+
+test('112 view ends at login expiry when the demo runs longer', t => {
+  let time = 1_000
+  const site = spaces('SOCIAL', 'https://desk.example', undefined, { now: () => time, endAt: 9_000_000 })
+  t.after(site.close)
+  const account = site.create()!.space
+  time += 360_000
+  const grant = site.issueView(account)!
+  assert.equal(grant.expiresAt, account.loginUntil)
+  time = account.loginUntil - 1
+  assert.equal(site.lookup(grant.view), account)
+  time++
+  assert.equal(site.lookup(grant.view), undefined)
+  assert.equal(site.issueView(account), undefined)
 })
 
 test('U1 registrations, notice delivery, holds, timer events and cleanup never cross spaces', async t => {

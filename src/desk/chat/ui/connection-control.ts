@@ -9,6 +9,7 @@ const names = { SOCIAL: "Weave", VIDEO: "Frame" };
 export function connectionControl(links: DemoConnections, site: Site, lookup?: () => void) {
   const line = document.createElement("span");
   const state = links.state(site);
+  line.dataset.connectionState = state ?? "new";
   const name = names[site];
   const action = document.createElement("button");
   action.type = "button";
@@ -16,19 +17,22 @@ export function connectionControl(links: DemoConnections, site: Site, lookup?: (
   const login = links.sessions.get(site);
   const waiting = state === "waiting";
   const disconnect = waiting || (login && !lookup);
+  if (waiting) action.className = "cancel-connection";
   if (disconnect) {
     line.textContent = waiting ? "Waiting for a viewer login in the " + name + " window. " :
       name + " connected as " + login!.account + ". ";
     action.textContent = waiting ? "Cancel " + name + " connection" : "Disconnect " + name;
   } else {
     line.textContent = state === "blocked" ? "Window blocked. Allow popups and try again. " :
-      state === "ended" ? "Connection ended. Confirm your viewer account again. " : "";
+      state === "ended" ? "Confirm your viewer account again. " : "";
     if (!lookup) line.append("Allow a login check on " + siteOrigin(site) + ". ");
+    action.dataset.connection = state==="ended" || login ? "renew" : "new";
+    action.dataset.site=site;
     action.textContent = (state === "ended" || login ? "Reconnect " : "Connect ") + name;
   }
   action.onclick = () => {
     if (!action.isConnected) return;
-    if (disconnect) links.disconnect(site);
+    if (disconnect) links.disconnect(site, waiting ? "cancelled" : "withdrawn");
     else if (lookup) lookup();
     else links.open(site, "login");
   };

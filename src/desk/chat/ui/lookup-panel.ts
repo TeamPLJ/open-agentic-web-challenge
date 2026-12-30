@@ -1,11 +1,18 @@
+import { onPauseRequest, decidingWithdrawal } from "../../decision.ts";
+import { modelHints, shownInChat } from "./error-panel.ts";
+import { publishResults, clearResults } from "./conversation-results.ts";
+import { reportWindow } from "./report-window.ts";
+import { bindPlan, bindWithdrawal, command } from "./lookup-command.ts";
+import { siteResume } from "./allowance-controls.ts";
 import { clearBoard, paintSites, siteActivity } from "./case-board.ts";
 import { caseProgress, comparisonMilestone, guideCase } from "./case-progress.ts";
 import { lookupControls, showListCoverage } from "./lookup-controls.ts";
 import { connectionControl } from "./connection-control.ts";
 import type { LiveCase } from "./live-case.ts";
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
+import type { ConnectionEnd } from "../../executor/demo-connections.ts";
 import type { Desk, Propose } from "../../executor/bound-read.ts";
-import { createReadLedger, localLimits, type Limits } from "../../executor/read-ledger.ts";
+import { Blocked, createReadLedger, localLimits, type Limits } from "../../executor/read-ledger.ts";
 import type { Consent } from "../../investigation/investigation.ts";
 import type { Site } from "../../investigation/intake.ts";
 import { element } from "./panel.ts";
@@ -22,6 +29,7 @@ export type Runtime = {
   useProvider?: boolean;
   provider?: ReturnType<typeof import("../case-model.ts").caseModel>;
   ready?: () => boolean;
+  failure?: () => import("../types.ts").ChatView["modelFailure"];
   choose?: Parameters<Reads["step"]>[0];
   propose?: Propose;
   config?: Limits;
@@ -29,7 +37,7 @@ export type Runtime = {
   openPeer?: (site: Site, origin: string) => boolean;
 };
 
-const names = { SOCIAL: "Weave", VIDEO: "Frame" };
+const names = { SOCIAL: "Weave", VIDEO: "Frame" } as const;
 
 export function purpose(site: Site, scope: Consent["scope"]) {
   return (scope === "TARGETS" ? "Look up my confirmed names or posts on " :
@@ -37,12 +45,43 @@ export function purpose(site: Site, scope: Consent["scope"]) {
     names[site] + " (" + siteOrigin(site) + ")";
 }
 
-function button(label: string, act: () => void) {
+function button(label: string, act: () => void, once = true) {
   const control = document.createElement("button");
   control.textContent = label;
   control.type = "button";
-  control.addEventListener("click", () => { if (control.isConnected) act(); }, { once: true });
+  control.addEventListener("click", () => { if (control.isConnected && !control.disabled) act(); }, { once });
   return control;
+}
+
+export function finishNotice(replan:boolean, remaining:boolean) {
+  return replan ? "Investigation paused. No lookup result was available to finish with."
+    : remaining ? "The planner proposed stopping. Unchecked sources remain available to resume."
+    : "Public discovery ended. Review the checked and outstanding items below.";
+}
+
+export function discoveryControl(available:boolean, resume:()=>void) {
+  return available ? command(button("Resume investigation", resume), "resume") : undefined;
+}
+
+export function reviewGrants(rows: readonly {site:Site}[], access:(site:Site)=>AbortSignal|undefined) {
+  const signals: AbortSignal[] = [];
+  for (const site of new Set(rows.map(row=>row.site))) {
+    const signal=access(site);
+    if (!signal || signal.aborted) return [];
+    signals.push(signal);
+  }
+  return signals;
+}
+
+export function reviewCycle() {
+  let completed: {decision:string;grant:AbortSignal} | undefined;
+  return {
+    offer<T extends {decision:string}>(group:T|undefined) {
+      return group && (group.decision!==completed?.decision || completed.grant.aborted) ? group : undefined;
+    },
+    complete(group:{decision:string},grant:AbortSignal) { completed={decision:group.decision,grant}; },
+    reset() { completed=undefined; },
+  };
 }
 
 /** D17 owns the controls. The model cannot grant permission, approve more calls or open a window. */
@@ -59,16 +98,63 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const links = runtime?.links;
   const provider = runtime?.provider;
   let model = runtime?.propose && runtime.choose;
-  const photoConsent = new Set(photos ? permissions.keys() : []);
+  let profilePermission=false;
+  let choosing: AbortController | undefined;
+  const cycle = reviewCycle();
+  let held: {key:string;reason:string}|undefined;
+  let groupRetry = false;
+  let offeredReview: (()=>boolean) | undefined;
+  let groupLimit: Blocked["reason"] | undefined;
+  function cancelGrouping() {
+    choosing?.abort();
+    choosing = undefined;
+  }
+  const imageSelection = new Set(photos ? permissions.keys() : []);
+  // Selection is only the default for the next explicit approval. It cannot
+  // mint a grant or resurrect a reference from a previous authorization.
+  const owners = new Map<Site, { account: string; space: number }>();
+  const losses = new Map<Site, ConnectionEnd>();
+  const cancelledLogins = new Set<Site>();
+  const reminders = new Map<Site, ReturnType<typeof setTimeout>>();
+  const needsPhotos = new Set<Site>();
+  const imageGrants = new Map<Site, AbortController>();
+  const registrations = new Map<Site, AbortSignal>();
+  const registeredGrants = new WeakMap<AbortSignal, Map<Site, AbortSignal>>();
+  function releaseImages(site: Site) {
+    imageGrants.get(site)?.abort();
+    imageGrants.delete(site);
+    registrations.delete(site);
+    needsPhotos.delete(site);
+  }
+  function withdrawImages(site: Site) {
+    if (ended || !permissions.has(site)) return;
+    releaseImages(site);
+    imageSelection.delete(site);
+    reads.forgetChecks(site);
+    if (links?.state(site) === "waiting") links.disconnect(site);
+    draw();
+  }
+  function clearReminder(site: Site) {
+    clearTimeout(reminders.get(site));
+    reminders.delete(site);
+  }
   // A module installed later does not inherit consent for image transfers.
   function refreshPhotos(available: boolean) {
     if (ended) return;
-    if (!available) photoConsent.clear();
+    if (!available) {
+      imageSelection.clear();
+      needsPhotos.clear();
+      for (const site of permissions.keys()) {
+        releaseImages(site);
+        reads.forgetChecks(site);
+        if (links?.state(site) === "waiting") links.disconnect(site);
+      }
+    }
     photos = available;
     draw();
   }
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); },
-    photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: links?.disconnect,
+    photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: site => links?.disconnect(site, "rejected"),
     review: provider?.review,
     propose: runtime?.propose ?? (async (request, signal) => {
       if (!model || !provider) throw new Error("Model connection required");
@@ -76,38 +162,116 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }) });
   summary?.track(ledger.purposes);
   for (const site of permissions.keys()) summary?.bind(site);
-  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, runtime?.drafts, summary, () => {
+  const windowForReport = links && runtime?.drafts ? reportWindow(links, () => { references.refresh(); draw(); }) : undefined;
+  const draftRuntime = links && runtime?.drafts && windowForReport ? {
+    ...runtime.drafts, siteWindow:(site:Site)=>links.reportPeer(site) ?? windowForReport.peer(site)
+  } : runtime?.drafts;
+  const forms = draftPanel(desk, reads, ledger, resetSignal, sessions, draftRuntime, summary, () => {
     queueMicrotask(draw);
-  }, progress);
-  const references = referencePanel(element("#references"), desk.eligibility(), sessions, ledger, resetSignal,
-    runtime?.drafts?.siteWindow, runtime?.references, summary, links, permissions);
+  }, progress, requestReview, provider?.relate ? {
+    canReviewBio: ()=>profilePermission && model===provider.choose,
+    bio: (text,signal)=>profilePermission && model===provider.choose
+      ? provider.bio(text,signal) : Promise.resolve(false),
+    relate:provider.relate, ready:()=>!ended && !choosing && !paused() && canResume() && !!runtime?.ready?.(),
+  }:undefined);
+  const eligible = desk.eligibility();
+  const references = referencePanel(element("#references"), eligible?.type === null ? undefined : eligible, sessions, ledger, resetSignal,
+    windowForReport?.peer ?? runtime?.drafts?.siteWindow, runtime?.references, summary, links, permissions, windowForReport);
   let consentPending = !canResume();
+  let lastModelNote = "";
+  function modelNote() {
+    if (!runtime?.useProvider) return "";
+    const failure = runtime.failure?.();
+    if (failure) {
+      if (shownInChat(failure)) return "";
+      const hint = modelHints[failure.kind];
+      // The chat alert can already own this exact failure.
+      return document.querySelector('[data-testid="chat-error"]')?.textContent?.includes(hint) ? "" : hint;
+    }
+    if (runtime.ready?.() === false)
+      return "AI checks are on hold. Review AI settings and reconnect before resuming.";
+    return "";
+  }
   let revision = 0;
   let ended = false;
   let message = "";
   let viewing = false;
   let running = false;
+  let comparing: Site | undefined;
   let rerun = false;
   const waiting = new Set<Site>();
+  const unwatch = ledger.sites.subscribe(() => queueMicrotask(draw));
 
-  function paused() { return viewing || !!reads.paused(); }
+  function paused() { return viewing || reads.pauseHeld(); }
+
+  const removed = new Map<Site,Consent>();
+  let scopeRevision=0;
+  const releasePlan=bindPlan(area,(source,add)=>{
+    const site=source==="Weave" ? "SOCIAL" : "VIDEO";
+    const choice=(add?removed:permissions).get(site);
+    if (!choice || ended || desk.closed.aborted) return;
+    const original=desk.access(site)?.signal, plan=scopeRevision, settings=revision;
+    return ()=>{
+      if (ended || desk.closed.aborted || settings!==revision || plan!==scopeRevision ||
+          !canResume() || original?.aborted || desk.access(site)?.signal!==original ||
+          (add?removed:permissions).get(site)!==choice) return false;
+      if (!(add ? reads.include(site) : reads.exclude(site))) return false;
+      scopeRevision++;
+      if (add) {
+        removed.delete(site);
+        permissions.set(site,choice);
+        message=source+" is back in the plan. Connect it to authorize a fresh check.";
+      } else {
+        removed.set(site,choice);
+        permissions.delete(site);
+        waiting.delete(site);
+        offsets.delete(site);
+        clearReminder(site);
+        if (links?.state(site)==="waiting") links.disconnect(site,"cancelled");
+        forms.stop(site);
+        references.reset(site);
+        message=source+" is out of this search. Checks already sent may still cost money.";
+      }
+      cancelGrouping();
+      held=undefined;
+      groupRetry=false;
+      groupLimit=undefined;
+      cycle.reset();
+      proceedWithConnected=false;
+      if (!add && running && !paused()) rerun=true;
+      draw();
+      return true;
+    };
+  });
 
   // A pending popup has no lookup grant yet. Cancel it so that even after a
   // later resume it cannot spend another call or add a site in the background.
   function cancelPending() {
+    cancelGrouping();
     rerun = false;
     for (const site of permissions.keys()) {
       if (links?.state(site) === "waiting") links.disconnect(site);
     }
   }
 
+  const releasePause = onPauseRequest(() => {
+    if (ended || viewing) return;
+    const registering = !!document.querySelector('#photo-checks fieldset[data-phase="reading"]');
+    if ((running || rerun || registering) && !reads.pauseHeld()) reads.pause();
+    cancelPending();
+    draw();
+  });
+
   function approve(site: Site, choice: Consent) {
-    if (paused() || !canResume()) return false;
-    if (sessions.has(site)) {
+    if (decidingWithdrawal() || permissions.get(site)!==choice || reads.pauseHeld() || !canResume() || (viewing && !owners.has(site))) return false;
+    const login = sessions.get(site);
+    if (login) {
       if (links && !links.demoView(site)) return false;
-      if (summary && !summary.bind(site)) {
+      const owner = owners.get(site);
+      if ((owner && (owner.account !== login.account || owner.space !== login.space)) ||
+          (summary && !summary.bind(site))) {
         message = "Return to the original account and demo space, or start a new case.";
-        links?.disconnect(site);
+        links?.disconnect(site, "mismatch");
         return false;
       }
     }
@@ -118,49 +282,158 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const { attempts, decisions } = reads.report();
       offsets.set(site, { reads: attempts.length, decisions: decisions.length });
       const access = desk.access(site);
-      if (access && photoConsent.has(site)) links?.bindPhoto(site, access.grant.grant, access.signal);
+      if (access && login && links) {
+        owners.set(site, { account: login.account, space: login.space });
+        if (imageSelection.has(site)) {
+          const images = new AbortController();
+          imageGrants.set(site, images);
+          links.bindPhoto(site, access.grant.grant, AbortSignal.any([access.signal, images.signal]));
+          if (losses.has(site) && links.photoScope(site)) needsPhotos.add(site);
+        }
+        losses.delete(site);
+        clearReminder(site);
+        const delay = login.expires - Date.now() - 60_000;
+        if (delay > 0) reminders.set(site, setTimeout(() => {
+          if (!ended && !access.signal.aborted) draw();
+        }, delay));
+      }
     } else waiting.add(site);
     return accepted;
   }
   for (const [site, choice] of permissions) approve(site, choice);
-  const unsubscribe = links?.subscribe((site, state, purpose) => {
+  const unsubscribe = links?.subscribe((site, state, purpose, reason) => {
     if (ended) return;
+    if (state === "ended" && reason === "cancelled" && purpose === "lookup") cancelledLogins.add(site);
+    else if (state !== "ended") cancelledLogins.delete(site);
     if (state === "ended") {
-      progress.reset();
-      proceedWithConnected = false;
-      offsets.delete(site);
-      if (purpose === "lookup") photoConsent.delete(site);
-      forms.stop(site);
-      references.reset(site);
-      reads.withdraw(site);
-      if (running && purpose === "lookup" && !paused()) rerun = true;
+      windowForReport?.reset(site);
+      clearReminder(site);
+      if (purpose === "lookup" && reason !== "cancelled" && (reason !== "changed" || offsets.has(site))) {
+        losses.set(site, reason ?? "withdrawn");
+        releaseImages(site);
+        if (reason !== "expired" && reason !== "changed") imageSelection.delete(site);
+      }
+      if (reason !== "cancelled") {
+        offsets.delete(site);
+        forms.stop(site);
+        references.reset(site);
+        reads.withdraw(site, reason === "expired");
+        if (running && purpose === "lookup" && !paused()) rerun = true;
+      }
     }
     const choice = permissions.get(site);
-    if (state === "connected" && purpose === "lookup" && choice && approve(site, choice)) {
+    if (state === "connected" && purpose === "lookup" && choice) {
+      if (!approve(site, choice)) {
+        if (links?.demoView(site)) links.disconnect(site, "rejected");
+        return draw();
+      }
       message = "";
-      void advance();
-    } else draw();
+      if (!viewing) return void advance();
+    }
+    draw();
   });
 
   function open(site: Site) {
-    if (!links || ended || paused() || !canResume()) return;
+    if (!links || ended || !permissions.has(site) || reads.pauseHeld() || !canResume() ||
+        (viewing && !owners.has(site)) || links.state(site) === "waiting" || desk.publicScope(site)) return;
     const delegate = siteOrigin(site) + "/" + site;
     message = "";
-    links.open(site, "lookup", photoConsent.has(site), send => {
-      if (ended || paused() || !canResume()) return false;
+    links.open(site, "lookup", imageSelection.has(site), send => {
+      if (ended || !permissions.has(site) || reads.pauseHeld() || (viewing && !owners.has(site)) || !canResume()) return false;
       try {
         if (ledger.remote("space", site, delegate, send)) return true;
       } catch { /* Do not open another channel on a denied reservation. */ }
       message = names[site] + " could not start a connection within the remaining limits.";
       return false;
-    });
+    }, owners.get(site));
+  }
+
+  // Protected details must be bound to this exact grant. A reauthentication
+  // creates a new guard, even when the account and site have not changed.
+  function reviewAccess(site: Site, kind: "post" | "photo" = "post") {
+    if (ended || !permissions.has(site)) return;
+    const access = desk.access(site);
+    if (!access || access.workSignal.aborted) return;
+    const grant = access.signal;
+    let signal = grant;
+    let expiresAt = access.context.expires;
+    const registration = registrations.get(site);
+    if (kind === "photo") {
+      const photo = links?.photoScope(site);
+      const images = imageGrants.get(site);
+      if (!photo || photo.grant !== access.grant.grant || !images || !registration) return;
+      expiresAt = Math.min(expiresAt, photo.expiresAt);
+      signal = AbortSignal.any([grant, images.signal, registration]);
+    }
+    const current = () => !ended && permissions.has(site) && !access.workSignal.aborted && !signal.aborted && Date.now() < expiresAt &&
+      desk.access(site)?.signal === grant && (!links || !!links.demoView(site)) &&
+      (kind === "post" || (registrations.get(site) === registration && !!links?.photoScope(site)));
+    if (current()) return { signal, expiresAt, current };
+  }
+
+  // A live site alone does not revalidate a previously rendered candidate.
+  function reviewCandidate(site: Site, ref: string, version: number, kind: "post" | "photo" = "post") {
+    const access = reviewAccess(site, kind);
+    if (!access || !desk.candidateVersions().some(row => row.site === site && row.ref === ref &&
+        row.version === version && !row.listedOnly)) return;
+    const invalidated = new AbortController();
+    desk.onDiscard(ref, version, () => invalidated.abort());
+    const signal = AbortSignal.any([invalidated.signal, access.signal]);
+    const current = () => !signal.aborted && access.current() && desk.candidate(ref)?.version === version;
+    if (current()) return { signal, expiresAt: access.expiresAt, current };
+  }
+
+  // Capture the public signal before registration starts. A late registration
+  // cannot satisfy a replacement grant, even for the same account.
+  function photosReady(site: Site, grant: AbortSignal, registration: AbortSignal) {
+    if (registration.aborted || grant.aborted || reviewAccess(site)?.signal !== grant ||
+        !links?.photoScope(site) || !imageSelection.has(site)) return false;
+    let original = registeredGrants.get(registration);
+    if (!original) {
+      original = new Map();
+      for (const source of permissions.keys()) {
+        const access = reviewAccess(source);
+        if (access && links.photoScope(source)) original.set(source, access.signal);
+      }
+      registeredGrants.set(registration, original);
+    }
+    if (original.get(site) !== grant) return false;
+    if (registrations.get(site) === registration) return true;
+    registrations.set(site, registration);
+    needsPhotos.delete(site);
+    registration.addEventListener("abort", () => {
+      if (ended || registrations.get(site) !== registration) return;
+      registrations.delete(site);
+      if (!grant.aborted) needsPhotos.add(site);
+      queueMicrotask(draw);
+    }, { once: true, signal: grant });
+    return true;
+  }
+
+  const photoObservers = new Set<() => void>();
+  function observePhotos(update: () => void) {
+    photoObservers.add(update);
+    update();
+    return () => photoObservers.delete(update);
+  }
+
+  function connectionStatus(site: Site) {
+    if (ended || !permissions.has(site)) return;
+    const access = reviewAccess(site);
+    return { active: !!access, expiresAt: access?.expiresAt, reason: losses.get(site),
+      imagesSelected: imageSelection.has(site), imagesAllowed: !!access && !!links?.photoScope(site),
+      needsPhotos: needsPhotos.has(site), previous: reads.previousChecks(site) };
   }
 
   function stop() {
     if (ended) return;
     const final = reads.finish("STOP");
     summary?.progress(reads.report(), final, true);
+    const reached = final.coverage.map(c => names[c.site]+" · "+c.checked+" checked, "+c.held+" on hold.");
+    const where = Array.from(permissions.keys(), site => names[site]).join(" and ");
     end();
+    warning.textContent = "You ended the investigation on "+where+". "+(reached.join(" ") || final.investigated+" posts checked.")+
+      " This is a partial review. To investigate again, start a new case.";
     showChecks(final, () => {});
   }
 
@@ -198,38 +471,99 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
     if (stats.hardLimit) notes.push("The shared service limit has been reached.");
     if (message) notes.push(message);
+    for (const site of ["SOCIAL", "VIDEO"] as const) {
+      if (!running && permissions.has(site)) siteResume(area, ledger.sites, site, draw);
+      if (!removed.has(site)) continue;
+      const line=document.createElement("p");
+      const signal=desk.access(site)?.signal;
+      line.textContent=names[site]+" excluded from this search. ";
+      if (signal) {
+        line.append("The connection is still authorized. ");
+        const revoke=button("Withdraw "+names[site]+" permission",()=>{
+          if (ended || signal.aborted || !removed.has(site) || signal!==desk.access(site)?.signal) return;
+          if (links) links.disconnect(site);
+          else reads.withdraw(site);
+          draw();
+        });
+        bindWithdrawal(revoke,names[site],signal);
+        line.append(revoke);
+      }
+      area.append(line);
+    }
     for (const [site, choice] of permissions) {
       const active = desk.publicScope(site);
       const source = purpose(site, choice.scope);
       const line = document.createElement("p");
       line.textContent = source + " ";
+      line.dataset.lookupSite = names[site];
+      line.dataset.access = source;
+      line.dataset.connection = active ? "connected" : links?.state(site) ?? "new";
+      line.dataset.images = String(active ? !!links?.photoScope(site) : imageSelection.has(site));
+      const recovery = viewing && owners.has(site) && !reads.paused();
+      const loss = losses.get(site);
+      const prior = reads.previousChecks(site);
+      if (prior) line.append("Earlier checks on " + names[site] + ": " + prior.checked +
+        " completed, " + prior.matches + " possible matches. Unchanged completed versions will be skipped. ");
+      if (!active && !consentPending && (!onHold || recovery) && links && links.state(site) !== "waiting") {
+        if (cancelledLogins.has(site)) line.append("Login cancelled before permission was granted. ");
+        if (loss === "expired") line.append(names[site] + " permission expired. Confirm access again for this case. ");
+        else if (loss === "withdrawn") line.append("Permission withdrawn. New approval is required. ");
+        else if (loss === "mismatch") line.append("Use the original account and space for this case. ");
+        else if (loss) line.append("The site session changed or access was denied. Verify the original account. ");
+        else if (links.state(site) !== "blocked" && !cancelledLogins.has(site)) line.append("Confirm the viewer account in this site’s window, then return to Desk. ");
+      }
       if (consentPending) {
-        line.append("Confirm the new model before allowing further lookup. ");
-        if (links && !onHold && !sessions.has(site)) line.append(connectionControl(links, site));
+        line.append("Further lookup is on hold. Review the current case and AI settings before reconnecting. ");
       } else if (active) {
-        if (links) line.append(names[site] + " connected as " + sessions.get(site)?.account + ". ");
+        const login = sessions.get(site);
+        if (links && login) {
+          const seconds = Math.ceil((login.expires - Date.now()) / 1000);
+          line.append(names[site] + " connected as " + login.account + ". ");
+          if (seconds <= 60) {
+            const reminder = names[site] + " permission expires within one minute. Reconnect after expiry to continue.";
+            line.append(reminder+" ");
+            notes.push(reminder);
+          }
+          else line.append("Permission expires at " + new Date(login.expires).toLocaleTimeString("en-US") + ". ");
+          if (needsPhotos.has(site)) line.append("The old image permission ended. Select photos and allow comparison again. ");
+        }
         const preparation = forms.preparationChoice(site, settled);
-        if (preparation) line.append(preparation);
-        line.append(button("Withdraw " + names[site] + " permission", () => {
+        if (preparation) {
+          if (windowForReport && !draftRuntime?.siteWindow(site)) {
+            const buttonForWindow=button("Open "+names[site]+" for preparation",()=>windowForReport.open(site));
+            buttonForWindow.dataset.draftWindow=site;
+            buttonForWindow.disabled=windowForReport.waiting(site);
+            line.append(buttonForWindow);
+            const checkbox=preparation.querySelector<HTMLInputElement>("input");
+            if(checkbox) checkbox.setAttribute("aria-describedby","lookup-error");
+          }
+          line.append(preparation);
+        }
+        const signal = desk.access(site)?.signal;
+        const revoke = button("Withdraw " + names[site] + " permission", () => {
+          if (!signal || signal.aborted || desk.access(site)?.signal !== signal) return;
           if (links) links.disconnect(site);
           else { progress.reset(); forms.stop(site); reads.withdraw(site); }
           message = "";
           if (running && !paused()) rerun = true;
           draw();
-        }));
-      } else if (onHold) {
+        });
+        if (signal) bindWithdrawal(revoke, names[site], signal);
+        line.append(revoke);
+      } else if (onHold && !recovery) {
         line.append("Resume the investigation before connecting another site.");
       } else if (links) {
         if (photos && links.state(site) !== "waiting") {
           const label = document.createElement("label");
           const check = document.createElement("input");
           check.type = "checkbox";
-          check.checked = photoConsent.has(site);
+          check.checked = imageSelection.has(site);
           check.onchange = () => {
-            if (check.checked) photoConsent.add(site);
-            else photoConsent.delete(site);
+            if (!check.isConnected || ended || links.state(site) === "waiting" || desk.publicScope(site)) return;
+            if (check.checked) imageSelection.add(site);
+            else { imageSelection.delete(site); reads.forgetChecks(site); }
           };
-          label.append(check, " Allow image comparison on " + names[site]);
+          label.append(check, " Include images on " + names[site] + ". Connecting grants fresh access.");
           line.append(label);
         }
         line.append(connectionControl(links, site, () => open(site)));
@@ -257,13 +591,14 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     area.toggleAttribute?.("data-photo-ready", photos && !onHold &&
       connected.some(row => !!links?.photoScope(row.site)));
     area.toggleAttribute?.("data-single-site", singleSite && proceedWithConnected);
+    for (const update of photoObservers) update();
     if (links && singleSite) {
       const site = connected[0].site;
       const single = document.createElement("p");
       if (proceedWithConnected) {
         single.textContent = "Using only " + names[site] + " for now. You can connect the other site above.";
       } else {
-        single.append(button("Use only the connected site for now", () => {
+        const useOne = button("Use only the connected site for now", () => {
           if (ended || paused() || !canResume() || !desk.publicScope(site)) return;
           for (const other of permissions.keys()) {
             if (other !== site && links.state(other) === "waiting") links.disconnect(other);
@@ -273,60 +608,126 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           const focus = photos && links.photoScope(site) ?
             document.querySelector<HTMLElement>("#photo-checks label:not([hidden]) input[type=file]:enabled") : undefined;
           (focus ?? document.querySelector<HTMLElement>("#case-board"))?.focus();
-        }));
+        });
+        useOne.className = "use-one";
+        single.append("Only "+names[site]+" will be checked. The other site will be left out for now. ",useOne);
       }
       area.append(single);
+    }
+    if (!running && reads.pauseHeld() && !reads.paused()) {
+      const conflict = document.createElement("p");
+      conflict.className = "pause-unconfirmed";
+      conflict.textContent = "The investigation is paused. A request is unconfirmed and may still incur a charge. To protect against duplicate requests, withdraw the affected site’s permission or end the investigation.";
+      area.append(conflict);
     }
     if (runtime && !viewing) lookupControls(area, reads, report, {
       running, canResume, draw, stop, onPause: cancelPending,
       advance: () => { viewing = false; message = ""; void advance(); },
     });
-    if (!model && !running && report.state === "REPLAN" && report.unchecked.some(row => row.reason === "PENDING" || row.reason === "LIST_ONLY"))
-      notes.push("Individual post and account checks are waiting for a verified model connection.");
-    if (provider && !model && !onHold && !consentPending && !running && report.state === "REPLAN") {
-      const notice = document.createElement("p");
-      notice.textContent = "Allow your selected model to plan the remaining checks for this case. " +
-        "It receives site names, temporary clue references, confirmed public handles or post identifiers, " +
-        "and lookup outcomes. No photos or private statements. Provider charges may apply.";
-      const grantModel = button("Allow model for this investigation", () => {
-        if (ended || paused() || running || model) return;
-        if (!runtime?.ready?.()) {
-          message = "Set up your model and key, then allow the remaining checks.";
-          draw();
-          return;
-        }
-        model = provider.choose;
-        message = "";
-        void advance();
+    lastModelNote = modelNote();
+    if (lastModelNote) notes.push(lastModelNote);
+    const waitingForPhotos = photos && connected.some(({ site }) =>
+      imageSelection.has(site) && !!links?.photoScope(site) && !registrations.has(site));
+    const review = settled() && !choosing && desk.offerDiscoveryReview();
+    if (review) {
+      const explanation = document.createElement("p");
+      explanation.textContent = "A resemblance alone is not evidence of harm. What concerns you about the matches? Unverified posts stay on hold. Nothing is sent.";
+      const name = document.createElement("input");
+      name.placeholder = "Name claimed in the public bio";
+      name.autocomplete = "off";
+      name.setAttribute("aria-label",name.placeholder);
+      const details=document.createElement("details");
+      const summary=document.createElement("summary");
+      summary.textContent="Change the concern for individual posts before starting review";
+      details.append(summary);
+      const choices=review.targets.map(target=>{
+        const label=document.createElement("label");
+        label.textContent=target;
+        const menu=document.createElement("select");
+        for(const [value,text] of [["","Use selection below"],["SYNTHETIC","Possible alteration"],["NCII","Intimate image"],["IMPERSONATION","Possible impersonation"]])
+          menu.add(new Option(text,value));
+        label.append(menu);
+        details.append(label);
+        return menu;
       });
-      grantModel.className = "allow-model";
-      area.append(notice, grantModel);
+      const confirm = (type: "NCII"|"SYNTHETIC"|"IMPERSONATION") => {
+        if (ended || choosing || !settled()) return;
+        const overrides=choices.map(menu=>["SYNTHETIC","NCII","IMPERSONATION"].find(v=>v===menu.value) as typeof type | undefined);
+        if (overrides.includes("IMPERSONATION") && !name.value.trim()) {
+          operator.open=true;
+          return name.focus();
+        }
+        if (review(type,name.value.trim(),overrides,area.dataset.reviewSite as Site | undefined)) message = "Confirm only what you know about each post. You can leave any post on hold.";
+        draw();
+      };
+      const operator=document.createElement("details");
+      const label=document.createElement("summary");
+      label.textContent="Check possible impersonation";
+      operator.append(label,name,button("Check the claimed identity",()=>{
+        if (!name.value.trim()) return name.focus();
+        confirm("IMPERSONATION");
+      },false));
+      const altered=button("Review possible alterations",()=>confirm("SYNTHETIC"));
+      const intimate=button("Check for intimate images shared without consent",()=>confirm("NCII"));
+      altered.dataset.concern="SYNTHETIC";
+      intimate.dataset.concern="NCII";
+      area.append(explanation, details, altered, intimate,operator);
+    }
+    const available = provider && !choosing && settled() ? forms.grouping() : undefined;
+    const offerGroups = cycle.offer(available);
+    if (available && !offerGroups && held?.key===available.decision) showHeld(available,held.reason);
+    offeredReview = offerGroups?.live;
+    const extension = groupLimit && ledger.extension(groupLimit.limit);
+    if (offerGroups && groupLimit && !extension) {
+      const note = document.createElement("p");
+      note.textContent = "Model review has reached its limit. You can continue with the current question.";
+      area.append(note);
+    } else if (offerGroups && extension) {
+      const note = document.createElement("p");
+      note.textContent = "Model review reached the shared investigation limit. Adding more will not call your model.";
+      const grant = button("Allow "+extension.amount+" more "+(extension.limit==="agent"?"agent steps":extension.limit),()=>{
+        if (ended || running || !settled() || !offerGroups.live()) return;
+        if (ledger.extend(extension)) { groupLimit = undefined; message = ""; }
+        draw();
+      });
+      grant.className = "group-model";
+      area.append(note,grant);
+    } else if (provider && offerGroups && !onHold && !consentPending && !running && groupRetry) {
+      const notice=document.createElement("p");
+      notice.textContent="Retry this review using the same public evidence and selected requests. Your provider may charge for this call.";
+      const retry=reviewRetry(offerGroups.facts.length,()=>!ended && !paused() && !running &&
+        !!model && !!runtime?.ready?.() && offerGroups.live(),()=>void prioritize(offerGroups));
+      area.append(notice,retry);
     }
     const item = reads.continuation();
     // A paused plan is not a request for more allowance. Reuse the live
     // permissions and recheck them on click, including after a site is lost.
     // Withdrawing a site or changing photo material can retire the offer
     // while viewing results. Require a click even if no extension is needed.
-    if (!reads.paused() && !running && !item && (viewing ||
-        (report.state === "REPLAN" && (model || reads.hasPhotoCheck() || reads.nextList())))) {
-      if (!message) notes.push("Investigation paused. You can resume the remaining checks.");
-      area.append(button("Resume investigation", () => {
-        if (ended || running || !canResume() || reads.paused() || reads.continuation() ||
-            (!viewing && reads.progress().state !== "REPLAN")) return draw();
-        viewing = false;
-        message = "";
-        void advance();
-      }));
+    const resumeButton = discoveryControl(!reads.paused() && !running && !item && (viewing || reads.canResumeDiscovery() ||
+        (report.state === "REPLAN" && !!(model || reads.hasPhotoCheck() || reads.nextList()))), () => {
+      if (ended || running || !canResume() || reads.paused() || reads.continuation() ||
+          (!reads.resumeDiscovery() && !viewing && reads.progress().state !== "REPLAN")) return draw();
+      viewing = false;
+      message = "";
+      void advance();
+    });
+    if (resumeButton) {
+      if (!message && !waitingForPhotos && !lastModelNote) notes.push("Investigation paused. You can resume the remaining checks.");
+      area.append(resumeButton);
     }
     if (runtime && !reads.paused() && !running && !item && (viewing || report.state === "REPLAN" || report.state === "HOLD")) {
-      area.append(button("End investigation", stop));
+      area.append(command(button("End investigation", stop),"end"));
     }
     if (running) {
       const activity = document.createElement("p");
       activity.className = "working";
       const milestone = comparisonMilestone(report.performed);
-      activity.textContent = onHold ? "Pausing after the current check…" :
-        reads.hasPhotoCheck() || milestone ? "Comparing images on this device…" : "Checking the sites you allowed…";
+      const activeSites = connected.map(({site})=>names[site]).join(" and ");
+      activity.textContent = onHold ? "Pausing. No new investigation requests will start. A request already sent may finish and incur a charge." :
+        comparing ? "Checking a post on " + names[comparing] + " for on-device image comparison…" :
+          activeSites ? "Checking permitted public sources and planning the next checks on " + activeSites + "…" :
+            "Checking the available investigation permissions…";
       if (milestone) activity.textContent += " At least " + milestone + " posts compared so far.";
       if (activity.textContent !== announced) {
         announced = activity.textContent;
@@ -335,10 +736,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       guideCase("");
       area.append(activity);
     } else announced = "";
-    warning.textContent = notes.join("\n");
+    const alert = notes.join("\n");
+    if (warning.textContent !== alert) warning.textContent = alert;
     summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
     const checks = element("#checks");
     checks.setAttribute?.("aria-live", running ? "off" : "polite");
+    publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations);
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
@@ -367,17 +770,24 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   async function advance(item?: NonNullable<ReturnType<Reads["continuation"]>>) {
     if (ended) return;
-    if (paused()) return draw();
+    if (decidingWithdrawal() || paused()) return draw();
     if (running) {
       rerun = true;
       draw();
       return;
     }
+    // Setup authorizes this case. Only advance() can consume that permission.
+    // Rendering, saving a key or opening a policy cannot dispatch a lookup.
+    if (provider && runtime?.useProvider) {
+      profilePermission=!!runtime.ready?.() && canResume();
+      model=profilePermission ? provider.choose : undefined;
+    }
     const active = revision;
     if (!item) draw();
-    if (!runtime || ended || paused() || !canResume()) return;
+    if (!runtime || ended || paused() || !canResume() || (runtime.useProvider && !model)) return;
     running = true;
-    const valid = () => active === revision && !ended && !viewing && canResume() && !reads.paused();
+    const valid = () => !decidingWithdrawal() && active === revision && !ended && !viewing && canResume() && !reads.paused() &&
+      (!runtime.useProvider || !!runtime.ready?.());
     try {
       // Preparation and discovery share a read ledger. If a second site
       // connects during a preview, do not mistake that call for a stalled plan.
@@ -408,13 +818,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         const photo = !model && reads.hasPhotoCheck();
         const page = model || photo ? undefined : reads.nextList();
         if (!model && !photo && !page) break;
+        comparing = reads.photoSite();
         const step = reads.step(model);
         draw();
         const reply = await step;
         if (!valid()) break;
         if ("finishProposed" in reply) {
-          message = reply.state === "REPLAN" ? "Investigation paused. No lookup result was available to finish with."
-            : "Public discovery ended. Review the checked and outstanding items below.";
+          message = finishNotice(reply.state === "REPLAN", reads.canResumeDiscovery());
           break;
         }
         if ("plannerFailed" in reply) {
@@ -432,18 +842,160 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
     } finally {
-      if (active === revision) running = false;
+      if (active === revision) { running = false; comparing = undefined; }
       if (active === revision && !ended) draw();
       if (rerun && valid()) {
         rerun = false;
         void advance();
-      } else if (valid() && settled()) forms.prepareAllowed();
+      } else if (valid() && settled()) {
+        forms.prepareAllowed();
+        requestReview();
+      }
+    }
+  }
+
+  function showHeld(group:NonNullable<ReturnType<typeof forms.grouping>>,reason:string) {
+    const note=document.createElement("p");
+    note.dataset.reviewHold="";
+    note.textContent=reason;
+    const retry=button("Ask my model to review again",()=>{
+      if (choosing || !settled() || !group.live() || !runtime?.ready?.()) return;
+      held=undefined;
+      cycle.reset();
+      void prioritize(group);
+    },false);
+    retry.className="group-model";
+    area.append(note,retry);
+  }
+
+  function requestReview(restart = false) {
+    if (ended || choosing || !provider || !settled()) return;
+    if (restart) {
+      held=undefined;
+      cycle.reset();
+      offeredReview=undefined;
+    }
+    const group=cycle.offer(forms.grouping());
+    if (!group?.live()) return;
+    // A local preparation or edit can finish after the lookup panel drew.
+    // Re-render a failed review for this field without changing model permissions.
+    if (!model || groupRetry) {
+      if (!offeredReview?.()) draw();
+      return;
+    }
+    void prioritize(group);
+  }
+
+  async function prioritize(group: NonNullable<ReturnType<typeof forms.grouping>>) {
+    if (!provider || !runtime || choosing || !cycle.offer(group) || !settled() || !group.live()) return;
+    const owner = choosing = new AbortController();
+    const input = element<HTMLTextAreaElement>("#chat-message");
+    const stop = () => owner.abort();
+    input.addEventListener("input",stop,{once:true});
+    const grants = reviewGrants(group.coverage,site=>desk.access(site)?.signal);
+    for (const signal of grants) signal.addEventListener("abort",stop,{once:true});
+    // A redraw reissues random labels. Map by equivalent options only under
+    // the same local evidence identity, never across a correction.
+    function current() {
+      if (group.live()) return group;
+      const next=forms.grouping();
+      const shape=(rows:typeof group.facts)=>JSON.stringify(rows.map(({ref,...fact})=>fact));
+      if (next?.key===group.key && next.decision===group.decision && next.live() && shape(group.facts)===shape(next.facts)) return next;
+    }
+    const valid = (ownSlot = false) => choosing === owner && !owner.signal.aborted && !ended && settled(ownSlot) && !!current() &&
+      grants.length > 0 && grants.every(s=>!s.aborted) && !!runtime.ready?.();
+    const progressNote = document.createElement("p");
+    progressNote.setAttribute("role","status");
+    try {
+      if (!valid()) return;
+      groupRetry = true;
+      message = "";
+      groupLimit = undefined;
+      const visible = area.querySelector<HTMLButtonElement>(".group-model");
+      if (visible) visible.disabled = true;
+      progressNote.textContent = "Reviewing the available posts…";
+      area.append(progressNote);
+      const goal=runtime.drafts?.reviewRequest?.();
+      const selection = await ledger.run(owner.signal,async()=>{
+        // The model call now owns a ledger slot, so progress reports WAIT.
+        if (!valid(true)) return;
+        ledger.internal("planning","Normalizer");
+        return provider.prioritize(group.facts,goal,owner.signal,group.coverage,true,true);
+      });
+      if (!valid()) return;
+      if (!selection || !("plan" in selection) || !selection.plan) throw new Error("Incomplete review");
+      const plan=selection.plan;
+      const clarify=plan.some(row=>row.action==="FACT");
+      const picked=("ref" in selection || clarify) ? await ledger.run(owner.signal,async()=>{
+        if (!valid(true)) return;
+        // Planner resumes its own turn after the Normalizer delegate returns.
+        ledger.internal("planning");
+        return provider.postQuestion(group.facts,plan,goal,owner.signal);
+      }) : undefined;
+      if (!valid()) return;
+      const active=current();
+      if (!active) return;
+      const order=picked && "ref" in selection && selection.ref===picked.ref ? selection.order : undefined;
+      const index=group.facts.findIndex(f=>f.ref===picked?.ref);
+      if (picked?.ref && index<0) throw new Error("Expired option");
+      const grant=AbortSignal.any(grants);
+      if (!active.apply(index<0 ? "" : active.facts[index].ref,order,grant,plan,picked?.question))
+        throw new Error("Expired review");
+      area.querySelector("[data-review-hold]")?.remove();
+      if (visible) visible.remove();
+      cycle.complete(group,grant);
+      groupRetry = false;
+      held=undefined;
+      if (!picked?.ref || index<0) {
+        const reason=reviewHoldReason(clarify ? "FACT" : plan[0]?.action);
+        held={key:group.decision,reason};
+        showHeld(current() ?? active,reason);
+      }
+    } catch (error) {
+      if (valid()) {
+        if (error instanceof Blocked) groupLimit = error.reason;
+        message = error instanceof Blocked ? "Model review stopped at the investigation limit."
+          : "Your model could not prioritize these groups. You can retry or keep the current question.";
+        warning.textContent = message;
+      }
+    } finally {
+      progressNote.remove();
+      input.removeEventListener("input",stop);
+      for (const signal of grants) signal.removeEventListener("abort",stop);
+      if (choosing === owner) {
+        choosing = undefined;
+        if (groupRetry && !ended && !input.value && grants.some(signal=>signal.aborted)) {
+          groupRetry=false;
+          queueMicrotask(requestReview);
+        }
+        if (groupRetry && !ended && !input.value && !owner.signal.aborted) {
+          const next=forms.grouping();
+          if (!current() || (next && next.key!==group.key)) {
+            groupRetry=false;
+            queueMicrotask(requestReview);
+          }
+        }
+        if (groupRetry && !ended) {
+          // A cancelled model call must not wipe the visitor's draft.
+          const control = area.querySelector<HTMLButtonElement>(".group-model");
+          if (control) control.disabled = false;
+          if (!input.value && group.live()) draw();
+        }
+      }
     }
   }
 
   function changeSettings() {
+    windowForReport?.reset();
+    clearResults();
+    cancelGrouping();
+    cycle.reset();
+    held=undefined;
+    groupRetry = false;
+    groupLimit = undefined;
     if (ended) return;
     revision++;
+    comparing = undefined;
     viewing = false;
     running = false;
     rerun = false;
@@ -451,8 +1003,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     offsets.clear();
     progress.reset();
     proceedWithConnected = false;
+    profilePermission=false;
     if (provider) model = undefined;
-    photoConsent.clear();
+    imageSelection.clear();
+    needsPhotos.clear();
+    losses.clear();
+    for (const site of imageGrants.keys()) releaseImages(site);
+    for (const site of reminders.keys()) clearReminder(site);
     summary?.pause(reads.progress());
     references.reset();
     forms.reset();
@@ -462,10 +1019,24 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   }
 
   function end() {
+    cancelGrouping();
     if (ended) return;
     revision++;
     ended = true;
+    releasePause();
+    releasePlan();
+    removed.clear();
+    windowForReport?.reset();
+    clearResults();
+    for (const site of imageGrants.keys()) releaseImages(site);
+    for (const site of reminders.keys()) clearReminder(site);
+    owners.clear();
+    photoObservers.clear();
+    losses.clear();
+    imageSelection.clear();
+    needsPhotos.clear();
     unsubscribe?.();
+    unwatch();
     links?.reset();
     references.close();
     forms.close();
@@ -480,8 +1051,27 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   function refreshConsent() {
     const pending = !canResume();
-    if (consentPending !== pending) draw();
+    if (consentPending !== pending || lastModelNote !== modelNote()) draw();
   }
 
-  return { advance, changeSettings, refreshConsent, refreshPhotos, refreshStatement: draw, end, usage: ledger.purposes };
+  return { reviewAccess, reviewCandidate, connectionStatus, reconnect: open,
+    photosReady, withdrawImages, observePhotos,
+    advance, changeSettings, refreshConsent, refreshPhotos, refreshStatement: draw, end, usage: ledger.purposes };
+}
+
+export function reviewRetry(count:number,current:()=>boolean,run:()=>void) {
+  const retry=button(reviewButton(count),()=>{ if(current()) run(); },false);
+  retry.className="group-model";
+  return retry;
+}
+
+export function reviewButton(count:number) {
+  return count===1 ? "Review this question with my model" : "Let my model prioritize groups";
+}
+
+export function reviewHoldReason(code?:string) {
+  const reason = code==="CONTEXT" ? "The public post alone doesn’t give me enough information." :
+    code==="GOAL" ? "I can’t tell how this post relates to your request." :
+    code==="FACT" ? "I need a detail only you can confirm." : "I couldn’t choose a post to review.";
+  return reason + " Review is on hold. You can check the held posts or ask for another review. Neither sends a report.";
 }

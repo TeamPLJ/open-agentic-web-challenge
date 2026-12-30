@@ -72,6 +72,8 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
     let accepted = false;
     let released = false;
     let intake = false;
+    let limited = false;
+    let preparingModel = true;
     let receipt: Receipt | undefined;
     try {
       const config = { ...core.approved() };
@@ -84,7 +86,7 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
       };
       if (config.requiresSSCD) progress?.("MODELS");
       try {
-        await preparePublicModels({ ...config, purpose: "COPY", needSSCD: config.requiresSSCD, current: live, signal },
+        await preparePublicModels({ ...config, purpose: "COPY", needSSCD: config.requiresSSCD, current: live, signal, progress },
           async (name, data) => {
             if (name !== "sscd") throw Error();
             await core.loadSSCD(data, signal);
@@ -95,8 +97,10 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
         // candidate remains useful. A partial negative must stay on hold.
         entry.sscdLoaded = false;
         if (!config.requiresSSCD || !live()) throw Error();
+        limited = true;
       }
       if (!live()) throw Error();
+      preparingModel = false;
       progress?.("REGISTER");
       // Only the tab processes the permitted original. Use the same public
       // SMALL transform as the platform. No fingerprint crosses the boundary.
@@ -145,10 +149,14 @@ export function copyAdapter(core: CopyCore): DeviceModule & {
     }
     if (!accepted || !released || !receipt || signal.aborted || !usable(scope, receipt, Date.now())) {
       if (entries.get(scope.grant) === entry) dispose(scope);
+      progress?.(receipt && Date.now() >= receipt.expiresAt ? "REGISTRATION_EXPIRED" :
+        preparingModel ? "MODEL_FAILED" : "REGISTRATION_FAILED");
       return false;
     }
     entry.receipt = receipt;
-    return !!current(scope);
+    const ready = !!current(scope);
+    if (ready && limited) progress?.("COPY_LIMITED");
+    return ready;
   }
   function valid(receipt: Receipt, signal: AbortSignal) {
     const latest = current(receipt.scope);

@@ -1,3 +1,4 @@
+import { caseReports } from './case-reports.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { type Site, positive } from '../common.ts'
@@ -32,7 +33,7 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
   if (!positive(end)) throw Error('Invalid demo end')
   const sql = options && new DatabaseSync(options.file ?? '')
   const live = new Map<string, Space>()
-  const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' }>()
+  const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' | 'report'; reports?: ReturnType<typeof caseReports> }>()
   let timer: NodeJS.Timeout | undefined
   let stopped = false
   sql?.exec(`
@@ -166,9 +167,33 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     prune()
     if ([...grants.values()].filter(g => g.space === s && g.purpose === 'view').length >= 32) return
     const view = 'view_' + randomBytes(32).toString('base64url')
-    const expiresAt = Math.min(now() + 300_000, s.loginUntil, end)
+    const expiresAt = Math.min(s.loginUntil, end)
     grants.set(digest(view), { space: s, epoch: s.session.epoch, expires: expiresAt, purpose: 'view' })
     return { view, expiresAt }
+  }
+  function issueReportLink(s: Space) {
+    if (!s.route || !valid(s)) return
+    prune()
+    const raw = 'case_' + randomBytes(32).toString('base64url')
+    const reports = caseReports(site,s,now)
+    if (!reports.current()) return
+    grants.set(digest(raw), {space:s, epoch:s.session.epoch, expires:Math.min(s.loginUntil,end), purpose:'report',reports})
+    return raw
+  }
+  function reportLink(raw: string) {
+    if (!/^case_[A-Za-z0-9_-]{43}$/.test(raw)) return
+    const key = digest(raw)
+    const grant = grants.get(key)
+    if (grant?.purpose !== 'report' || !grant.reports || !grant.reports.current() ||
+        grant.expires <= now() || !valid(grant.space)) return
+    const {reports,space} = grant
+    return (op: string,input: unknown) => {
+      if (grants.get(key) !== grant || !valid(space) || grant.expires <= now()) return
+      if (op === 'close') return grants.delete(key)
+      const result = reports.run(op,input)
+      if (op === 'send' || op === 'number') save(space)
+      return result
+    }
   }
   function lookup(raw: string) {
     if (!/^view_[A-Za-z0-9_-]{43}$/.test(raw)) return
@@ -227,6 +252,6 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     sql?.close()
   }
   runDue()
-  return { create, valid, find, reset, logout, signIn, save, issueView, lookup, comparison, authorize, runDue, close, end,
+  return { create, valid, find, reset, logout, signIn, save, issueReportLink, reportLink, issueView, lookup, comparison, authorize, runDue, close, end,
     ended: () => now() >= end, sockets: () => { for (const s of live.values()) disconnect(s) } }
 }

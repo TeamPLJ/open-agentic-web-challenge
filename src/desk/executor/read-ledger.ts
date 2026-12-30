@@ -1,3 +1,5 @@
+import { decidingWithdrawal } from "../decision.ts";
+import { siteLimits } from "./allowance.ts";
 import { checkBudget, type BudgetBlocked, type BudgetInput, type BudgetResult, type Usage } from "../../runtime/engine/check-budget.ts";
 import { createWithdrawTab } from "../../runtime/read/read-withdraw.ts";
 import type { Site } from "../investigation/intake.ts";
@@ -52,15 +54,19 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   const { limits, chain, maximum, add, restored } = structuredClone(ok ? config : localLimits());
   if (!ok || restored) limits.remote = 0;
   const tab = createWithdrawTab(limits.remote);
-  const limited = new Set<Site>();
-  const allows = (site: Site) => !limited.has(site);
-  const purposes = purposeUsage(restored, site => ok && allows(site), statusReads);
+  const sites = siteLimits();
+  const { allows } = sites;
+  const purposes = purposeUsage(restored, () => ok, statusReads, sites);
   const queue = new Set<() => void>();
   const decisions: Decision[] = [];
   let agents = 0;
   let active = 0;
   let started = 0;
   let elapsed = 0;
+  // Time between active intervals belongs to the tab's local report only.
+  // Do not count setup before the first run or waits overlapping active work.
+  let idleSince: number | undefined;
+  let paused = 0;
   let timedOut = limits.seconds === 0;
   let responseBytes = 0;
   let requestBytes = 0;
@@ -134,7 +140,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
 
   // Synchronous until the actual send starts. Only tools/call is debited by spendOne.
   function remote(phase: Phase, site: Site, delegate: string, send: () => void) {
-    if (!allows(site)) return false;
+    if (decidingWithdrawal() || !allows(site)) return false;
     const entry = evaluate(phase, site, project(delegate, true));
     const before = tab.quota.remaining;
     if (phase !== "tools/call") tab.quota.remaining--;
@@ -164,11 +170,18 @@ export function createReadLedger(config: Limits, statusReads = 0) {
       decisions.push({ phase: "local", input, sent: false, result: result.state });
       throw new Blocked(result);
     }
-    if (!active++) started = performance.now();
+    if (!active++) {
+      started = performance.now();
+      if (idleSince !== undefined) paused += started - idleSince;
+      idleSince = undefined;
+    }
     try {
       return await task();
     } finally {
-      if (!--active) elapsed += performance.now() - started;
+      if (!--active) {
+        idleSince = performance.now();
+        elapsed += idleSince - started;
+      }
       for (const wake of queue) wake();
     }
   }
@@ -199,7 +212,8 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   function report() {
     return { used: usage(), remaining: tab.quota.remaining, limits: { ...limits }, requestBytes, responseBytes,
       purposes: purposes.report(),
-      runningMs: runningMs(), decisions: structuredClone(decisions) };
+      runningMs: runningMs(), pausedMs: paused + (idleSince === undefined ? 0 : performance.now() - idleSince),
+      decisions: structuredClone(decisions) };
   }
   // Transport timeouts use a positive timer delay. A new number or submission
   // needs actual time left, including an explicit executor deadline.
@@ -210,7 +224,7 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   function availableMs() {
     return Math.max(1, Math.min(2_147_483_647, Math.ceil(limits.seconds * 1000 - runningMs())));
   }
-  return { tab, purposes, allows, limit: (site: Site) => { limited.add(site); }, project, preview, judge, obstacle, budget,
+  return { tab, purposes, allows, sites, limit: sites.limit, project, preview, judge, obstacle, budget,
     internal, remote, run, extension, extend, transfer, report, availableMs, remainingMs, deadline: () => { timedOut = true; } };
 }
 

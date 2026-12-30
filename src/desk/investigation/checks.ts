@@ -157,12 +157,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     permission.expiry = { at, cancel: expireAt(at, () => unavailable(permission.scope.kind, "MATERIAL")) };
   }
 
-  function inspect(kind: Kind, row: Row): Ready | Reason {
+  function inspect(kind: Kind, site: string, row?: Row): Ready | Reason {
     if (kind === "FACE_PAST") refreshFace();
     const missing = waiting.get(kind);
     if (missing) return missing;
     const permission = permissions.get(kind);
-    if (!permission || (kind === "FACE_PAST" && !permission.face?.get(row.key[1])?.grant.active)) return "NO_CONSENT";
+    if (!permission || (kind === "FACE_PAST" && !permission.face?.get(site)?.grant.active)) return "NO_CONSENT";
     const { scope } = permission;
     if (permission.preparing) return "RUNNING";
     const deadline = permission.expiry?.at ?? Infinity;
@@ -179,7 +179,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       }
       // A changing TTL cannot prolong this consent. Re-read the live status again on completion.
       setDeadline(permission, receipt.expiresAt);
-      const stamp = JSON.stringify([row.key, row.version, scope.grant, scope.material, identity(receipt)]);
+      const stamp = JSON.stringify([row?.key, row?.version, scope.grant, scope.material, identity(receipt)]);
       return { module, receipt, stamp, permission };
     } catch { return permission.registered ? unavailable(kind, "NOT_READY") : "UNKNOWN"; }
   }
@@ -187,7 +187,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   function stage(ref: string, kind: Kind, budget: Budget): Reason | "PHOTO_BUDGET" | Job | (Ready & { row: Row }) {
     const row = current(ref);
     if (!row || !requested.has(kind)) return "CHANGED";
-    const ready = inspect(kind, row);
+    const ready = inspect(kind, row.key[1], row);
     const job = jobs.get(kind)!.get(ref);
     if (job && (typeof ready === "string" || job.stamp !== ready.stamp)) drop(ref, kind);
     else if (job && !job.paused) return job;
@@ -230,7 +230,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       try {
         const valid = () => {
           const latest = current(ref);
-          const actual = latest && inspect(kind, latest);
+          const actual = latest && inspect(kind, latest.key[1], latest);
           return !signal.aborted && group.get(ref) === job && !!actual && typeof actual !== "string" && actual.stamp === stamp;
         };
         if (module.photos && job.work) {
@@ -254,7 +254,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         }
         const result = await module.compare(structuredClone(row), structuredClone(receipt), signal);
         const latest = current(ref);
-        const actual = latest && inspect(kind, latest);
+        const actual = latest && inspect(kind, latest.key[1], latest);
         if (signal.aborted || group.get(ref) !== job) return;
         if (!actual || typeof actual === "string" || actual.stamp !== stamp) return drop(ref, kind);
         job.result = verdict(receipt, result);
@@ -273,7 +273,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
 
   function progress(rows: Row[], budget: Budget) {
     const performed: (Identity & { result: Done; finding?: Finding })[] = [];
-    const skipped: (Identity & { reason: Reason; next?: ReturnType<typeof nextPhoto>; missing?: "SSCD" })[] = [];
+    const skipped: (Identity & { reason: Reason; next?: ReturnType<typeof nextPhoto>; missing?: "SSCD"; review?: Finding["review"] })[] = [];
     for (const { candidate: ref, version } of rows) {
       for (const kind of requested) {
         const id = { candidateRef: ref, version, kind };
@@ -292,7 +292,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
           performed.push({ ...id, result: state.result, ...(state.finding ? { finding: { ...state.finding } } : {}) });
         } else {
           const code = state.finding?.code;
-          skipped.push({ ...id, ...(state.finding?.missing ? { missing: state.finding.missing } : {}),
+          skipped.push({ ...id, ...(state.finding?.review && {review:state.finding.review}), ...(state.finding?.missing ? { missing: state.finding.missing } : {}),
             reason: code === "HOLD" || code === "ERROR" ? code : state.failed ? "UNKNOWN" : "RUNNING" });
         }
       }
@@ -352,7 +352,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
       if (only && kind !== only) continue;
       const job = jobs.get(kind)?.get(ref);
       if (job?.result !== "MATCH") continue;
-      const ready = inspect(kind, row);
+      const ready = inspect(kind, row.key[1], row);
       if (typeof ready !== "string" && ready.stamp === job.stamp && !job.controller.signal.aborted) return true;
     }
     return false;
@@ -362,7 +362,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     const job = jobs.get("COPY")!.get(ref);
     const row = current(ref);
     if (!row || !job?.same) return;
-    const ready = inspect("COPY", row);
+    const ready = inspect("COPY", row.key[1], row);
     if (typeof ready === "string" || job.stamp !== ready.stamp) {
       drop(ref, "COPY");
       return;
@@ -389,6 +389,8 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   return { request, skip, refreshFace, forget, run, progress, withdraw, close, sameContent, matched,
+    faceReady: (site: string) => !!permissions.get("FACE_PAST")?.registered &&
+      typeof inspect("FACE_PAST", site) !== "string",
     prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),
     prepareFaces: (photos: Uint8Array[], progress?: Progress) => prepare("FACE_PAST", photos, progress) };
 }

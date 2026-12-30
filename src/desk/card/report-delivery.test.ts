@@ -5,7 +5,7 @@ import { settleStatusReply } from "../../runtime/recover/settle-status-reply.ts"
 import { sendWrite } from "../write/send-write.ts";
 import { mergeEntry, type Entry } from "./entry.ts";
 import { reportCase } from "./report.ts";
-import { originalReport, reportReply } from "./report-delivery.ts";
+import { describeDelivery, originalReport, reportReply } from "./report-delivery.ts";
 
 const pair = { site: "VIDEO", requestId: "QV1" };
 const attempt = { caseId: "C6", account: "U1", ...pair, target: "VIDEO/51", purpose: "REPORT" };
@@ -93,4 +93,12 @@ test("R11 does not regress verified reports or restart an expired auto-check", (
     assert.equal(settleStatusReply({ history, attempt, report: true, reply: receipt }).autoCheck, false);
   assert.equal(reportReply(pair, undefined, { ...receipt, revision: 2, code: "NEED_INFO", service: "VIDEO",
     postId: "51", missing: ["ageAtCreation"] }), undefined);
+});
+
+test("an attempt without a receipt stays unconfirmed even while the site is processing it", () => {
+  for (const progress of [undefined, "RECEIVING", "AWAITING_CLOSE"] as const) {
+    const text = describeDelivery({entry:{...pair, code:"UNKNOWN_OUTCOME", revision:0}, progress});
+    assert.match(text, /Delivery unconfirmed.*Do not resend/);
+    assert.doesNotMatch(text, /Receipt confirmed|Not sent/);
+  }
 });

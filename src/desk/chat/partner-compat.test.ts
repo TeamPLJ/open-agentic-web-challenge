@@ -89,9 +89,11 @@ test("both configured peer origins can be replaced without granting the old ones
   t.after(() => desk.close());
   const model = caseModel(network, {
     async askForLookup(messages) {
-      const { choices, allowedRead } = JSON.parse(messages[1].content);
-      return { reply: JSON.stringify(choices ? choices.find((item: { delegate: string }) =>
-        item.delegate === config.VIDEO.origin + "/VIDEO") : allowedRead) };
+      const { choices, target, status } = JSON.parse(messages[1].content);
+      if (target) return { reply: JSON.stringify({ action: "get_post_public", args: target }) };
+      if (status === "EMPTY") return { reply: JSON.stringify({ reply: "finish" }) };
+      const preferred = choices.find((item: { delegate: string }) => item.delegate === config.VIDEO.origin + "/VIDEO");
+      return { reply: JSON.stringify(preferred ?? choices[0]) };
     },
     showState() { assert.fail(); },
   }, () => {});
@@ -107,7 +109,7 @@ test("both configured peer origins can be replaced without granting the old ones
     const plan = await model.choose(reads.view(), new AbortController().signal);
     assert.ok("site" in plan && plan.site === site);
     assert.deepEqual(await reads.run(reads.request(plan)),
-      { state: site === "VIDEO" ? "REPLAN" : "END_CLUE", code: "EMPTY" });
+      { state: site === "VIDEO" ? "REPLAN" : "END_CLUE", code: "EMPTY", ...(site === "SOCIAL" && { finishProposed: true }) });
     assert.deepEqual(calls.splice(0), ["agent-manifest.json", site.toLowerCase() + ".network.json",
       "initialize", "notifications/initialized", "tools/list", "tools/call"].map(step => origin + "/" + step));
     reads.withdraw(site);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test, type TestContext } from "node:test";
 import { pageRejected, pageSchema, pageTool, type PageRequest } from "../../platform/public-page.ts";
+import { publishResults, canReviewMatches, matchSite, summaryText } from "../chat/ui/conversation-results.ts";
 import { lookupControls, showListCoverage } from "../chat/ui/lookup-controls.ts";
 import { Device, type DeviceModule } from "../investigation/device.ts";
 import { startInvestigation } from "../investigation/investigation.ts";
@@ -28,7 +29,7 @@ const tools = [
 const jpeg = () => Uint8Array.of(255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 1, 1,
   255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 1, 255, 217);
 
-function scene(t: TestContext, config = localLimits(), addresses: string[] = []) {
+function scene(t: TestContext, config = localLimits(), addresses: string[] = [], type:"NCII"|"IMPERSONATION"="NCII") {
   const owner = { caseId: "case", person: "person" };
   const session = { ...owner, site, origin, session: "session", tab: "tab", account: "account",
     space: 1, expires: Date.now() + 300_000 };
@@ -42,22 +43,24 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [])
     compare: async () => assert.fail("must use the metered photo path"),
     photos: { compareCopy: async bytes => {
       buffers.push(bytes);
-      return { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
+      return transport.matched ? { verdict: "MATCH", basis: "sscd", performed: ["pdq", "sscd"] } :
+        { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
     } },
   };
   const desk = startInvestigation({ ...owner, subject: "SELF_ADULT", region: "US", intimate: true,
-    type: "NCII", types: ["NCII"], addresses }, () => session, undefined, new Device({ COPY: device }));
+    type, types: [type], addresses }, () => session, undefined, new Device({ COPY: device }));
   assert.ok("authorize" in desk);
   const transport = {
     before: (_: string) => {},
-    limited: false,
-    photo: true,
+    limited: false, limitedPage: false, denied: "",
+    photo: true, matched: false,
     pages: [] as (ReturnType<typeof page> | "expired" | "invalid")[],
     versions: new Map<string, number>(),
     view: "view_" + "v".repeat(43),
   };
   const reads = createPublicLookup(desk, {
     config, propose: async () => assert.fail("no model needed"),
+    onViewRejected: site => desk.withdraw(site),
     demoView: () => ({ site, origin, expiresAt: session.expires, view: transport.view }),
     photoScope: () => transport.photo ? ({ ...session, site, expiresAt: session.expires, scope: "cmp_" + "s".repeat(43),
       grant: desk.access(site)?.grant.grant ?? "" }) : undefined,
@@ -76,6 +79,7 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [])
     const json = (data: unknown) => send(Response.json(data, { headers: { "cache-control": "no-store" } }));
     const rpc = (result: unknown) => json({ jsonrpc: "2.0", id, result });
     const reply = (structuredContent: unknown) => rpc({ isError: false, structuredContent });
+    if (transport.denied === name) return send(new Response(null, { status: 403 }));
     switch (name) {
       case "/agent-manifest.json":
         return json({ networks: [{ name: site, front_man: "SocialAgent", hocon: "social.network.json" }] });
@@ -86,6 +90,7 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [])
       case "tools/list": return rpc({ tools });
       case pageTool: {
         requests.push(params.arguments);
+        if (transport.limitedPage) return send(new Response(null, { status: 429, headers: { "Retry-After":"20" } }));
         const next = transport.pages.shift();
         assert.ok(next, "unexpected list request");
         if (next === "expired" || next === "invalid") {
@@ -94,7 +99,7 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [])
         return reply(next);
       }
       case "/compare/ticket":
-        if (transport.limited) return send(new Response(null, { status: 429 }));
+        if (transport.limited) return send(new Response(null, { status: 429, headers: { "Retry-After":"20" } }));
         transfers.push(args.postId + "/" + args.version);
         return json({ ticket: "img_" + "t".repeat(43), expiresAt: Date.now() + 15_000 });
       case "/compare/image":
@@ -619,3 +624,246 @@ test("an ambiguous page arriving during pause shows a hold, not a dead Resume bu
   await reads.step();
   assert.equal(calls.length, 6);
 });
+
+for (const phase of ["page", "ticket"]) test("manual 429 resume preserves the unfinished " + phase, async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { reads, desk, transport, calls, session } = scene(t);
+  // Keep this mock grant alive beyond the service's rolling hour.
+  session.expires = now + 7_200_000;
+  reads.withdraw(site);
+  assert.ok(reads.approve(site, origin, consent));
+  desk.request("COPY", copy);
+  transport.pages.push(page([post("1")]));
+  transport.limitedPage = phase === "page";
+  transport.limited = phase === "ticket";
+  await reads.step();
+  if (phase === "ticket") await reads.step();
+  const hold = reads.siteHold(site)!;
+  assert.ok(hold);
+  assert.equal(hold.until, now + 20_000);
+  assert.equal(reads.resumeSite(hold), false);
+  const used = calls.length;
+  now = hold.until;
+  transport.limited = transport.limitedPage = false;
+  await reads.step();
+  assert.equal(calls.length, used);
+  assert.ok(reads.resumeSite(hold));
+  assert.equal(reads.resumeSite(hold), false);
+  assert.equal(calls.length, used);
+  assert.equal(reads.progress().state, "REPLAN");
+  await reads.step();
+  assert.equal(calls[used], phase === "page" ? pageTool : "/compare/ticket");
+  assert.equal(reads.report().used.remote, calls.length);
+});
+
+test("112 expiry requires fresh authorization and a fresh list, skipping only completed versions", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { desk, reads, session, transport, transfers, requests, allow, calls } = scene(t);
+  desk.request("COPY", copy);
+  const cursor = crypto.randomUUID();
+  transport.pages.push(page([post("1"), post("2"), post("3")], cursor));
+  await reads.list(site);
+  await reads.step();
+  await reads.step();
+  assert.deepEqual(transfers, ["1/1", "2/1"]);
+  const old = desk.access(site)!;
+  const refs = reads.view().publicRefs;
+  const before = calls.length;
+  now = session.expires;
+  await reads.step();
+  assert.ok(old.signal.aborted);
+  assert.equal(calls.length, before);
+  assert.equal(desk.access(site), undefined);
+  for (const ref of refs) assert.equal(desk.candidate(ref), undefined);
+  assert.deepEqual(reads.previousChecks(site), { checked: 2, matches: 0 });
+  assert.equal(allow(), false);
+  session.expires = now + 300_000;
+  transport.view = "view_" + "n".repeat(43);
+  assert.ok(allow());
+  assert.notEqual(desk.access(site)?.grant.grant, old.grant.grant);
+  transport.versions.set("2", 2);
+  transport.pages.push(page([post("1"), post("2", 2), post("3")]));
+  desk.request("COPY", { ...copy, material: "fresh" });
+  await reads.list(site);
+  await reads.step();
+  await reads.step();
+  assert.deepEqual(requests.map(p => p.cursor), [null, null]);
+  assert.deepEqual(transfers, ["1/1", "2/1", "2/2", "3/1"]);
+  assert.equal(reads.view().publicRefs.length, 2);
+  reads.withdraw(site);
+  assert.equal(reads.previousChecks(site), undefined);
+});
+
+test("112 late list after revocation cannot replace a new account or import an old candidate", async t => {
+  const { desk, reads, transport, allow, session } = scene(t);
+  transport.pages.push(page([post("1")]), page([post("2")]));
+  transport.before = name => {
+    if (name !== pageTool) return;
+    transport.before = () => {};
+    reads.withdraw(site);
+    session.account = "another";
+    session.session = "replacement";
+    transport.view = "view_" + "z".repeat(43);
+    assert.ok(allow());
+  };
+  await reads.list(site);
+  assert.equal(desk.candidateVersions().length, 0);
+  assert.equal(desk.access(site)?.context.account, "another");
+  await reads.list(site);
+  assert.deepEqual(desk.candidateVersions().map(row => row.target), ["PHOTO/2"]);
+});
+
+for (const denied of ["/compare/ticket", "/compare/image"]) {
+  test("112 refused scope and refused one-use ticket have different effects " + denied, async t => {
+    const { desk, reads, transport, calls } = scene(t);
+    desk.request("COPY", copy);
+    const original = desk.access(site)!;
+    transport.pages.push(page([post("1")]));
+    await reads.list(site);
+    transport.denied = denied;
+    await reads.step();
+    assert.equal(calls.at(-1), denied);
+    assert.equal(original.signal.aborted, denied === "/compare/ticket");
+    assert.equal(reads.progress().performed.length, 0);
+  });
+}
+
+
+for (const mode of ["same", "changed", "absent", "negative", "account", "withdraw", "stale list", "cursor", "session", "revoke images"]) {
+  test("112 historical location only after new list · " + mode, async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { desk, reads, session, transport, transfers, allow } = scene(t);
+    transport.matched = mode !== "negative";
+    desk.request("COPY", copy);
+    transport.pages.push(page([post("17")]));
+    await reads.list(site);
+    await reads.step();
+    assert.equal(reads.progress().performed[0]?.result, transport.matched ? "MATCH" : "NO_MATCH");
+    const old = desk.candidateVersions()[0].ref;
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    assert.equal(desk.candidate(old), undefined);
+    assert.deepEqual(reads.previousChecks(site), { checked: 1, matches: Number(transport.matched) });
+    assert.deepEqual(reads.reviewLocations(site), []);
+    if (mode === "account") session.account = "different";
+    if (mode === "withdraw") reads.withdraw(site);
+    session.expires = now + 300_000;
+    transport.view = "view_" + "n".repeat(43);
+    assert.ok(allow());
+    desk.request("COPY", { ...copy, material: "fresh" });
+    assert.deepEqual(reads.reviewLocations(site), []);
+    transport.pages.push(page(mode === "absent" ? [] : [post("17", mode === "changed" ? 2 : 1)],
+      mode === "cursor" ? crypto.randomUUID() : null));
+    if (mode === "stale list") transport.before = name => { if (name === pageTool) reads.withdraw(site); };
+    await reads.list(site);
+    const locations = reads.reviewLocations(site);
+    assert.deepEqual(transfers, ["17/1"]);
+    assert.equal(desk.candidate(old), undefined);
+    assert.equal(reads.progress().performed.length, 0);
+    publishResults(desk, reads.progress(), false, true, s => ({current: () => !!desk.access(s)}),
+      reads.previousChecks, reads.reviewLocations);
+    assert.equal(matchSite(site), false);
+    if (!["same", "cursor", "session", "revoke images"].includes(mode)) {
+      assert.equal(canReviewMatches(), false);
+      assert.deepEqual(locations, []);
+      if (["withdraw", "account", "stale list"].includes(mode)) assert.equal(reads.previousChecks(site), undefined);
+      if (mode === "changed") assert.equal(desk.candidateVersions()[0].version, 2);
+      return;
+    }
+    assert.equal(desk.candidateVersions().length, 0);
+    assert.deepEqual(reads.view().publicRefs, []);
+    assert.equal(locations.length, 1);
+    assert.equal(locations[0].target, "PHOTO/17");
+    assert.equal(locations[0].version, 1);
+    assert.equal(locations[0].current(), true);
+    assert.equal(canReviewMatches(), true);
+    assert.match(summaryText(), /locations for 1 of 1/);
+    if (mode === "cursor") { transport.pages.push("expired"); await reads.list(site); }
+    else if (mode === "session") desk.close();
+    else if (mode === "revoke images") reads.forgetChecks(site);
+    else reads.withdraw(site);
+    assert.equal(locations[0].current(), false);
+    assert.equal(canReviewMatches(), false);
+    assert.doesNotMatch(summaryText(), /locations for/);
+    assert.deepEqual(reads.reviewLocations(site), []);
+  });
+}
+
+test("112 a sole new profile detail still allows a Planner hold before reading",async t=>{
+  const {reads,desk,transport,calls}=scene(t,localLimits(),[],"IMPERSONATION");
+  transport.pages.push(page([post("13")]));
+  assert.equal((await reads.step()).state,"MATCH");
+  assert.equal(desk.identityLookups().length,1);
+  let decisions=0;
+  const before=calls.length;
+  await reads.step(async context=>{
+    decisions++;
+    assert.equal(context.details?.length,1);
+    return {hold:true};
+  });
+  assert.equal(decisions,1);
+  assert.deepEqual(reads.paused(),{sites:["SOCIAL"]});
+  assert.equal(before,calls.length);
+  assert.equal(calls.includes("get_post_public"),false);
+});
+
+for (const mode of ["changed", "deleted", "later-page", "partial", "mixed-negative"]) {
+  test("112 renewed totals follow admitted versions · " + mode, async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { desk, reads, session, transport, transfers, allow } = scene(t);
+    function counts(checked: number, possible: number) {
+      publishResults(desk, reads.progress(), false, true, s => ({ current: () => !!desk.access(s) }),
+        reads.previousChecks, reads.reviewLocations);
+      assert.ok(summaryText().startsWith("Checked: " + checked + " · Possible matches: " + possible + " ·"), summaryText());
+    }
+    desk.request("COPY", copy);
+    transport.matched = true;
+    transport.pages.push(page([post("1"), post("2")]));
+    await reads.list(site);
+    await reads.step();
+    transport.matched = mode !== "mixed-negative";
+    await reads.step();
+    const matches = transport.matched ? 2 : 1;
+    counts(2, matches);
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    counts(2, matches);
+    session.expires = now + 300_000;
+    transport.view = "view_" + "n".repeat(43);
+    assert.ok(allow());
+    desk.request("COPY", { ...copy, material: "fresh" });
+    counts(2, matches);
+    if (mode === "deleted") transport.pages.push(page([]));
+    else if (mode === "changed" || mode === "later-page") {
+      transport.versions.set("1", 2);
+      transport.pages.push(page([post("1", 2)], mode === "later-page" ? crypto.randomUUID() : null));
+    } else transport.pages.push(page([post("2")]));
+    await reads.list(site);
+    const changed = mode === "changed" || mode === "later-page";
+    const retained = !changed && mode !== "deleted";
+    counts(Number(retained), Number(retained && transport.matched));
+    if (retained) assert.match(summaryText(), /1 previously checked/);
+    else assert.doesNotMatch(summaryText(), /previously checked/);
+    assert.equal(matchSite(site), false);
+    assert.equal(reads.reviewLocations(site).length, Number(retained && transport.matched));
+    if (changed) {
+      await reads.step();
+      counts(1, 1);
+      assert.deepEqual(transfers, ["1/1", "2/1", "1/2"]);
+      if (mode === "later-page") {
+        transport.pages.push(page([post("2")]));
+        await reads.list(site);
+        counts(2, 2);
+        assert.deepEqual(reads.reviewLocations(site).map(x => x.target), ["PHOTO/2"]);
+      }
+    }
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    counts(mode === "later-page" ? 2 : Number(mode !== "deleted"),
+      mode === "later-page" ? 2 : Number(mode !== "deleted" && transport.matched));
+  });
+}

@@ -3,7 +3,7 @@ import test from 'node:test'
 import { connectionPanel, connectionStatus, demoAccounts } from './view.mjs'
 
 for (const [site, name] of [['SOCIAL', 'Weave'], ['VIDEO', 'Frame']]) {
-  test(name + ' offers Return to Desk only while connected and explains how to reconnect', () => {
+  test(name + ' 112 offers Close and return only after Desk confirmation', () => {
     const login = { site, role: 'VIEWER', alias: 'visitor' }
     const status = (phase: string) => connectionStatus(login, 'Viewer', phase)
     const idle = status('idle')
@@ -16,16 +16,20 @@ for (const [site, name] of [['SOCIAL', 'Weave'], ['VIDEO', 'Frame']]) {
     }
     for (const html of [idle, waiting, ended]) {
       assert.match(html, /data-act="return-desk" hidden/)
-      assert.doesNotMatch(html, /Connected to Desk|original Desk tab/)
+      assert.doesNotMatch(html, /Connected successfully|original Desk tab/)
     }
     assert.ok(idle.includes('Connect ' + name))
     assert.match(waiting, /Connecting to Desk…/)
-    assert.match(connected, /Connected to Desk/)
-    assert.match(connected, /open so Desk can check your login/)
+    assert.match(connected, /Connected successfully/)
+    assert.match(connected, /Connected successfully\. You can close this window\./)
     assert.match(connected, /doesn’t send a report/)
-    assert.match(connected, /data-act="return-desk">Return to Desk/)
-    assert.match(connected, /switch to your original Desk tab/)
-    assert.ok(connected.includes('Closing this window disconnects ' + name))
+    assert.match(connected, /data-act="return-desk">Close and return to Desk/)
+    assert.match(connected, /select your original Desk tab/)
+    const retained = connectionStatus(login, 'Viewer', 'connected', true)
+    assert.match(retained, /Keep this window open/)
+    assert.match(retained, /data-act="return-desk">Return to Desk/)
+    assert.doesNotMatch(retained, /Close and return|close this window/i)
+    assert.doesNotMatch(connected, /Closing this window disconnects|Keep this window open/)
     assert.match(ended, /Desk connection ended/)
     assert.doesNotMatch(ended, /Keep this window open/)
     for (const html of [connected, ended]) assert.ok(html.includes('Reconnect ' + name))
@@ -49,11 +53,11 @@ test('test accounts stay in a separate dialog, with the switch prominent only fo
     const login = { ...account, site: 'SOCIAL' }
     const status = connectionStatus(login, account.role, 'connected')
     assert.ok(status.includes('@' + account.alias))
-    if (account.role === 'VIEWER') assert.match(status, /Connected to Desk/)
+    if (account.role === 'VIEWER') assert.match(status, /Connected successfully/)
     else {
       assert.match(status, /Choose a Viewer in Test accounts/)
       assert.match(status, /data-act="return-desk" hidden/)
-      assert.doesNotMatch(status, /Connected to Desk/)
+      assert.doesNotMatch(status, /Connected successfully/)
     }
   }
 })

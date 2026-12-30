@@ -1,3 +1,4 @@
+import type { Composition, DraftInput, EvidenceKind } from "./drafter.ts";
 import { bindingHost } from "../address/check-address.ts";
 import { positive, validAlias, versioned, type Site, type Versioned } from "../../platform/common.ts";
 import { checkDeskDraft } from "../../platform/draft/desk.ts";
@@ -12,14 +13,14 @@ import { issueGrant, type Grant } from "../grants/issue-grant.ts";
 import { retire } from "../investigation/checks.ts";
 import { shareAnswers, type Answer, type QuestionTarget, type SharedTarget } from "../questions/share-answers.ts";
 import type { DraftTarget } from "../selection/select-draft-target.ts";
-import { answerFields, assess, planFor, scope, type Field, type Edits, type Source, type Stage } from "./facts.ts";
+import { formOptions, answerFields, assess, planFor, scope, type Field, type Edits, type Source, type Stage } from "./facts.ts";
 
 export type Location = Versioned & { site: Site };
 export type Preview = Location & {
   account: string; session: string; space: number; previewRef: string;
   /** A site session or post change revokes the reference even when its path looks identical. */
   signal: AbortSignal;
-  peer?: Window;
+  peer?: import("./preview.ts").SitePeer;
 };
 export type Ticket = { requestId: string; expiresAt: number };
 type Issue = { ref: string; checked: (item: Omit<Report, "requestId">, version: number) => Ticket | undefined };
@@ -40,6 +41,11 @@ type Ready = { body: Report; expiresAt: number; binding: Binding; controller: Ab
 type Confirmation = Readonly<{ scope: string }>;
 type RecordState = {
   site: Site; ref: string; version: number; edits: Edits; preferred?: HarmType;
+  composition?: Composition;
+  // Scope for consecutive local Y1 answers, never a preference sent to the model.
+  answerCategory?: HarmType;
+  draftHeld?: boolean;
+  confirmedMaterial?: symbol;
   ownPermission?: boolean; shared: Map<Field, Confirmation>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
   pending?: AbortController; observed?: AbortController;
 };
@@ -47,10 +53,13 @@ type Work = {
   source: Source; record: RecordState; stage: Stage; grant: Grant; target: DraftTarget; input: QuestionTarget;
 };
 export type Display = Item & {
+  options?:ReturnType<typeof formOptions>; prioritized?:boolean;
   ref: string; version: number; site: Site; reasons: HarmType[]; reason?: HarmType;
+  request?: string;
   questions: Field[]; editable: Field[]; draft?: Report; answerVersion?: number; expiresAt?: number; account?: string;
 };
-type Permission = { grant: Grant; publicSignal: AbortSignal; life: AbortController };
+type PreparedDrafter = (input: DraftInput, signal: AbortSignal, current: () => boolean) => Promise<Composition | undefined>;
+type Permission = { draft?:PreparedDrafter; grant: Grant; publicSignal: AbortSignal; life: AbortController };
 
 function location(source: Source): Location | undefined {
   const { site, postId, version } = source.post;
@@ -66,6 +75,9 @@ function invalidate(r: RecordState) {
   r.preview = undefined;
   r.ready?.controller.abort();
   r.ready = undefined;
+  r.composition = undefined;
+  r.answerCategory = undefined;
+  r.draftHeld = false;
   r.previous = undefined;
   r.clock++;
 }
@@ -117,6 +129,7 @@ export function draftBook(desk: Desk, ports: Ports) {
 
   function forget(r: RecordState) {
     invalidate(r);
+    r.confirmedMaterial = undefined;
     r.edits = {};
     r.shared.clear();
     if (records.get(r.ref) === r) records.delete(r.ref);
@@ -148,7 +161,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     ports.changed?.();
   }
 
-  function allow(site: Site) {
+  function allow(site: Site,draft?:PreparedDrafter) {
     const access = desk.access(site);
     if (closed || !access || access.signal.aborted) return false;
     if (permissions.get(site)?.publicSignal === access.signal) return true;
@@ -158,7 +171,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       purposes: ["REPORT"], consents: { report: true } });
     if (!grant.active) return false;
     const life = new AbortController();
-    permissions.set(site, { grant, life, publicSignal: access.signal });
+    permissions.set(site, { grant, life, draft, publicSignal: access.signal });
     access.signal.addEventListener("abort", () => withdraw(site), { once: true, signal: life.signal });
     return true;
   }
@@ -238,14 +251,23 @@ export function draftBook(desk: Desk, ports: Ports) {
   }
 
   function inspect(s: Source, r: RecordState) {
-    const stage = assess(desk, s, r.edits, r.preferred);
-    if (!r.preferred && !stage.questions.length && !stage.guide && stage.reasons.length > 1 && ports.suggest) {
+    const category = r.preferred ?? r.composition?.category;
+    const stage = assess(desk, s, r.edits, category);
+    if (!category && !stage.questions.length && !stage.guide && stage.reasons.length > 1 && ports.suggest) {
       const where = location(s);
       let suggested: HarmType | undefined;
       try { suggested = where && ports.suggest(where, [...stage.reasons]); } catch { /* Keep all supported reasons. */ }
-      if (suggested && stage.reasons.includes(suggested) && !(where?.site === "VIDEO" && suggested === "IMPERSONATION")) {
-        r.preferred = suggested;
+      if (suggested && stage.reasons.includes(suggested) && formOptions(s,stage)[suggested]) {
+        // A ranking can guide review. Only an explicit choice binds the Drafter.
+        if (!permissions.get(r.site)?.draft) r.preferred = suggested;
         return assess(desk, s, r.edits, suggested);
+      }
+    }
+    // The reason used to collect facts is not a choice between qualified forms.
+    if (!stage.hold && !stage.guide && !stage.questions.length && stage.reasons.length > 1) {
+      const options = formOptions(s, stage);
+      if (Object.keys(options).length > 1 && !(category && options[category])) {
+        return { ...stage, hold: "CHOOSE_REASON" as const };
       }
     }
     return stage;
@@ -255,21 +277,33 @@ export function draftBook(desk: Desk, ports: Ports) {
     const r = records.get(ref);
     const before = r && current(r);
     if (!before || !r) return;
-    const original = inspect(before.source, r);
+    const formAnswer = field === "description" || field === "medium" || field === "timeRange";
+    const editing = (source:Source, item:RecordState) => formAnswer && item.answerCategory
+      ? assess(desk, source, item.edits, item.answerCategory) : inspect(source, item);
+    const original = editing(before.source, r);
     const reason = original.type;
     if (!reason) return;
+    if (field === "operator") group = false;
     if (field === "consent") {
+      if (value === "ORIGINAL_ONLY") {
+        if (before.source.post.service !== "PROFILE" || original.answers.ageAtCreation !== "ADULT" ||
+            original.facts.private !== true || !original.reasons.includes("SYNTHETIC")) return;
+        group = false;
+      }
       if (!group) r.ownPermission = true;
       if (r.ownPermission) group = false;
     }
     const key = field === "ageAtCreation" ? declaration(before.source, field) : scope(before.source, reason, field);
     const previous = r.shared.get(field);
-    const unchanged = value !== null && value === (field === "private" ? original.facts.private : original.answers[field]);
+    const existing = (item: RecordState, stage: ReturnType<typeof assess>) =>
+      field === "consent" && item.edits.consent === "ORIGINAL_ONLY" ? item.edits.consent :
+        field === "private" ? stage.facts.private : stage.answers[field];
+    const unchanged = value !== null && value === existing(r, original);
     const confirmation = unchanged && previous ? previous : { scope: key };
     for (const item of records.values()) {
       const other = current(item);
       if (!other || item.edits.exception || other.source.excluded) continue;
-      const currentStage = inspect(other.source, item);
+      const currentStage = editing(other.source, item);
       if (item !== r) {
         if (!group || !before.source.applicable || !other.source.applicable) continue;
         if (field === "ageAtCreation") {
@@ -289,7 +323,7 @@ export function draftBook(desk: Desk, ports: Ports) {
           const independent = currentStage.type === "IMPERSONATION" ||
             (currentStage.type === "SYNTHETIC" && other.source.post.service !== "PROFILE");
           if (!independent) invalidate(item);
-          else if (item.ready) item.preferred = currentStage.type;
+          else if (item.ready && !item.composition) item.preferred = currentStage.type;
           item.edits[field] = field === "ageAtCreation" ? value : null;
           item.shared.delete(field);
           if (field === "ageAtCreation" && value !== "ADULT") {
@@ -301,14 +335,20 @@ export function draftBook(desk: Desk, ports: Ports) {
       }
       if (item !== r && field === "consent" && (item.ownPermission ||
           (original.answers.consent === true) !== (currentStage.answers.consent === true))) continue;
-      const prior = field === "private" ? currentStage.facts.private : currentStage.answers[field];
+      const prior = existing(item, currentStage);
       if (value !== null && prior === value) {
         if (group && item.edits[field] === value) item.shared.set(field, confirmation);
         else if (!group) item.shared.delete(field);
         continue;
       }
       invalidate(item);
+      if (formAnswer && other.source.post.service==="VIDEO") item.answerCategory = reason;
+      item.confirmedMaterial = undefined;
       item.edits[field] = value;
+      if (field === "change" && item.edits.consent === "ORIGINAL_ONLY") {
+        item.edits.consent = null;
+        item.shared.delete("consent");
+      }
       if (group && (field === "ageAtCreation" || field === "private" || field === "consent")) {
         suppress(other.source, item.site, field);
       }
@@ -321,7 +361,7 @@ export function draftBook(desk: Desk, ports: Ports) {
           item.shared.set("consent", { scope: scope(other.source, reason, "consent") });
         } else item.shared.delete("consent");
       }
-      if (assess(desk, other.source, item.edits, item.preferred).type !== reason) {
+      if (assess(desk, other.source, item.edits, item.preferred ?? item.answerCategory).type !== reason) {
         item.preferred = undefined;
         delete item.edits.description;
         item.shared.delete("description");
@@ -346,6 +386,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       for (const field of Object.keys(r.edits)) {
         if (field !== "exception") r.edits[field as Field] = null;
       }
+      r.confirmedMaterial = undefined;
       r.edits.exception = exception;
       r.preferred = undefined;
       r.shared.clear();
@@ -361,7 +402,9 @@ export function draftBook(desk: Desk, ports: Ports) {
   function choose(ref: string, type: HarmType) {
     const r = records.get(ref);
     const active = r && current(r);
-    if (!r || !active || !inspect(active.source, r).reasons.includes(type)) return false;
+    if (!r || !active) return false;
+    const stage = inspect(active.source,r);
+    if (!stage.reasons.includes(type) || !formOptions(active.source,stage)[type]) return false;
     invalidate(r);
     r.preferred = type;
     delete r.edits.description;
@@ -407,11 +450,53 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (!retry || (r.ready && r.ready.expiresAt > Date.now())) return;
       invalidate(r);
     }
-    const stage = inspect(first, r);
-    if (stage.questions.length || stage.hold || stage.guide) return;
+    let stage = inspect(first, r);
+    const draft=permissions.get(where.site)?.draft;
+    if (stage.questions.length || stage.guide || (stage.hold && !(draft && stage.hold==="CHOOSE_REASON"))) return;
     const pending = new AbortController();
     r.pending = pending;
     try {
+      if (draft) {
+        const options=formOptions(first,stage);
+        if (!Object.keys(options).length) return;
+        const preferred=r.preferred && options[r.preferred] ? r.preferred : undefined;
+        r.draftHeld=true;
+        // D09 has already bound the statement to this publication. Keep private
+        // evidence scoped to the forms that use it. An original-only permission
+        // is not a declaration that all publication was denied.
+        const confirmedEvidence: EvidenceKind[]=[];
+        if (options.SYNTHETIC && stage.answers.change) confirmedEvidence.push("ALTERATION");
+        if (options.IMPERSONATION) confirmedEvidence.push("OTHER_OPERATOR");
+        if (options.NCII || options.SYNTHETIC==="F1") {
+          if (stage.facts.private===true) confirmedEvidence.push("PRIVATE_MATERIAL");
+          const denied="denied" in stage.facts ? stage.facts.denied : first.denied;
+          if (denied===true) confirmedEvidence.push("SHARING_DENIED");
+        }
+        // A ledger slot may become available only after an edit or withdrawal.
+        const stillCurrent=()=>{
+          const source=current(r)?.source;
+          return !pending.signal.aborted && r.pending===pending && !!source &&
+            source.target===first.target && source.revision===first.revision &&
+            source.correctionRevision===first.correctionRevision && permissions.get(where.site)?.draft===draft;
+        };
+        if (!stillCurrent()) return;
+        const result=await draft({service:where.service,options,preferred,confirmedEvidence},pending.signal,stillCurrent);
+        const fresh=current(r)?.source;
+        if (pending.signal.aborted || r.pending!==pending || !fresh || fresh.revision!==first.revision ||
+            fresh.correctionRevision!==first.correctionRevision || !result ||
+            (preferred && preferred!==result.category) || options[result.category]!==result.formId) return;
+        stage=assess(desk,fresh,r.edits,result.category);
+        if (stage.hold || stage.guide || stage.type!==result.category ||
+            formOptions(fresh,stage)[result.category]!==result.formId) return;
+        if (r.answerCategory && r.answerCategory!==result.category) {
+          delete r.edits.description;
+          r.shared.delete("description");
+        }
+        r.answerCategory=undefined;
+        r.composition=result;
+        r.draftHeld=false;
+        if (stage.questions.length) return;
+      }
       if (where.service === "VIDEO" && !positive(first.post.duration)) {
         if (!await ports.refresh(ref, pending.signal)) return;
         if (pending.signal.aborted || !positive(current(r)?.source.post.duration)) return;
@@ -496,6 +581,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     out.account = r.ready.binding.account;
     out.expiresAt = r.ready.expiresAt;
     out.draft = { ...r.ready.body };
+    if (r.composition) out.request=r.composition.request;
     out.outcome = "READY";
     out.reasonCode = "DRAFT_PREPARED";
   }
@@ -508,6 +594,8 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (!("purpose" in target)) return;
     const plan = planFor(s, stage, target);
     if ("state" in plan) return plan;
+    if (permissions.get(r.site)?.draft &&
+        (r.composition?.formId!==plan.formId || r.composition.category!==target.type)) return;
     const input = { ...target, ...plan, target: s.target, answers: answerFields(plan, stage, s) };
     return { source: s, record: r, stage, grant, target, input };
   }
@@ -539,7 +627,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (!s || !where || closed || ports.occupied?.(s.target)) continue;
       // Do not turn every location on a public page into a draft. Preserve
       // independently substantiated claims and directly supplied clues.
-      if (s.discovery && !s.match && !s.applicable && !("qualified" in desk.evidence(ref))) continue;
+      if (s.discovery && !s.askOperator && !s.pendingBio && !s.match && !s.applicable && !("qualified" in desk.evidence(ref))) continue;
       caseId = s.eligible.caseId;
       const out: Display = { ref, site: where.site, version: where.version, target: s.target,
         outcome: "HELD", reasonCode: "DRAFT_NOT_READY", questions: [], reasons: [], editable: [] };
@@ -555,7 +643,12 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (!active) continue;
       const stage = inspect(s, r);
       out.reasons = stage.reasons;
-      out.reason = stage.type;
+      out.reason = stage.hold === "CHOOSE_REASON" ? undefined : stage.type;
+      if (stage.reasons.length>1 || stage.reasons.some(type=>type!==stage.type)) {
+        out.options=formOptions(s,stage);
+        out.prioritized=!!r.preferred && r.preferred===stage.type;
+      }
+      if (s.askOperator && typeof r.edits.operator === "boolean") out.editable.push("operator");
       if (s.canDescribe && stage.facts.forPost) out.editable.push("change");
       if (s.applicable && stage.type !== "IMPERSONATION" && !r.edits.exception) {
         if (where.service === "PROFILE" || stage.type === "NCII") out.editable.push("private");
@@ -569,6 +662,8 @@ export function draftBook(desk: Desk, ports: Ports) {
         if (r.preview || r.ready) invalidate(r);
         out.reasonCode = "CONFLICT";
         out.questions = [sharedField];
+      } else if (r.draftHeld && !r.pending) {
+        out.reasonCode = "DRAFT_MODEL_HELD";
       } else if (stage.hold) {
         out.reasonCode = stage.hold;
         if (stage.hold === "EXCEPTION") out.outcome = "EXCLUDED";
@@ -664,7 +759,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         binding.session !== context.session || binding.origin !== bindingHost(r.site, context.origin) ||
         binding.grant !== grant.grant || binding.answerVersion !== previous.answerVersion ||
         group !== scope(s, binding.reason, "description")) return;
-    const stage = assess(desk, s, r.edits, r.preferred);
+    const stage = assess(desk, s, r.edits, r.preferred ?? r.composition?.category);
     const work = workFor(s, r, stage, grant);
     const where = location(s);
     if (!where || !work || "state" in work || work.target.type !== binding.reason) return;
@@ -676,7 +771,7 @@ export function draftBook(desk: Desk, ports: Ports) {
       if (other === r || other.site !== r.site) continue;
       const peer = current(other);
       if (!peer || scope(peer.source, binding.reason, "description") !== group) continue;
-      const assessment = assess(desk, peer.source, other.edits, other.preferred);
+      const assessment = assess(desk, peer.source, other.edits, other.preferred ?? other.composition?.category);
       if (assessment.type !== binding.reason || assessment.guide || assessment.hold) continue;
       // As in evaluate(), a conflicting edit matters even before the next preview.
       for (const field of work.input.common) {
@@ -693,7 +788,105 @@ export function draftBook(desk: Desk, ports: Ports) {
         r.ready === ready && r.previous === previous && validPreview(s, r, r.preview)) return result;
   }
 
-  return { supplement, discardNumber, allow, withdraw, edit, exceptAccounts, choose, prepare, review: () => evaluate(), approve, allowed: (site: Site) => permissions.has(site),
+  // Identical private descriptions can prompt a factual question, never a
+  // shared allegation. The resulting link is local and conveys no approval.
+  function relatedStatements() {
+    function described(r: RecordState) {
+      const source = current(r)?.source;
+      if (!source || source.excluded || source.exception || source.materialBasis || source.denied === false ||
+          r.edits.exception || r.edits.consent === true || r.ownPermission || recheckExceptions.has(r.site) ||
+          typeof r.edits.change !== "string" || !r.edits.change.trim() ||
+          !assess(desk,source,r.edits,r.preferred).reasons.includes("SYNTHETIC")) return;
+      return {source,key:JSON.stringify([source.eligible.caseId,source.person,source.facts,
+        source.correctionRevision,r.edits.change])};
+    }
+    const buckets = new Map<string,RecordState[]>();
+    for (const r of records.values()) {
+      if (!r.edits.change) continue;
+      const facts=described(r);
+      if (!facts) continue;
+      const rows=buckets.get(facts.key) ?? [];
+      rows.push(r);
+      buckets.set(facts.key,rows);
+    }
+    function proposal(key:string,rows:RecordState[]) {
+      const members=rows.map(r=>({ref:r.ref,version:r.version,site:r.site,target:current(r)!.source.target}));
+      const previous=rows.map(r=>({link:r.confirmedMaterial,clock:r.clock}));
+      function update(link?:symbol) {
+        if (!rows.every((r,i)=>previous[i].clock===r.clock && previous[i].link===r.confirmedMaterial &&
+            described(r)?.key===key)) return false;
+        for (const r of rows) r.confirmedMaterial=link;
+        return true;
+      }
+      const same=!!rows[0].confirmedMaterial && rows.every(r=>r.confirmedMaterial===rows[0].confirmedMaterial);
+      return {members,same,confirm:()=>update(Symbol()),separate:()=>update()};
+    }
+    return [...buckets].flatMap(([key,rows])=>{
+      if (rows.length<2) return [];
+      const all=proposal(key,rows);
+      if (all.same) return [all];
+      // A later description must not dissolve or silently join a confirmed group.
+      const prior=new Set(rows.map(r=>r.confirmedMaterial).filter(Boolean));
+      return [...prior].flatMap(link=>{
+        const subset=rows.filter(r=>r.confirmedMaterial===link);
+        return subset.length>1 ? [proposal(key,subset)] : [];
+      }).concat(all);
+    });
+  }
+
+  function review() {
+    const result = evaluate();
+    const byRef = new Map(result.list.map(item=>[item.ref,item]));
+    // A complete inventory is not an expansion of the draft or question queue.
+    // This explains current material links only. D11 answer sharing still
+    // checks the particular field, reason, version and consent scope.
+    type Link = {basis:"SAME_CONTENT"|"DECLARED";permission:"DENIED"|"ALLOWED"|"UNCONFIRMED";
+      members:{ref:string;version:number}[]};
+    const links = new Map<string,Link>();
+    const scopes: {ref:string;version:number;basis?:Link["basis"];exception?:Source["exception"]|"ACCOUNT";
+      individual:boolean;permission:Link["permission"]}[] = [];
+    const coverage = (closed ? [] : desk.candidateVersions()).map(row=>{
+      const item = byRef.get(row.ref);
+      if (ports.occupied?.(row.target)) return {...row,state:"OCCUPIED" as const};
+      if (row.listedOnly) return {...row,state:"UNVERIFIED" as const};
+      const source = desk.formSource(row.ref);
+      if (!source || source.row.version !== row.version || source.target !== row.target)
+        return {...row,state:"UNVERIFIED" as const};
+      const record = records.get(row.ref);
+      const active = record && current(record) ? record : undefined;
+      const exception = source.exception ?? (active?.edits.exception ? "ACCOUNT" : undefined);
+      const denied = active && "consent" in active.edits ? (typeof active.edits.consent === "boolean" ?
+        !active.edits.consent : undefined) : source.denied;
+      const permission = denied === true ? "DENIED" : denied === false ? "ALLOWED" : "UNCONFIRMED";
+      if (item && item.version===row.version && permissions.has(row.site)) {
+        scopes.push({ref:row.ref,version:row.version,basis:source.materialBasis,exception,
+          individual:!!active?.ownPermission,permission});
+      }
+      if (source.excluded || item?.outcome === "EXCLUDED") return {...row,state:"EXCLUDED" as const};
+      if (!item || item.version !== row.version || item.target !== row.target)
+        return {...row,state:"HELD" as const};
+      if (source.materialBasis && source.material && source.applicable && active &&
+          !active.ownPermission && item.reasonCode !== "CONFLICT" && item.reasonCode !== "CHECK_EXCEPTIONS") {
+        const key = JSON.stringify([source.eligible.caseId,source.person,source.facts,source.revision,
+          source.materialBasis,source.material,permission]);
+        const link:Link = links.get(key) ?? {basis:source.materialBasis,permission,members:[]};
+        link.members.push({ref:row.ref,version:row.version});
+        links.set(key,link);
+      }
+      const ask = item.reasonCode === "INSUFFICIENT_EVIDENCE" && source.canDescribe;
+      return {...row,state:ask || item.questions.length ? "QUESTION" as const : item.outcome};
+    });
+    const related=relatedStatements();
+    const materialGroups=[...links.values()].filter(link=>link.members.length>1);
+    for (const group of related) if (group.same) materialGroups.push({
+      basis:"DECLARED",permission:"DENIED",members:group.members.map(({ref,version})=>({ref,version})),
+    });
+    return {...result,coverage,scopes,materialGroups,related};
+  }
+
+  // A cleared answer can restore the same visible fields without restoring the old review.
+  const reviewRevision = (ref:string) => records.get(ref)?.clock;
+  return { reviewRevision, supplement, discardNumber, allow, withdraw, edit, exceptAccounts, choose, prepare, review, approve, allowed: (site: Site) => permissions.has(site),
     close() {
       closed = true;
       for (const site of permissions.keys()) withdraw(site);

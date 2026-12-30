@@ -58,6 +58,22 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     return 0;
   }
 
+  // Calculate the earliest retry from this space's rolling window. The
+  // browser still needs an explicit resume and a fresh server-side check.
+  function throttled(step: Usage["step"], length = 0) {
+    const rows = usage.filter(u => u.step === step);
+    const cap = step === "attempt" ? max.attempts : step === "issue" ? max.issued : max.sent;
+    let bytes = rows.reduce((sum, e) => sum + e.length, length);
+    for (let i = 0; i < rows.length; i++) {
+      bytes -= rows[i].length;
+      if (rows.length - i - 1 < cap && bytes <= max.bytes) {
+        const seconds = Math.ceil((rows[i].at + hour - Date.now()) / 1000);
+        return { status: 429, retryAfter: Math.max(0, seconds) } as const;
+      }
+    }
+    return error(429);
+  }
+
   function current(t: Ticket) {
     if (db.site !== t.site || t.purpose !== "COMPARE" || !scopes.has(t.owner) || t.expires <= Date.now()) return;
     const row = db.find(t);
@@ -72,7 +88,7 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     const owner = digest(raw);
     const scope = scopes.get(owner);
     if (!scope) return error(403);
-    if (charge("attempt")) return error(429);
+    if (charge("attempt")) return throttled("attempt");
     if (path === "ticket") {
       if (!validTicketRequest(db.site, data)) return error(400);
       const row = db.find(data);
@@ -80,6 +96,7 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
       const asset = resolve(row.fixture, data.quality);
       if (!asset) return error(404);
       const denied = charge("issue", data.quality);
+      if (denied === 429) return throttled("issue");
       if (denied) return error(denied);
       const expiresAt = Math.min(now + ticketLifetime, scope.expires);
       const ticket = "img_" + randomBytes(32).toString("base64url");
@@ -96,6 +113,7 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     const asset = current(t);
     if (!asset) return error(409);
     const denied = charge("send", t.quality, asset.length);
+    if (denied === 429) return throttled("send", asset.length);
     if (denied) return error(denied);
     let bytes: Uint8Array;
     try { bytes = await asset.load(); } catch { return error(404); }

@@ -1,7 +1,7 @@
 import { isLocal } from "../../../runtime/router/model-profiles.ts";
 import { namesUser } from "../../../runtime/router/names-user.ts";
 import { isPlainRecord } from "../../eligibility/check-eligibility.ts";
-import type { ChatRule, Settings } from "../types.ts";
+import type { ChatRule, Settings } from "./contract.ts";
 import { STOP } from "./stop.ts";
 
 const NAMES = new Set<PropertyKey>(["mode", "provider", "model"]);

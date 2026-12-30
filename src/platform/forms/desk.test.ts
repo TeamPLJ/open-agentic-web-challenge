@@ -29,7 +29,9 @@ test('P05 → D08–D10 → P06 → D11: two videos share a description, never t
   assert.ok('rows' in batch)
   const targets = channel.posts.map((publication, i) => {
     const row = batch.rows[i]
-    const evidence = checkEvidence({ ...bound, ...row, site: channel.site, types: eligible.types, publication })
+    const inputFacts = { ...bound, ...row, site: channel.site, types: eligible.types, publication }
+    assert.deepEqual(checkEvidence(inputFacts), { state: 'HOLD' })
+    const evidence = checkEvidence(inputFacts, undefined, { change: statement.change })
     assert.ok('qualified' in evidence)
     const previewRef = library.preview(publication).previewRef
     const input = { ...row, ...evidence, previewRef, type: 'SYNTHETIC' }

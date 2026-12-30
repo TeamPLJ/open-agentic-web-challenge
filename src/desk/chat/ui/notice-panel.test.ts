@@ -172,7 +172,7 @@ test("P13 → fresh STATUS and D06 for only the new post, ACK allows just one ta
   assert.ok(f.root.find("Public post verified. No report sent."));
   assert.deepEqual(f.log.slice(4), ["context", "claim", "context"]);
   assert.deepEqual(f.reads, [f.position]);
-  assert.equal(f.models.length, 1);
+  assert.equal(f.models.length, 3); // Plan the single post, select its read, assess the result.
   assert.equal(f.checked.mock.callCount(), 1);
   assert.deepEqual(f.proposals, [{ action: "get_post_public", args: f.position }]);
   const stats = f.ledger.report();

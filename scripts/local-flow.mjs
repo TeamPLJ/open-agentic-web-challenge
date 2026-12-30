@@ -8,6 +8,7 @@ export async function checkFlow(page, sites) {
   function observe(request) {
     const { origin, pathname } = new URL(request.url());
     if (request.method() === "OPTIONS" || ![sites.SOCIAL.origin, sites.VIDEO.origin].includes(origin)) return;
+    if (pathname.startsWith("/case-report/")) return;
     const body = request.postDataJSON();
     requests.push({ origin, phase: body?.method ?? pathname, params: body?.params });
   }
@@ -48,7 +49,9 @@ export async function checkFlow(page, sites) {
         if (frame) await frame.tab.close();
         if (weave) await weave.tab.close();
         if (links) {
-          await page.waitForFunction(l => !l.sessions.has("VIDEO") && !l.sessions.has("SOCIAL"), links);
+          assert.ok(await page.evaluate(l => l.sessions.has("VIDEO") && l.sessions.has("SOCIAL"), links));
+          await page.evaluate(l => l.reset(), links);
+          assert.ok(await page.evaluate(l => !l.sessions.has("VIDEO") && !l.sessions.has("SOCIAL"), links));
           await links.dispose();
         }
         if (fault) await page.unroute(definition, replace);
@@ -63,7 +66,8 @@ export async function checkFlow(page, sites) {
           const calls = requests.filter(r => r.origin === sites[site].origin);
           assert.deepEqual(calls.map(r => r.phase), ["/agent-manifest.json", "/" + site.toLowerCase() + ".network.json",
             "initialize", "notifications/initialized", "tools/list", "tools/call"], site);
-          assert.deepEqual(calls.at(-1).params, { name: "get_post_public", arguments: { service, postId } });
+          assert.deepEqual(calls.at(-1).params, { name: "get_post_public", arguments: { service, postId },
+            ...(service !== "PROFILE" && {_meta:{"teamplj/publicContext":true}}) });
         }
       }
     }
@@ -90,24 +94,26 @@ export async function openSite(page, links, site, purpose = "lookup", photo = fa
   await page.waitForFunction(({links, site}) => links.state(site) === "connected", {links, site});
   assert.equal(await page.evaluate(({links,site}) => links.sessions.get(site).origin, {links,site}), origin);
   const posts = [], replies = [];
-  tab.on("request", request => {
-    if (request.method() === "POST") posts.push(request);
+  page.on("request", request => {
+    if (request.method() === "POST" && request.url().startsWith(origin+"/case-report/")) posts.push(request);
   });
-  tab.on("response", response => {
-    if (response.request().method() === "POST") replies.push(response);
+  page.on("response", response => {
+    if (response.request().method() === "POST" && response.url().startsWith(origin+"/case-report/")) replies.push(response);
   });
   return {
     tab,
     async verify() {
-      const work = origin + "/private/work/";
-      assert.deepEqual(posts.map(request => request.url()), [work + "report-number", work + "report"]);
-      assert.deepEqual(replies.map(response => response.status()), [200, 200]);
-      assert.deepEqual(posts[0].postDataJSON(), {});
-      const ticket = await replies[0].json();
-      const body = posts[1].postDataJSON();
+      const work = origin + "/case-report/";
+      assert.deepEqual(posts.map(request => request.url()), ["preview","preview","number","ready","send"].map(p=>work+p));
+      assert.deepEqual(replies.map(response => response.status()), [200, 200, 200, 200, 200]);
+      assert.deepEqual(posts[0].postDataJSON(), posts[1].postDataJSON());
+      const ticket = await replies[2].json();
+      assert.deepEqual(posts[2].postDataJSON(), posts[1].postDataJSON());
+      assert.deepEqual(posts[3].postDataJSON(),{requestId:ticket.requestId});
+      const body = posts[4].postDataJSON();
       assert.deepEqual(Object.keys(body).sort(), ["category", "formId", "postId", "requestId"]);
       assert.equal(body.postId, "51");
-      const receipt = await replies[1].json();
+      const receipt = await replies[4].json();
       assert.ok(ticket.requestId && ticket.requestId === body.requestId && receipt.requestId === ticket.requestId);
       assert.ok(receipt.site === "VIDEO" && receipt.receiptId && receipt.code === "PENDING");
       return receipt;
@@ -116,7 +122,7 @@ export async function openSite(page, links, site, purpose = "lookup", photo = fa
 }
 
 async function runCase({ sites, scenario, links }) {
-  const peer = links?.siteWindow("VIDEO");
+  const peer = links?.reportPeer("VIDEO");
   function check(ok, stage) {
     if (!ok) throw Error("Local flow failed at " + scenario + " / " + stage);
   }
@@ -175,7 +181,7 @@ async function runCase({ sites, scenario, links }) {
     const { purposeUsage } = await import("/desk/executor/purpose-usage.js");
     const { readPreview } = await import("/desk/drafting/preview.js");
     const { reportChannel } = await import("/desk/drafting/report-channel.js");
-    const siteWindow = links.siteWindow;
+    const siteWindow = links.reportPeer;
     const channel = reportChannel(siteWindow);
     const usage = purposeUsage(false, site => site === "VIDEO", 1);
     const flow = reportFlow({ remaining: 2, usage, availableMs: () => 10_000,

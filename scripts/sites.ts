@@ -39,11 +39,10 @@ export function publicFiles(site: Site, sites: Sites) {
   if (site === "DESK") {
     const source = read(desk + "agent-manifest.json");
     const peers = [sites.SOCIAL, sites.VIDEO];
-    // Only the connected build installs the read-only, in-browser guide.
-    if (sites.DESK.origin !== template.DESK.origin) {
-      definition.tools[0].tools.push(optionsDefinition.name);
-      definition.tools.push(structuredClone(optionsDefinition));
-    }
+    // The read-only guide is local to each build. Standalone can describe
+    // the preview without gaining any access to partner sites.
+    definition.tools[0].tools.push(optionsDefinition.name);
+    definition.tools.push(structuredClone(optionsDefinition));
     const planner = definition.tools.find((tool: {name: string}) => tool.name === "Planner");
     for (const [i, peer] of peers.entries()) {
       const expected = template[peer.site].origin;

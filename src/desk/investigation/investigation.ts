@@ -1,3 +1,4 @@
+import { attestTarget } from "../../change-description.ts";
 import { standalone } from "../../site-config.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { checkBudget } from "../../runtime/engine/check-budget.ts";
@@ -5,7 +6,7 @@ import { nextAction } from "../../runtime/engine/next-action.ts";
 import { ALLOWED } from "../address/check-address.ts";
 import { dedupCandidate, isPostId, isSiteService, isVersion, sameKey, type DedupResult, type Row } from "../candidates/dedup-candidate.ts";
 import { isExactText, isHarmType, isPlainRecord } from "../eligibility/check-eligibility.ts";
-import { accountFacts, checkEvidence } from "../evidence/check-evidence.ts";
+import { accountFacts, checkEvidence, maskedBio } from "../evidence/check-evidence.ts";
 import type { ReceivePhoto } from "./photographs.ts";
 import { selectDraftTarget } from "../selection/select-draft-target.ts";
 import { issueGrant, type Grant } from "../grants/issue-grant.ts";
@@ -23,9 +24,9 @@ export type Context = {
 };
 export type PublicPost = {
   site: string; service: string; postId: string; version: number; public: boolean; code: string;
-  alias?: string; bio?: string; duration?: number; displayName?: string; relation?: string; conflict?: boolean;
+  alias?: string; bio?: string; caption?: string; tag?: string; duration?: number; displayName?: string; relation?: string; conflict?: boolean;
 };
-export type ConfirmedFacts = { private?: boolean; denied?: boolean; change?: string; forPost?: { ref: string; version: number } };
+export type ConfirmedFacts = { privacyPost?: { ref:string; version:number }; operator?: { ref: string; version: number }; private?: boolean; denied?: boolean; change?: string; confirmedChange?: string; forPost?: { ref: string; version: number } };
 export type Consent = { lookup: boolean; scope: "TARGETS" | "LIST"; explore?: boolean };
 export type ListRestart = Readonly<{ site: Site }>;
 export type ListCoverage = {
@@ -48,6 +49,7 @@ type Authority = {
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
   history: Map<string, History>; outcomes: Map<string, Lookup>;
   lifetime: AbortController;
+  work: AbortController;
   cancel: () => void;
 };
 export type PublicPlan = Extract<Plan, { purpose: string }>;
@@ -111,6 +113,7 @@ export function startInvestigation(input: unknown, read: (site: Site) => Context
 function investigation(record: Intake, read: (site: Site) => Context | undefined, network?: DeskNetwork, device?: Device) {
   const caseId = record.eligible.caseId;
   const sources = new Map<Site, Authority>();
+  const excludedSites = new Set<Site>();
   // Only the site and reason survive loss of access, never the target, reference or account.
   const gaps = new Map<Site, Gap>();
   const candidates = new Map<string, Candidate>();
@@ -143,19 +146,38 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     disposeActions(actions);
   }
 
-  function withdraw(site: Site, reason: Gap = "WITHDRAWN") {
-    const authority = sources.get(site);
-    if (!authority) return;
-    sources.delete(site);
-    if (!closed && (authority.scope !== "TARGETS" || !covered(site, authority.occupied))) gaps.set(site, reason);
-    authority.cancel();
-    authority.lifetime.abort();
+  function discardWork(authority: Authority) {
+    authority.work.abort();
     authority.listing = undefined;
     authority.clues.clear();
     authority.history.clear();
     authority.outcomes.clear();
-    retire(authority.grant);
     for (const [ref, candidate] of candidates) if (candidate.authority === authority) remove(ref);
+  }
+
+  function exclude(site: Site): boolean {
+    if (closed || excludedSites.has(site) || (site!=="SOCIAL" && site!=="VIDEO")) return false;
+    const authority = live(site);
+    excludedSites.add(site);
+    gaps.delete(site);
+    if (authority) discardWork(authority);
+    return true;
+  }
+
+  // Reopen planning only. An old work signal and stale references stay dead.
+  function include(site: Site) {
+    return !closed && excludedSites.delete(site);
+  }
+
+  function withdraw(site: Site, reason: Gap = "WITHDRAWN") {
+    const authority = sources.get(site);
+    if (!authority) return;
+    sources.delete(site);
+    if (!closed && !authority.work.signal.aborted && !excludedSites.has(site) && (authority.scope !== "TARGETS" || !covered(site, authority.occupied))) gaps.set(site, reason);
+    authority.cancel();
+    authority.lifetime.abort();
+    retire(authority.grant);
+    discardWork(authority);
   }
 
   function stillCurrent(site: Site, expected: Context) {
@@ -164,12 +186,17 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return !closed && validContext(ctx, site, record) && sameContext(ctx, expected);
   }
 
-  function live(site: Site) {
+  function connected(site: Site) {
     const authority = sources.get(site);
     if (!authority || closed) return;
     if (stillCurrent(site, authority.context)) return authority;
     withdraw(site, "SESSION_LOST");
     checks.refreshFace();
+  }
+
+  function live(site: Site) {
+    const authority = connected(site);
+    if (authority && !authority.work.signal.aborted && !excludedSites.has(site)) return authority;
   }
 
   // An authorized LIST without a location has no clue refs, but still has a scope.
@@ -179,10 +206,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   /** Tab-only executor boundary. Callers can inspect copies, never issue a grant by editing them. */
   function access(site: Site) {
-    const source = live(site);
+    const source = connected(site);
     if (!source) return;
-    const { context, grant, clues, scope, lifetime } = source;
-    return { context: { ...context }, grant: structuredClone(grant), scope, signal: lifetime.signal,
+    const { context, grant, clues, scope, lifetime, work } = source;
+    return { context: { ...context }, grant: structuredClone(grant), scope, signal: lifetime.signal, workSignal: work.signal,
       clues: [...clues].map(([clueRef, clue]) => ({ clueRef, ...clue })) };
   }
 
@@ -203,7 +230,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   // A final negative status permits a fresh lookup, never a repeat submission.
   function reopenTarget(site: Site, target: string) {
-    if (closed) return false;
+    if (closed || excludedSites.has(site)) return false;
     const clue = record.clues.find(item => item.site === site && item.clue === "URL" && item.service + "/" + item.postId === target);
     if (!clue) return false;
     const authority = live(site);
@@ -217,8 +244,10 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function authorize(site: Site, choice: Consent, occupied?: (target: string) => boolean) {
+    if (excludedSites.has(site)) return [];
     checks.refreshFace();
     withdraw(site);
+    if (record.eligible.type === null && choice?.scope !== "LIST") return [];
     if (closed || choice?.lookup !== true || (choice.scope !== "TARGETS" && choice.scope !== "LIST") ||
         (choice.scope === "LIST" && choice.explore !== true)) return [];
     const clues = new Map<string, Clue>();
@@ -240,7 +269,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!grant.active) return [];
     gaps.delete(site);
     const cancel = expireAt(ctx.expires, () => withdraw(site, "SESSION_LOST"));
-    sources.set(site, { grant, occupied, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(),
+    sources.set(site, { grant, occupied, context: { ...ctx }, scope: choice.scope, clues, cancel, lifetime: new AbortController(), work: new AbortController(),
       history: new Map(), outcomes: new Map(), listing: choice.scope === "LIST"
         ? { cursor: null, seen: new Set(), known: new Set(), done: false } : undefined });
     return [...clues].map(([clueRef, clue]) => ({ clueRef, site, clue: clue.clue }));
@@ -251,6 +280,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const list = source?.listing;
     if (!source || !list || list.active || list.failed || list.done ||
         (list.limit !== undefined && list.limit !== limit)) return;
+    if (record.eligible.type === null && !checks.faceReady(site)) return;
     const request = planPage(site, source.scope, source.grant, source.context.origin + "/" + site, list.cursor, limit, budget,
       network?.allowedPeers(site, source.context.origin));
     if (!request) return;
@@ -305,6 +335,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!authority || !list || !page || page.request !== request) return;
     list.active = undefined;
     list.failed = "UNKNOWN";
+    if (record.eligible.type === null && !checks.faceReady(site)) return "UNKNOWN" as const;
     if (!validPage(body, site, request) || (body.nextCursor && list.seen.has(body.nextCursor))) return "UNKNOWN" as const;
     if (body.nextCursor && list.seen.size >= 128) return;
     // Verify the whole page against the same snapshot before exposing any
@@ -596,7 +627,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     // Include quarantined identities for D08 only. A lower version must
     // never be admitted, and a higher version retires the old check.
     const all = batch?.before ?? rows(true);
-    if (sources.get(plan.site as Site) !== checked.authority) return;
+    if (sources.get(plan.site as Site) !== checked.authority || checked.authority.work.signal.aborted) return;
     const existing = all.find(row => sameKey(row.key, [caseId, post.site, post.service, post.postId]));
     // Attempt order controls admission, post version controls invalidation. A response that
     // lost a race with a failed refresh must never create a candidate, but can still establish
@@ -640,12 +671,19 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { site, service, postId, code } = post;
     const relation = facts.relation?.value, conflict = facts.conflict?.value;
     const publication = { site, service, postId, version, code, public: true,
+      ...(post.caption && post.tag ? {caption:post.caption, tag:post.tag} : {}),
       displayName: post.displayName, duration: post.duration, bio: post.bio, alias: post.alias, relation, conflict };
     if (existing && !result.review) {
       const stored = candidates.get(candidate)!;
       stored.suspendedAt = undefined;
       stored.confirmedBy.add(checked.clueRef);
       if (plan.purpose === "LIST") return structuredClone(existing);
+      if (!publication.caption || checked.order < stored.order) {
+        if (stored.post.caption && stored.post.tag) {
+          publication.caption = stored.post.caption;
+          publication.tag = stored.post.tag;
+        }
+      }
       if (checked.order < stored.order && !stored.listedOnly) {
         publication.duration = stored.post.duration;
         publication.displayName = stored.post.displayName;
@@ -659,7 +697,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       if (stored.post.duration === undefined && publication.duration !== undefined) {
         stored.post.duration = publication.duration;
       }
-      if (stored.post.displayName !== publication.displayName || stored.post.duration !== publication.duration ||
+      if (stored.post.caption !== publication.caption || stored.post.tag !== publication.tag ||
+          stored.post.displayName !== publication.displayName || stored.post.duration !== publication.duration ||
           stored.post.bio !== publication.bio || stored.post.alias !== publication.alias ||
           stored.post.relation !== relation || stored.post.conflict !== conflict) {
         stored.post = publication;
@@ -668,6 +707,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       return structuredClone(existing);
     }
     if (existing) remove(existing.candidate);
+    if (checked.authority.work.signal.aborted || sources.get(plan.site as Site) !== checked.authority) return;
     const row = { key, candidate, version };
     candidates.set(candidate, { row, authority: checked.authority, order: checked.order, listedOnly: plan.purpose === "LIST",
       confirmedBy: new Set([checked.clueRef]),
@@ -710,8 +750,12 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (depth > 6) return false;
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length &&
       Array.from(a).every((v, i) => sameFacts(v, b[i], depth + 1));
-    return isPlainRecord(a) && isPlainRecord(b) && Object.keys(a).length === Object.keys(b).length &&
-      Object.keys(a).every(k => Object.hasOwn(b, k) && sameFacts(a[k], b[k], depth + 1));
+    if (!isPlainRecord(a) || !isPlainRecord(b)) return false;
+    // A form can omit an unanswered optional field on revision. Explicit
+    // false, null and a missing answer remain distinct.
+    const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+    return Array.from(keys).every(k => sameFacts(Object.hasOwn(a,k) ? a[k] : undefined,
+      Object.hasOwn(b,k) ? b[k] : undefined, depth + 1));
   }
 
   // Account edits change eligibility and invalidate affected approvals. They do
@@ -726,8 +770,18 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const after = updated.statement.claim;
     const { revision: oldRevision, accounts: oldAccounts, ...oldAnswers } = before;
     const { revision: newRevision, accounts: newAccounts, ...newAnswers } = after;
-    if (sameFacts(oldAccounts, newAccounts) || !sameFacts(oldAnswers, newAnswers)) correctionRevision = newRevision;
+    // A name correction can remove an earlier declaration of unauthorized
+    // operation. It cannot add one or relax an exclusion.
+    const {identity:oldName, unauthorized:wasDenied, otherOperator:wasOther, ...oldRest} = oldAnswers;
+    const {identity:newName, unauthorized:isDenied, otherOperator:isOther, ...newRest} = newAnswers;
+    const exclusions = (accounts: unknown) => Array.isArray(accounts) ? accounts.filter(account =>
+      !isPlainRecord(account) || account.own !== false || account.allowed !== false || account.takenOver !== false) : accounts;
+    const nameOnly = oldName !== newName && isExactText(newName) && !isOther && !isDenied &&
+      sameFacts(oldRest,newRest) && (sameFacts(oldAccounts,newAccounts) || sameFacts(exclusions(oldAccounts),newAccounts));
+    if (!nameOnly && (sameFacts(oldAccounts, newAccounts) || !sameFacts(oldAnswers, newAnswers))) correctionRevision = newRevision;
     const unchanged = (post: PublicPost) => {
+      if (nameOnly) return post.site !== "SOCIAL" || !record.eligible.types.includes("IMPERSONATION") ||
+        (!maskedBio(post.bio,oldName) && !maskedBio(post.bio,newName));
       // A change confined to exceptions for other locations does not revise this post's evidence.
       // A revision with no such scoped difference always invalidates, even if the text was restored.
       const other = (claim: Record<string, unknown>) => {
@@ -742,13 +796,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         (!sameFacts(a.exceptions, b.exceptions) || !sameFacts(a.accounts, b.accounts));
     };
     record.statement = updated.statement;
+    if (nameOnly && declared?.claim === before) declared.claim = after;
     for (const [ref, candidate] of candidates) {
       if (unchanged(candidate.post)) {
         candidate.evidenceVersion ??= oldRevision;
         continue;
       }
       candidate.evidenceVersion = undefined;
-      checks.forget(ref);
+      if (!nameOnly) checks.forget(ref);
       invalidate(ref);
     }
     return true;
@@ -763,8 +818,70 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       denied: claim.denied, change: claim.change } };
   }
 
+  // A discovery grant never changes into a broader search grant. The
+  // visitor may ask about potential harms on the current matches only. A
+  // separate, version-bound description is still needed for each draft.
+  type ReviewReason = import("../eligibility/check-eligibility.ts").HarmType;
+  let reviewRows = new WeakMap<Row,{type: ReviewReason; identity?: string}>();
+  const profiles = new WeakMap<Row,{profile:string; statement:object; signal:AbortSignal}>();
+  function reviewBio(ref:string) {
+    const row=current(ref);
+    const statement=record.statement;
+    if(!row || !statement || !reviewScope(ref)?.types.includes("IMPERSONATION")) return;
+    const candidate=candidates.get(ref);
+    if(!candidate || candidate.listedOnly || candidate.post.public!==true || candidate.post.conflict) return;
+    const profile=maskedBio(candidate.post.bio, reviewRows.get(row)?.identity ?? statement.claim.identity);
+    if(!profile || current(ref)!==row) return;
+    const previous=profiles.get(row);
+    if(previous?.statement===statement && !previous.signal.aborted && previous.profile===profile) return;
+    return {profile, confirm(signal:AbortSignal) {
+      if (!signal.aborted && record.statement===statement && current(ref)===row && candidate===candidates.get(ref))
+        profiles.set(row,{profile,statement,signal});
+    }};
+  }
+  function availableForReview() {
+    if (closed || record.eligible.type !== null || !record.statement) return [];
+    return rows().filter(row => !reviewRows.has(row) && !candidates.get(row.candidate)?.listedOnly &&
+      checks.matched(row.candidate, "FACE_PAST"));
+  }
+  function offerDiscoveryReview() {
+    const snapshot = availableForReview();
+    if (!snapshot.length) return;
+    let used = false;
+    const generation = reviewRows;
+    const targets = snapshot.map(row => {
+      const {service,postId}=candidates.get(row.candidate)!.post;
+      return service+"/"+postId+" v"+row.version;
+    });
+    return Object.assign((type: ReviewReason, identity?: string, overrides: (ReviewReason | undefined)[] = [], site?:Site) => {
+      if (used || generation !== reviewRows || !isHarmType(type)) return false;
+      const reasons=snapshot.map((_,i)=>overrides[i] ?? type);
+      if (reasons.some(reason=>!isHarmType(reason))) return false;
+      if (reasons.includes("IMPERSONATION") && (!isExactText(identity) || identity.length > 100 || /[\r\n]/.test(identity))) return false;
+      used = true;
+      const liveRows = availableForReview();
+      if (snapshot.length !== liveRows.length || snapshot.some((row,i) => row !== liveRows[i])) return false;
+      if (site && !snapshot.some(row=>row.key[1]===site)) return false;
+      snapshot.forEach((row,i)=>{
+        if (!site || row.key[1]===site) reviewRows.set(row,{type:reasons[i], identity:reasons[i]==="IMPERSONATION"?identity:undefined});
+      });
+      return true;
+    },{targets});
+  }
+  function reviewScope(ref: string) {
+    if (closed) return;
+    const e = record.eligible;
+    if (e.type !== null) return e;
+    const row = current(ref);
+    if (!row || !reviewRows.has(row) || !checks.matched(ref, "FACE_PAST")) return;
+    const { type } = reviewRows.get(row)!;
+    return { caseId, subject:e.subject, region:e.region, intimate:null, type, types:[type] };
+  }
+
   // Only for the in-tab form controller. Never part of plannerView, a tool or a restored case.
   function formSource(ref: string) {
+    const eligible = reviewScope(ref);
+    if (!eligible) return;
     if (network && !network.delegate("Planner", "Drafter")) return;
     const row = current(ref);
     const statement = record.statement;
@@ -781,14 +898,20 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       Array.isArray(scope.sites) && scope.sites.includes(site) && scope.sites.every(s => s === "SOCIAL" || s === "VIDEO");
     const account = claim && accountFacts(claim, site, alias);
     const relation = account ?? post.relation;
-    const excluded = relation === "AUTHORIZED" || (Array.isArray(claim?.exceptions) && claim.exceptions.includes(target));
+    const declared = account === "AUTHORIZED" && Array.isArray(claim?.accounts) ?
+      claim.accounts.find(a=>a.site===site && a.alias===alias) : undefined;
+    const exception = Array.isArray(claim?.exceptions) && claim.exceptions.includes(target) ? "POST" as const :
+      relation === "AUTHORIZED" ? (declared?.own ? "OWN" as const : "ALLOWED" as const) :
+      relation === "COMPROMISED" ? "TAKEOVER" as const : undefined;
+    const excluded = exception!==undefined && exception!=="TAKEOVER";
     const invalid = !claim || !isExactText(claim.id) || !isVersion(claim.revision) ||
       !Array.isArray(claim.targets) || !Array.from(claim.targets).every(isExactText) ||
       (claim.exceptions !== undefined && (!Array.isArray(claim.exceptions) || !Array.from(claim.exceptions).every(isExactText))) ||
       post.conflict || (relation !== undefined && !openRelation(relation)) ||
       (account && post.relation && account !== post.relation);
-    const applicable = !invalid && !excluded && (explicit || copy);
-    const eligible = record.eligible;
+    const review = reviewRows.get(row);
+    const applicable = !invalid && !excluded && (explicit || copy || review?.type === "NCII");
+
     const match = checks.matched(ref);
     const candidate = candidates.get(ref);
     if (!candidate || current(ref) !== row || record.statement !== statement) return;
@@ -796,11 +919,27 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
       ![...candidate.confirmedBy].some(id => candidate.authority.clues.has(id));
     const canDescribe = match && !applicable && !invalid && !excluded && !!alias &&
       service !== "PROFILE" && eligible.types.includes("SYNTHETIC");
-    return structuredClone({ row, post, person: record.person, target, applicable, excluded, match, discovery, canDescribe,
+    // A general denial cannot identify a newly discovered operator. Only
+    // request this fact where D09 already has a complete matching bio.
+    const declaredOperator = explicit && claim?.otherOperator === true && claim.unauthorized === true;
+    const namedAccount = [...candidate.confirmedBy].some(id => candidate.authority.clues.get(id)?.clue === "ACCOUNT");
+    const attestation=profiles.get(row);
+    const operatorEligible = (explicit || discovery || namedAccount) &&
+      !declaredOperator && !invalid && !excluded && !relation &&
+      !!alias && site === "SOCIAL" && eligible.types.includes("IMPERSONATION");
+    const askOperator = operatorEligible && attestation?.statement===statement && !!attestation && !attestation.signal.aborted &&
+      attestation.profile===maskedBio(post.bio,review?.identity ?? claim?.identity);
+    return structuredClone({ row, post, person: record.person, target, applicable, excluded, exception, match, discovery, canDescribe,
+      // Surface a possible bio review before preparation consent. This does
+      // not attest the profile or authorize an operator question.
+      ...(discovery && operatorEligible && !askOperator && reviewBio(ref) && { pendingBio:true }),
+      ...(askOperator && { askOperator:true }),
       matchedCopy:match && checks.matched(ref, "COPY"),
       eligible: { caseId, subject: eligible.subject, region: eligible.region, type: eligible.type,
         types: eligible.types, intimate: eligible.intimate },
       facts: claim?.id, revision: candidates.get(ref)?.evidenceVersion ?? claim?.revision, correctionRevision,
+      ...(applicable && (copy || isExactText(claim?.material)) &&
+        {materialBasis:copy ? "SAME_CONTENT" as const : "DECLARED" as const}),
       material: applicable ? (copy && same ? [same.material, same.materialRevision] :
         isExactText(claim?.material) ? [claim.material] : [target, row.version]) : undefined,
       age: applicable ? claim?.ageAtCreation : undefined,
@@ -810,6 +949,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   function evidence(ref: string, answers?: ConfirmedFacts) {
+    const eligible = reviewScope(ref);
+    if (!eligible) return hold;
     const row = current(ref);
     const statement = record.statement;
     if (!row || !statement || statement.caseId !== caseId || statement.person !== record.person) return hold;
@@ -817,17 +958,39 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     const { person } = statement;
     const revision = candidates.get(ref)!.evidenceVersion;
     let claim = scopedClaim(statement.claim);
+    const review = reviewRows.get(row);
+    if (record.eligible.type === null) {
+      if (!review || !answers) return hold;
+      // Do not inherit allegations or copy permissions from an intake statement.
+      claim = {id:claim.id, revision:claim.revision, accounts:claim.accounts, exceptions:claim.exceptions, identity:review.identity, targets:[]};
+      if (review.type === "SYNTHETIC" && !answers.forPost) return hold;
+      if (review.type === "IMPERSONATION" && !answers.operator) return hold;
+      if (review.type === "NCII") {
+        if (answers.privacyPost?.ref !== ref || answers.privacyPost.version !== row.version || answers.private !== true || answers.denied !== true) return hold;
+        claim.targets=[post.service + "/" + post.postId];
+      }
+    }
     if (revision) claim = { ...claim, revision };
     if (answers) {
       const source = formSource(ref);
       if (!source || current(ref) !== row) return hold;
+      if (answers.operator) {
+        if (!source.askOperator || answers.operator.ref !== ref || answers.operator.version !== row.version) return hold;
+        // Keep independent facts already bound to this post. An uncovered
+        // operator never inherits the visitor's facts from another target.
+        const named = Array.isArray(claim.targets) && claim.targets.includes(source.target);
+        claim = { ...(named ? claim : { id:claim.id, revision:claim.revision, accounts:claim.accounts,
+          exceptions:claim.exceptions, identity:claim.identity }),
+          targets:[source.target], unauthorized:true, otherOperator:true };
+      }
       if (answers.forPost) {
         // Build a single new statement. Neither the original facts, a global
         // exception override nor a similarity score can supply its allegation.
         if (!source.canDescribe || answers.forPost.ref !== ref || answers.forPost.version !== row.version ||
-            !isExactText(answers.change) || answers.change.length > 300) return hold;
+            !isExactText(answers.change)) return hold;
         claim = { id:claim.id, revision:claim.revision, accounts:claim.accounts, exceptions:claim.exceptions,
-          targets:[source.target], change:answers.change };
+          targets:[source.target], change:answers.change,
+          ...(answers.operator && { identity:claim.identity,otherOperator:true,unauthorized:true }) };
       } else if (source.applicable) {
         claim = { ...claim };
         if ("private" in answers) claim.private = answers.private;
@@ -851,8 +1014,13 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (current(ref) !== row || record.statement !== statement) return hold;
     const proof = same && isExactText(claim.id) && isVersion(claim.revision) ?
       { ...same, ...row, person, facts: claim.id, revision: claim.revision } : undefined;
-    return checkEvidence({ ...statement, claim, ...row, types: record.eligible.types, site: post.site,
-      publication: post, relation, conflict }, proof);
+    const attestation=profiles.get(row);
+    const change=answers && "change" in answers ? answers.confirmedChange : statement.claim.confirmedChange;
+    return checkEvidence({ ...statement, claim, ...row, types: eligible.types, site: post.site,
+      publication: post, relation, conflict }, proof, {
+        change: isExactText(change) ? change : undefined,
+        profile: attestation?.statement===statement && !attestation.signal.aborted ? attestation.profile : undefined,
+      });
   }
 
   /** Desk-only handoff before finishing the search. A separately authorized preparation owns
@@ -877,10 +1045,19 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     try {
       const before = authorized();
       if (!before || readPreview(structuredClone(selected)) !== previewRef) return hold;
+      // R05 is a local graph check. Bind Drafter to this verified D10 row;
+      // a changed version or grant invalidates the handoff below.
+      if (network && !network.delegate("Planner", "Drafter", {publicRefs:[selected.candidate],candidateRef:ref})) return hold;
       // Resolving a preview can invalidate the grant, the statement or the candidate.
       const after = authorized();
-      return after?.id === before.id && after.target.facts === before.target.facts &&
-        after.target.evidenceVersion === before.target.evidenceVersion ? after.target : hold;
+      if (after?.id !== before.id || after.target.facts !== before.target.facts ||
+          after.target.evidenceVersion !== before.target.evidenceVersion) return hold;
+      if (after.target.type === "SYNTHETIC") {
+        const change = answers && "change" in answers ? answers.confirmedChange : record.statement?.claim.confirmedChange;
+        if (!isExactText(change)) return hold;
+        attestTarget(after.target,change);
+      }
+      return after.target;
     } catch { return hold; }
   }
 
@@ -891,11 +1068,13 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   function request(kind: Kind, choice: Choice, sites: readonly Site[] = []) {
     if (closed) return;
+    if (record.eligible.type === null && kind !== "FACE_PAST") return;
     const bindings = [...sources.keys()].flatMap(site => {
-      const context = live(site)?.context;
-      if (!context) return [];
+      const authority = live(site);
+      if (!authority) return [];
+      const { context, work } = authority;
       const { account, session, expires } = context;
-      return [{ site, account, session, expires, valid: () => stillCurrent(site, context) }];
+      return [{ site, account, session, expires, valid: () => !work.signal.aborted && stillCurrent(site, context) }];
     });
     const signal = checks.request(kind, choice, bindings);
     if (signal && kind === "COPY" && record.statement && choice.material && sites.length &&
@@ -1020,6 +1199,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     for (const site of sources.keys()) withdraw(site);
     checks.close();
     gaps.clear();
+    excludedSites.clear();
     record.statement = undefined;
     record.eligible.clue = undefined;
     record.eligible.types = [];
@@ -1027,10 +1207,19 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
   }
 
   return { network, eligibility: () => closed ? undefined : structuredClone(record.eligible),
-    authorize, reopenTarget, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
+    authorize, exclude, include, excluded: (site:Site)=>excludedSites.has(site), reopenTarget, publicScope, access, nextPage, releasePage, receivePage, holdPage, pageState, confirmPublication, reviseStatement,
     rejectCursor, restartList, listRestart: (site: Site) => live(site)?.listing?.restart,
+    // A pending cursor is not dispatchable until this site's reference is ready.
+    pageReady: (site: Site) => pageState(site) === "PENDING" &&
+      (record.eligible.type !== null || checks.faceReady(site)),
+    firstDiscoveryPage: (site: Site) => record.eligible.type === null && live(site)?.listing?.cursor === null,
     pageCurrent: (site: Site, request: PageRequest) => live(site)?.listing?.active?.request === request,
-    formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),
+    // Local D08 inventory includes locations that are not draftable.
+    candidateVersions: () => rows().map(({candidate:ref,key,version})=>({
+      ref,version,site:key[1] as Site,service:key[2],target:key[2]+"/"+key[3],
+      listedOnly:!!candidates.get(ref)?.listedOnly,
+    })),
+    offerDiscoveryReview, reviewBio, formSource, formRefs: () => rows().filter(row => !candidates.get(row.candidate)?.listedOnly).map(row => row.candidate),
     candidate: (ref: string) => structuredClone(current(ref)),
     identityLookups: () => record.eligible.types.includes("IMPERSONATION")
       ? rows().filter(row => candidates.get(row.candidate)?.listedOnly)
@@ -1050,5 +1239,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
     prepareCopy: checks.prepareCopy, prepareFaces: checks.prepareFaces,
-    skipPhoto: checks.skip, revoke: checks.withdraw, closed: lifetime.signal, close };
+    skipPhoto: checks.skip, revoke(kind:Kind) {
+      if (kind==="FACE_PAST") reviewRows = new WeakMap();
+      return checks.withdraw(kind);
+    }, closed: lifetime.signal, close };
 }

@@ -16,6 +16,7 @@ export type ScopeReader = (site: Site) => PhotoScope | undefined;
 type Source = {
   site: Site; desk: Desk; peer: Peer; ledger: ReadLedger; access: Access; scope: ScopeReader;
   permitted: () => boolean; paused: () => boolean; markers: readonly string[];
+  rejected?: (site: Site) => void;
 };
 const failure = (code: "ERROR" | "HOLD"): Verified => ({ finding: { code, recheck: false }, same: false });
 
@@ -118,9 +119,12 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           reply.headers.get("cache-control") !== "no-store") {
         void reply.body?.cancel().catch(() => {});
         if (quality === "DETAIL" && reply.status === detailUnavailable) return;
-        if (reply.status === 429) throw new PeerError("RATE_LIMIT");
+        if (reply.status === 429) throw PeerError.limited(reply);
         if (reply.status === 409 && ready()) desk.unavailable(row.candidate, version);
         if (reply.status === 409 || reply.status === 404) throw new PeerError("LOOKUP_FAILED");
+        // A refused one-use image ticket does not establish that the
+        // underlying permission was revoked. A denied scope request does.
+        if (path === "ticket" && [401, 403, 410].includes(reply.status) && ready()) source.rejected?.(site);
         if (reply.status === 403) throw new PeerError("SITE_DENIED");
         throw new PeerError("ERROR");
       }
@@ -199,7 +203,9 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
           }
           // No third request. Keep a confirmed clue but never count this
           // check as a conclusive negative while quality is unresolved.
-          if (outcome.decision.code !== "MATCH") return failure("HOLD");
+          if (outcome.decision.code !== "MATCH") return {
+            finding: { code:"HOLD", recheck:false, review:outcome.decision.review ?? "QUALITY" }, same:false,
+          };
           outcome.decision.recheck = true;
         }
         if (work.pendingReview) outcome.decision.recheck = true;

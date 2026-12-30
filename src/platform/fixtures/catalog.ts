@@ -291,8 +291,12 @@ export class Library {
     this.revision = data.revision + Number(transitioned)
   }
   // Private rows remain available for restoration. Only public rows leave the catalog.
-  rows() {
-    return this.#rows.filter(r => !this.#retracted(r) && !this.#private.has(key(r))).map(r => ({ ...r }))
+  rows(details = false) {
+    return this.#rows.filter(r => !this.#retracted(r) && !this.#private.has(key(r))).map(r => {
+      if (!details || r.service === 'PROFILE') return { ...r }
+      const { caption, tag } = this.#info.get(key(r))!
+      return { ...r, caption, tag }
+    })
   }
   #entry(position: Position) {
     return this.#rows.find(r => same(r, position))

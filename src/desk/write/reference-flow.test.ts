@@ -37,6 +37,7 @@ function proofFor(scope: Scope, row: Row): Proof {
 
 type Call = { site: Site; purpose: Purpose; body: Draft["body"]; result: ReturnType<Inbox["submitReference"]> };
 type Options = {
+  remaining?: number;
   availableMs?: () => number;
   types?: Eligible["types"];
   noDevice?: boolean;
@@ -84,7 +85,7 @@ function setup(t: TestContext, options: Options = {}) {
   let issued = 0;
   const flow = referenceFlow(eligible, {
     sessions, peer: options.peer, device: options.noDevice ? undefined : device,
-    remaining: 8, usage,
+    remaining: options.remaining ?? 8, usage,
     availableMs: options.availableMs ?? (() => 900_000), resetSignal: () => resetOnAbort(reset.signal),
     number: () => "Q" + ++issued,
     async open(login, site, purpose) {
@@ -562,3 +563,18 @@ for (const choice of [hash, protect]) {
     });
   }
 }
+
+test("fingerprint and protection share the case allowance, with separate approvals after extension", async t => {
+  const { flow, prepare, counts } = setup(t, { remaining: 1 });
+  const first = await prepare(hash);
+  assert.equal((await flow.HASH.approve(first)).state, "SENT");
+  assert.equal(await flow.PROTECT.prepare(protect, true), undefined);
+  const offer = flow.allowance.extension()!;
+  assert.ok(offer.approve());
+  assert.equal(offer.approve(), false);
+  counts(1, "HASH");
+  assert.equal((await flow.PROTECT.approve(await prepare(protect))).state, "SENT");
+  counts(2, "HASH", "PROTECT");
+  assert.equal(flow.allowance.extension()?.used, 2);
+  assert.equal(offer.approve(), false);
+});

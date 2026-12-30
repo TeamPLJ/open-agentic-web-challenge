@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { createSite } from "../src/platform/server/site.ts";
 import { socialMcp } from "../src/platform/social-mcp/server.ts";
 import { videoMcp } from "../src/platform/video-mcp/server.ts";
+import { connectFixture } from "./fixture-connect.mjs";
 import { attachInbox } from "../src/platform/inbox/http.ts";
 
 const desk = "http://127.0.0.1:4399";
@@ -42,7 +43,7 @@ const lookups = [];
 const server = spawn(process.execPath, ["scripts/desk.ts", "4399"], { stdio: ["ignore", "pipe", "inherit"] });
 let browser;
 
-// Only the B02 composition point receives test credentials, planner and B05 issuer.
+// The B02 composition point uses the verified network and synthetic viewer, planner and B05 issuer.
 // Keep real WindowProxy objects so the desk must transfer its own MessagePort.
 const entry = "const investigation = investigationPanel(new Map());";
 // Only the test composition point installs synthetic K metadata.
@@ -83,7 +84,8 @@ const fixture = `
   };
   globalThis.numbers = () => issued.map(({target, signal}) => [target, signal.aborted]);
   ${references ? referenceDevice : ""}
-  const investigation = investigationPanel(sessions, {
+  const panel = investigationPanel(sessions, {
+    register: receive => { globalThis.offerCase = () => receive("", [], undefined, ["subject"]); },
     ${references ? "get references() { return globalThis.useDevice ? device : undefined; }," : ""}
     choose: async ({clues, types}) => {
       if (!clues.length) return {finish: true};
@@ -98,7 +100,8 @@ const fixture = `
         return "B05-" + issued.length;
       }`}
     }
-  });`;
+  });
+  const investigation = (session, redraw) => panel(session, redraw, graph);`;
 
 // A fulfilled EventSource would immediately disconnect. Keep openSession (including
 // the real path-scoped cookie) and deliver just the initial viewer notification.
@@ -121,13 +124,37 @@ async function forward(route) {
   const req = route.request();
   const { origin, pathname, search } = new URL(req.url());
   const method = req.method();
+  if (origin === "https://desk.example" && ["/agent-manifest.json","/desk.network.json"].includes(pathname)) {
+    assert.equal(method, "GET");
+    const response = await route.fetch({url:desk + pathname});
+    return route.fulfill({response, headers:{...response.headers(),
+      "access-control-expose-headers":"access-control-allow-origin"}});
+  }
   if (origin === desk) {
     assert.equal(method, "GET");
+    if (pathname === "/desk/chat/ui/investigation-panel.js") {
+      // Stand in for the permitted bio reviewer, bound to the single current
+      // video, its exact masked public text and the live investigation.
+      const response = await route.fetch();
+      const source = await response.text();
+      const point = "const current = desk;";
+      assert.ok(source.includes(point));
+      return route.fulfill({response, body:source.replace(point, point + `
+        globalThis.confirmBio = () => {
+          const rows = current.candidateVersions();
+          if (rows.length !== 1 || rows[0].target !== "VIDEO/32") return;
+          const offer = current.reviewBio(rows[0].ref);
+          if (offer?.profile !== "official account of [identity].") return;
+          offer.confirm(current.closed);
+          return offer.profile;
+        };`)});
+    }
     if (pathname !== "/desk/chat/ui/main.js") return route.continue();
     const response = await route.fetch();
     const source = await response.text();
     assert.ok(source.includes(entry), "Missing B02 entry");
-    return route.fulfill({ response, body: source.replace(entry, fixture) });
+    const graph = 'const graph = await (await import("../../executor/desk-network.js")).loadDeskNetwork("https://desk.example");';
+    return route.fulfill({ response, body: graph + "\n" + source.replace(entry, fixture) });
   }
   if (failManifest && origin === weave && pathname === "/agent-manifest.json") {
     failManifest = false;
@@ -306,6 +333,8 @@ try {
   let page = await context.newPage();
   await page.goto(desk);
   async function connect(origin) {
+    // Page load can finish before the same-origin guide has been verified.
+    await page.waitForSelector("main:not([inert])", {state:"attached"});
     const popup = page.waitForEvent("popup");
     await page.evaluate(url => globalThis.openSite(url), origin);
     const tab = await popup;
@@ -466,6 +495,26 @@ try {
   server.kill();
 }
 
+// The standalone desk has no connected chat. Supply the synthetic Intake
+// handoff and the same review event a confirmed chat action dispatches.
+async function startCase(page) {
+  if (!await page.isVisible("#start-intake")) {
+    await page.click("#withdraw");
+    await page.click("#end-session");
+  }
+  // The two synthetic viewer sessions already exist before the first case.
+  page.once("dialog", dialog => {
+    assert.match(dialog.message(), /^Start a new case\?/);
+    return dialog.accept();
+  });
+  await connectFixture(page);
+  await page.evaluate(() => globalThis.offerCase());
+}
+async function reviewInvestigation(page) {
+  await page.locator("#intake").evaluate(form => form.dispatchEvent(new Event("review-investigation")));
+  await page.locator("#intake").waitFor({state:"hidden"});
+}
+
 async function runReferences(page, click) {
   const form = page.locator("#intake");
   const area = page.locator("#references");
@@ -473,12 +522,12 @@ async function runReferences(page, click) {
   const protect = area.locator('[data-purpose="PROTECT"]');
   const allow = box => box.getByRole("checkbox").check();
   async function start() {
-    await click("New case");
+    await startCase(page);
     await form.locator("[name=subject]").selectOption("SELF_ADULT");
     await form.locator("[name=region]").selectOption("US");
     for (const harm of ["NCII", "IMPERSONATION", "SYNTHETIC"]) await form.locator("[value=" + harm + "]").check();
     await form.locator("[name=intimate]").selectOption("yes");
-    await click("Review investigation");
+    await reviewInvestigation(page);
     await area.waitFor();
   }
   await start();
@@ -551,10 +600,10 @@ async function runReports(page, click, social, video) {
     await area.getByText("Checking…", { exact: true }).first().waitFor({ state: "hidden" });
   };
   const counts = async (ready, waiting, held = 0) => {
-    await area.getByText(`Ready: ${ready} · Waiting: ${waiting} · On hold: ${held} · Guidance: 1 · Excluded: 0`,
+    await area.getByText(`Ready: ${ready} · Waiting: ${waiting} · On hold: ${held} · Guidance: 1 · Excluded: 0 · Checking: 0`,
       { exact: true }).waitFor();
   };
-  await click("New case");
+  await startCase(page);
   const form = page.locator("#intake");
   await form.locator("[name=subject]").selectOption("SELF_ADULT");
   await form.locator("[name=region]").selectOption("US");
@@ -568,7 +617,7 @@ async function runReports(page, click, social, video) {
     await form.locator("[name=denial]").check();
   }
   for (const site of ["SOCIAL", "VIDEO"]) await form.locator("[name=" + site + "]").check();
-  await click("Review investigation");
+  await reviewInvestigation(page);
   await page.locator("#checks").getByText(/Public posts checked: 3/).first().waitFor();
   assert.deepEqual(lookups.sort(), ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
 
@@ -577,7 +626,8 @@ async function runReports(page, click, social, video) {
   await field("PROFILE/17", "ageAtCreation").selectOption("MINOR");
   assert.equal(await area.locator("form [name]").count(), 1);
   await check();
-  await counts(0, 0, 2);
+  await counts(0, 2);
+  assert.equal(await area.getByRole("button", { name: "Allow Frame preparation" }).count(), 1);
   assert.match(await profile.innerText(), /under 18[\s\S]*No report was submitted automatically/);
   assert.doesNotMatch(await profile.innerText(), /Request |receipt|sharing permission/i);
   assert.equal(await area.locator("[name=ageAtCreation], [name=consent]").count(), 0);
@@ -814,7 +864,7 @@ async function runReports(page, click, social, video) {
     for (const report of reports.slice(1)) assert.ok(!partial.includes(report.requestId));
     await page.evaluate(() => globalThis.changeOwner("U1"));
     await verify(3);
-    await click("New case");
+    await startCase(page);
     assert.equal(await panel.innerText(), "");
     console.log("PASS C6 in one tab: 3 public lookups, 0 status reads, 2 then 3 confirmed reports, no resends.");
   }
@@ -853,7 +903,8 @@ async function runReports(page, click, social, video) {
     assert.match(await second.innerText(), /Request B05-2/);
     assert.equal(await area.getByRole("button", { name: /approve|send|submit/i }).count(), 0);
     await click("Withdraw Frame preparation");
-    await counts(0, 0, 2);
+    await counts(0, 2);
+    assert.equal(await area.getByRole("button", { name: "Allow Frame preparation" }).count(), 1);
     assert.deepEqual(await numbers(), [["VIDEO/51", true], ["VIDEO/52", true], ["VIDEO/51", true]]);
     await click("Allow Frame preparation");
     await counts(0, 2);
@@ -867,7 +918,7 @@ async function runReports(page, click, social, video) {
     frameBio = "Official account of Alex.";
     const beforeGuidance = (await numbers()).length;
     const checksBefore = contexts.length;
-    await click("New case");
+    await startCase(page);
     await form.locator("[name=subject]").selectOption("SELF_ADULT");
     await form.locator("[name=region]").selectOption("US");
     await form.locator("[value=IMPERSONATION]").check();
@@ -877,9 +928,13 @@ async function runReports(page, click, social, video) {
     await form.locator("[name=identity]").fill("Alex");
     await form.locator("[name=unauthorized]").check();
     await form.locator("[name=VIDEO]").check();
-    await click("Review investigation");
+    await reviewInvestigation(page);
     await click("Allow Frame preparation");
     const unsupported = article("VIDEO/32");
+    await unsupported.getByText("There is insufficient evidence for this post.").waitFor();
+    assert.equal(await unsupported.getByRole("link").count(), 0);
+    assert.equal(await page.evaluate(() => globalThis.confirmBio()), "official account of [identity].");
+    await click("Recheck Frame");
     await unsupported.getByText("No report was submitted automatically.").waitFor();
     const nextPage = context.waitForEvent("page");
     await unsupported.getByRole("link", { name: "How to report directly on Frame" }).click();
@@ -897,7 +952,7 @@ async function runReports(page, click, social, video) {
     await social.goto(weave + "/#prepare");
     await social.locator('#root[data-page="prepare"][data-role="VIEWER"]').waitFor();
 
-    await click("New case");
+    await startCase(page);
     await form.locator("[name=subject]").selectOption("SELF_ADULT");
     await form.locator("[name=region]").selectOption("US");
     await form.locator("[value=NCII]").check();
@@ -914,7 +969,7 @@ async function runReports(page, click, social, video) {
     await age.selectOption("ADULT");
     await denial.check();
     await form.locator("[name=SOCIAL]").check();
-    await click("Review investigation");
+    await reviewInvestigation(page);
     await click("Allow Weave preparation");
     await profile.getByText(/Form F1 · NCII/).waitFor();
     assert.equal(await area.locator("form [name]").count(), 0);

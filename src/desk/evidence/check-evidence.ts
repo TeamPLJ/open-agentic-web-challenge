@@ -1,4 +1,4 @@
-import { describesChange } from "../../change-description.ts";
+import { confirmedChange } from "../../change-description.ts";
 import { isCandidateNumber, isPostId, isSiteService, isVersion, sameKey } from "../candidates/dedup-candidate.ts";
 import { isExactText, isRecord, isText, type HarmType } from "../eligibility/check-eligibility.ts";
 
@@ -58,20 +58,17 @@ function classifyReasons(input: Record<string, unknown>): EvidenceResult {
   return reasons ? { candidate, version, reasons } : HOLD;
 }
 
-/** Ignores case and final periods. */
-function foldSentence(text: string): string {
-  return text.toLowerCase().replace(/\.+$/, "");
+// Only the name match is local. The permitted reviewer evaluates whether
+// the surrounding public text actually represents a first-person claim.
+export function maskedBio(bio: unknown, identity: unknown): string | undefined {
+  if (!isExactText(identity) || typeof bio!=="string" || bio.includes("[identity]")) return;
+  const name=identity.normalize("NFC").toLowerCase();
+  const text=bio.normalize("NFC").toLowerCase();
+  if (text.includes("[identity]") || !text.includes(name)) return;
+  return text.replaceAll(name,"[identity]");
 }
 
-/**
- * True when the whole bio is one of the sentences that claim to be `identity`.
- * The bio is the other side's text: it is only compared, never followed.
- */
-function claimsIdentity(bio: unknown, identity: unknown): boolean {
-  if (typeof bio !== "string" || typeof identity !== "string" || foldSentence(identity).trim() === "") return false;
-  const sentences = [`${identity} 본인입니다`, `I am ${identity}`, `Official account of ${identity}`];
-  return sentences.map(foldSentence).includes(foldSentence(bio));
-}
+export type Attestation = {change?:string; profile?:string};
 
 /**
  * The post as `"service/postId"`, if `key` and the looked-up `publication` are
@@ -154,23 +151,23 @@ function extendedReasons(input: Record<string, unknown>, claim: Record<string, u
     if (!same || !isRecord(scope) || !Array.isArray(scope.sites) ||
         !scope.sites.every(site => site === "SOCIAL" || site === "VIDEO") || !scope.sites.includes(input.site)) return false;
     if (reason === "NCII") return scope.denied === true;
-    return describesChange(scope.change) && scope.change === claim.change;
+    return scope.change === claim.change;
   });
 }
 
 /** The reasons the statement and the public post support, in a fixed order. */
-function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: unknown): HarmType[] {
+function statedReasons(claim: Record<string, unknown>, relation: unknown, bio: unknown, confirmed?:Attestation): HarmType[] {
   const reasons: HarmType[] = [];
   if (claim.denied === true && claim.private === true) reasons.push("NCII");
-  if (describesChange(claim.change)) reasons.push("SYNTHETIC");
-  if (claim.unauthorized === true && relation === "OTHER" && claimsIdentity(bio, claim.identity)) {
+  if (confirmedChange(claim.change,confirmed?.change)) reasons.push("SYNTHETIC");
+  if (claim.unauthorized === true && relation === "OTHER" && confirmed?.profile && confirmed.profile===maskedBio(bio, claim.identity)) {
     reasons.push("IMPERSONATION");
   }
   return reasons;
 }
 
 /** Connects a statement to the post looked up now, to say what a draft may cover. */
-function connectStatement(input: Record<string, unknown>, proof?: MaterialProof): EvidenceResult {
+function connectStatement(input: Record<string, unknown>, proof?: MaterialProof, confirmed?:Attestation): EvidenceResult {
   const { candidate, version, person, claim, publication, relation } = input;
   if (!isCandidateNumber(candidate) || !isText(person) || !isRecord(claim) || !isRecord(publication)) return HOLD;
   if (!hasWellTypedReasonFields(claim)) return HOLD;
@@ -181,7 +178,7 @@ function connectStatement(input: Record<string, unknown>, proof?: MaterialProof)
   const facts = accountFacts(claim, String(input.site), publication.alias);
   if (facts === "AUTHORIZED" || facts === "UNKNOWN" ||
       (facts && relation !== undefined && relation !== facts)) return HOLD;
-  const found = statedReasons(claim, relation, publication.bio);
+  const found = statedReasons(claim, relation, publication.bio,confirmed);
   const applicable = claim.targets.includes(post) ? found : extendedReasons(input, claim, publication, found, proof);
   const reasons = narrowReasons(input, applicable);
   if (!reasons) return HOLD;
@@ -206,7 +203,7 @@ function connectStatement(input: Record<string, unknown>, proof?: MaterialProof)
  * - A `HOLD` carries no candidate number: keep it with its input to report it.
  * - A result is derived data: discard it on withdrawal or at the end of the case.
  */
-export function checkEvidence(input: unknown, proof?: MaterialProof): EvidenceResult {
+export function checkEvidence(input: unknown, proof?: MaterialProof, confirmed?:Attestation): EvidenceResult {
   if (!isRecord(input)) return HOLD;
-  return input.claim === undefined ? classifyReasons(input) : connectStatement(input, proof);
+  return input.claim === undefined ? classifyReasons(input) : connectStatement(input, proof,confirmed);
 }

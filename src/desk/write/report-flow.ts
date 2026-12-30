@@ -74,7 +74,8 @@ function writeFlow<B extends ReportBody | ReferenceBody>(options: Options, accep
   }
   const preparing = new Set<Attempt>();
   let entries: Entry<B>[] = [];
-  const remaining = () => limit - entries.length;
+  const allowance = options.usage.submissions(limit, () => entries.length);
+  const { remaining } = allowance;
 
   function notify() {
     try { options.changed?.(); } catch { /* The next render reads the same ledger. */ }
@@ -179,7 +180,7 @@ function writeFlow<B extends ReportBody | ReferenceBody>(options: Options, accep
     }
   }
 
-  return { submit, canRelease,
+  return { submit, canRelease, allowance,
     release(a: Attempt, status: CardEntry) { if (canRelease(a, status)) released.add(key(a)); },
     occupied: (target: string) => entries.some(e => e.attempt.target === target && !released.has(key(e.attempt))),
     attempts: () => structuredClone(entries), remaining };

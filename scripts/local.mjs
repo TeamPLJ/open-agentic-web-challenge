@@ -1,3 +1,4 @@
+import { checkAgentTurns, checkReopen, checkDiscoveredOperator } from "./agent-turn-browser.mjs";
 import { checkPeerLayout } from "./peer-layout-browser.mjs";
 import { checkConsultation, checkLuna } from "./consultation-browser.mjs";
 import { checkSpaces, checkViews, checkRestore, checkConnectionControls } from "./space-browser.mjs";
@@ -143,7 +144,9 @@ try {
     "--ignore-certificate-errors-spki-list=" + pin,
     "--host-resolver-rules=" + rows.map(r => "MAP " + r.host + " 127.0.0.1").join(", ")]});
   if (preview) {
-    const context = await browser.newContext({serviceWorkers:"block"});
+    // An interactive preview must follow its real window and display scale. A
+    // fixed viewport leaves space on the right and enlarges native menus.
+    const context = await browser.newContext({serviceWorkers:"block", ...(!smoke && {viewport:null})});
     const { openTeamPreview, checkTeamFeeds } = await import("./team-preview.mjs");
     if (team) await openTeamPreview(context, sites);
     const page = await context.newPage();
@@ -156,7 +159,7 @@ try {
     await page.waitForSelector("main:not([inert])");
     if (smoke) await checkTeamFeeds(context,page,sites);
     else {
-      if (team) await page.click("#show-guide");
+      // Guide access follows the visitor’s own connection and consent.
       console.log("Local preview at",desk,"Close this tab to stop.");
       await page.waitForEvent("close", {timeout:0});
     }
@@ -241,6 +244,9 @@ async function checkStandard(browser) {
   await checkViews(a,b,sites);
   await checkSpaces(browser, sites);
   await checkConsultation(b, sites);
+  await checkAgentTurns(b, sites);
+  await checkReopen(browser, sites);
+  await checkDiscoveredOperator(browser, sites);
   await checkLuna(b, sites);
   await checkByok(b, sites);
   await checkStatements(browser, sites);

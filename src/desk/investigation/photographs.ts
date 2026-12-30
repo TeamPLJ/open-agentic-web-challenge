@@ -16,7 +16,7 @@ export type PhotoModule = {
   identical?: (bytes: Uint8Array, receipt: Receipt, signal: AbortSignal) => Promise<boolean>;
 };
 
-export type Finding = { missing?: "SSCD" } & (
+export type Finding = { missing?: "SSCD"; review?: "HUMAN" | "QUALITY" } & (
   | { code: "MATCH"; signal: "PHOTO_SIMILAR" | "FACE_SIMILAR"; basis: "pdq" | "sscd" | "face"; recheck: boolean }
   | { code: "NO_MATCH" | "NO_FACE" | "HOLD" | "ERROR"; recheck: boolean });
 export type Verified = { finding: Finding; same: boolean };
@@ -48,7 +48,7 @@ export function finding(receipt: Receipt, response: ImageResult): Finding {
   if (!Array.isArray(faces) || !Array.from(faces).every(f => typeof f?.recheck === "boolean")) return unknown;
   const recheck = faces.some(f => f.recheck);
   if (response.verdict === "ERROR") return { code: "ERROR", recheck };
-  if (response.human_review === true && receipt.scope.kind === "FACE_PAST") return { ...unknown, recheck };
+  if (response.human_review === true && receipt.scope.kind === "FACE_PAST") return { ...unknown, recheck, review:"HUMAN" };
   const decision = verdict(receipt, response);
   const missing = receipt.scope.kind === "COPY" && receipt.requiresSSCD === true && Array.isArray(response.performed) &&
     response.performed.includes("pdq") && !response.performed.includes("sscd") ? { missing: "SSCD" as const } : {};

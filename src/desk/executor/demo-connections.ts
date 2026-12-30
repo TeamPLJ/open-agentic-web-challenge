@@ -1,3 +1,5 @@
+import { casePeer } from "../drafting/case-peer.ts";
+import { decidingWithdrawal, onPendingConnection } from "../decision.ts";
 import { exact, positive, validSite, type Site } from "../../platform/common.ts";
 import { scopePattern } from "../../platform/compare/contracts.ts";
 import type { StatusLogin } from "../restore/status-channel.ts";
@@ -7,9 +9,12 @@ import { siteOrigin } from "./public-lookup.ts";
 
 type Purpose = "lookup" | "login";
 type State = "waiting" | "connected" | "blocked" | "ended";
-type Listener = (site: Site, state: State, purpose: Purpose) => void;
+export type ConnectionEnd = "expired" | "withdrawn" | "cancelled" | "changed" | "rejected" | "mismatch";
+type Listener = (site: Site, state: State, purpose: Purpose, reason?: ConnectionEnd) => void;
+type Owner = Pick<StatusLogin, "account" | "space">;
 type Link = {
-  target: Window; purpose: Purpose; deadline: number; stop: () => void;
+  target: Window; deadline: number; stop: (reason?: ConnectionEnd) => void;
+  reports?: ReturnType<typeof casePeer>;
   login?: StatusLogin; view?: DemoView; photo?: Pick<PhotoScope, "scope" | "expiresAt"> & { grant?: string };
 };
 export type DemoConnections = ReturnType<typeof createDemoConnections>;
@@ -28,15 +33,18 @@ export function createDemoConnections(host: Window = window) {
   const links = new Map<Site, Link>();
   const listeners = new Set<Listener>();
   const states = new Map<Site, State>();
-  function notify(site: Site, state: State, purpose: Purpose) {
+  function notify(site: Site, state: State, purpose: Purpose, reason?: ConnectionEnd) {
     states.set(site, state);
-    for (const listener of listeners) listener(site, state, purpose);
+    for (const listener of listeners) listener(site, state, purpose, reason);
   }
   function live(site: Site) {
     const link = links.get(site);
-    if (link?.login && !link.target.closed && Date.now() < link.deadline) return link;
+    if (link?.login && Date.now() < link.deadline) return link;
   }
-  function disconnect(site: Site) { links.get(site)?.stop(); }
+  function disconnect(site: Site, reason: ConnectionEnd = "withdrawn") {
+    const link = links.get(site);
+    link?.stop(!link.login && reason === "withdrawn" ? "cancelled" : reason);
+  }
   function reset() {
     for (const site of links.keys()) disconnect(site);
     states.clear();
@@ -51,43 +59,100 @@ export function createDemoConnections(host: Window = window) {
   }
   host.addEventListener("pagehide", reset);
 
-  function open(site: Site, purpose: Purpose, photo = false, reserve?: (send: () => void) => boolean) {
-    if (!validSite(site) || (purpose !== "lookup" && (purpose !== "login" || photo))) return;
-    disconnect(site);
+  function open(site: Site, purpose: Purpose, photo = false, reserve?: (send: () => void) => boolean, owner?: Owner) {
+    if (decidingWithdrawal() || !validSite(site) || (purpose !== "lookup" && (purpose !== "login" || photo))) return;
+    disconnect(site, "changed");
     const origin = siteOrigin(site);
     const id = crypto.randomUUID();
     let target: Window | null;
     try { target = host.open(origin + "/#connect", "_blank"); } catch { target = null; }
     if (!target || target.closed) return notify(site, "blocked", purpose);
-    const link: Link = { target, purpose, deadline: Date.now() + 60_000, stop };
+    const link: Link = { target, deadline: Date.now() + 60_000, stop };
     links.set(site, link);
+    const stopWaiting = onPendingConnection(() => { if (!link.login) stop("cancelled"); });
     let port: MessagePort | undefined;
     function dispatch(send: () => void) {
+      let sent = false;
+      const once = () => {
+        if (sent || !valid() || link.login) return;
+        sent = true;
+        send();
+      };
       try {
-        if (reserve) { if (!reserve(send)) stop(); }
-        else send();
+        if (reserve) { if (!reserve(once)) stop(); }
+        else once();
       } catch { stop(); }
     }
-    const timer = setInterval(() => {
-      if (!valid()) stop();
-      if (link.photo && link.photo.expiresAt <= Date.now()) link.photo = undefined;
-    }, 300);
-    function valid() {
-      return links.get(site) === link && !link.target.closed && Date.now() < link.deadline;
+    let timer = setTimeout(checkLifetime, 300);
+    function checkLifetime() {
+      clearTimeout(timer);
+      if (!valid()) return stop();
+      const now = Date.now();
+      if (link.photo && link.photo.expiresAt <= now) link.photo = undefined;
+      // Poll the popup only while waiting. Confirmed grants have absolute
+      // deadlines and are also checked synchronously on every access.
+      const next = Math.min(link.deadline, link.photo?.expiresAt ?? Infinity);
+      timer = setTimeout(checkLifetime, link.login ? Math.max(1, next - now) : 300);
     }
-    function stop() {
+    function valid() {
+      return links.get(site) === link && (!!link.login || !link.target.closed) && Date.now() < link.deadline;
+    }
+    let awaiting: { attempt: string; check: () => void; clear: () => void } | undefined;
+    function observeReturn(attempt: string) {
+      if (awaiting?.attempt === attempt) { awaiting.check(); return; }
+      awaiting?.clear();
+      const doc = host.document;
+      const timeout = setTimeout(clear, 750);
+      function clear() {
+        clearTimeout(timeout);
+        host.removeEventListener("focus", check);
+        doc.removeEventListener?.("visibilitychange", check);
+        if (awaiting?.attempt === attempt) awaiting = undefined;
+      }
+      function check() {
+        if (awaiting?.attempt !== attempt || live(site) !== link || link.target.closed) return clear();
+        if (doc.visibilityState !== "visible" || !doc.hasFocus()) return;
+        clear();
+        try { link.target.postMessage({type:"demo-focused", id, attempt, focused:true}, origin); } catch { /* Manual return. */ }
+      }
+      awaiting = {attempt,check,clear};
+      host.addEventListener("focus", check);
+      doc.addEventListener?.("visibilitychange", check);
+      check();
+      if (awaiting?.attempt === attempt) {
+        try { link.target.postMessage({type:"demo-focused", id, attempt, focused:false}, origin); } catch { clear(); }
+      }
+    }
+    function stop(reason: ConnectionEnd = "cancelled") {
       if (links.get(site) !== link) return;
+      stopWaiting();
+      awaiting?.clear();
       links.delete(site);
-      clearInterval(timer);
+      clearTimeout(timer);
       host.removeEventListener("message", greeting);
+      if (link.login && !link.target.closed) {
+        try { link.target.postMessage({ type: "demo-disconnect", id }, origin); } catch { /* already gone */ }
+      }
       port?.postMessage("close");
       port?.close();
+      if (link.login && Date.now() >= link.deadline && reason !== "withdrawn") reason = "expired";
+      link.reports?.revoke();
+      link.reports = undefined;
       link.login = link.view = link.photo = undefined;
-      notify(site, "ended", purpose);
+      notify(site, "ended", purpose, reason);
     }
     function greeting(event: MessageEvent) {
-      if (event.origin !== origin || event.source !== link.target || event.data?.type !== "demo-ready") return;
+      if (event.origin !== origin || event.source !== link.target) return;
       const x = event.data;
+      if (link.login) {
+        if (event.ports.length || x?.id !== id) return;
+        if (x.type === "demo-ended" && exact(x, ["type", "id"])) return stop("changed");
+        if (x.type === "demo-return" && exact(x, ["type","id","attempt"]) &&
+            typeof x.attempt === "string" && /^[a-f0-9-]{36}$/.test(x.attempt) &&
+            live(site) === link && !link.target.closed) observeReturn(x.attempt);
+        return;
+      }
+      if (x?.type !== "demo-ready") return;
       if (!valid() || port || event.ports.length || !exact(x, ["type", "site", "nonce", "epoch"]) ||
           x.site !== site || !positive(x.epoch) || typeof x.nonce !== "string" ||
           !/^[a-f0-9-]{36}$/.test(x.nonce)) return stop();
@@ -95,21 +160,34 @@ export function createDemoConnections(host: Window = window) {
       const { port1, port2 } = new MessageChannel();
       port = port1;
       link.deadline = Date.now() + 12_000;
-      port.onmessageerror = stop;
-      port.addEventListener("close", stop);
-      let photoSent = false;
+      const lost = () => { if (!link.login) stop(); };
+      port.onmessageerror = lost;
+      port.addEventListener("close", lost);
+      let photoOwner: { account: string; space: number; session: string } | undefined;
+      function identity(data: Record<string, unknown>) {
+        if ((data.account !== "U1" && data.account !== "U2") || !positive(data.space) ||
+            typeof data.session !== "string" || !/^[A-Za-z0-9_-]{1,128}\.[1-9]\d*$/.test(data.session) ||
+            !data.session.endsWith("." + epoch)) return;
+        if (owner && (owner.space !== data.space || owner.account !== data.account)) return;
+        return { account: data.account, space: data.space, session: data.session };
+      }
       port.onmessage = ({ data, ports }) => {
-        if (!valid() || link.login || ports.length) return stop();
-        if (photo && !photoSent && exact(data, ["type", "id"]) && data.type === "demo-photo-ready" && data.id === id) {
-          photoSent = true;
+        if (link.login || links.get(site) !== link) return;
+        if (decidingWithdrawal() || !valid() || ports.length) return stop();
+        if (photo && !photoOwner && exact(data, ["type", "id", "account", "space", "session"]) &&
+            data.type === "demo-photo-ready" && data.id === id) {
+          photoOwner = identity(data);
+          if (!photoOwner) return stop("mismatch");
           return dispatch(() => port1.postMessage({ type: "demo-photo", id }));
         }
-        if (photo !== photoSent ||
-            !exact(data, ["type", "id", "site", "nonce", "epoch", "purpose", "account", "session", "space", "view", "photo"]) ||
+        const paired = purpose==="lookup" && typeof data?.reportLink==="string" && /^case_[A-Za-z0-9_-]{43}$/.test(data.reportLink);
+        if (photo !== !!photoOwner ||
+            !exact(data, ["type", "id", "site", "nonce", "epoch", "purpose", "account", "session", "space", "view", "photo", ...(paired ? ["reportLink"] : [])]) ||
             data.type !== "demo-connected" || data.id !== id || data.site !== site || data.purpose !== purpose ||
-            data.nonce !== nonce || data.epoch !== epoch || !positive(data.space) ||
-            (data.account !== "U1" && data.account !== "U2") || typeof data.session !== "string" ||
-            !/^[A-Za-z0-9_-]{1,128}\.[1-9]\d*$/.test(data.session) || !data.session.endsWith("." + epoch)) return stop();
+            data.nonce !== nonce || data.epoch !== epoch) return stop();
+        const viewer = identity(data);
+        if (!viewer || (photoOwner && (viewer.space !== photoOwner.space || viewer.account !== photoOwner.account ||
+            viewer.session !== photoOwner.session))) return stop("mismatch");
         if (purpose === "lookup") {
           const view = permit(data.view, "view");
           if (!view) return stop();
@@ -120,10 +198,23 @@ export function createDemoConnections(host: Window = window) {
           if (!value) return stop();
           link.photo = { scope: value.token, expiresAt: value.expiresAt };
         } else if (data.photo !== null) return stop();
-        link.deadline = link.view?.expiresAt ?? Date.now() + 300_000;
-        link.login = Object.freeze({ tab, site, origin, space: data.space, session: data.session,
-          account: data.account, expires: link.deadline });
+        link.deadline = link.view?.expiresAt ?? (Date.now() + 300_000);
+        stopWaiting();
+        link.login = Object.freeze({ tab, site, origin, ...viewer, expires: link.deadline });
+        if (paired && typeof data.reportLink==="string") {
+          link.reports=casePeer(link.login,data.reportLink,()=>live(site)===link,()=>stop("expired"));
+        }
+        checkLifetime();
+        if (!link.login) return;
+        // A synchronous consumer may reject the case binding. Only acknowledge a
+        // still-current grant. No capability or heartbeat travels over this port again.
         notify(site, "connected", purpose);
+        if (live(site) !== link) return stop();
+        port1.postMessage({ type: "demo-accepted", id });
+        port1.onmessage = port1.onmessageerror = null;
+        port1.removeEventListener("close", lost);
+        port1.close();
+        port = undefined;
       };
       dispatch(() => link.target.postMessage({ type: "demo-connect", id, site, nonce, epoch, purpose, photo },
         origin, [port2]));
@@ -147,7 +238,11 @@ export function createDemoConnections(host: Window = window) {
   }
   return { open, disconnect, reset, changeSettings, bindPhoto, photoScope,
     sessions: { get: (site: Site) => live(site)?.login, has: (site: Site) => !!live(site) },
-    siteWindow: (site: Site) => live(site)?.target ?? null,
+    siteWindow(site: Site) {
+      const target = live(site)?.target;
+      return target && !target.closed ? target : null;
+    },
+    reportPeer: (site: Site) => live(site)?.reports,
     demoView: (site: Site) => live(site)?.view,
     state: (site: Site) => states.get(site),
     subscribe(listener: Listener) { listeners.add(listener); return () => listeners.delete(listener); },
