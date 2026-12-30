@@ -192,7 +192,7 @@ export async function withLookupCase(browser, sites, run, main, personId) {
     await page.fill("#model-key", key);
     assert.equal(await page.isChecked("#provider-consent"), false);
     assert.ok(await page.isHidden("#provider-consent"));
-    assert.equal(await page.innerText('[data-agent-check="key-save"]'),"I agree and connect to OpenAI");
+    assert.equal(await page.innerText('[data-agent-check="key-save"]'),"I agree and save my OpenAI key in this tab");
     await page.click('[data-agent-check="key-save"]');
     await page.waitForSelector("#chat-message");
     await openPanel(page);

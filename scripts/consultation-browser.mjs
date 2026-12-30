@@ -321,7 +321,7 @@ export async function checkLuna(context, sites) {
       assert.equal(await page.inputValue("#model-key"),key);
       assert.ok((await page.innerText("#destination")).includes(endpoint));
       assert.ok(await page.isHidden("#provider-consent"));
-      assert.equal(await page.innerText('[data-agent-check="key-save"]'),"I agree and connect to OpenAI");
+      assert.equal(await page.innerText('[data-agent-check="key-save"]'),"I agree and save my OpenAI key in this tab");
       await page.click('[data-agent-check="key-save"]');
       await page.waitForSelector("#chat-message");
       assert.equal(await page.inputValue("#model-key"),"");
