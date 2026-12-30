@@ -133,7 +133,20 @@ async function checkDesk(page) {
   await focused('#show-guide')
   await page.fill('#chat-message', 'Fictional private draft')
   await check(page, 'desk', 'compose')
-  await enter('#back-home')
+  if (page.viewportSize().width === 390) {
+    // close() restores focus immediately, but the close event runs later.
+    // Move to Home in between, as a fast keyboard user can do.
+    const target = await page.evaluate(() => new Promise(resolve => {
+      const guide = document.querySelector('#demo-guide')
+      document.querySelector('#show-guide').click()
+      if (!guide.open) throw Error('Guide did not open')
+      guide.addEventListener('close', () => resolve(document.activeElement.id), { once: true })
+      document.querySelector('#guide-close').click()
+      document.querySelector('#back-home').focus()
+    }))
+    assert.equal(target, 'back-home')
+    await page.keyboard.press('Enter')
+  } else await enter('#back-home')
   await page.locator('#home-dialog[open]').waitFor()
   await check(page, 'desk', 'keep-case')
   await enter('#park-case')
