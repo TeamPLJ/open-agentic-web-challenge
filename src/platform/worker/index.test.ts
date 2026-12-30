@@ -286,6 +286,25 @@ test('routing rejects forged, mixed, duplicate, cross-site and expired credentia
   assert.equal(calls.length, count)
 })
 
+test('private status contexts keep a strong If-Match across edge compression and reject weak tags', async () => {
+  for (const site of ['SOCIAL', 'VIDEO'] as const) {
+    const { login, send, post } = platform(site)
+    const owner = await login()
+    const ctx = await send('/private/work/status-context', owner)
+    assert.equal(ctx.status, 200)
+    const tag = ctx.headers.get('etag')!
+    assert.match(tag, /^"[a-f0-9]{36}"$/)
+    const policy = ctx.headers.get('cache-control')!.split(/,\s*/)
+    assert.ok(policy.includes('no-store'))
+    const lookup = (value: string) => post('/private/work/restore-status', { requestId: 'unused' },
+      { ...owner, 'if-match': value })
+    assert.equal((await lookup('W/' + tag)).status, 412)
+    assert.ok(policy.includes('no-transform'))
+    assert.equal((await (await lookup(tag)).json()).code, 'NOT_FOUND')
+    assert.equal((await send('/private/state', owner)).headers.get('cache-control'), 'no-store')
+  }
+})
+
 test('recreation preserves a live write tag, one receipt, moderation and owner lookup across explicit login', async () => {
   const { login, send, post, objects, calls, databases } = platform()
   const a = await login(), b = await login()

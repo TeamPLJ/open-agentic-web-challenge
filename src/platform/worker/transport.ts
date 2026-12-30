@@ -65,6 +65,9 @@ export class Reply implements Res {
     return this.response()
   }
   response(data: BodyInit | null = this.data) {
+    // Edge compression can weaken ETag. The next If-Match must carry the
+    // exact strong validator issued for this login and operation.
+    if (this.headers.has('ETag')) this.headers.set('Cache-Control', 'no-store, no-transform')
     return new Response(data, { status: this.status, headers: this.headers })
   }
 }
