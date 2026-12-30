@@ -13,7 +13,7 @@ import { localModels } from "../src/site-config.ts";
 import { models, partSize } from "../src/desk/investigation/model-versions.ts";
 import { installNotices, checkNoticeVersions, verifyNotices } from "./deploy-notices.mjs";
 import { configuration, headers, inspectSite, verifyConfig, verifyMediaEdition, verifyModelFiles, deskPolicy, platformPolicy } from "./deploy-files.mjs";
-import { authorize, parseEnd, checkRecord, checkRecovery, options, order, publishEnvironment, readRecord, rehearseRecovery, rollout, verifySource } from "./deploy-guard.mjs";
+import { authorize, parseEnd, checkRecord, checkRecovery, options, order, publication, publishEnvironment, readRecord, rehearseRecovery, requireAbsent, rollout, verifySource } from "./deploy-guard.mjs";
 
 test("the offline OCR build serves the worker's referenced license and third-party terms", t => {
   for (const name of ["tesseract.js", "tesseract.js-core"]) {
@@ -370,6 +370,53 @@ const record = {
 const versions = Object.fromEntries(order.map((name,i) => [name,"11111111-1111-4111-a111-11111111111" + i]));
 const redeployment = {kind:"redeploy",versions,blockReady:true,dataCompatible:true,bindingsUnchanged:true,
   schema:1,previousArtifact:"d".repeat(64)};
+
+test("a first deploy requires an explicit absence for this account and this Worker", () => {
+  const error = {status:1, stderr:"A request to the Cloudflare API (/accounts/" + record.accountId +
+    "/workers/scripts/plj-weave/deployments) failed.\n [code: 10007]"};
+  const check = result => requireAbsent(record.accountId,"SOCIAL",result);
+  check(error);
+  for (const other of [{status:0},{status:1,stderr:""},{...error,error:Error("timeout")},
+      {...error,stderr:error.stderr.replace("10007","10000")},
+      {...error,stderr:error.stderr.replace(record.accountId,"b".repeat(32))}])
+    assert.throws(() => check(other),/CANNOT_CONFIRM_NEW_WORKER/);
+  assert.throws(() => requireAbsent(record.accountId,"VIDEO",error),/CANNOT_CONFIRM_NEW_WORKER/);
+});
+
+test("only a new platform gets its own secret on stdin, never Desk or a redeploy", t => {
+  const dir = mkdtempSync(join(tmpdir(),"first-publication-"));
+  t.after(() => rmSync(dir,{recursive:true,force:true}));
+  const absent = () => {};
+  assert.throws(() => publication(record.recovery, absent, () => Buffer.alloc(32)),/DUPLICATE_SPACE_SECRET/);
+  assert.throws(() => publication(record.recovery, absent, () => Buffer.alloc(31)),/INVALID_SPACE_SECRET/);
+  for (const conflict of names) {
+    assert.throws(() => publication(record.recovery, site => {
+      if (site === conflict) throw Error("EXISTING_SITE");
+    }, () => assert.fail("key generated before checking every site")),/EXISTING_SITE/);
+  }
+  const first = publication(record.recovery, absent);
+  const again = publication(redeployment, () => assert.fail("checked as new"), () => assert.fail("regenerated key"));
+  const distinct = new Set();
+  for (const site of names) {
+    const file = join(dir,site + ".json");
+    writeFileSync(file,JSON.stringify({name:workers[site]}));
+    const {args,io} = first(site,file);
+    const plain = ["deploy","--strict","--config",resolve(file)];
+    assert.deepEqual(again(site,file),{args:plain,io:{stdio:["ignore","inherit","inherit"]}});
+    if (site === "DESK") {
+      assert.deepEqual(first(site,file),again(site,file));
+      continue;
+    }
+    assert.throws(() => first(site === "VIDEO" ? "SOCIAL" : "VIDEO",file), /WRONG_UPLOAD_TARGET/);
+    assert.deepEqual(args,[...plain,"--secrets-file","/dev/stdin"]);
+    assert.deepEqual(io.stdio,["pipe","inherit","inherit"]);
+    const body = JSON.parse(io.input);
+    assert.deepEqual(Object.keys(body),["SPACE_SECRET"]);
+    assert.ok(Buffer.from(body.SPACE_SECRET,"base64").length === 32);
+    distinct.add(body.SPACE_SECRET);
+  }
+  assert.equal(distinct.size,2);
+});
 
 test("redeploy pins the cutoff for idle spaces before any remote read and before each upload", t => {
   const external = mkdtempSync(join(tmpdir(),"plj-prior-release-"));

@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import { randomBytes } from "node:crypto";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { relative, resolve, sep } from "node:path";
 import { models } from "../src/desk/investigation/model-versions.ts";
@@ -53,6 +54,42 @@ export function checkRecovery(plan) {
       names.some(n => typeof plan.versions?.[n] !== "string" || !versionId.test(plan.versions[n])) ||
       new Set(names.map(n => plan.versions[n].toLowerCase())).size !== names.length)
     throw Error("UNSAFE_RECOVERY_PLAN");
+}
+
+// Wrangler 4.177.0 assumes an existing Worker for --dry-run. Require an
+// explicit "no such Worker" for the approved account and site on first deploy.
+export function requireAbsent(account, site, result) {
+  const path = "/accounts/" + account + "/workers/scripts/" + workers[site] + "/deployments";
+  const message = String(result.stderr).replace(/\x1b\[[0-9;]*m/g, "");
+  if (!names.includes(site) || result.error || result.status !== 1 ||
+      !message.includes("(" + path + ")") || !message.includes("[code: 10007]"))
+    throw Error("CANNOT_CONFIRM_NEW_WORKER " + site);
+}
+
+// No secret in the command line, environment, release tree or approval record.
+// Use one fresh pair for a first rollout. Existing Workers inherit their keys.
+export function publication(plan, confirmAbsent, generate = randomBytes) {
+  checkRecovery(plan);
+  const values = new Map();
+  if (plan.kind === "first") {
+    // A collision on the last site must stop even the first upload.
+    for (const site of order) confirmAbsent(site);
+    for (const site of ["SOCIAL","VIDEO"]) {
+      const bytes = generate(32);
+      if (!Buffer.isBuffer(bytes) || bytes.length !== 32) throw Error("INVALID_SPACE_SECRET");
+      values.set(site, bytes.toString("base64"));
+    }
+    if (values.get("SOCIAL") === values.get("VIDEO")) throw Error("DUPLICATE_SPACE_SECRET");
+  }
+  return (site, file) => {
+    if (!names.includes(site) || JSON.parse(readFileSync(file,"utf8")).name !== workers[site])
+      throw Error("WRONG_UPLOAD_TARGET");
+    const args = ["deploy","--strict","--config",resolve(file)];
+    if (!values.has(site)) return {args, io:{stdio:["ignore","inherit","inherit"]}};
+    args.push("--secrets-file","/dev/stdin");
+    return {args, io:{stdio:["pipe","inherit","inherit"],
+      input:JSON.stringify({SPACE_SECRET:values.get(site)})}};
+  };
 }
 
 // A dormant object's alarm cannot be moved by changing the Worker environment.
