@@ -1,4 +1,4 @@
-import { describesChange } from "../../change-description.ts";
+import { confirmedChange } from "../../change-description.ts";
 import {
   record,
   validId,
@@ -49,7 +49,7 @@ export function stampSeconds(v: unknown): number | null {
   const seconds = Number(m) * 60 + Number(s)
   return Number.isSafeInteger(seconds) ? seconds : null
 }
-function checkAnswers(x: unknown, post?: PublicPost): DraftCheck {
+function checkAnswers(x: unknown, post?: PublicPost, confirmation?:string): DraftCheck {
   if (!record(x)) return rejected()
   if (
     typeof x.directOnly !== 'boolean' ||
@@ -99,7 +99,7 @@ function checkAnswers(x: unknown, post?: PublicPost): DraftCheck {
     const { position, medium, change, timeRange } = answers
     if (!missing(position) && position !== 'VIDEO') errors.push('position')
     if (!missing(medium) && medium !== 'IMAGE' && medium !== 'VOICE') errors.push('medium')
-    if (type === 'SYNTHETIC' && !missing(change) && !describesChange(change)) errors.push('change')
+    if (type === 'SYNTHETIC' && !missing(change) && !confirmedChange(change,confirmation)) errors.push('change')
     if (!missing(timeRange)) {
       const seconds = stampSeconds(timeRange)
       if (seconds === null || (Object.hasOwn(x, 'duration') && (!positive(x.duration) || seconds >= x.duration)))
@@ -145,13 +145,13 @@ export function currentPost(basis: Versioned, posts: PublicPost[]): PublicPost |
   return hits[0]
 }
 
-export function checkDraft(x: unknown, post: PublicPost): DraftCheck {
+export function checkDraft(x: unknown, post: PublicPost, confirmation?:string): DraftCheck {
   if (!record(x) || x.service !== post.service || x.postId !== post.postId ||
       ('version' in x && x.version !== post.version)) return rejected()
-  return checkAnswers({ ...x, duration: post.duration }, post)
+  return checkAnswers({ ...x, duration: post.duration }, post, confirmation)
 }
 
-export function prepareDraft(x: unknown, basis: Versioned, posts: PublicPost[], issue: () => string): Draft {
+export function prepareDraft(x: unknown, basis: Versioned, posts: PublicPost[], issue: () => string, confirmation?:string): Draft {
   const post = currentPost(basis, posts)
-  return post ? issueDraft(checkDraft(x, post), issue) : rejected()
+  return post ? issueDraft(checkDraft(x, post, confirmation), issue) : rejected()
 }

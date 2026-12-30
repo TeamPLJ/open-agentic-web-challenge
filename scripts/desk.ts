@@ -16,8 +16,8 @@ export async function serveDesk(request: IncomingMessage, response: ServerRespon
   if (metadata) response.setHeader("Access-Control-Allow-Origin", "*");
   response.setHeader("X-Content-Type-Options", "nosniff");
   response.setHeader("Referrer-Policy", "no-referrer");
-  const sample = path === "/copy-sample.jpg" || root === "dist/local/desk" && /^\/(?:samples\/(?:Jordan|Casey)\/)?(?:face-[123]|original|scene)\.jpg$/.test(path);
-  const type = sample ? "image/jpeg" : metadata ? "application/json" : /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
+  const sample = /^\/(?:copy-sample|face-[123]|original|scene)\.jpg$/.test(path);
+  const type = sample ? "image/jpeg" : /^\/desk-story-[1-6]\.png$/.test(path) ? "image/png" : metadata ? "application/json" : /^\/models\/[a-f0-9]{64}\/(0|[1-9][0-9]?)\.bin$/.test(pathname)
     ? "application/octet-stream" : TYPES[extname(path)];
   try {
     if (!type) throw new Error("not served");

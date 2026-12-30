@@ -1,3 +1,4 @@
+import { command } from "./lookup-command.ts";
 import type { createPublicLookup } from "../../executor/public-lookup.ts";
 
 type Reads = ReturnType<typeof createPublicLookup>;
@@ -26,6 +27,7 @@ function button(area: HTMLElement, label: string, act: () => void) {
     if (control.isConnected) act();
   }, { once: true });
   area.append(control);
+  return control;
 }
 
 export function lookupHint(report: Pick<Report, "state" | "unchecked">) {
@@ -53,23 +55,25 @@ export function lookupControls(area: HTMLElement, reads: Reads, report: Report, 
   const { running, canResume, draw, advance, stop } = actions;
   const paused = reads.paused();
   if (paused) {
-    note(area, running ? "Pausing after the current request. No new requests will start." :
+    note(area, running ? "Pausing after the current request. It may still finish and incur a charge. No new investigation requests will start." :
       "Investigation paused. Resume uses only the remaining allowance and permissions that are still active.");
     if (!running) {
-      if (canResume()) button(area, "Resume investigation", () => {
+      if (canResume()) command(button(area, "Resume investigation", () => {
         if (canResume() && reads.resumePaused(paused)) advance();
         else draw();
-      });
-      button(area, "End investigation", stop);
+      }), "resume", true).className = "resume-paused";
+      command(button(area, "End investigation", stop), "end");
     }
     return;
   }
   if (!canResume()) return;
   if (running) {
-    button(area, "Pause investigation", () => {
+    const pause = button(area, "Pause investigation", () => {
       if (reads.pause()) actions.onPause?.();
       draw();
     });
+    command(pause,"pause");
+    pause.className = "pause-investigation";
     return;
   }
   if (!report.coverage.length) return;
@@ -83,10 +87,11 @@ export function lookupControls(area: HTMLElement, reads: Reads, report: Report, 
       continue;
     }
     note(area, "Checking " + names[site] + " again starts at the first public page. " +
-      "Unchanged posts keep their completed checks. Existing call limits still apply.");
-    button(area, "Allow a new public list scan on " + names[site], () => {
+      "Unchanged posts keep their completed checks. Existing call limits still apply. Further AI calls may cost extra.");
+    const restart = button(area, "Allow a new public list scan on " + names[site], () => {
       if (canResume() && reads.restartList(item, { lookup: true, scope: "LIST", explore: true })) advance();
       else draw();
     });
+    restart.className = "restart-list";
   }
 }

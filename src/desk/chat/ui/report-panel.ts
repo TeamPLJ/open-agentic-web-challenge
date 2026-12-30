@@ -88,6 +88,7 @@ export function drawReport(report: ReportView, details?: CaseDetails): Node[] {
       : "Demo only. No requests go to real sites."),
     // This is the current review list. The live report has its own count of checked posts.
     node("p", "Posts in the current review list: " + report.investigated),
+    node("p", "The board also shows outstanding checks and earlier submissions for verified sites. A receipt can remain after a post leaves the review list."),
     ...group("Send results", sends),
     ...group("Awaiting confirmation", lines(report.unconfirmed)),
     ...group("Receipts", lines(report.receipts)),

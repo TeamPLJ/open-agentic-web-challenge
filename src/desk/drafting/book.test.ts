@@ -20,7 +20,7 @@ function open(targets = five, statement: Record<string, unknown> = {}, ports: Pa
   const sessions = new Set<Site>(targets.map(siteOf));
   const desk = startInvestigation({ ...identity, region: "US", subject: "SELF_ADULT", intimate,
     type: types[0], types, addresses: targets.map(t => host(siteOf(t)) + "/" + t),
-    statement: { id: "E", revision: 1, material: "shared", targets, ...statement } },
+    statement: { id: "E", revision: 1, material: "shared", targets, confirmedChange: statement.change, ...statement } },
   site => sessions.has(site) ? { ...identity, site, origin: host(site), session: "S", space: 1,
     account: "U1", expires: expiry, tab: "T" } : undefined);
   assert.ok("authorize" in desk);
@@ -38,6 +38,8 @@ function open(targets = five, statement: Record<string, unknown> = {}, ports: Pa
         const received = desk.receiveLookup(plan, { site, code: "MATCH", ...(site === "VIDEO" ? { posts: [row] } : row) });
         assert.equal(received.length, 1);
         ids.set(service + "/" + postId, received[0].candidate);
+        // The public fixture is an affirmative profile self-claim.
+        desk.reviewBio(received[0].candidate)?.confirm(new AbortController().signal);
       };
       if (later.includes(service + "/" + postId)) delayed.push(receive);
       else receive();
@@ -66,6 +68,40 @@ function open(targets = five, statement: Record<string, unknown> = {}, ports: Pa
   for (const site of sessions) assert.equal(book.allow(site), true);
   return { desk, views, book, issued, ids, sessions, ref, item, prepare, receiveLater: () => delayed.splice(0).forEach(fn => fn()) };
 }
+
+test("permission for the original never supplies a blanket NCII denial or a second F1", async () => {
+  const id = "PROFILE/17", other = "PROFILE/18";
+  const { ref, prepare, item, book, issued } = open([id, other],
+    { private:true, ageAtCreation:"ADULT", change:"My face was replaced.", denied:false },
+    {}, ["NCII","SYNTHETIC"]);
+  await prepare();
+  assert.deepEqual(item(id).questions, ["consent"]);
+  book.edit(ref(id), "consent", "ORIGINAL_ONLY");
+  await prepare();
+  const edited = item(id);
+  assert.deepEqual(edited.reasons, ["SYNTHETIC"]);
+  assert.equal(edited.draft?.category, "SYNTHETIC");
+  assert.deepEqual(issued, ["17"]);
+  assert.deepEqual(item(other).questions, ["consent"]);
+  const approval = book.approve(ref(id), edited.draft!, edited.answerVersion!)!;
+  book.edit(ref(id), "consent", true);
+  await prepare();
+  assert.equal(approval.signal.aborted, true);
+  assert.equal(item(id).reasonCode, "PUBLICATION_ALLOWED");
+  book.edit(ref(id), "consent", "ORIGINAL_ONLY");
+  await prepare();
+  assert.equal(item(id).draft?.category, "SYNTHETIC");
+  book.edit(ref(id), "consent", false);
+  await prepare();
+  assert.ok(item(id).reasons.includes("NCII"));
+  assert.ok(book.choose(ref(id), "NCII"));
+  book.edit(ref(id), "consent", "ORIGINAL_ONLY");
+  book.edit(ref(id), "change", null, false);
+  await prepare();
+  assert.equal(item(id).draft, undefined);
+  assert.ok(!item(id).reasons.includes("NCII"));
+  assert.deepEqual(item(other).questions, ["consent"]);
+});
 
 test("five posts, one age decision before any consent question, no number for minors", async () => {
   const { book, ref, issued, views, prepare } = open();
@@ -409,6 +445,25 @@ test("a corrected fact drops the preferred reason but retains independent eviden
   assert.equal((await prepare()).list[0].draft?.category, "SYNTHETIC");
 });
 
+test("a named profile can be missing its operator even when the address is already known",async()=>{
+  const target="PROFILE/17", other="PROFILE/19";
+  const {book,prepare,item,ref,issued}=open([target,other],{identity:"Alex"}, {}, ["IMPERSONATION"]);
+  await prepare();
+  assert.deepEqual(item(target).questions,["operator"]);
+  assert.deepEqual(issued,[]);
+  book.edit(ref(target),"operator",true);
+  await prepare();
+  assert.equal(item(target).draft?.category,"IMPERSONATION");
+  assert.deepEqual(item(other).questions,["operator"]);
+  const old=item(target);
+  const approved=book.approve(old.ref,old.draft!,old.answerVersion!)!;
+  book.edit(ref(target),"operator",false);
+  await prepare();
+  assert.equal(approved.signal.aborted,true);
+  assert.equal(item(target).draft,undefined);
+  assert.deepEqual(issued,["17"]);
+});
+
 test("excluding an account cancels an impersonation approval outside explicit material targets", async () => {
   const { book, prepare, item } = open(["PROFILE/17"], { targets: [], identity: "Alex", unauthorized: true,
     accounts: [{ site: "SOCIAL", alias: "acct17", own: false, allowed: false, takenOver: false }] }, {}, ["IMPERSONATION"]);
@@ -451,7 +506,7 @@ test("qualified impersonation or alteration does not hide missing facts for NCII
   assert.equal((await p.prepare()).list[0].draft?.formId, "F2");
   for (const type of ["SYNTHETIC", "IMPERSONATION"] as const) {
     const t = "VIDEO/51";
-    const v = open([t], { ...claim, change: "Face replaced" }, {}, ["NCII", type]);
+    const v = open([t], { ...claim, change: "Face replaced" }, { suggest: () => "NCII" }, ["NCII", type]);
     assert.deepEqual((await v.prepare()).questions.map(q => q.field), ["consent"]);
     v.book.edit(v.ref(t), "consent", false);
     const next = (await v.prepare()).list[0];
@@ -557,6 +612,7 @@ test("switching to an independent reason retains corrections for late posts in t
   const { prepare, receiveLater, book, ref, item } = open([a,b], { ...facts, change: "Face replaced" }, {},
     ["NCII", "SYNTHETIC"], 36, [b]);
   await prepare();
+  assert.ok(book.choose(ref(a), "NCII"));
   book.edit(ref(a), "consent", true);
   await prepare();
   assert.equal(item(a).draft?.category, "SYNTHETIC");
@@ -630,7 +686,7 @@ test("a match arriving during minor guidance also needs new permission after an 
 
 test("clearing a corrected declaration after a category switch also blocks late arrivals", async () => {
   const a = "PHOTO/17", b = "PHOTO/18";
-  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, {},
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, { suggest: () => "NCII" },
     ["NCII", "SYNTHETIC"], 36, [b]);
   await prepare();
   book.edit(ref(a), "consent", true);
@@ -656,7 +712,7 @@ test("late matches cannot use the original declaration when the first record was
 
 test("age at creation still governs the material after a change of proposed reason", async () => {
   const a = "PROFILE/17", b = "PROFILE/18";
-  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, {},
+  const { prepare, receiveLater, book, ref, issued } = open([a, b], { ...facts, change: "Face replaced" }, { suggest: () => "NCII" },
     ["NCII", "SYNTHETIC"], 36, [b]);
   await prepare();
   book.edit(ref(a), "consent", true);
@@ -724,6 +780,7 @@ test("a different category cannot hide a withdrawn fact when switching back", as
     const { prepare, book, ref, item, issued } = open([a, b], { ...facts, identity: "Alex", unauthorized: true,
       otherOperator: true }, {}, ["NCII", "IMPERSONATION"]);
     await prepare();
+    assert.ok(book.choose(ref(a), "NCII"));
     assert.ok(book.choose(ref(b), "IMPERSONATION"));
     await prepare();
     const unaffected = item(b);
@@ -754,7 +811,7 @@ test("a common private declaration cannot reappear on a late second site after r
 test("answering both F1 categories in one form does not erase the other category's confirmation", async () => {
   const a = "PROFILE/17", b = "PROFILE/18";
   for (const field of ["consent", "private"] as const) for (const order of [[a, b], [b, a]]) {
-    const { prepare, book, ref, item } = open([a, b], { ...facts, change: "Face replaced" }, {},
+    const { prepare, book, ref, item } = open([a, b], { ...facts, change: "Face replaced" }, { suggest: () => "NCII" },
       ["NCII", "SYNTHETIC"]);
     await prepare();
     assert.ok(book.choose(ref(b), "SYNTHETIC"));
@@ -771,7 +828,7 @@ test("answering both F1 categories in one form does not erase the other category
 test("clearing one shared confirmation after a category switch cancels both dependent approvals", async () => {
   const a = "PROFILE/17", b = "PROFILE/18";
   for (const switched of [a, b]) {
-    const { prepare, book, ref, item } = open([a, b], { ageAtCreation: "ADULT", change: "Face replaced" }, {},
+    const { prepare, book, ref, item } = open([a, b], { ageAtCreation: "ADULT", change: "Face replaced" }, { suggest: () => "NCII" },
       ["NCII", "SYNTHETIC"]);
     assert.equal((await prepare()).questions.length, 1);
     book.edit(ref(a), "consent", false);
@@ -800,7 +857,7 @@ test("clearing one shared confirmation after a category switch cancels both depe
 test("after categories converge, revocation follows the original confirmation across three posts", async () => {
   const a = "PROFILE/17", b = "PROFILE/18", c = "PROFILE/19";
   for (const clear of [a, b, c]) for (const repeat of [false, true]) {
-    const { prepare, book, ref } = open([a, b, c], { ageAtCreation: "ADULT", change: "Face replaced" }, {},
+    const { prepare, book, ref } = open([a, b, c], { ageAtCreation: "ADULT", change: "Face replaced" }, { suggest: () => "NCII" },
       ["NCII", "SYNTHETIC"]);
     await prepare();
     book.edit(ref(a), "consent", false);
@@ -830,7 +887,7 @@ test("after categories converge, revocation follows the original confirmation ac
 test("a cleared answer on another category is not a second answer for a late arrival", async () => {
   const a = "PHOTO/17", b = "PHOTO/18", c = "PHOTO/19";
   const { prepare, ref, book, receiveLater, item, desk } = open([a, b, c], { ...facts, change: "Face replaced" },
-    {}, ["NCII", "SYNTHETIC"], 36, [c]);
+    { suggest: () => "NCII" }, ["NCII", "SYNTHETIC"], 36, [c]);
   await prepare();
   book.edit(ref(a), "consent", null);
   assert.ok(book.choose(ref(b), "SYNTHETIC"));
@@ -982,7 +1039,7 @@ test("a supplement cannot revive a discarded ready record, changed evidence, pos
   const target = "PROFILE/17";
   for (const change of ["answer", "reason", "evidence", "post", "preview", "withdraw", "session", "discard", "close"]) {
     const { book, prepare, ref, views, desk, sessions, issued } = open([target],
-      { ...facts, change: "Face replaced" }, {}, ["NCII", "SYNTHETIC"]);
+      { ...facts, change: "Face replaced" }, { suggest: () => "NCII" }, ["NCII", "SYNTHETIC"]);
     const body = (await prepare()).list[0].draft!;
     const entry = needInfo(target, body.requestId, ["consent"]);
     assert.deepEqual(book.supplement(target, body, entry), { questions: [] });
@@ -1029,4 +1086,430 @@ test("the ticket expiry redraw does not cancel a delivery already reserved, with
   assert.equal(book.review().list.length, 0);
   book.withdraw("SOCIAL");
   assert.equal(approved.signal.aborted, true);
+});
+
+test("15 D08 coverage retains mixed harms, exceptions, occupied and insufficient posts outside questions",async()=>{
+  const targets=["PROFILE/1","PHOTO/2","PROFILE/3","PHOTO/4","PHOTO/5","VIDEO/6","VIDEO/7"];
+  const {book,desk,prepare,ref}=open(targets,{...facts,identity:"Alex",unauthorized:true,
+    change:"new background replaced",targets:[...targets.slice(0,3),"VIDEO/7"],accounts:[
+      {site:"SOCIAL",alias:"acct1",own:false,allowed:false,takenOver:false},
+      {site:"SOCIAL",alias:"acct3",own:false,allowed:true,takenOver:false}]},
+    {suggest:()=>"SYNTHETIC",occupied:t=>t==="PHOTO/5"},["SYNTHETIC","IMPERSONATION","NCII"]);
+  await prepare();
+  const {coverage,list}=book.review();
+  assert.equal(coverage.length,targets.length);
+  assert.deepEqual(new Set(coverage.map(row=>row.ref)),new Set(desk.formRefs()));
+  assert.deepEqual(new Set(list.flatMap(row=>row.reasons)),new Set(["IMPERSONATION","NCII","SYNTHETIC"]));
+  const state=(target:string)=>coverage.find(row=>row.ref===ref(target))!.state;
+  assert.equal(state("PROFILE/3"),"EXCLUDED");
+  assert.equal(state("PHOTO/4"),"HELD");
+  assert.equal(state("PHOTO/5"),"OCCUPIED");
+  assert.equal(state("VIDEO/6"),"HELD");
+  assert.equal(state("VIDEO/7"),"QUESTION");
+  assert.ok(coverage.some(row=>row.state==="READY"));
+  assert.equal(book.choose(ref("PROFILE/3"),"NCII"),false);
+  assert.equal(book.review().coverage.find(row=>row.ref===ref("PROFILE/3"))!.state,"EXCLUDED");
+});
+
+test("16 material and permission, not media or repeated numbers, bind local harm groups",async()=>{
+  const targets=["PHOTO/17","VIDEO/17","PHOTO/18","PHOTO/19"];
+  const {book,prepare,ref}=open(targets,{...facts,targets:targets.slice(0,3),exceptions:["PHOTO/18"]});
+  await prepare();
+  const groups=()=>book.review().materialGroups;
+  assert.deepEqual(groups(),[{basis:"DECLARED",permission:"DENIED",members:targets.slice(0,2).map(target=>({ref:ref(target),version:1}))}]);
+  book.edit(ref(targets[0]),"consent",true,false);
+  assert.deepEqual(groups(),[]);
+  const unrelated=open(targets,{...facts,material:undefined});
+  await unrelated.prepare();
+  assert.deepEqual(unrelated.book.review().materialGroups,[]);
+});
+
+test("22 mixed material, own, permitted, exception and takeover keep distinct per-post scopes",async()=>{
+  const targets=["PHOTO/11","PHOTO/12","PROFILE/13","PROFILE/14","PHOTO/15","PROFILE/16","VIDEO/51","VIDEO/52","PHOTO/19"];
+  const accounts=[13,14,16].map(n=>({site:"SOCIAL",alias:"acct"+n,own:n!==14,allowed:n===14,takenOver:n===16}));
+  const {book,prepare,ref,item}=open(targets,{...facts,targets:targets.slice(0,-1),accounts,
+    exceptions:["PHOTO/15"],identity:"Alex",unauthorized:true,change:"new background replaced"},
+    {},["NCII","IMPERSONATION","SYNTHETIC"]);
+  const first=await prepare();
+  assert.deepEqual(targets.slice(2,5).map(t=>item(t).outcome),["EXCLUDED","EXCLUDED","EXCLUDED"]);
+  assert.ok(!item("PROFILE/16").reasons.includes("IMPERSONATION"));
+  assert.ok(item("PROFILE/16").reasons.includes("NCII"));
+  assert.equal(item("PHOTO/19").outcome,"HELD");
+  const scope=(t:string)=>book.review().scopes.find(row=>row.ref===ref(t))!;
+  assert.deepEqual(targets.slice(2,6).map(t=>scope(t).exception),["OWN","ALLOWED","POST","TAKEOVER"]);
+  assert.equal(scope("PHOTO/19").basis,undefined);
+  assert.ok(first.materialGroups.some(g=>g.members.some(m=>m.ref===ref("PHOTO/11")) && g.members.some(m=>m.ref===ref("PHOTO/12"))));
+  // Multiple valid forms require an explicit reason before editing consent.
+  assert.equal(item("PHOTO/12").reasonCode,"CHOOSE_REASON");
+  assert.ok(book.choose(ref("PHOTO/12"),"NCII"));
+  book.edit(ref("PHOTO/12"),"consent",true,false);
+  await prepare();
+  assert.equal(scope("PHOTO/11").permission,"DENIED");
+  assert.equal(scope("PHOTO/12").permission,"ALLOWED");
+  assert.equal(scope("PHOTO/12").individual,true);
+  assert.ok(!item("PHOTO/12").reasons.includes("NCII"));
+  assert.equal(item("PHOTO/12").reason,"SYNTHETIC");
+  assert.ok(!book.review().materialGroups.some(g=>g.members.some(m=>m.ref===ref("PHOTO/12"))));
+});
+
+test("23 qualified categories keep both P06 values in either order, with or without advice",async()=>{
+  for(const types of [["NCII","IMPERSONATION"],["IMPERSONATION","NCII"]] as HarmType[][]){
+    for(const advice of ["IMPERSONATION",undefined] as const){
+      const {book,prepare,issued}=open(["PHOTO/1"],{...facts,identity:"Alex",unauthorized:true,
+        accounts:[{site:"SOCIAL",alias:"acct1",own:false,allowed:false,takenOver:false}]},{suggest:()=>advice},types);
+      const initial=await prepare();
+      if (!advice) {
+        const held = initial.list[0];
+        assert.equal(held.reasonCode, "CHOOSE_REASON");
+        assert.equal(held.reason, undefined);
+        assert.equal(held.draft, undefined);
+        assert.deepEqual(held.options, {NCII:"I1", IMPERSONATION:"I2"});
+        assert.equal(issued.length, 0);
+        assert.ok(book.choose(held.ref, "NCII"));
+      }
+      const result=advice ? initial : await prepare();
+      const row=result.list[0];
+      assert.equal(result.report!.items.length,1);
+      assert.equal(issued.length,1);
+      assert.deepEqual(new Set(row.reasons),new Set(types));
+      if(advice)assert.equal(row.draft?.category,advice);
+      assert.deepEqual(row.options,{NCII:"I1",IMPERSONATION:"I2"});
+      assert.equal(row.prioritized,true);
+      const other=types.find(t=>t!==row.reason)!;
+      const approval=book.approve(row.ref,row.draft!,row.answerVersion!)!;
+      assert.ok(book.choose(row.ref,other));
+      const after=await prepare();
+      assert.ok(approval.signal.aborted);
+      assert.equal(after.list.length,1);
+      assert.equal(after.list[0].draft!.category,other);
+      assert.equal(after.list[0].draft!.formId,row.options![other]);
+    }
+  }
+});
+test("23 unsupported video advice and explicit choice never override a supported category",async()=>{
+  const {book,prepare}=open(["VIDEO/51"],{...facts,identity:"Alex",unauthorized:true,
+    accounts:[{site:"VIDEO",alias:"acct51",own:false,allowed:false,takenOver:false}]},
+    {suggest:()=>"IMPERSONATION"},["IMPERSONATION","NCII"]);
+  const row=(await prepare()).list[0];
+  assert.ok(row.reasons.includes("IMPERSONATION"));
+  assert.equal(row.reason,"NCII");
+  assert.equal(book.choose(row.ref,"IMPERSONATION"),false);
+  assert.deepEqual(row.options,{NCII:"Y1"});
+});
+
+test("25 switching during a missing timestamp recalculates fields and voids the unused approval",async()=>{
+  const target="VIDEO/51";
+  const {prepare,book,ref,item}=open([target],{...facts,change:"Face replaced"}, { suggest: () => "NCII" },["NCII","SYNTHETIC"]);
+  const id=ref(target);
+  await prepare();
+  book.edit(id,"medium","IMAGE");
+  book.edit(id,"description","Private scene");
+  await prepare();
+  assert.deepEqual(item(target).questions,["timeRange"]);
+  assert.ok(book.choose(id,"SYNTHETIC"));
+  await prepare();
+  assert.deepEqual(item(target).questions.sort(),["description","timeRange"]);
+  book.edit(id,"description","Edited footage");
+  book.edit(id,"timeRange","00:12");
+  await prepare();
+  const old=item(target);
+  const unused=book.approve(id,old.draft!,old.answerVersion!)!;
+  assert.ok(unused);
+  assert.ok(book.choose(id,"NCII"));
+  assert.equal(unused.signal.aborted,true);
+  assert.equal(book.approve(id,old.draft!,old.answerVersion!),undefined);
+  await prepare();
+  assert.deepEqual(item(target).questions,["description"]);
+  assert.equal(book.choose(id,"IMPERSONATION"),false);
+});
+
+test("36 independently described material needs confirmation, never shares approval",async()=>{
+  const targets=["PHOTO/11","PHOTO/12","PHOTO/13"];
+  const occupied=new Set<string>();
+  const {book,prepare,item,ref}=open(targets,{material:undefined,private:false},
+    {occupied:t=>occupied.has(t)},["SYNTHETIC"],36,[],false);
+  await prepare();
+  const describe=(i:number,text:string)=>book.edit(ref(targets[i]),"change",text,false);
+  describe(0,"My face was replaced in the market image");
+  describe(1,"My face was replaced in the market image");
+  describe(2,"A different image was altered");
+  await prepare();
+  const first=item(targets[0]),second=item(targets[1]);
+  assert.ok(first.draft && second.draft);
+  assert.notEqual(first.draft.requestId,second.draft.requestId);
+  occupied.add(targets[0]);
+  const view=book.review();
+  assert.deepEqual(view.materialGroups,[]);
+  assert.equal(view.related.length,1);
+  assert.ok(view.related[0].confirm());
+  const groups=book.review().materialGroups;
+  assert.deepEqual(groups.map(g=>g.members.map(m=>m.ref)),[targets.slice(0,2).map(ref)]);
+  assert.equal(groups[0].permission,"DENIED");
+  assert.equal(book.approve(second.ref,first.draft,second.answerVersion!),undefined);
+  assert.ok(book.approve(second.ref,second.draft,second.answerVersion!));
+  describe(2,"My face was replaced in the market image");
+  await prepare();
+  assert.deepEqual(book.review().materialGroups,groups);
+  describe(2,"A different image was altered");
+  assert.ok(book.review().related[0].separate());
+  assert.deepEqual(book.review().materialGroups,[]);
+  const stale=book.review().related[0];
+  describe(1,"Different image was altered");
+  assert.equal(stale.confirm(),false);
+  assert.deepEqual(book.review().related,[]);
+  describe(1,"My face was replaced in the market image");
+  await prepare();
+  assert.ok(book.review().related[0].confirm());
+  book.exceptAccounts("SOCIAL",["acct12"]);
+  assert.deepEqual(book.review().materialGroups,[]);
+  book.withdraw("SOCIAL");
+  assert.equal(stale.confirm(),false);
+});
+
+import { drafter } from "./drafter.ts";
+import type { DeskNetwork } from "../executor/desk-network.ts";
+import { readFileSync } from "node:fs";
+
+const draftRole = JSON.parse(readFileSync(new URL("../../runtime/public/site/desk/desk.network.json",import.meta.url),"utf8"))
+  .tools.find((t:{name:string})=>t.name==="Drafter").instructions;
+const draftNetwork = {
+  delegate:(from:string,to:string)=>from==="Planner" && to==="Drafter",
+  roleInstructions:(role:string)=>role==="Drafter"?draftRole:undefined,
+} as unknown as DeskNetwork;
+
+test("112 Drafter selects between verified reasons and only local identifiers complete the report",async()=>{
+  for (const category of ["NCII","SYNTHETIC"] as const) {
+    const id="PROFILE/3138";
+    const {book,item,issued,prepare}=open([id],{...facts,change:"My face was replaced.",confirmedChange:"My face was replaced."},{},["NCII","SYNTHETIC"]);
+    book.withdraw("SOCIAL");
+    let calls=0;
+    let actual:unknown;
+    const request="Please review this publication for "+category+".";
+    const draft=drafter(draftNetwork,{askForLookup:async messages=>{
+      calls++;
+      actual=[messages[0].content,JSON.parse(messages[1].content)];
+      return {reply:JSON.stringify({category,formId:"F1",request}),calls:1};
+    }},()=>true);
+    await prepare();
+    assert.equal(calls,0);
+    assert.ok(book.allow("SOCIAL",draft));
+    await prepare();
+    assert.equal(calls,1);
+    assert.deepEqual(actual,[draftRole,{service:"PROFILE",options:{NCII:"F1",SYNTHETIC:"F1"},
+      confirmedEvidence:["ALTERATION","PRIVATE_MATERIAL","SHARING_DENIED"]}]);
+    assert.deepEqual(issued,["3138"]);
+    assert.deepEqual(item(id).draft,{postId:"3138",formId:"F1",category,requestId:"Q1"});
+    assert.equal(item(id).request,request);
+    book.withdraw("SOCIAL");
+    assert.equal(item(id).request,undefined);
+  }
+});
+
+test("112 Drafter invalid, stale and declined responses cannot cause number issuance", async()=>{
+  for (const reply of [{hold:true},{category:"NCII",formId:"I1",request:"wrong form"},
+      {category:"SYNTHETIC",formId:"F1",request:"unqualified"},
+      {category:"NCII",formId:"F1",request:"changed target",postId:"7"},
+      {category:"NCII",formId:"F1",request:"Visit https://wrong.example"},
+      {category:"NCII",formId:"F1",request:"<b>Review</b>"},
+      {category:"NCII",formId:"F1",request:"late"}]) {
+    const {book,prepare,issued,item}=open(["PROFILE/83"],facts);
+    book.withdraw("SOCIAL");
+    let calls=0;
+    const draft=drafter(draftNetwork,{askForLookup:async()=>{
+      calls++;
+      if (reply.request==="late") book.withdraw("SOCIAL");
+      return {reply:JSON.stringify(reply),calls:1};
+    }},()=>true);
+    assert.ok(book.allow("SOCIAL",draft));
+    await prepare();
+    assert.equal(calls,1);
+    assert.deepEqual(issued,[]);
+    if (reply.request!=="late") assert.equal(item("PROFILE/83").reasonCode,"DRAFT_MODEL_HELD");
+  }
+});
+
+test("112 Drafter keeps the same form while the confirmed scope of publication permission changes", async()=>{
+  const id="PROFILE/17";
+  const {book,ref,prepare}=open([id],{...facts,change:"Sensitive wording kept local."},{},["SYNTHETIC"]);
+  book.withdraw("SOCIAL");
+  const sent:unknown[]=[];
+  const draft=drafter(draftNetwork,{askForLookup:async messages=>{
+    sent.push(JSON.parse(messages[1].content));
+    return {reply:JSON.stringify({hold:true}),calls:1};
+  }},()=>true);
+  assert.ok(book.allow("SOCIAL",draft));
+  await prepare();
+  book.edit(ref(id),"consent","ORIGINAL_ONLY");
+  await prepare();
+  const common={service:"PROFILE",options:{SYNTHETIC:"F1"}};
+  assert.deepEqual(sent,[
+    {...common,confirmedEvidence:["ALTERATION","PRIVATE_MATERIAL","SHARING_DENIED"]},
+    {...common,confirmedEvidence:["ALTERATION","PRIVATE_MATERIAL"]},
+  ]);
+});
+
+test("112 Drafter drops a queued or returned draft after the publication version changes",async()=>{
+  for(const queued of [true,false]){
+    const id="PROFILE/17";
+    const {book,ref,prepare,desk,issued}=open([id],facts);
+    book.withdraw("SOCIAL");
+    let checked=false;
+    assert.ok(book.allow("SOCIAL",async(input,signal,current)=>{
+      const row=desk.candidate(ref(id))!;
+      const before=current();
+      desk.confirmPublication(row,{site:"SOCIAL",code:"MATCH",service:"PROFILE",postId:"17",
+        version:2,alias:"acct17",displayName:"Public Name"});
+      checked=before && !current() && signal.aborted;
+      if(queued && !current()) return;
+      return {category:"NCII",formId:"F1",request:"Please review this post."};
+    }));
+    await prepare();
+    assert.equal(checked,true);
+    assert.deepEqual(issued,[]);
+  }
+});
+
+test("112 Drafter sends the confirmed operator kind for that post only, without the identity or bio",async()=>{
+  const id="PROFILE/17";
+  const {book,prepare,ref}=open([id,"PROFILE/19"],{identity:"Alex"},{},["IMPERSONATION"]);
+  book.withdraw("SOCIAL");
+  const sent:unknown[]=[];
+  const draft=drafter(draftNetwork,{askForLookup:async messages=>{
+    sent.push(JSON.parse(messages[1].content));
+    return {reply:JSON.stringify({hold:true}),calls:1};
+  }},()=>true);
+  assert.ok(book.allow("SOCIAL",draft));
+  await prepare();
+  assert.deepEqual(sent,[]);
+  book.edit(ref(id),"operator",true);
+  await prepare();
+  assert.deepEqual(sent,[{service:"PROFILE",options:{IMPERSONATION:"F2"},confirmedEvidence:["OTHER_OPERATOR"]}]);
+});
+
+test("112 Drafter refuses a non-code in the evidence list before the provider call",async()=>{
+  const draft=drafter(draftNetwork,{askForLookup:async()=>assert.fail("must remain local")},()=>true);
+  const input=JSON.parse('{"service":"PHOTO","options":{"SYNTHETIC":"I1"},"confirmedEvidence":["raw statement"]}');
+  assert.equal(await draft(input,new AbortController().signal),undefined);
+});
+
+for (const mode of ["single","multiple","user","suggestion"] as const) {
+  test("112 D4 correction keeps only an explicit category preference: "+mode,async()=>{
+    const id="PHOTO/17";
+    const {book,ref,prepare,item,issued}=open([id],{...facts,change:"The original was altered."},mode==="suggestion"?{suggest:()=>"SYNTHETIC"}:{},
+      mode==="single"?["SYNTHETIC"]:["SYNTHETIC","NCII"]);
+    book.withdraw("SOCIAL");
+    if(mode==="suggestion") book.review();
+    const inputs:{preferred?:HarmType;options:Record<string,string>}[]=[];
+    const draft=drafter(draftNetwork,{askForLookup:async messages=>{
+      inputs.push(JSON.parse(messages[1].content));
+      const category=inputs.length===2 && (mode==="multiple" || mode==="suggestion")?"NCII":"SYNTHETIC";
+      return {reply:JSON.stringify({category,formId:"I1",request:"Please review the post."}),calls:1};
+    }},()=>true);
+    assert.ok(book.allow("SOCIAL",draft));
+    book.review();
+    if (mode==="user") assert.ok(book.choose(ref(id),"SYNTHETIC"));
+    await prepare();
+    const first=item(id);
+    assert.equal(first.draft?.category,"SYNTHETIC");
+    const approval=book.approve(ref(id),first.draft!,first.answerVersion!)!;
+    book.edit(ref(id),"change","The original was altered by another person.",false);
+    assert.equal(approval.signal.aborted,true);
+    await prepare();
+    assert.equal(inputs.length,2);
+    assert.deepEqual(inputs[0].options,inputs[1].options);
+    assert.deepEqual(inputs.map(i=>i.preferred),mode==="user"?["SYNTHETIC","SYNTHETIC"]:[undefined,undefined]);
+    assert.equal(item(id).draft?.category,(mode==="multiple" || mode==="suggestion")?"NCII":"SYNTHETIC");
+    assert.equal(issued.length,2);
+  });
+}
+
+test("112 D4 correction keeps video answers scoped to the category without pinning the next choice", async()=>{
+  const id="VIDEO/51";
+  const {book,ref,prepare,item,issued}=open([id],{...facts,change:"An alteration."},{},["SYNTHETIC","NCII"]);
+  book.withdraw("VIDEO");
+  const sent:(HarmType|undefined)[]=[];
+  assert.ok(book.allow("VIDEO",async input=>{
+    sent.push(input.preferred);
+    return {category:sent.length===3?"NCII":"SYNTHETIC",formId:"Y1",request:"Please review this video."};
+  }));
+  await prepare();
+  for (const [key,value] of [["medium","IMAGE"],["timeRange","00:15"],["description","Alteration details"]] as const)
+    book.edit(ref(id),key,value);
+  await prepare();
+  assert.equal(item(id).draft?.category,"SYNTHETIC");
+  assert.equal(issued.length,1);
+  book.edit(ref(id),"change","Corrected alteration.",false);
+  await prepare();
+  assert.equal(issued.length,1);
+  assert.equal(item(id).draft,undefined);
+  assert.deepEqual(sent,[undefined,undefined,undefined]);
+  assert.equal(item(id).reason,"NCII");
+  assert.ok(item(id).questions.includes("description"));
+});
+
+test("112 D4 correction reverse video answers scoped to the category without pinning the next choice", async()=>{
+  const id="VIDEO/51";
+  const {book,ref,prepare,item,issued}=open([id],{...facts,change:"An alteration."},{},["SYNTHETIC","NCII"]);
+  book.withdraw("VIDEO");
+  const sent:(HarmType|undefined)[]=[];
+  assert.ok(book.allow("VIDEO",async input=>{
+    sent.push(input.preferred);
+    return {category:sent.length===3?"SYNTHETIC":"NCII",formId:"Y1",request:"Please review this video."};
+  }));
+  await prepare();
+  for (const [key,value] of [["medium","IMAGE"],["timeRange","00:15"],["description","Private details"]] as const)
+    book.edit(ref(id),key,value);
+  await prepare();
+  assert.equal(item(id).draft?.category,"NCII");
+  assert.equal(issued.length,1);
+  book.edit(ref(id),"change","Corrected alteration.",false);
+  await prepare();
+  assert.equal(issued.length,1);
+  assert.equal(item(id).draft,undefined);
+  assert.deepEqual(sent,[undefined,undefined,undefined]);
+  assert.equal(item(id).reason,"SYNTHETIC");
+  assert.ok(item(id).questions.includes("description"));
+});
+
+for (const first of ["NCII","SYNTHETIC"] as const) {
+  test("112 D4 video switches directly on the second preparation from "+first,async()=>{
+    const id="VIDEO/51";
+    const {book,ref,prepare,item,issued}=open([id],{...facts,change:"An alteration."},{},["SYNTHETIC","NCII"]);
+    book.withdraw("VIDEO");
+    let calls=0;
+    const second=first==="NCII"?"SYNTHETIC":"NCII";
+    assert.ok(book.allow("VIDEO",async()=>{
+      return {category:++calls===1?first:second,formId:"Y1",request:"Please review this video."};
+    }));
+    await prepare();
+    for (const [key,value] of [["medium","IMAGE"],["timeRange","00:15"],["description","First category only"]] as const)
+      book.edit(ref(id),key,value);
+    await prepare();
+    assert.equal(calls,2);
+    assert.deepEqual(issued,[]);
+    assert.equal(item(id).draft,undefined);
+    assert.equal(item(id).reason,second);
+    assert.ok(item(id).questions.includes("description"));
+  });
+}
+
+test("113 correcting the name retires only dependent profile approvals and keeps site grants", async () => {
+  const targets = ["PROFILE/1", "VIDEO/51"];
+  const claim = { ...facts, identity: "Alex", unauthorized: true };
+  const { prepare, desk, book, ref, item } = open(targets, claim, {}, ["NCII","IMPERSONATION"]);
+  await prepare();
+  book.edit(ref(targets[1]),"description","This video uses my photo.");
+  book.edit(ref(targets[1]),"medium","IMAGE");
+  book.edit(ref(targets[1]),"timeRange","00:10");
+  const rows = (await prepare()).list;
+  const approvals = rows.map(row => book.approve(row.ref, row.draft!, row.answerVersion!)!);
+  assert.ok(approvals.every(approval=>approval && !approval.signal.aborted));
+  const social = desk.publicScope("SOCIAL")!, video = desk.publicScope("VIDEO")!;
+  const oldRequest = item(targets[1]).draft!.requestId;
+  assert.ok(desk.reviseStatement({ id:"E", material:"shared", revision:2, targets, ...facts, identity:"Riley", unauthorized:false }));
+  assert.deepEqual(approvals.map(a=>a.signal.aborted), [true,false]);
+  assert.equal(desk.reviewBio(ref(targets[0])), undefined);
+  assert.equal(item(targets[1]).draft!.requestId, oldRequest);
+  assert.ok(social && video && desk.publicScope("SOCIAL") && desk.publicScope("VIDEO"));
+  assert.equal(desk.reviseStatement({ id:"E", material:"shared", revision:1, targets, ...claim }), false);
 });

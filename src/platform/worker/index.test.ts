@@ -493,8 +493,9 @@ test('viewer consent yields separate, durable, credential-free grants bound to t
   assert.deepEqual(Object.keys(permit).sort(), ['expiresAt', 'view'])
   const { view, expiresAt } = permit
   assert.ok(/^view_[\w-]{43}$/.test(view))
-  assert.ok(expiresAt > now && expiresAt <= now + 300_000)
-  const { scope } = await compare.json()
+  assert.equal(expiresAt, Math.floor((now + 3_600_000) / 1000) * 1000)
+  const { scope, expiresAt: photoUntil } = await compare.json()
+  assert.equal(photoUntil, Math.floor((now + 300_000) / 1000) * 1000)
   const { sql } = databases.get(calls[0])!
   const saved = String(sql.prepare('SELECT data FROM space').get()!.data)
   assert.ok(!saved.includes(view) && !saved.includes(scope))
@@ -516,6 +517,8 @@ test('viewer consent yields separate, durable, credential-free grants bound to t
   assert.equal(calls.length, count)
   assert.equal(assets.length, 0)
   objects.clear()
+  now += 300_001
+  assert.equal((await post('/compare/ticket', {}, { origin: desk, 'x-compare-scope': scope })).status, 403)
   const result = await post('/mcp', input, headers)
   assert.equal(result.status, 200)
   assert.equal(result.headers.get('cache-control'), 'no-store')

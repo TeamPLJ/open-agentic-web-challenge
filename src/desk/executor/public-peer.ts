@@ -17,6 +17,16 @@ export function validDemoView(value: DemoView | undefined, site: Site, origin: s
 export type PeerFailure = "ERROR" | "RATE_LIMIT" | "SITE_DENIED" | "WITHDRAWN" | "MODEL_CHANGE" | "PAGE_REJECTED" | LookupFailure;
 export class PeerError extends Error {
   readonly code: PeerFailure;
+  retryAt?: number;
+  static limited(reply: Response) {
+    const error = new PeerError("RATE_LIMIT", "This site has limited requests. Try again later.");
+    const value = reply.headers.get("retry-after")?.trim();
+    if (value) {
+      const until = /^\d+$/.test(value) ? Date.now() + Number(value) * 1000 : Date.parse(value);
+      if (Number.isFinite(new Date(until).getTime())) error.retryAt = until;
+    }
+    return error;
+  }
   constructor(code: PeerFailure, message = "Could not verify this site’s response. Further calls are on hold.") {
     super(message);
     this.code = code;
@@ -240,7 +250,7 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
         onViewRejected?.(site);
         throw new PeerError("WITHDRAWN");
       }
-      if (response.status === 429) throw new PeerError("RATE_LIMIT", "This site has limited requests. Try again later.");
+      if (response.status === 429) throw PeerError.limited(response);
       if (response.status === 403) throw new PeerError("SITE_DENIED", "This site declined the request.");
       const notification = phase === "notifications/initialized";
       if (response.status !== (notification ? 202 : 200)) throw invalid();
@@ -310,7 +320,8 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
 
   async function call(name: string, args: Record<string, unknown>) {
     if (!accepts(name, args)) throw invalid();
-    const result = await rpc("tools/call", { name, arguments: args });
+    const result = await rpc("tools/call", { name, arguments: args,
+      ...(name === "get_post_public" && args.service !== "PROFILE" && { _meta: { "teamplj/publicContext": true } }) });
     const value = result.structuredContent;
     if (!record(value) || result.isError !== (value.code === "LOOKUP_FAILED")) throw invalid();
     return value;

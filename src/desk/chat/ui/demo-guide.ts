@@ -1,63 +1,79 @@
 import { sites, standalone } from "../../../site-config.ts";
 import { element } from "./panel.ts";
 
-/** A local walkthrough. Opening it never switches modes, edits a case, grants access or calls a provider. */
+/** An optional reference. No access to the conversation, case or model. */
 export function installGuide() {
   const guide = element<HTMLDialogElement>("#demo-guide");
-  const links = [
-    sites.SOCIAL.origin + "/PROFILE/17",
-    sites.VIDEO.origin + "/VIDEO/51",
-    sites.VIDEO.origin + "/VIDEO/52",
-  ];
-  const examples = element<HTMLTextAreaElement>("#example-links");
-  const confirmation = element("#copy-result");
-  const manifest = element<HTMLInputElement>("#definition-url");
-  manifest.value = new URL("/agent-manifest.json", location.origin).href;
-  const copy = async (box: HTMLInputElement | HTMLTextAreaElement) => {
-    try {
-      await navigator.clipboard.writeText(box.value);
-      confirmation.textContent = "Copied.";
-    } catch {
-      box.select();
-      confirmation.textContent = "Select Copy to use the highlighted text.";
-    }
-  };
-  element("#copy-links").onclick = () => void copy(examples);
-  element("#copy-network").onclick = () => void copy(manifest);
-  element("#guide-close").onclick = () => guide.close();
-  element("#guide-action").onclick = () => {
-    guide.close();
-    const start = element("#start-intake");
-    if (element("main").dataset.home === "true" && element("#resume-case").hidden) start.click();
-  };
+  const open = element("#show-guide");
+  const message = element<HTMLTextAreaElement>("#guide-message");
+  const result = element("#copy-result");
+  const resources = element<HTMLDetailsElement>("#guide-resources");
+  const kit = element("#reference-kit");
   const feeds = element("#guide-feeds");
-  if (standalone) {
-    element("#guide-connected").hidden = true;
-    element("#guide-offline").hidden = false;
-  } else {
-    for (const site of [sites.SOCIAL, sites.VIDEO]) {
-      const link = document.createElement("a");
-      link.href = site.origin + "/#home";
-      link.rel = "noreferrer noopener";
-      link.target = "_blank";
-      link.textContent = site.site === "SOCIAL" ? "Open Weave" : "Open Frame";
-      feeds.append(link);
+  element("#guide-connected").hidden = standalone;
+  element("#guide-offline").hidden = !standalone;
+  if (!standalone) for (const site of [sites.SOCIAL, sites.VIDEO]) {
+    const link = document.createElement("a");
+    link.href = site.origin + "/#home";
+    link.rel = "noreferrer noopener";
+    link.target = "_blank";
+    link.textContent = site.site === "SOCIAL" ? "Open Weave ↗" : "Open Frame ↗";
+    feeds.append(link);
+  }
+
+  let visit = 0;
+  element("#copy-message").onclick = async () => {
+    const current = visit;
+    try {
+      await navigator.clipboard.writeText(message.value);
+      if (guide.open && current === visit) result.textContent = "Copied.";
+    } catch {
+      if (!guide.open || current !== visit) return;
+      message.focus();
+      message.select();
+      result.textContent = "Copy manually from the selected text.";
     }
+  };
+  for (const link of Array.from(guide.querySelectorAll<HTMLAnchorElement>("a[download]"))) {
+    const status = document.createElement("span");
+    status.setAttribute("role", "status");
+    status.className = "download-status";
+    link.append(status);
+    const image = link.querySelector("img");
+    if (image) image.onerror = () => { status.textContent = "Preview unavailable."; };
+    link.onclick = async event => {
+      event.preventDefault();
+      const current = visit;
+      status.textContent = "";
+      try {
+        const response = await fetch(link.href, {credentials:"omit", redirect:"error", mode:"same-origin", cache:"no-store"});
+        if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "image/jpeg") throw Error();
+        const file = await response.blob();
+        if (!file.size) throw Error();
+        if (!guide.open || current !== visit) return;
+        const save = document.createElement("a");
+        save.href = URL.createObjectURL(file);
+        save.download = link.download;
+        try { save.click(); } finally { setTimeout(() => URL.revokeObjectURL(save.href), 30000); }
+      } catch {
+        if (guide.open && current === visit) status.textContent = "Could not download this file. Please try again.";
+      }
+    };
   }
-  const path = element<HTMLSelectElement>("#guide-path");
-  function update() {
-    const short = path.value === "first";
-    examples.value = short ? links[1] : links.join("\n");
-    examples.rows = short ? 1 : 3;
-    element("#guide-three").hidden = short;
-    element("#guide-one").hidden = !short;
-    confirmation.textContent = "";
-  }
-  path.onchange = update;
-  update();
-  element("#show-guide").onclick = () => {
-    const home = element("main").dataset.home === "true";
-    element("#guide-action").textContent = home && element("#resume-case").hidden ? "New case" : "Close guide";
+  element("#guide-close").onclick = () => guide.close();
+  guide.addEventListener("close", () => {
+    visit++;
+    if (!guide.open && open.checkVisibility()) open.focus({preventScroll:true});
+  });
+  open.onclick = () => {
+    if (open.hidden || guide.open) return;
+    visit++;
+    resources.open = false;
+    result.textContent = "";
+    if (!kit.hidden) for (const image of Array.from(kit.querySelectorAll<HTMLImageElement>("img[data-sample]"))) {
+      if (!image.naturalWidth) image.src = image.dataset.sample!;
+    }
     guide.showModal();
+    guide.scrollTop = 0;
   };
 }

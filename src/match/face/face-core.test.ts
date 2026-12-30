@@ -62,9 +62,9 @@ const live = () => new AbortController().signal;
 test("K02 · SFace 0.53 이상만 후보로 하고 기준과 똑같은 점수도 넘은 것으로 봄", () => {
   for (const [a, s, turned, expected] of [
     [0.31, 0.53, false, "candidate"], [0.32, 0.53, true, "candidate"], [0.32, 0.52, false, "human_review"],
-    [0.31, 0.40, false, "human_review"], [0.30, 0.53, true, "human_review"], [0.30, 0.53, false, "no_match"],
-    [0.3099, 0.40, true, "human_review"], [0.3099, 0.40, false, "no_match"],
-    [0.9, 0.3999, true, "no_match"], [0.1, 0.2, false, "no_match"]] as const)
+    [0.31, 0.40, false, "human_review"], [0.30, 0.53, true, "human_review"], [0.30, 0.53, false, "human_review"],
+    [0.3099, 0.40, true, "human_review"], [0.3099, 0.40, false, "human_review"],
+    [0.9, 0.3999, true, "human_review"], [0.1, 0.2, false, "no_match"]] as const)
     assert.equal(verdictOf(a, s, turned), expected, [a, s, turned].join());
   assert.ok(needsRecheck("no_match", { gap: 0.5 }, 0.25));
   assert.ok(!needsRecheck("no_match", { gap: 0.51 }, 0.25));
@@ -95,7 +95,10 @@ test("K02 → K04 · 데스크 연결을 거친 등록과 대조", async () => {
     [[face(0.4, 0.5)], "HOLD", false],
     [[face(0.1, 0.1), face(0.4, 0.55)], "MATCH", false],
     [[face(0.1, 0.5, side)], "HOLD", false],
-    [[face(0.1, 0.5)], "NO_MATCH", false],
+    [[face(0.1, 0.5)], "HOLD", false],
+    [[face(0.32, 0.3)], "HOLD", false],
+    [[face(0.32, 0.3, side)], "HOLD", false],
+    [[face(0.1, 0.1)], "NO_MATCH", false],
     [[face(0.1, 0.3, side)], "NO_MATCH", true],
     [[], "NO_FACE", false]] as const) {
     scene.faces = [...faces];

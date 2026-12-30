@@ -1,11 +1,113 @@
 import assert from 'node:assert/strict'
 import { chromium } from 'playwright-core'
 import { launch } from './p01.ts'
+import { settings } from './sites.ts'
+
+// Use the connected local build, serving every asset from disk. No provider or site is needed.
+async function checkDeskGuide(browser) {
+  const { DESK, SOCIAL, VIDEO } = settings('local')
+  const context = await browser.newContext({ serviceWorkers: 'block', viewport: { width: 360, height: 800 } })
+  const page = await context.newPage()
+  page.setDefaultTimeout(5000)
+  const unexpected = []
+  let loaded = false
+  let readingStory = false
+  page.on('pageerror', error => unexpected.push(error.message))
+  await context.route('**/*', route => {
+    const url = new URL(route.request().url())
+    const storyAsset = readingStory && /^\/(?:how-it-works\.(?:html|css|mjs)|desk-story-[1-6]\.png|favicon\.ico)$/.test(url.pathname)
+    if ((loaded && !storyAsset) || url.search || url.origin !== DESK.origin || route.request().method() !== 'GET') {
+      unexpected.push(url.pathname)
+      return route.abort()
+    }
+    if (url.pathname === '/favicon.ico') return route.fulfill({ status: 204 })
+    const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1)
+    assert.ok(/^[A-Za-z0-9_./-]+$/.test(name) && !name.includes('..'))
+    return route.fulfill({
+      path: (name.startsWith('ocr/') ? 'dist/' : 'dist/local/desk/') + name,
+      headers: { 'access-control-allow-origin': '*' },
+    })
+  })
+  await context.routeWebSocket('**/*', socket => {
+    unexpected.push('WebSocket')
+    socket.close()
+  })
+  await page.goto(DESK.origin)
+  await page.locator('main:not([inert])').waitFor()
+  loaded = true
+  const guide = page.locator('#demo-guide')
+  const resources = guide.locator('#guide-resources')
+  const state = () => page.evaluate(() => ({
+    home: document.querySelector('main').dataset.home,
+    fields: Array.from(document.querySelectorAll('#intake input, #intake select, #intake textarea, #chat-message'),
+      field => [field.value, field.checked, field.disabled]),
+    replies: document.querySelector('[role="log"]').textContent,
+    keyEmpty: document.querySelector('[data-agent-check="key"]').value === '',
+    history: history.length,
+  }))
+  const home = await state()
+  assert.ok(await page.isHidden('#show-guide'))
+  // The six read-only examples now open separately from the active chat guide.
+  const link = page.locator('.story-link')
+  assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
+  readingStory = true
+  const [story] = await Promise.all([context.waitForEvent('page'), link.click()])
+  await story.waitForLoadState()
+  readingStory = false
+  assert.equal(story.url(), DESK.origin + '/how-it-works.html')
+  assert.ok(await story.evaluate(() => !window.opener && !document.referrer))
+  assert.equal(await story.locator('#story article').count(), 6)
+  assert.equal(await story.locator('form, textarea, input:not([readonly])').count(), 0)
+  for (const [index, button] of (await story.locator('#story button').all()).entries()) {
+    await button.click()
+    const image = story.locator('dialog[open] img')
+    await image.evaluate(img => img.decode())
+    assert.equal(await image.getAttribute('src'), DESK.origin + '/desk-story-' + (index + 1) + '.png')
+    assert.ok(await story.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    await story.keyboard.press('Escape')
+    await story.locator('dialog[open]').waitFor({state:'hidden'})
+    assert.deepEqual(await state(), home)
+  }
+  await story.close()
+  assert.deepEqual(await state(), home)
+
+  await page.click('#start-intake')
+  assert.ok(await page.isHidden('#show-guide'))
+  assert.equal(await page.locator('#private-entry').count(), 0)
+  await page.selectOption('#provider-choice', 'custom')
+  await page.fill('#model-provider', 'https://model.example/v1')
+  await page.fill('#model-name', 'fixture')
+  await page.fill('#model-key', 'fixture-only')
+  await page.check('#provider-consent')
+  await page.click('[data-agent-check="key-save"]')
+  await page.fill('#chat-message', 'Unsent fictional text')
+  const active = await state()
+  assert.ok(active.keyEmpty)
+  for (const close of ['escape', 'button']) {
+    await page.click('#show-guide')
+    assert.equal(await resources.evaluate(el => el.open), false)
+    assert.ok(await guide.locator('#guide-message').evaluate(el => el.readOnly && el.value.length > 0))
+    assert.match(await guide.innerText(), /No report goes to a real platform/)
+    await resources.locator('summary').click()
+    assert.deepEqual(await guide.locator('#guide-feeds a').evaluateAll(links =>
+      links.map(link => [link.href, link.target, link.rel])), [SOCIAL, VIDEO].map(site =>
+        [site.origin + '/#home', '_blank', 'noreferrer noopener']))
+    assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth))
+    assert.deepEqual(await state(), active)
+    if (close === 'escape') await page.keyboard.press('Escape')
+    else await guide.locator('#guide-close').click()
+    await guide.waitFor({state:'hidden'})
+    assert.deepEqual(await state(), active)
+  }
+  assert.deepEqual(unexpected, [])
+  await context.close()
+}
 
 const { apps, stop } = await launch(4551)
 let browser
 try {
   browser = await chromium.launch({ channel: 'chrome', headless: true })
+  await checkDeskGuide(browser)
   for (const { ctx: { site, origin, db } } of apps) {
     const frame = site === 'VIDEO'
     const name = frame ? 'Frame' : 'Weave'

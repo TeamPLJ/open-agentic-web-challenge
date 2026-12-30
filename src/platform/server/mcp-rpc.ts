@@ -75,7 +75,8 @@ export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Con
   if (!tool && !list) return error(id, -32602, 'Unsupported tool or invalid arguments')
   let value: Outcome
   try {
-    if (tool) value = tool(db.rows())
+    if (tool) value = tool(db.rows(params.name === 'get_post_public' &&
+      record(params._meta) && params._meta['teamplj/publicContext'] === true))
     else {
       const page = publicPage(db, source ?? '', params.arguments)
       if (!page) return error(id, pageRejected.code, pageRejected.message)

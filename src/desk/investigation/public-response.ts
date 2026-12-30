@@ -2,7 +2,7 @@ import { isPostId, isSiteService, isVersion } from "../candidates/dedup-candidat
 import { isPlainRecord } from "../eligibility/check-eligibility.ts";
 import type { PublicPlan, PublicPost } from "./investigation.ts";
 
-const fields = new Set(["service", "postId", "version", "alias", "displayName", "bio", "duration"]);
+const fields = new Set(["service", "postId", "version", "alias", "displayName", "bio", "duration", "caption", "tag"]);
 
 function optionalText(value: unknown, max: number) {
   return value === undefined || (typeof value === "string" && value.trim().length > 0 && value.length <= max);
@@ -25,7 +25,11 @@ export function publicResponse(plan: PublicPlan, response: unknown): PublicPost[
   const seen = new Set<string>();
   for (const post of posts) {
     if (!isPlainRecord(post) || Object.keys(post).some(key => !fields.has(key))) return "UNKNOWN";
-    const { service, postId, version, alias, bio, displayName, duration } = post;
+    const { service, postId, version, alias, bio, displayName, duration, caption, tag } = post;
+    const context = "caption" in post || "tag" in post;
+    if (context && (plan.purpose !== "PUBLIC" || service === "PROFILE" ||
+        typeof caption !== "string" || typeof tag !== "string" ||
+        !optionalText(caption,300) || !optionalText(tag,50))) return "UNKNOWN";
     if (typeof service !== "string" || !isSiteService(site, service) || !isPostId(postId) || !isVersion(version) ||
         (alias !== undefined && (typeof alias !== "string" || !/^[A-Za-z0-9_.]{1,30}$/.test(alias))) ||
         !optionalText(bio, 300) || !optionalText(displayName, 64) ||
@@ -37,6 +41,7 @@ export function publicResponse(plan: PublicPlan, response: unknown): PublicPost[
     if (seen.has(key)) return "UNKNOWN";
     seen.add(key);
     accepted.push({ site, service, postId, version, code, public: true, alias,
+      ...(typeof caption === "string" && typeof tag === "string" ? {caption,tag} : {}),
       bio: typeof bio === "string" ? bio : undefined,
       ...(typeof displayName === "string" ? { displayName } : {}),
       ...(typeof duration === "number" ? { duration } : {}) });

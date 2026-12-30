@@ -28,7 +28,7 @@ const connectionPage = () => route() === 'connect'
 const openedForDesk = connectionPage() && !!window.opener
 // The existing watcher signals both success and termination, including timeouts.
 let connectionSettled = false
-const { invalidate: invalidateDrafts, allowed: linked, returnToDesk } =
+const { invalidate: invalidateDrafts, allowed: linked, returnToDesk, keepOpen, returnFailure } =
   watchDrafts(() => waiting ? undefined : state, () => stream?.group, () => {
     connectionSettled = true
     refreshConnection()
@@ -41,7 +41,7 @@ function refreshConnection() {
   else if (openedForDesk && window.opener && !window.opener.closed) phase = 'waiting'
   if (status.dataset.phase === phase) return
   status.dataset.phase = phase
-  status.innerHTML = connectionStatus(state, roles[state.role], phase)
+  status.innerHTML = connectionStatus(state, roles[state.role], phase, keepOpen())
 }
 // Timers may have been paused while the user was in Desk.
 if (openedForDesk) window.addEventListener('focus', refreshConnection)
@@ -375,7 +375,7 @@ function showGuide() {
   if (connectionPage()) {
     return popup('Demo guide', `<div class="dialog-body guide">
       <p>Choose a Viewer account to connect to Desk. Changing accounts disconnects your case.</p>
-      <p>Keep this window open. Return to Desk to review the posts and allow report preparation for ${siteName}.</p>
+      <p>After confirmation, return to your original Desk tab to review posts from ${siteName}.</p>
       <p>Only your approval sends a demo report. A receipt confirms delivery. Check the report status separately for the outcome.</p>
       <button type="button" class="primary" data-act="close">Back to connection</button>
     </div>`)
@@ -752,7 +752,20 @@ document.addEventListener('click', async (event) => {
   if (!b || busy || waiting) return
   const { act, id, op } = b.dataset
   if (act === 'return-desk') {
-    if (!returnToDesk()) refreshConnection()
+    if (!await returnToDesk()) {
+      refreshConnection()
+      const recovery = root.querySelector('.connection-recovery')
+      if (recovery) {
+        recovery.setAttribute('role', 'status')
+        const outcome = returnFailure()
+        const reason = outcome === 'not-closed' ? 'Desk was active but this window stayed open.' :
+          outcome === 'no-focus' ? 'Desk responded but the tab switch was not confirmed.' :
+          'No confirmation came back from Desk.'
+        const action = keepOpen() ? 'Keep this window open and select your original Desk tab.' :
+          'Select your original Desk tab. You can close this connection window manually.'
+        recovery.textContent = reason + ' ' + action
+      }
+    }
     return
   }
   if (act === 'reload') {

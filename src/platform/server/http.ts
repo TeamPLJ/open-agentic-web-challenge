@@ -1,9 +1,25 @@
 import { byteRange } from './range.ts'
+import { fail } from './json.ts'
 import { createReadStream, statSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 export type Req = IncomingMessage
 export type Res = ServerResponse
-export { json, fail, body, protect } from './json.ts'
+export { json, body, protect } from './json.ts'
+export { fail }
+
+// A closed popup cannot relay session loss. Let only the configured Desk
+// distinguish a refused grant from a transport failure, as the worker does.
+export function denyGrant(req: Pick<Req, 'method' | 'headers' | 'url'>, res: Parameters<typeof fail>[0], desk: string) {
+  const { headers, url } = req
+  if (desk && headers.origin === desk && req.method === 'POST' &&
+      (url === '/mcp' || url === '/compare/ticket' || url === '/compare/image') &&
+      headers.cookie === undefined && headers.authorization === undefined) {
+    res.setHeader('Vary', 'Origin')
+    res.setHeader('Access-Control-Allow-Origin', desk)
+  }
+  return fail(res, 403)
+}
+
 export function serve(res: Res, url: URL, type: string, req?: Req) {
   const { size } = statSync(url)
   const range = req?.headers.range

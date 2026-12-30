@@ -38,16 +38,28 @@ try {
   page.setDefaultTimeout(7000);
   const sent = [], errors = [], extra = [];
   let setup = "ready";
+  page.on("dialog", async dialog => {
+    assert.match(dialog.message(), /^Start a new case/);
+    await dialog.accept();
+  });
   let waitForFrame;
   let frameSending;
-  page.on("pageerror", error => errors.push(error.message));
+  page.on("pageerror", error => errors.push(error.stack));
   await page.route("**/*", async route => {
     const request = route.request();
     const url = new URL(request.url());
+    if (url.origin === "https://desk.example" &&
+        ["/agent-manifest.json", "/desk.network.json"].includes(url.pathname)) {
+      assert.equal(request.method(), "GET");
+      const response = await route.fetch({ url: origin + url.pathname });
+      return route.fulfill({ response, headers: {...response.headers(),
+        "access-control-expose-headers": "access-control-allow-origin"} });
+    }
     if (url.origin === origin && url.pathname.endsWith("/ui/main.js")) {
       const response = await route.fetch();
       const text = await response.text();
-      // This is the only change to the actual compiled screen.
+      // Standalone chat never has partners. Mount only D17 with the real
+      // verified DESK graph and a fixture for the chat handoff.
       const inject = `
         const config = localLimits();
         config.limits.remote = ${["both", "rate", "lost", "finish", "unavailable"].includes(setup) ? 16 : 6};
@@ -60,10 +72,15 @@ try {
         for (const site of ["VIDEO", "SOCIAL"]) fixture.set(site, {
           site, tab: "T", account: "A", space: 1, session: "S", expires: Date.now() + 60000,
           origin: "https://" + site.toLowerCase() + ".example" });
-        const investigation = investigationPanel(${setup === "blocked" ? "new Map()" : "fixture"}, {
-          config,
-          choose: async ({ clues, types }) => {
+        const panel = investigationPanel(${setup === "blocked" ? "new Map()" : "fixture"}, {
+          config, register: receive => { globalThis.beginIntake = () => receive("", [], undefined, ["subject"]); },
+          choose: async ({ clues, types, details }) => {
             globalThis.planCalls++;
+            if (details?.length) {
+              const picked = details.at(-1);
+              (globalThis.detailCalls ??= []).push([details.length, picked]);
+              return picked;
+            }
             ${setup === "finish" ? "if (globalThis.planCalls > 1) return { finish: true };" : ""}
             ${setup === "early" ? "return { finish: true };" : ""}
             ${setup === "failure" ? 'throw new Error("private detail");' : ""}
@@ -76,9 +93,11 @@ try {
             return { action: "get_post_public",
             args: ${setup === "swap" ? '{ ...target, postId: "52" }' : "target"} }; },
           openPeer: () => false
-        });`;
+        });
+        const investigation = (session, redraw) => panel(session, redraw, graph);`;
       assert.ok(text.includes("const investigation = investigationPanel(new Map());"));
-      return route.fulfill({ response, body: text.replace("const investigation = investigationPanel(new Map());", inject) });
+      const graph = 'import { loadDeskNetwork } from "../../executor/desk-network.js"; const graph = await loadDeskNetwork("https://desk.example");';
+      return route.fulfill({ response, body: graph+"\n"+text.replace("const investigation = investigationPanel(new Map());", inject) });
     }
     if (url.origin === origin) return route.continue();
     if (!peers.has(url.origin)) {
@@ -118,18 +137,34 @@ try {
   const checks = page.locator("#checks");
   const click = name => page.getByRole("button", { name, exact: true }).click();
   const see = value => page.waitForFunction(s => document.querySelector("#checks").textContent.includes(s), value);
-  async function begin(site = "VIDEO", connect = false) {
-    const before = sent.length;
+  async function startCase() {
     await page.goto(origin);
-    if (connect) {
-      // R04 resets an existing connection on a key change. Clearing an empty field is a no-op.
-      await page.fill("#model-provider", "https://provider.example/v1");
-      await page.fill("#model-name", "fixture");
-      await page.fill("#model-key", "fixture-only");
-      await page.click('[data-agent-check="key-save"]');
-      await page.locator("#model-status").filter({hasText: "Settings saved"}).waitFor();
-    }
-    await click("New case");
+    await page.click("#start-intake");
+    await page.selectOption("#provider-choice", "custom");
+    await page.fill("#model-provider", "https://provider.example/v1");
+    await page.fill("#model-name", "fixture");
+    await page.fill("#model-key", "fixture-only");
+    assert.equal(await page.isChecked("#provider-consent"), false);
+    await page.check("#provider-consent");
+    await page.click('[data-agent-check="key-save"]');
+    await page.locator("#chat-message").waitFor();
+    assert.match(await page.locator("#model-status").textContent(), /Settings saved/);
+    await page.evaluate(() => globalThis.beginIntake());
+  }
+  // The conversation now dispatches this event after the visitor reviews
+  // the scope. An ordinary form submission must never start a lookup.
+  async function review() {
+    const form = page.locator("#intake");
+    const before = sent.length;
+    await form.evaluate(el => el.requestSubmit());
+    assert.equal(await form.isVisible(), true);
+    assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+    assert.equal(sent.length, before);
+    await form.evaluate(el => el.dispatchEvent(new Event("review-investigation")));
+  }
+  async function begin(site = "VIDEO") {
+    const before = sent.length;
+    await startCase();
     const form = page.locator("#intake");
     await form.locator("[name=subject]").selectOption("SELF_ADULT");
     await form.locator("[name=region]").selectOption("US");
@@ -150,7 +185,7 @@ try {
     await allowed.check();
     if (both) await form.locator("[name=SOCIAL]").check();
     assert.equal(sent.length, before);
-    await click("Review investigation");
+    await review();
   }
 
   await begin();
@@ -174,17 +209,22 @@ try {
   await see("site permission withdrawn");
   assert.match(await checks.innerText(), /Public posts checked: 0/);
 
-  await begin("SOCIAL", true);
+  await begin("SOCIAL");
   await see("Used 6 of 6 remote calls");
   assert.ok(sent.slice(7).every(s => s.origin === "https://social.example"));
   assert.equal(sent.length, 13);
   await page.locator("#setup:not([open]) > summary").click();
+  await page.click("#change-provider");
   await page.fill("#model-key", "fixture-replacement");
+  assert.equal(await page.isChecked("#provider-consent"), false);
+  await page.check("#provider-consent");
   await page.click('[data-agent-check="key-save"]');
   await page.locator("#lookup-error").filter({hasText: "Settings changed"}).waitFor();
   assert.equal(await checks.locator("button").count(), 0);
   assert.equal(sent.length, 13);
-  await click("New case");
+  await page.click("#withdraw");
+  await page.click("#end-session");
+  await page.click("#start-intake");
   assert.equal(await checks.innerText(), "");
   setup = "blocked";
   await begin();
@@ -362,8 +402,7 @@ try {
   setup = "list";
   const intake = page.locator("#intake");
   async function startList() {
-    await page.goto(origin);
-    await click("New case");
+    await startCase();
     await intake.locator("[name=subject]").selectOption("SELF_ADULT");
     await intake.locator("[name=region]").selectOption("US");
     await intake.locator("[value=NCII]").check();
@@ -381,7 +420,7 @@ try {
   await intake.locator("[name=addresses]").fill("");
   await intake.locator("[name=VIDEO]").check();
   assert.equal(sent.length, beforeList);
-  await click("Review investigation");
+  await review();
   await see("Locations awaiting review: 6");
   await see("Public posts checked: 0");
   await see("only the location is known");
@@ -393,29 +432,44 @@ try {
   await see("Public posts checked: 0");
   assert.doesNotMatch(await checks.innerText(), /Locations awaiting review/);
   assert.deepEqual(await page.evaluate(() => [sessionStorage.length, localStorage.length]), [0, 0]);
-  await page.goto(origin);
-  await click("New case");
+  await startCase();
   await intake.locator("[name=subject]").selectOption("SELF_ADULT");
   await intake.locator("[name=region]").selectOption("US");
   await intake.locator("[value=IMPERSONATION]").check();
   await intake.locator("[name=intimate]").selectOption("no");
   await intake.locator("[name=VIDEO]").check();
   const beforeIdentity = sent.length;
-  await click("Review investigation");
+  const identityReads = [];
+  const recordRead = req => {
+    if (req.method() !== "POST" || new URL(req.url()).origin !== "https://video.example") return;
+    const params = req.postDataJSON()?.params;
+    if (params?.name === "get_post_public") identityReads.push(params.arguments.postId);
+  };
+  page.on("request", recordRead);
+  await review();
   await see("Known unfinished tasks: 6");
   await see("Public posts checked: 0");
   assert.equal(sent.length, beforeIdentity + 6);
+  assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+  assert.deepEqual(identityReads, []);
   await click("Continue");
   await see("Public posts checked: 2");
   await see("Locations awaiting review: 4");
   assert.equal(sent.length, beforeIdentity + 8);
-  assert.equal(await page.evaluate(() => globalThis.planCalls), 0);
+  page.off("request", recordRead);
+  const [calls, choices] = await page.evaluate(() => [globalThis.planCalls, globalThis.detailCalls]);
+  assert.equal(calls, 2);
+  assert.deepEqual(choices.map(([count, picked]) => [count, picked.site, picked.type]),
+    [[6, "VIDEO", "IMPERSONATION"], [5, "VIDEO", "IMPERSONATION"]]);
+  assert.equal(new Set(choices.map(([, picked]) => picked.candidateRef)).size, 2);
+  assert.equal(identityReads.length, 2);
+  assert.equal(new Set(identityReads).size, 2);
   // A verified empty page is different from zero inspected locations.
   for (const row of frameDb.rows()) assert.ok(frameDb.moderate({ identity: "OPERATOR", epoch: 3 }, row, "PRIVATE"));
   assert.equal(frameDb.rows().length, 0);
   await startList();
   await intake.locator("[name=VIDEO]").check();
-  await click("Review investigation");
+  await review();
   await see("No related posts were found in the public list checked on Frame.");
   await click("Withdraw Frame permission");
   await see("Public posts checked: 0");

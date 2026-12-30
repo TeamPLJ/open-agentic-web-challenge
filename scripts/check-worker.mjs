@@ -77,7 +77,16 @@ async function publicAssets(probe,row,files,notices) {
   const desk = row.site === "DESK";
   const seen = new Set();
   const get = async path => {
-    const response = await probe(path);
+    let response = await probe(path);
+    // Workers Assets canonicalizes the standalone guide to its extensionless URL.
+    if (desk && path === "/how-it-works.html" && response.status === 307) {
+      const location = response.headers.get("location");
+      assert.ok(location);
+      assert.equal(new URL(location,response.url).href,new URL("/how-it-works",response.url).href);
+      await response.body?.cancel();
+      response = await probe("/how-it-works");
+    }
+    if (path === "/how-it-works.html") assert.match(response.headers.get("content-type"),/^text\/html/);
     assert.equal(response.status,200,path);
     const data = Buffer.from(await response.arrayBuffer());
     const entry = files.find(f => f.path === "public" + (path === "/" ? "/index.html" : path));

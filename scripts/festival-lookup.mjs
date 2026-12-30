@@ -1,3 +1,4 @@
+import { connectFixture, panelFixture, openPanel, reviewPanel } from "./fixture-connect.mjs";
 import { observeFlow, settled, ordinaryView } from "./flow-observe.mjs";
 import { localLimits } from "../src/desk/executor/read-ledger.ts";
 import { pageLimit } from "../src/platform/public-page.ts";
@@ -64,7 +65,7 @@ async function checkBudget(browser, sites, expire, constrained) {
       const req=route.request(), url=new URL(req.url());
       if(!origins.includes(url.origin)) { offsite.push(url.origin); return route.abort(); }
       if(url.origin === sites.DESK.origin && url.pathname === "/desk/chat/ui/main.js" && req.method() === "GET") {
-        return route.fulfill({contentType:"application/javascript",body});
+        return route.fulfill({contentType:"application/javascript",body:panelFixture(body,{listOnly:true})});
       }
       if(req.method()==="POST" && url.pathname==="/mcp"){
         const call=req.postDataJSON(), args=call.params?.arguments;
@@ -85,15 +86,15 @@ async function checkBudget(browser, sites, expire, constrained) {
     });
     await observeFlow(page, sites.DESK.origin);
     await page.goto(sites.DESK.origin);
-    await click("New case");
-    await page.click("#private-entry");
+    await connectFixture(page);
+    await openPanel(page);
     await page.selectOption("[name=subject]","SELF_ADULT");
     await page.selectOption("[name=region]","US");
     await page.check("[name=reason][value=NCII]");
     await page.selectOption("[name=intimate]","yes");
     await page.check("#lookup-options [name=SOCIAL]");
     await page.check("[name=copy]");
-    await click("Review investigation");
+    await reviewPanel(page);
     const popup=page.waitForEvent("popup");
     await click("Connect Weave"); await popup;
     await button("Withdraw Weave permission").waitFor();
@@ -177,7 +178,7 @@ async function checkBudget(browser, sites, expire, constrained) {
     const more=page.locator("#checks").getByRole("button",{name:"Continue",exact:true});
     for(let i=0; constrained && i<4 && await more.count(); i++) {
       const previous=stages.at(-1).used;
-      assert.match(await page.innerText("#checks"), /Continue allows up to 2 more remote calls/);
+      assert.match(await page.innerText("#checks"), /Continuing allows up to 2 more remote calls/);
       await more.click();
       await page.waitForFunction(old => globalThis.flowChecks.used > old, previous);
       await inspect();

@@ -54,20 +54,25 @@ test('1053 account exclusion overrides even a concrete allegation, only on the d
   const claim = {...x.claim, change:'My face was pasted onto an advertisement', accounts:[account]}
   assert.equal(accountFacts(claim,'SOCIAL',x.publication.alias), 'AUTHORIZED')
   assert.equal(accountFacts(claim,'VIDEO',x.publication.alias), undefined)
-  assert.deepEqual(checkEvidence({...x, claim}), hold)
-  assert.deepEqual(checkEvidence({...x, claim:{...claim, accounts:[{...account,own:false,allowed:true}]}}),hold)
-  assert.ok('qualified' in checkEvidence({...x, claim:{...claim,accounts:[]}}))
+  const confirmed = {change: claim.change}
+  assert.deepEqual(checkEvidence({...x, claim}, undefined, confirmed), hold)
+  assert.deepEqual(checkEvidence({...x, claim:{...claim, accounts:[{...account,own:false,allowed:true}]}}, undefined, confirmed),hold)
+  const unrestricted = {...x, claim:{...claim,accounts:[]}}
+  assert.deepEqual(checkEvidence(unrestricted),hold)
+  assert.ok('qualified' in checkEvidence(unrestricted, undefined, confirmed))
 })
 
 test('1074 whole-bio claim needs a statement and the correct PHOTO/I2 username', () => {
   const x = evidence('1074')
   assert.equal(x.publication.bio, 'Official account of Riley.')
-  const result = checkEvidence(x)
+  const confirmed = {profile:'official account of [identity].'}
+  assert.deepEqual(checkEvidence(x),hold)
+  const result = checkEvidence(x, undefined, confirmed)
   assert.ok('qualified' in result)
   assert.deepEqual(result.reasons,['IMPERSONATION'])
   for (const bio of ['Fan account of Riley.', 'Official account of Riley. Fan page.', 'Official account of Rileyy.', undefined])
-    assert.deepEqual(checkEvidence({...x,publication:{...x.publication,bio}}), hold)
-  assert.deepEqual(checkEvidence({...x,claim:{...x.claim,unauthorized:false}}), hold)
+    assert.deepEqual(checkEvidence({...x,publication:{...x.publication,bio}}, undefined, confirmed), hold)
+  assert.deepEqual(checkEvidence({...x,claim:{...x.claim,unauthorized:false}}, undefined, confirmed), hold)
   const type = result.reasons[0]
   const plan = solve({subject:'SELF_ADULT',region:'US', site:x.site,service:x.publication.service,type, qualified:true})
   assert.ok('formId' in plan && plan.formId === 'I2')
@@ -83,7 +88,10 @@ for (const [id, identity] of Object.entries({1080:'Riley', 1082:'Jordan', 1083:'
     assert.match(festival.find(x => x.postId === id)!.caption,/sponsored/i)
     const x = evidence(id, identity)
     assert.deepEqual(checkEvidence(x),hold)
-    const qualified = checkEvidence({...x,claim:{...x.claim,change:'My face was pasted onto a sponsored product photo'}})
+    const change = 'My face was pasted onto a sponsored product photo'
+    const edited = {...x,claim:{...x.claim,change}}
+    assert.deepEqual(checkEvidence(edited),hold)
+    const qualified = checkEvidence(edited, undefined, {change})
     assert.ok('qualified' in qualified)
     assert.deepEqual(qualified.reasons,['SYNTHETIC'])
   })
@@ -95,17 +103,19 @@ test('Y1 uses published VIDEO/2005 duration even when a caller supplies an older
   assert.equal(db.find(target), undefined)
   assert.ok(db.publish({identity:'AUTHOR',epoch:1},target))
   const current = publicPost(db.find(target)!)
-  const submit = (timeRange: string) => checkDraft({
+  const change = 'My face was added to an advertisement'
+  const submit = (timeRange: string, confirmation?:string) => checkDraft({
     ...current, verified:true, directOnly:false, type:'SYNTHETIC', formId:'Y1', duration:16,
     fields:required('Y1','SYNTHETIC'), answers:{
       capacity:'SELF', description:'Unauthorized use in a video', position:'VIDEO', medium:'IMAGE',
-      change:'My face was added to an advertisement', timeRange,
+      change, timeRange,
     },
-  }, current)
+  }, current, confirmation)
+  assert.deepEqual(submit('00:08'), {state:'INVALID', write:false, target:'VIDEO/2005', missing:['change']})
   for (const time of ['00:08','00:14']) {
-    assert.deepEqual(submit(time), {postId:'2005',formId:'Y1',category:'SYNTHETIC'})
+    assert.deepEqual(submit(time, change), {postId:'2005',formId:'Y1',category:'SYNTHETIC'})
   }
   for (const time of ['00:15','00:16']) {
-    assert.deepEqual(submit(time), {state:'INVALID', write:false, target:'VIDEO/2005', missing:['timeRange']})
+    assert.deepEqual(submit(time, change), {state:'INVALID', write:false, target:'VIDEO/2005', missing:['timeRange']})
   }
 })

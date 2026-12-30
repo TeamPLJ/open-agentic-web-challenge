@@ -100,6 +100,7 @@ test('P06 Y1 order, no unfounded change, private extras, or ID injection', () =>
     row,
     [row],
     () => 'NEW',
+    '가상 장면의 배경 변경',
   )
   assert.deepEqual(out, { postId: '51', formId: 'Y1', category: 'SYNTHETIC', requestId: 'NEW' })
 })

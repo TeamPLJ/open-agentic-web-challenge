@@ -1,3 +1,4 @@
+import { showAllowance } from "./allowance-controls.ts";
 import { connectionControl } from "./connection-control.ts";
 import type { SiteWindow } from "../../drafting/preview.ts";
 import type { Eligible } from "../../eligibility/check-eligibility.ts";
@@ -28,12 +29,22 @@ const reasons = { NCII: "Intimate images shared without permission", SYNTHETIC: 
 export function referencePanel(root: HTMLElement, eligible: Eligible | undefined, sessions: LoginMap,
     ledger: ReadLedger, resetSignal: () => ResetSignal, peer?: SiteWindow, device?: Device & import("../../write/submission-device.ts").Inputs, summary?: import("./live-case.ts").LiveCase,
     links?: import("../../executor/demo-connections.ts").DemoConnections,
-    searches?: ReadonlyMap<"SOCIAL" | "VIDEO", unknown>) {
-  if (!eligible) return { reset() {}, close() {} };
+    searches?: ReadonlyMap<"SOCIAL" | "VIDEO", unknown>,
+    windowForRequest?: ReturnType<typeof import("./report-window.ts").reportWindow>) {
+  root.dataset.inChat = "";
+  if (!eligible) {
+    const details = node("details");
+    details.append(node("summary", "Optional protection"), node("p",
+      "Fingerprint submission and future protection need a supported reason. Face discovery alone does not establish one. No report is required. Use Manage protection for an existing registration."));
+    root.replaceChildren(details);
+    root.hidden = false;
+    return { reset() {}, refresh() {}, close() { root.hidden = true; root.replaceChildren(); delete root.dataset.inChat; } };
+  }
   const usage = ledger.purposes;
   const flow = referenceFlow(eligible, { changed: () => queueMicrotask(showResults), device, sessions, peer, resetSignal, availableMs: ledger.remainingMs,
     remaining: 12, usage, open: async (login, site, purpose, signal) =>
       peer && referenceChannel(peer, login, site, purpose, signal) });
+  const balance = node("div");
   const history = node("div");
   history.setAttribute("aria-live", "polite");
   const deliveries = new Map<string, ReturnType<typeof referenceDelivery>>();
@@ -41,6 +52,9 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
   let closed = false;
   function showResults() {
     if (closed) return;
+    balance.replaceChildren();
+    showAllowance(balance, "Fingerprint and protection requests", flow.allowance, showResults,
+      () => ledger.allows("SOCIAL") || ledger.allows("VIDEO"));
     history.replaceChildren();
     for (const sent of flow.attempts()) {
       const { requestId, site, account } = sent.attempt;
@@ -64,10 +78,16 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
       }
       const status = delivery.view();
       if (status.entry) summary?.book.observe(sent, { entry: status.entry }, status.failed ? "FAILED" : undefined);
-      line.append(node("strong", names[site] + " · " + sent.body.kind + " · " + requestId), node("p", status.message));
+      const unknown = status.entry?.code === "UNKNOWN_OUTCOME" && !status.busy;
+      const message = unknown && !usage.sites.allows(site) ? "Site requests paused. Do not resend." :
+        unknown && !usage.checks.remaining() ? "No status checks left. Do not resend." : status.message;
+      line.append(node("strong", names[site] + " · " + sent.body.kind + " · " + requestId), node("p", message));
       if (status.protection) line.append(node("p", "Registration " + status.protection.registration +
         " · Open Manage protection to check coverage or cancel this registration."));
-      if (status.canCheck) {
+      if (unknown && usage.sites.allows(site)) {
+        showAllowance(line, "Status checks", usage.checks, showResults, () => usage.sites.allows(site));
+      }
+      if (status.canCheck && usage.sites.allows(site)) {
         const check = button("Check original number", async () => {
           check.disabled = true;
           await delivery.check();
@@ -81,22 +101,37 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
 
   root.hidden = false;
   const requests = node("details");
-  requests.open = !device?.selectSamples || !searches?.size;
+  requests.open = false;
   root.replaceChildren(requests);
-  requests.append(node("summary", "Fingerprint submission and future protection"),
+  requests.append(node("summary", "Optional protection"),
     node("p", "You can apply without finding a post or filing a report. Each request needs its own consent and approval."),
     node("p", "Fictional sites and sample references only. No real report, fingerprint submission or face protection. Choose Manage protection separately to check a registration."));
   if (device?.selectSamples) requests.append(node("p",
-    "Use the U1 demo account and the original sample files. Other accounts and edited copies cannot be registered."));
+    "For registration only, use the U1 demo account and the original sample JPEG files (up to 10 MiB each). Other accounts and edited copies cannot be registered."));
   const logins = node("div");
-  requests.append(logins);
+  requests.append(logins, balance);
+  showResults();
+  const unwatch = usage.onStatusChange(showResults);
+  const unlimit = usage.sites.subscribe(() => queueMicrotask(showResults));
   function connections() {
     if (!links) return;
     logins.replaceChildren();
     for (const site of ["SOCIAL", "VIDEO"] as const) {
-      if (searches?.has(site) || !eligible?.types.some(reason =>
+      if (!eligible?.types.some(reason =>
         supports({ site, reason, purpose: "HASH" }) || supports({ site, reason, purpose: "PROTECT" }))) continue;
-      logins.append(connectionControl(links, site));
+      if (!searches?.has(site)) logins.append(connectionControl(links, site));
+      else if (windowForRequest && !windowForRequest.peer(site)) {
+        const owner = sessions.get(site);
+        if (!owner || !links.demoView(site)) {
+          logins.append(node("p", "Connect " + names[site] + " in the investigation first, then return here."));
+          continue;
+        }
+        const reopen = button("Open " + names[site] + " for optional protection", () => {
+          if (sessions.get(site) === owner) windowForRequest.open(site);
+        });
+        reopen.disabled = windowForRequest.waiting(site);
+        logins.append(node("p", "Sign in again as " + owner.account + " and keep the window open. This does not start a search or registration."), reopen);
+      }
     }
   }
   connections();
@@ -175,12 +210,12 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     cancel.hidden = true;
     const prepare = button("Prepare " + purpose, async () => {
       const choice = choices[select.selectedIndex];
-      if (!choice || !consent.checked) return;
+      if (!choice || !consent.checked || !flow.allowance.remaining() || !ledger.allows(choice.site)) return;
       if (!device) return clear("On hold. A verified processing module is unavailable. Nothing sent.");
       const login = sessions.get(choice.site);
       const target = peer?.(choice.site);
       if (!target || target.closed || !login || login.expires <= Date.now())
-        return clear("Connect to " + names[choice.site] + " and keep its window open. Nothing sent.");
+        { connections(); return clear("Connect to " + names[choice.site] + " and keep its window open. Nothing sent."); }
       if (device.selectSamples && login.account !== "U1")
         return clear("This account cannot register sample files. Reconnect to " + names[choice.site] + " as U1.");
       if (!(ledger.remainingMs() > 0)) return clear("The case time limit was reached. No request sent.");
@@ -226,9 +261,13 @@ export function referencePanel(root: HTMLElement, eligible: Eligible | undefined
     for (const [key, delivery] of deliveries) if (!site || JSON.parse(key)[0] === site) delivery.stop();
     showResults();
   }
-  return { reset, close() {
+  requests.ontoggle = () => { if (requests.open && !closed) { connections(); showResults(); } };
+  return { reset, refresh() { if (!closed) { connections(); showResults(); } }, close() {
     closed = true;
+    delete root.dataset.inChat;
     unsubscribe?.();
+    unwatch();
+    unlimit();
     reset();
     flow.close();
     deliveries.clear();

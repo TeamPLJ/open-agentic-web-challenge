@@ -1,3 +1,3 @@
-import type { Stop } from "../types.ts";
+import type { Stop } from "./contract.ts";
 
 export const STOP = (): Stop => ({ state: "STOP", calls: 0 });

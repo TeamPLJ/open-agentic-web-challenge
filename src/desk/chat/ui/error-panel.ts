@@ -1,3 +1,4 @@
+import type { ModelFailure } from "../../../runtime/router/call-byok-model.ts";
 import { element, type Panel } from "./panel.ts";
 
 export const modelHints = {
@@ -12,15 +13,35 @@ export const modelHints = {
   RESPONSE: "The provider did not return a usable chat completion.",
 };
 
+// Only the specific error shown on the failed chat turn is claimed.
+// Connection tests, lookups, and later failures retain their own notices.
+const explained = new WeakSet<ModelFailure>();
+export function shownInChat(failure: ModelFailure) {
+  return explained.has(failure);
+}
+
+function providerNotice(failure: ModelFailure) {
+  const retry = failure.retryAt && failure.retryAt > Date.now()
+    ? " Try again after " + new Date(failure.retryAt).toLocaleString("en-US") + "." : "";
+  return modelHints[failure.kind] + retry;
+}
+
+export function explainInChat(failure: ModelFailure) {
+  explained.add(failure);
+  return providerNotice(failure);
+}
+
 export const errorPanel: Panel = () => {
   const alert = element('[data-testid="chat-error"]');
   return (view) => {
     const { text: reason = "", code } = view.error ?? {};
     const failure = view.modelFailure;
-    const retry = failure?.retryAt && failure.retryAt > Date.now()
-      ? " Try again after " + new Date(failure.retryAt).toLocaleString() + "." : "";
+    // The failed message owns these recoverable notices and its actions.
+    const inline = view.error?.inChat || view.error?.display === "INTAKE_FAILED" || view.error?.display === "PLANNER_FAILED";
     const hint = reason === "Stopped." ? "I couldn’t complete this step. Check your message and model settings before trying again." : reason;
-    const text = failure ? modelHints[failure.kind] + retry : code ? `${hint} Code: ${code}` : hint;
+    const explainedHere = failure && (view.error?.display === "STOP" || view.error?.display === "SETUP");
+    const text = failure && !shownInChat(failure) ? providerNotice(failure) :
+      code ? `${hint} Code: ${code}` : inline || explainedHere ? "" : hint;
     if (alert.textContent !== text) alert.textContent = text;
   };
 };

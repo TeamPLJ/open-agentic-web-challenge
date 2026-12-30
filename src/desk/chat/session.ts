@@ -1,3 +1,4 @@
+import { consultationLedger } from "./session/consultation.ts";
 import { cancelCalls, clear, emptyView } from "./session/clear.ts";
 import { reset, confirmChange, pendingChange, notePeerChange, saveKey, saveSettings } from "./session/model.ts";
 import { send } from "./session/send.ts";
@@ -11,6 +12,7 @@ import type { ChatDependencies, ChatSession, ChatStore } from "./types.ts";
 export function createChatSession(deps: ChatDependencies): ChatSession & { retire(): void; rejectKey(): void } {
   const store: ChatStore = {
     deps,
+    consultations: consultationLedger(),
     epoch: 0,
     saves: 0,
     saving: false,
@@ -22,6 +24,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession & { retir
     view: emptyView(),
   };
   return {
+    consultationUsage: () => store.consultations.report(),
     rejectKey() {
       // Drop a rejected credential without discarding the draft message. Saving
       // a replacement still retires the previous grants and requires consent.
@@ -41,7 +44,10 @@ export function createChatSession(deps: ChatDependencies): ChatSession & { retir
       delete store.provider;
       reset(store);
     },
-    send: (message, suggest) => send(store, message, suggest),
+    send: (message, suggest, procedure, accepted) => send(store, message, suggest, procedure, accepted),
+    reviewRequest: () => store.reviewRequest,
+    publicGoals: () => (store.topics ?? []).filter(t =>
+      t === "IMPERSONATION" || t === "SYNTHETIC" || t === "INTIMATE"),
     async askForLookup(messages, signal) {
       if (signal.aborted) return { state: "STOP", calls: 0 };
       if (store.saving || (store.route?.route !== "BYOK" && store.route?.route !== "LOCAL")) return { state: "SETUP", calls: 0 };

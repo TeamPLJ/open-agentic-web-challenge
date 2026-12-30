@@ -147,7 +147,7 @@ test("a space supports 300 issue and image pairs per hour, including across rene
   auth.restore(snapshot);
   now += 3_599_999;
   const renewed = auth.authorize(visitor())!;
-  assert.equal((await auth.request("ticket", renewed.scope, request)).status, 429);
+  assert.deepEqual(await auth.request("ticket", renewed.scope, request), {status:429, retryAfter:1});
   now++;
   assert.equal((await auth.request("ticket", renewed.scope, request)).status, 200);
 });

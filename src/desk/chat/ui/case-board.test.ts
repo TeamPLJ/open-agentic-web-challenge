@@ -132,3 +132,39 @@ test("site activity lists known tools only, with no provider strings or argument
   assert.deepEqual(result.tools, ["lookup_profile", "get_post_public"]);
   assert.doesNotMatch(JSON.stringify(result), /private/);
 });
+
+test("18 separate incomplete work from personal questions and deferred facts",()=>{
+  for (const [pending,status,action] of [["DETAIL","checking",/details/i],["COMPARE","held",/recheck/i],
+    ["FACT","waiting",/confirm/i],["DEFERRED","held",/resume/i]] as const) {
+    const row=draftCard({...waiting,pending,outcome:"HELD",reasonCode:"INSUFFICIENT_EVIDENCE"});
+    assert.equal(row.status,status);
+    assert.match(row.reason,action);
+  }
+});
+
+test("35 distinguish missing details, human review, quality hold and processing error", () => {
+  for(const [pending,reason] of [["DETAIL",/details unverified/],["HUMAN",/human review/],
+    ["QUALITY",/quality/],["ERROR",/failed/],["COMPARE",/incomplete/]] as const){
+    const card=draftCard({...waiting,pending});
+    assert.match(card.reason,reason);
+    assert.ok(["held","checking"].includes(card.status));
+  }
+});
+
+test("35 board projection preserves error over a simultaneous face hold in either order",async()=>{
+  const {comparisonStatus}=await import("./draft-panel.ts");
+  const candidateRef="A";
+  const completed=[{candidateRef,result:"NO_FACE"}];
+  const error={candidateRef,reason:"ERROR",kind:"COPY"};
+  const human={candidateRef,reason:"HOLD",review:"HUMAN",kind:"FACE_PAST"} as const;
+  const quality={...human,review:"QUALITY"} as const;
+  assert.equal(comparisonStatus(completed,[]).get("A"),"NEGATIVE");
+  assert.equal(comparisonStatus([...completed,{candidateRef,result:"MATCH"}],[]).get("A"),undefined);
+  assert.equal(comparisonStatus([{...completed[0],finding:{recheck:true}}],[]).get("A"),undefined);
+  for(const [items,status,reason] of [[[error],"ERROR",/failed/],[[human],"HUMAN",/human review/],
+    [[quality],"QUALITY",/quality/],[[error,human],"ERROR",/failed/],[[human,error],"ERROR",/failed/]] as const){
+    const pending=comparisonStatus(completed,items).get("A");
+    assert.equal(pending,status);
+    assert.match(draftCard({...waiting,pending}).reason,reason);
+  }
+});

@@ -1,8 +1,12 @@
-import { describesChange } from "../../../change-description.ts";
-import { paintDrafts, paintAttempts, type BoardAttempt } from "./case-board.ts";
+import { decidingWithdrawal } from "../../decision.ts";
+import { changeField, changeHint, unconfirmed } from "./change-help.ts";
+import { showAllowance } from "./allowance-controls.ts";
+import { materialOptions } from "../material-review.ts";
+import { draftText, postQuestions, reviewQueue, type ReviewItem } from "./scoped-answers.ts";
+import { draftCard, confirmedAttempt, paintDrafts, paintAttempts, type BoardAttempt } from "./case-board.ts";
 import type { caseProgress } from "./case-progress.ts";
 import { verifiedLogin, type LiveCase } from "./live-case.ts";
-import { draftBook, type Ports } from "../../drafting/book.ts";
+import { draftBook, type Display, type Ports } from "../../drafting/book.ts";
 import type { Field } from "../../drafting/facts.ts";
 import { readPreview, type SiteWindow } from "../../drafting/preview.ts";
 import type { Desk } from "../../executor/bound-read.ts";
@@ -18,7 +22,20 @@ import { originalReport } from "../../card/report-delivery.ts";
 import { report } from "../../../platform/draft/index.ts";
 import { element } from "./panel.ts";
 
+// A completed decision belongs to the pending posts. Keep the full evidence
+// snapshot separately to reject stale in-flight calls, even on a receipt.
+export function reviewDecision(rows:readonly (readonly (readonly unknown[])[])[], pending:ReadonlySet<string>,
+  facts:readonly {ref:string}[], getGoal:()=>unknown) {
+  const evidence=[rows.map(group=>group.filter(([ref])=>typeof ref==="string" && pending.has(ref))),
+    facts.map(({ref,...fact})=>fact)];
+  // A confirmed refocus commits to the session before this form redraws.
+  // Read its goal at dispatch and again when checking a pending answer.
+  return ()=>JSON.stringify([evidence,getGoal()]);
+}
+
 export type DraftRuntime = {
+  draft?:import("../../drafting/drafter.ts").Drafter;
+  reviewRequest?: import("../types.ts").ChatSession["reviewRequest"];
   siteWindow: SiteWindow;
   issue?: Ports["issue"];
   reportLimit?: number;
@@ -26,15 +43,17 @@ export type DraftRuntime = {
 };
 const names = { SOCIAL: "Weave", VIDEO: "Frame" };
 const prompts: Record<Field, string> = {
+  operator: "Is this account run by someone else posing as you without your permission?",
   private: "Is this private intimate material?",
   ageAtCreation: "Were you an adult when this material was created?",
   consent: "Did you allow this material to be shared publicly in these posts?",
   description: "Briefly describe the harm.",
   medium: "Which part of the video was affected?",
-  change: "What was changed?",
+  change: changeHint,
   timeRange: "When does the scene start in this video? (mm:ss)",
 };
 const labels: Record<Field, string> = {
+  operator: "account operator",
   private: "private material", ageAtCreation: "age at creation", consent: "sharing permission",
   description: "description", change: "alteration", medium: "medium", timeRange: "start time",
 };
@@ -45,6 +64,8 @@ const explain: Record<string, string> = {
   CHECK_EXCEPTIONS: "Your earlier exceptions were cleared. Confirm the current list before preparing reports.",
   EXCEPTION: "Excluded under your account or publication permissions.",
   INSUFFICIENT_EVIDENCE: "There is insufficient evidence for this post.",
+  CHOOSE_REASON: "Choose a category below to prepare one report for this post.",
+  DRAFT_MODEL_HELD: "No draft returned. Recheck this site to retry, or withdraw preparation.",
   DRAFT_NOT_READY: "Preparation on hold. A current post and preview are required.",
   MISSING_FIELDS: "Waiting for the details below.",
   INVALID_FIELDS: "Check the highlighted field below.",
@@ -60,6 +81,32 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   el.textContent = text;
   return el;
 }
+// Render the same immutable snapshot that the approval callback will revalidate.
+// Neither the generated wording nor the surrounding case details are body fields.
+export function reportReview(item: Pick<Display,"site"|"target"|"version"|"account"|"request">,
+    draft: NonNullable<Display["draft"]>, expiresAt:number) {
+  const destination = names[item.site];
+  const head = node("header");
+  head.className = "report-destination";
+  head.append(node("h3","Review your report to " + destination),
+    node("p","Account " + item.account + " · " + item.target + " · v" + item.version + " · " + draft.category),
+    node("p","Review by " + new Date(expiresAt).toLocaleString("en-US",{dateStyle:"medium",timeStyle:"long"}) + "."));
+  const columns = node("div");
+  columns.className = "report-comparison";
+  const review = node("section");
+  review.append(node("h4","For your review"),
+    item.request ? node("blockquote",item.request) : node("p","No AI wording was generated for this report."),
+    node("p","The site does not receive this wording, your photos, statement or private answers. Chat messages go to your AI provider."));
+  const send = node("section");
+  const fields = node("dl");
+  for (const [label,value] of [["Post ID",draft.postId],["Form ID",draft.formId],["Category",draft.category],["Request ID",draft.requestId]]) {
+    fields.append(node("dt",label),node("dd",value));
+  }
+  send.append(node("h4","What " + destination + " will receive"),fields);
+  columns.append(review,send);
+  return {head,columns};
+}
+
 function button(text: string, action: () => void) {
   const b = node("button", text);
   b.type = "button";
@@ -67,31 +114,53 @@ function button(text: string, action: () => void) {
   return b;
 }
 
-function answerControl(field: Field) {
+function answerControl(field: Field, editedPost = false) {
   const choices = field === "ageAtCreation" ? [["ADULT", "Yes"], ["MINOR", "No"]] :
     field === "medium" ? [["IMAGE", "Image"], ["VOICE", "Voice"]] :
-    field === "private" || field === "consent" ? [["yes", "Yes"], ["no", "No"]] : undefined;
+    field === "operator" || field === "private" || field === "consent" ? [["yes", "Yes"], ["no", "No"]] : undefined;
   let control: HTMLSelectElement | HTMLInputElement;
   if (choices) {
     control = node("select");
     control.add(new Option("Unsure / leave unanswered", ""));
     for (const [value, title] of choices) control.add(new Option(title, value));
+    if (field === "consent" && editedPost)
+      control.add(new Option("Only the original. I did not allow publication of this edited version.", "originalOnly"));
   } else {
     control = node("input");
-    control.maxLength = 300;
     control.spellcheck = false;
   }
   control.name = field;
   return control;
 }
 
+// A completed negative is final only if no other check remains for this post.
+// The checks panel counts every check. The board shows one reason per post.
+export function comparisonStatus(
+  performed: readonly {candidateRef:string;result:string;finding?:{recheck:boolean}}[],
+  skipped: readonly {candidateRef:string;reason:string;review?:"HUMAN"|"QUALITY"}[],
+) {
+  const status=new Map<string,"NEGATIVE"|"HUMAN"|"QUALITY"|"ERROR">();
+  for (const c of performed) if (c.result==="NO_MATCH" || c.result==="NO_FACE") status.set(c.candidateRef,"NEGATIVE");
+  for (const c of performed) if (c.result==="MATCH" || c.finding?.recheck) status.delete(c.candidateRef);
+  for (const c of skipped) {
+    const ref=c.candidateRef;
+    if (status.get(ref)==="NEGATIVE") status.delete(ref);
+    if (c.reason==="ERROR") status.set(ref,"ERROR");
+    else if (c.review && status.get(ref)!=="ERROR" && status.get(ref)!=="HUMAN") status.set(ref,c.review);
+  }
+  return status;
+}
+
 export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLookup>, ledger: ReadLedger,
   resetSignal: () => ResetSignal, sessions: LoginMap, runtime?: DraftRuntime, summary?: LiveCase,
-  refreshLookup?: () => void, progress?: ReturnType<typeof caseProgress>) {
+  refreshLookup?: () => void, progress?: ReturnType<typeof caseProgress>, onReview?:(restart?:boolean)=>void,
+  advisor?: {ready:()=>boolean; canReviewBio?:()=>boolean; bio?:(profile:string,signal:AbortSignal)=>Promise<boolean>; relate:ReturnType<typeof import("../case-model.ts").caseModel>["relate"]}) {
   const area = element("#drafts");
+  const review = reviewQueue();
   let closed = false;
   let running = false;
   const checking = new Map<Site, Promise<void>>();
+  const reviews = new Map<Site,AbortController>();
   const choices = new Map<Site, HTMLInputElement>();
   const attempted = new WeakMap<AbortSignal, Set<string>>();
   const channel = runtime && !runtime.issue ? reportChannel(runtime.siteWindow) : undefined;
@@ -117,7 +186,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       if (!ledger.purposes.prepare(action, "session")) return;
       return channel.number(view, signal, () => ledger.purposes.prepare(action, "number"), ms);
     }),
-    issue: runtime?.issue, suggest: runtime?.suggest,
+    issue: runtime?.issue, suggest: (where,reasons) =>
+      review.suggest(where.service+"/"+where.postId,where.version,reasons) ?? runtime?.suggest?.(where,reasons),
     preview: async (where, signal) => {
       if (!runtime || !runtime.siteWindow(where.site)) return;
       return reads.reportContext(where.site, signal, (stop, life) => readPreview(runtime.siteWindow, where, stop, life));
@@ -126,24 +196,48 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     changed,
   });
 
+  function bioOffer(ref:string) {
+    if (advisor?.bio && advisor.canReviewBio?.() && advisor.ready() && document.querySelector("main")?.dataset.thread==="true")
+      return desk.reviewBio(ref);
+  }
+
   function prepare(site: Site, retry = false, automatic = false, onlyRef?: string) {
-    if (closed || running || checking.has(site) || !book.allowed(site)) return;
+    if (decidingWithdrawal() || closed || running || !ledger.allows(site) || checking.has(site) || !book.allowed(site)) return;
     const signal = desk.access(site)?.signal;
     if (!signal) return;
     // Each job belongs to the exact grant that started it. A quick withdrawal
     // and opt-in on the same site must never revive an older job.
     const job: Promise<void> = Promise.resolve().then(async () => {
       if (closed || signal.aborted || checking.get(site) !== job) return;
-      const items = book.review().list.filter(item => item.site === site && (!onlyRef || item.ref === onlyRef));
+      const items = visibleReview().list.filter(item => item.site === site && (!onlyRef || item.ref === onlyRef));
       const seen = attempted.get(signal) ?? new Set<string>();
       attempted.set(signal, seen);
       for (const item of items) {
-        if (closed || signal.aborted || checking.get(site) !== job || !book.allowed(site)) break;
+        if (decidingWithdrawal() || closed || signal.aborted || checking.get(site) !== job || !book.allowed(site)) break;
         // A later search on the other site must not retry a failed preview.
         // A new version, an explicit correction or a manual recheck can run.
         const key = JSON.stringify([item.ref, item.version]);
-        if (automatic && (item.reasonCode !== "DRAFT_NOT_READY" || seen.has(key))) continue;
-        if (item.reasonCode === "DRAFT_NOT_READY") seen.add(key);
+        const offer=bioOffer(item.ref);
+        if (automatic && ((!offer && item.reasonCode !== "DRAFT_NOT_READY") || seen.has(key))) continue;
+        if (offer || item.reasonCode === "DRAFT_NOT_READY") seen.add(key);
+        if (offer && advisor?.bio) {
+          let life=reviews.get(site);
+          if (!life) reviews.set(site,life=new AbortController());
+          const scope=AbortSignal.any([signal,life.signal]);
+          const live=()=>!scope.aborted && !closed && checking.get(site)===job &&
+            book.allowed(site) && ledger.allows(site) && advisor.ready() && !!advisor.canReviewBio?.() &&
+            document.querySelector("main")?.dataset.thread==="true";
+          try {
+            const accepted=await ledger.run(scope,async()=>{
+              if (!live()) return false;
+              ledger.internal("planning","Normalizer",site);
+              return advisor.bio!(offer.profile,scope);
+            });
+            if (accepted && live()) offer.confirm(scope);
+          } catch { /* Failed profile review cannot authorize an allegation. */ }
+          if (!live()) break;
+        }
+        if (decidingWithdrawal()) break;
         await book.prepare(item.ref, retry);
       }
     }).finally(() => {
@@ -157,6 +251,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   function withdraw(site: Site) {
+    reviews.get(site)?.abort();
+    reviews.delete(site);
     checking.delete(site);
     const signal = desk.access(site)?.signal;
     if (signal) attempted.delete(signal);
@@ -167,8 +263,20 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   // Merely drawing results must never start or repeat a site request.
   function prepareAllowed() {
     if (closed || running || (!book.allowed("SOCIAL") && !book.allowed("VIDEO"))) return;
-    const pending = book.review().list.filter(item => book.allowed(item.site) && item.reasonCode === "DRAFT_NOT_READY");
+    const pending = visibleReview().list.filter(item => book.allowed(item.site) && (item.reasonCode === "DRAFT_NOT_READY" || !!bioOffer(item.ref)));
     for (const site of new Set(pending.map(item => item.site))) prepare(site, false, true);
+  }
+
+  function allowPreparation(site:Site) {
+    const draft=runtime?.draft;
+    if (document.querySelector("main")?.dataset.thread!=="true") return book.allow(site);
+    if (!draft) return false;
+    return book.allow(site,(input,signal,stillCurrent)=>ledger.run(signal,async()=>{
+      if (!stillCurrent() || signal.aborted || closed || !book.allowed(site) || !ledger.allows(site) ||
+          document.querySelector("main")?.dataset.thread!=="true") return;
+      ledger.internal("planning","Drafter",site);
+      return draft(input,signal);
+    }));
   }
 
   function preparationChoice(site: Site, settled: (preparing: boolean) => boolean) {
@@ -183,11 +291,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     choice.onchange = () => {
       if (closed || !choice.isConnected || signal.aborted || desk.access(site)?.signal !== signal) return;
       if (!choice.checked) withdraw(site);
-      else if (book.allow(site) && !running && settled(checking.size > 0)) prepare(site);
+      else if (allowPreparation(site) && !running && settled(checking.size > 0)) prepare(site);
       draw(running);
     };
+    label.className = "preparation-choice";
     label.append(choice, " Also prepare reports on " + names[site] +
-      " after the search. This allows previews, forms and temporary request numbers. You approve each report before sending.");
+      " after the search. This allows previews, forms and temporary request numbers. You approve each report before sending." +
+      (runtime.draft ? " In AI chat, your provider receives the service, eligible report categories, form IDs, category preference and the kinds of evidence you confirmed for this post. Your original statement, name and photos stay out of the draft request. For model-assisted review it may use public post excerpts, which may include names, to choose and write questions. With your investigation permission, it may also review a public bio with the claimed name masked. Charges may apply." : ""));
     return label;
   }
 
@@ -202,7 +312,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const { site, account } = row.attempt;
       if (site !== "VIDEO" && site !== "SOCIAL") return false;
       const login = verifiedLogin(sessions, site);
-      return !!login && account === login.account && login.space === row.space;
+      return !!login && account === login.account && login.space === row.space && (!summary || summary.bind(site));
     });
     const boardAttempts: BoardAttempt[] = [];
     for (const row of attempts) {
@@ -217,7 +327,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       summary?.refresh();
       const line = node("article");
       line.dataset.request = requestId;
-      line.append(node("strong", target + " · Demo report"), node("p", "Original number · " + requestId));
+      line.append(node("strong", names[site] + " · " + target + " · Demo report"), node("p", "Original request number · " + requestId));
       if (!row.result) line.append(node("p", "Sending…"));
       else if (!delivery) line.append(node("p", "Inconsistent report record. Check on the site."));
       else {
@@ -226,6 +336,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         if (latest) {
           boardRow.delivery = latest;
           boardRow.previous = statuses.previous(pair);
+          if (!boardRow.previous && confirmedAttempt(boardRow)) {
+            line.dataset.confirmed = "true";
+            line.prepend(node("h3", names[site] + " received your demo report"));
+            line.append(node("p", "A receipt confirms delivery. It does not verify removal."));
+          }
           progress?.delivery(allAttempts.indexOf(row), site, latest, boardRow.previous);
         }
         if (latest?.entry.code === "NEED_INFO" && report(row.body)) {
@@ -290,7 +405,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             if (reports.occupied(target)) return;
             reads.reopenTarget(site, target);
             refreshLookup?.();
-            const ref = book.review().list.find(i => i.target === target)?.ref;
+            const ref = visibleReview().list.find(i => i.target === target)?.ref;
             if (ref) book.discardNumber(ref, requestId);
             if (book.allowed(site) && !running && !checking.has(site)) void prepare(site, true);
             else draw(running);
@@ -305,32 +420,46 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
 
   // A local similarity result can prompt a question, never supply the answer.
   // A response here applies to one post version, even in a multi-site case.
-  function describeMatch(site: Site, ref: string, target: string, version: number) {
+  function describeMatch(site: Site, ref: string, target: string, version: number,
+    task: ReturnType<typeof review.next>) {
     const form = node("form");
     form.autocomplete = "off";
-    const field = node("label", "What was altered in this post?");
+    const field = node("label", task.text!);
     const input = node("textarea");
     input.name = "postChange";
     input.rows = 2;
-    input.maxLength = 300;
     input.spellcheck = false;
-    const feedback = node("p", "Only for this post. Leave blank if unsure. Nothing will be sent.");
+    const feedback = node("p", "Nothing will be sent.");
     feedback.setAttribute("role", "status");
-    const confirm = node("button", "Check this post");
+    const confirm = node("button", "I confirm someone else made this change to this post without my permission");
     confirm.disabled = running || checking.has(site);
     field.append(input);
-    form.append(field, feedback, confirm);
+    const hold = button("Leave on hold", task.hold!);
+    hold.dataset.holdPost = "";
+    hold.disabled = confirm.disabled;
+    form.append(field, feedback, confirm, hold);
+    const current = () => {
+      if (!form.isConnected || running || checking.has(site) || closed || !book.allowed(site) ||
+          !verifiedLogin(sessions, site) || reports.occupied(target)) return false;
+      const source = desk.formSource(ref);
+      return !!source?.canDescribe && source.row.version === version && source.target === target;
+    };
+    postQuestions.set(input, { text: task.text!, current, proposal: task.proposal && {...task.proposal,
+      refocus(confirmReview) {
+        if (!onReview || !current() || input.value || offered!==task.proposal || !grouping()?.live()) return false;
+        if (!confirmReview()) return false;
+        onReview(true);
+        return true;
+      }} });
     form.onsubmit = event => {
       event.preventDefault();
-      if (!form.isConnected || running || checking.has(site) || closed || !book.allowed(site)) return;
-      const change = input.value.trim();
-      if (!describesChange(change)) {
-        feedback.textContent = "Describe the change you can confirm, or leave this post on hold.";
+      if (!current()) return;
+      const change = draftText("change", input.value, input.value.trim());
+      if (!change) {
+        feedback.textContent = changeHint + " " + unconfirmed;
         input.focus();
         return;
       }
-      const current = desk.formSource(ref);
-      if (!current?.canDescribe || current.row.version !== version || current.target !== target || reports.occupied(target)) return;
       input.value = "";
       book.edit(ref, "change", change, false);
       void prepare(site, false, false, ref);
@@ -338,28 +467,155 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     return form;
   }
 
+  // Local evidence identity. Never include it in a provider request.
+  let rendered = "";
+  let decisionFor = ()=>"";
+  let offered: ReturnType<typeof review.next>["proposal"];
+  function visibleReview() {
+    const snapshot = book.review();
+    const visible = ({site}: {site:Site}) => !!verifiedLogin(sessions,site) && (!summary || summary.bind(site));
+    const list = snapshot.list.filter(visible);
+    const targets = new Map(list.map(row=>[row.ref,row.target]));
+    const questions = snapshot.questions.flatMap(question=>{
+      const refs=question.refs.filter(ref=>targets.has(ref));
+      return refs.length ? [{field:question.field,refs,targets:refs.map(ref=>targets.get(ref)!)}] : [];
+    });
+    const materialGroups = snapshot.materialGroups.flatMap(group=>{
+      const members=group.members.filter(row=>targets.has(row.ref));
+      return members.length>1 ? [{...group,members}] : [];
+    });
+    const related=(snapshot.related ?? []).filter(group=>group.members.every(visible));
+    return {...snapshot,list,questions,materialGroups,related,coverage:snapshot.coverage.filter(visible)};
+  }
+
+  function evidence({coverage,list}:ReturnType<typeof book.review>, follow:Set<string>) {
+    return JSON.stringify(evidenceRows({coverage,list},follow));
+  }
+  function evidenceRows({coverage,list}:Pick<ReturnType<typeof book.review>,"coverage"|"list">, follow:Set<string>) {
+    return [coverage.map(row=>[row.ref,row.target,row.version,row.state,follow.has(row.ref)]),
+      list.map(item=>{
+        const source=desk.formSource(item.ref);
+        return [item.ref,item.version,source?.revision,source?.correctionRevision,source?.matchedCopy,
+          book.reviewRevision(item.ref),item.answerVersion,item.reason,item.reasonCode,item.questions,book.allowed(item.site),
+          !!verifiedLogin(sessions,item.site),review.deferred(item.ref,item.version)];
+      })];
+  }
+  function outstanding() {
+    const {performed,skipped}=reads.progress();
+    const follow=new Set(skipped.map(check=>check.candidateRef));
+    for(const check of performed) if(check.finding?.recheck) follow.add(check.candidateRef);
+    return {performed,skipped,follow};
+  }
+
+  let relationJob:AbortController|undefined;
+  function showRelations(snapshot:ReturnType<typeof visibleReview>) {
+    const helper=advisor;
+    if (!helper || running || checking.size) return;
+    const {items,options}=materialOptions(snapshot);
+    if (items.length<2 || !items.every(i=>book.allowed(i.site))) return;
+    const before=evidence(snapshot,outstanding().follow);
+    const section=node("section");
+    section.dataset.materialReview="";
+    const note=node("p","Your model can suggest which posts to review together. It receives media types and temporary labels for shared scope or a possible check. No pictures, answers or descriptions. Provider charges may apply.");
+    const propose=button("Review connections with my model",()=>void run());
+    section.append(note,propose);
+    area.append(section);
+    const current=()=>{
+      if(closed || running || checking.size || !section.isConnected || !helper.ready())return false;
+      const fresh=visibleReview();
+      return before===evidence(fresh,outstanding().follow) &&
+        JSON.stringify(materialOptions(fresh).options)===JSON.stringify(options);
+    };
+    async function run() {
+      if(!helper || relationJob)return;
+      if(!current()){
+        note.textContent="Check your model connection and current permissions first.";
+        return;
+      }
+      const owner=relationJob=new AbortController();
+      const signals:AbortSignal[]=[owner.signal];
+      for(const site of new Set(items.map(i=>i.site))){
+        const grant=desk.access(site)?.signal;
+        if(!grant || grant.aborted){
+          relationJob=undefined;
+          note.textContent="Permission has ended. Nothing was sent.";
+          return;
+        }
+        signals.push(grant);
+      }
+      const signal=AbortSignal.any(signals);
+      propose.disabled=true;
+      note.textContent="Checking possible connections…";
+      try {
+        const advice=await ledger.run(signal,async()=>{
+          if(signal.aborted || !current())return;
+          ledger.internal("planning","Normalizer");
+          return helper.relate(options,signal);
+        });
+        if (!advice || signal.aborted || !current()) return;
+        const names=(ids:number[])=>ids.map(i=>items[i-1].target+" v"+items[i-1].version).join(", ");
+        const messages=[
+          ...advice.together.map(ids=>"Review together: "+names(ids)+"."),
+          ...advice.confirm.map(ids=>"Check privately whether these are the same material: "+names(ids)+"."),
+          ...(advice.separate.length?["Review separately: "+names(advice.separate)+"."]:[]),
+        ];
+        note.textContent=messages.join(" ")+" No answers or approvals were changed.";
+      } catch {
+        if(!signal.aborted && current())note.textContent="No reliable suggestion. Keep reviewing posts individually.";
+      } finally {
+        if(relationJob===owner)relationJob=undefined;
+        if(section.isConnected && note.textContent==="Checking possible connections…")
+          note.textContent="Review stopped. No suggestion was applied.";
+        propose.disabled=false;
+      }
+    }
+  }
+
   function draw(busy: boolean) {
     if (closed) return;
     running = busy;
     for (const [site, choice] of choices) choice.checked = book.allowed(site);
     area.replaceChildren();
-    const { list, questions } = book.review();
+    const snapshot = visibleReview();
+    const { list, questions, coverage, materialGroups } = snapshot;
+    rendered = "";
+    offered = undefined;
     if (summary) {
       for (const item of list) summary.bind(item.site);
       summary.book.review(list);
       summary.refresh();
     }
     const attempts = reports.attempts();
-    area.hidden = !list.length && !attempts.length;
+    const allowedSites = (["SOCIAL","VIDEO"] as const).filter(site=>book.allowed(site) && !!verifiedLogin(sessions,site));
+    area.hidden = !list.length && !attempts.length && !allowedSites.length;
     area.append(deliveries);
     const posts = list.filter(item => !reports.occupied(item.target) && !!verifiedLogin(sessions, item.site) &&
       (!summary || summary.bind(item.site)));
-    paintDrafts(posts.map(item => ({
+    const states = new Map(coverage.map(row=>[row.ref,row.state]));
+    const shown = new Set(posts.map(item=>item.ref));
+    const extra = coverage.filter(row=>row.state!=="OCCUPIED" && !shown.has(row.ref) &&
+      !reports.occupied(row.target) && verifiedLogin(sessions,row.site) && (!summary || summary.bind(row.site)));
+    const checks = extra.length || coverage.some(row=>row.state==="QUESTION") ? outstanding() : undefined;
+    const followUp = checks?.follow ?? new Set<string>();
+    const comparison=comparisonStatus(checks?.performed ?? [],checks?.skipped ?? []);
+    const cards: Parameters<typeof paintDrafts>[0] = posts.map(item => ({
+      pending: states.get(item.ref)==="QUESTION" && item.reasonCode==="INSUFFICIENT_EVIDENCE" ?
+        review.deferred(item.ref,item.version) ? "DEFERRED" : "FACT" : undefined,
       site: item.site, target: item.target, allowed: book.allowed(item.site), checking: checking.has(item.site),
       outcome: item.outcome === "READY" && !item.draft ? "HELD" : item.outcome,
       reasonCode: item.outcome === "READY" && !item.draft ? "DRAFT_NOT_READY" : item.reasonCode,
       questions: item.questions,
-    })));
+    }));
+    for (const row of extra) {
+      const status=comparison.get(row.ref);
+      if (row.state==="HELD" && status==="NEGATIVE") continue;
+      const excluded = row.state==="EXCLUDED";
+      cards.push({site:row.site,target:row.target,allowed:true,checking:false,questions:[],
+        outcome:excluded?"EXCLUDED":"HELD",reasonCode:excluded?"EXCEPTION":"INSUFFICIENT_EVIDENCE",
+        pending:excluded?undefined:status && status!=="NEGATIVE"?status:
+          row.state==="UNVERIFIED"?"DETAIL":"COMPARE"});
+    }
+    paintDrafts(cards);
     if (!busy && !checking.size && !approving.size) {
       const items = posts.filter(item => book.allowed(item.site));
       const count = (outcome: typeof items[number]["outcome"]) => items.filter(item => item.outcome === outcome).length;
@@ -372,22 +628,61 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
     showDeliveries();
     if (area.hidden) return;
-    if (!list.some(item => !reports.occupied(item.target))) return;
+    showRelations(snapshot);
+    for (const group of snapshot.related) {
+      const note=node("section");
+      note.dataset.materialConfirmation="";
+      const targets=group.members.map(m=>m.target+" v"+m.version).join(", ");
+      note.append(node("p",targets+" · "+(group.same ?
+        "Same altered material confirmed. No publication was authorized. Reports remain separate." :
+        "Your descriptions match. Only confirm if these posts show the same altered material and you authorized none of them. This stays on your device.")));
+      const act=button(group.same?"Separate these posts":"Confirm same unauthorized material",()=>{
+        if (!act.isConnected || !group.members.every(m=>verifiedLogin(sessions,m.site) && (!summary || summary.bind(m.site)))) return;
+        if (group.same) group.separate(); else group.confirm();
+        draw(running);
+      });
+      note.append(act);
+      area.append(note);
+    }
+    if (!list.some(item => !reports.occupied(item.target))) {
+      for (const site of allowedSites) {
+        const controls = node("section");
+        controls.dataset.preparationControls = site;
+        controls.dataset.inChat = "";
+        controls.append(node("p",names[site]+" preparation is enabled. There is no unsent report to prepare."),
+          button("Withdraw " + names[site] + " preparation",()=>{ withdraw(site); draw(running); }));
+        area.append(controls);
+      }
+      return;
+    }
     area.append(node("h2", "Prepare reports"), node("p",
       "Each site checks its posts and prepares temporary report numbers. Your answers and photos stay here. You approve each report separately."));
-    for (const site of new Set(list.map(item => item.site))) {
+    if (channel) showAllowance(area, "Report submissions", reports.allowance, changed,
+      () => posts.some(item => ledger.allows(item.site)));
+    for (const site of new Set([...allowedSites, ...list.map(item => item.site)])) {
       if (!book.allowed(site)) {
         const allow = button("Allow " + names[site] + " preparation", () => {
-          if (!running && book.allow(site)) void prepare(site);
+          if (!allow.hidden && !running && allowPreparation(site)) void prepare(site);
         });
         allow.className = "prepare-report";
+        allow.dataset.site=site;
         allow.disabled = running;
+        // In guided chat the conversation owns the explicit site request and
+        // permission question. This local eligibility marker has no send action there.
+        if (runtime?.draft && document.querySelector("main")?.dataset.thread==="true") {
+          allow.hidden = true;
+        }
         area.append(allow);
       } else {
-        area.append(button("Withdraw " + names[site] + " preparation", () => { withdraw(site); draw(running); }));
+        const controls = node("section");
+        controls.dataset.preparationControls = site;
+        controls.dataset.inChat = "";
+        controls.append(node("h3",names[site]+" report preparation"),
+          node("p","Rechecking may use your AI provider and issue fresh temporary numbers. Charges may apply. Withdrawing preparation keeps your investigation and any submitted reports."),
+          button("Withdraw " + names[site] + " preparation", () => { withdraw(site); draw(running); }));
         const again = button(checking.has(site) ? "Checking…" : "Recheck " + names[site], () => void prepare(site, true));
         again.disabled = checking.has(site) || busy;
-        area.append(again);
+        controls.append(again);
         const exceptions = node("details");
         exceptions.append(node("summary", "Update account exceptions for " + names[site]));
         const label = node("label", "Only if you gave permission to specific accounts, list all their handles, separated by commas.");
@@ -411,29 +706,73 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         });
         update.disabled = aliases.disabled = running || checking.has(site);
         exceptions.append(label, update);
-        area.append(exceptions);
+        controls.append(exceptions);
+        area.append(controls);
       }
     }
     const counts: Record<string, number> = {};
-    for (const item of list) {
-      if (reports.occupied(item.target)) continue;
-      counts[item.outcome] = (counts[item.outcome] ?? 0) + 1;
+    for (const card of cards) {
+      const status = card.outcome==="UNAVAILABLE" && card.allowed && !card.checking ? "guidance" : draftCard(card).status;
+      counts[status] = (counts[status] ?? 0) + 1;
     }
-    area.append(node("p", "Ready: " + (counts?.READY ?? 0) + " · Waiting: " + (counts?.WAITING ?? 0) +
-      " · On hold: " + (counts?.HELD ?? 0) + " · Guidance: " + (counts?.UNAVAILABLE ?? 0) +
-      " · Excluded: " + (counts?.EXCLUDED ?? 0)));
+    area.append(node("p", "Ready: " + (counts.ready ?? 0) + " · Waiting: " + (counts.waiting ?? 0) +
+      " · On hold: " + (counts.held ?? 0) + " · Guidance: " + (counts.guidance ?? 0) +
+      " · Excluded: " + (counts.excluded ?? 0) + " · Checking: " + (counts.checking ?? 0)));
+    // Only already verified, permitted and still unanswered post versions
+    // can enter this queue. Grouping a question never groups its statement.
+    const candidates: ReviewItem[] = [];
+    const open = new Set(coverage.filter(row=>row.state==="QUESTION").map(row=>row.ref));
+    const sources = new Map(posts.map(item => [item.ref, desk.formSource(item.ref)]));
+    for (const item of posts) {
+      const source = sources.get(item.ref);
+      if (!open.has(item.ref) || !source?.canDescribe || !book.allowed(item.site) || source.target !== item.target ||
+          source.row.version !== item.version || item.reasonCode !== "INSUFFICIENT_EVIDENCE") continue;
+      candidates.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post, matchedCopy: source.matchedCopy });
+    }
+    const task = review.next(candidates, () => draw(running), !!advisor);
+    offered = task.proposal;
+    if (task.proposal) {
+      const rows=evidenceRows(snapshot,followUp);
+      rendered=JSON.stringify(rows);
+      const pending=new Set(candidates.filter(item=>!review.deferred(item.ref,item.version)).map(item=>item.ref));
+      decisionFor=reviewDecision(rows,pending,task.proposal.facts,()=>runtime?.reviewRequest?.());
+      if (onReview && !running && !checking.size) queueMicrotask(onReview);
+    }
+    if (task.reopen) {
+      const reopen = button("Review held posts", task.reopen);
+      reopen.dataset.reopenPosts = "";
+      reopen.dataset.mirrored = "";
+      reopen.disabled = busy || !!checking.size;
+      area.append(reopen);
+    }
     const deferred = node("details");
-    const sorted = [...list].sort((a, b) => Number(b.outcome === "READY") - Number(a.outcome === "READY"));
+    const sorted = [...posts].sort((a, b) => Number(b.outcome === "READY") - Number(a.outcome === "READY"));
     for (const item of sorted) {
       const { site, ref, target, version } = item;
       if (!book.allowed(site) || reports.occupied(target)) continue;
       const box = node("article");
       box.dataset.target = target;
       box.dataset.outcome = item.outcome;
-      const source = desk.formSource(ref);
+      const proposed=review.disposition(ref,version);
+      if (proposed) box.dataset.reviewDecision=proposed;
+      const source = sources.get(ref);
       if (!source || source.row.version !== version || source.target !== target) continue;
       const who = source.post.alias ? " · @" + source.post.alias : "";
       box.append(node("strong", names[site] + " · " + target + " · v" + version + who));
+      const scope=snapshot.scopes?.find(row=>row.ref===ref && row.version===version);
+      if (scope?.exception) box.append(node("p",({
+        OWN:"Your account. Excluded.", ALLOWED:"Authorized account. Excluded.",
+        POST:"This post is an individual exception. Excluded.", ACCOUNT:"Account exception. Excluded.",
+        TAKEOVER:"Possible account takeover. Impersonation is on hold. Other harms are assessed separately.",
+      })[scope.exception]));
+      const group = materialGroups.find(link=>link.members.some(member=>member.ref===ref && member.version===version));
+      if (group) box.append(node("p", (group.basis==="DECLARED" ? "Same material in your statement" : "Verified same content") +
+        " · " + group.members.length + " posts · Publication permission " +
+        ({DENIED:"denied",ALLOWED:"granted",UNCONFIRMED:"unconfirmed"})[group.permission] + "."));
+      if (!group && scope?.basis && item.outcome!=="EXCLUDED") box.append(node("p",
+        (scope.basis==="DECLARED"?"Material in your statement":"Verified same content")+
+        (scope.individual?" · This post only":"")+" · Publication permission "+
+        ({DENIED:"denied",ALLOWED:"granted",UNCONFIRMED:"unconfirmed"})[scope.permission]+"."));
       if (source.discovery && item.outcome !== "EXCLUDED" && source.match) {
         box.append(node("p", source.matchedCopy
           ? source.applicable ? "This copy is linked to the material you confirmed." : "This looks similar to your photo. It may be a different image."
@@ -444,8 +783,16 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         link.rel = "noopener noreferrer";
         box.append(link);
       }
-      if (source.canDescribe && item.reasonCode === "INSUFFICIENT_EVIDENCE") {
-        box.append(describeMatch(site, ref, target, version));
+      if (proposed) box.append(node("p", ({
+        ASK: task.selected?.ref===ref ? "Your model recommends asking about this post now." : "Your model recommends a separate question for this post.",
+        GOAL: "Your model left this open because its relevance to your goal is unclear.",
+        CONTEXT: "Your model left this open because there is too little public context.",
+        FACT: "Your model left this open pending a personal confirmation.",
+      })[proposed]));
+      if (task.open && candidates.some(c=>c.ref===ref && !review.deferred(c.ref,c.version)))
+        box.append(button("Answer privately for this post",()=>task.open?.(ref)));
+      if (task.selected?.ref === ref) {
+        box.append(describeMatch(site, ref, target, version, task));
       } else box.append(node("p", explain[item.reasonCode] ?? "Preparation paused."));
       if (item.outcome === "UNAVAILABLE") {
         const link = node("a", "How to report directly on " + names[site]);
@@ -455,18 +802,20 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         box.append(node("p", "No report was submitted automatically."), link);
       }
       if (item.reasons.length > 1 || item.reasons.some(type => type !== item.reason)) {
-        box.append(node("p", "Supported evidence: " + item.reasons.join(", ") + "." +
-          (item.reason && item.reasons.includes(item.reason) ? " Proposed category: " + item.reason + "." : "") +
-          " Each report uses one reason. Changing it changes the category and may change the form."));
+        const choices=item.reasons.map(type=>item.options?.[type] ?
+          type+" → form "+item.options[type]+", category "+type : type+" → no supported form");
+        box.append(node("p",choices.join(" · ")+". "+
+          (item.reason && item.options?.[item.reason] ?
+            (item.prioritized?"Proposed category: ":"Current draft category: ")+item.reason+". " : "")+
+          "Only one reason is sent for this post. Switching replaces the draft and requires separate approval."));
         for (const type of item.reasons) {
-          if (type !== item.reason && (type === "IMPERSONATION" ? site !== "VIDEO" : !item.questions.length)) {
+          if (item.options?.[type] && type !== item.reason) {
             box.append(button("Use " + type, () => { if (book.choose(ref, type)) void prepare(site); }));
           }
         }
       }
-      if (item.draft) box.append(node("p", "Form " + item.draft.formId + " · " + item.draft.category +
-        " · Request " + item.draft.requestId));
       const { draft, expiresAt, answerVersion } = item;
+      let approval: HTMLButtonElement | undefined;
       if (channel && draft && expiresAt && answerVersion !== undefined) {
         const { requestId } = draft;
         const send = button(approving.has(ref) ? "Checking this report…" : "Approve and send demo report", () => {
@@ -490,11 +839,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
           }).finally(() => { approving.delete(ref); changed(); });
         });
         send.className = "approve-report";
-        send.disabled = busy || checking.has(site) || approving.has(ref) || !reports.remaining() || Date.now() >= expiresAt;
-        box.append(node("p", "Demo only. No real report is filed with a service or authority."),
-          node("p", "Account " + item.account + " · Only the post number, form, category and request number above go to " + names[site] + "."),
-          node("p", "Photos, statements and answers stay on this device. Review by " + new Date(expiresAt).toLocaleTimeString() + "."),
-          send);
+        send.disabled = busy || !ledger.allows(site) || checking.has(site) || approving.has(ref) || !reports.remaining() || Date.now() >= expiresAt;
+        const view = reportReview(item,draft,expiresAt);
+        box.prepend(view.head);
+        box.append(view.columns);
+        approval = send;
+      } else if (draft) {
+        box.append(node("p", "Form " + draft.formId + " · " + draft.category + " · Request " + draft.requestId + ". Sending is unavailable."));
       } else if (stopped.has(ref)) box.append(node("p", "Not sent. Recheck the site and approve a fresh draft."));
       const edits = item.editable.filter(name => !item.questions.includes(name));
       if (edits.length) {
@@ -506,13 +857,16 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         }));
         box.append(details);
       }
+      if (approval) box.append(node("p","Demo only. This sends one report to the fictional site. No real report is filed."),approval);
+      if (item.outcome==="UNAVAILABLE" || item.reasonCode==="CHOOSE_REASON") box.dataset.inChat="";
       // Preserve every result. Keep actionable rows, questions and
       // receipts ahead of a long list of non-actionable review outcomes.
-      if (list.length > 5 && ["HELD", "EXCLUDED"].includes(item.outcome) &&
+      if ((list.length > 5 || source.canDescribe) && ["HELD", "EXCLUDED"].includes(item.outcome) &&
           !item.questions.length && !box.querySelector("button, input, textarea")) deferred.append(box);
       else area.append(box);
     }
     if (deferred.childElementCount) {
+      deferred.dataset.inChat="";
       deferred.prepend(node("summary", "On hold or excluded (" + deferred.childElementCount + ")"));
       area.append(deferred);
     }
@@ -521,14 +875,26 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     form.autocomplete = "off";
     const save: (() => void)[] = [];
     for (const { field, targets, refs } of questions) {
-      const label = node("label", targets.join(", ") + " — " + prompts[field]);
-      const control = answerControl(field);
+      const operator = field === "operator" && sources.get(refs[0])?.post.alias;
+      const editedPost = field === "consent" && refs.every(ref =>
+        list.find(row => row.ref === ref)?.reasons.includes("SYNTHETIC"));
+      const prompt = editedPost ? "Did you allow this edited version to be published?" : prompts[field];
+      const label = node("label", targets.join(", ") + (operator ? " · @" + operator : "") + " — " + prompt);
+      const control = answerControl(field, editedPost);
+      control.dataset.scope = JSON.stringify(refs.map(ref => [ref, sources.get(ref)?.row.version]));
       if (list.some(i => refs.includes(i.ref) && i.reasonCode === "INVALID_FIELDS")) control.setAttribute("aria-invalid", "true");
       label.append(control);
       form.append(label);
+      const attested = field === "change" && control instanceof HTMLInputElement ? changeField(control, form) : undefined;
       save.push(() => {
-        const value = control.value.trim();
-        if (value) book.edit(refs[0], field, field === "consent" || field === "private" ? value === "yes" : value);
+        const value = field === "change" ? attested?.() : control.value.trim();
+        if (field === "consent" && value === "originalOnly") {
+          // Retain both scopes until each current F1 is bound.
+          if (editedPost) for (const ref of refs) book.edit(ref, field, "ORIGINAL_ONLY", false);
+        } else if (value) {
+          const binary = field === "operator" || field === "consent" || field === "private";
+          if (!binary || value === "yes" || value === "no") book.edit(refs[0], field, binary ? value === "yes" : value);
+        }
         control.value = "";
       });
     }
@@ -542,8 +908,25 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     area.append(form);
   }
 
-  return { draw, preparationChoice, prepareAllowed, pending: () => checking.size ? Promise.all(checking.values()) : undefined,
+  function grouping() {
+    if (running || closed || checking.size) return;
+    const field = area.querySelector<HTMLTextAreaElement>('textarea[name="postChange"]');
+    const proposal = offered;
+    if (!proposal || field?.value) return;
+    const task = field && postQuestions.get(field);
+    const key = rendered;
+    const decision = decisionFor();
+    const live = () => key===rendered && offered===proposal && decision===decisionFor() && (!field || !!task?.current()) &&
+      evidence(visibleReview(),outstanding().follow)===key && !field?.value && !element<HTMLTextAreaElement>("#chat-message").value;
+    return {key,decision,facts:proposal.facts, coverage:visibleReview().coverage, live, apply:(...args:Parameters<typeof proposal.apply>)=>live() && proposal.apply(...args)};
+  }
+
+  return { draw, preparationChoice, prepareAllowed, grouping, pending: () => checking.size ? Promise.all(checking.values()) : undefined,
     occupied: reports.occupied, stop: withdraw, reset() {
+    relationJob?.abort();
+    for(const reviewLife of reviews.values()) reviewLife.abort();
+    reviews.clear();
+    review.reset();
     checking.clear();
     choices.clear();
     stopped.clear();
@@ -553,6 +936,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     book.withdraw("VIDEO");
   }, close() {
     closed = true;
+    relationJob?.abort();
+    for(const reviewLife of reviews.values()) reviewLife.abort();
+    reviews.clear();
+    review.reset();
     checking.clear();
     choices.clear();
     supplements.clear();

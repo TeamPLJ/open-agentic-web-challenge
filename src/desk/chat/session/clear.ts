@@ -1,3 +1,4 @@
+import { consultationLedger } from "./consultation.ts";
 import type { ChatStore, ChatView } from "../types.ts";
 
 export const emptyView = (): ChatView => ({ replies: [], error: null, report: null, model: null, keyHeld: false });
@@ -5,6 +6,7 @@ export const emptyView = (): ChatView => ({ replies: [], error: null, report: nu
 /** Cancels what is on its way to R05. */
 export function cancelCalls(store: ChatStore): void {
   delete store.topics;
+  delete store.reviewRequest;
   for (const call of store.calls) call.abort();
   store.calls.clear();
 }
@@ -33,6 +35,7 @@ export function clear(store: ChatStore): void {
   delete store.route;
   store.saving = false;
   store.view = emptyView();
+  store.consultations = consultationLedger();
   cancelCalls(store);
   endConnection(store);
 }

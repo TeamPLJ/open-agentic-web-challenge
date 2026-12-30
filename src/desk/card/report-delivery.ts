@@ -82,11 +82,11 @@ export function reportReply(pair: Pair, previous: Delivery | undefined, raw: unk
 }
 
 export function describeDelivery({entry, progress, expiresAt}: Delivery) {
-  if (progress === "RECEIVING") return "Received by the demo site. Processing is not complete.";
+  if (progress === "RECEIVING") return "Delivery unconfirmed. The site is processing this request. Do not resend.";
   if (progress === "AWAITING_CLOSE") return (expiresAt ?? 0) > Date.now() ?
-    "Waiting for delivery. Do not resend." : "Checking closure. Do not resend.";
+    "Delivery unconfirmed. Waiting for delivery. Do not resend." : "Delivery unconfirmed. Checking closure. Do not resend.";
   if (entry.rejectCode === "NOT_ACCEPTED_FINAL") return "Not accepted. A new report requires a new approval.";
   if (entry.code === "REJECTED") return "Rejected · " + entry.rejectCode + ". Check the cause before making a new report.";
   if (entry.receiptId) return "Receipt confirmed · " + entry.code + " · " + entry.receiptId;
-  return "Outcome unknown. Check the original number. Do not resend.";
+  return "Delivery unconfirmed. Check the original request number. Do not resend.";
 }

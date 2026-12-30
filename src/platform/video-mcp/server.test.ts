@@ -90,6 +90,11 @@ test('P05 on the same Frame server as P01', async t => {
     assert.ok('action' in selected)
     const { result } = await call(selected.action, selected.args)
     assert.deepEqual(result.structuredContent, { site: 'VIDEO', code: 'MATCH', posts: [posts[2]] })
+    const detailed = await rpc('tools/call', { name: selected.action, arguments: selected.args,
+      _meta: { 'teamplj/publicContext': true } })
+    const [{caption, tag, ...base}] = detailed.result.structuredContent.posts
+    assert.ok(caption && tag)
+    assert.deepEqual(base, posts[2])
     assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent)
     assert.doesNotMatch(result.content[0].text, /fixture|author|internalTest|timeRange|WRITER/)
   })

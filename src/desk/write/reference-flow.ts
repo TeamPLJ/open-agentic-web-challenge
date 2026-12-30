@@ -208,5 +208,5 @@ export function referenceFlow(input: Eligible, options: Ports) {
 
   const HASH = slot("HASH"), PROTECT = slot("PROTECT");
   const reset = () => { HASH.withdraw(); PROTECT.withdraw(); };
-  return { HASH, PROTECT, reset, attempts: writes.attempts, close() { ended = true; reset(); } };
+  return { HASH, PROTECT, reset, allowance: writes.allowance, attempts: writes.attempts, close() { ended = true; reset(); } };
 }

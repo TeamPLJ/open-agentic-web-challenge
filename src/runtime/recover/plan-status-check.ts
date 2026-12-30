@@ -1,3 +1,4 @@
+import { requestNumber } from "../../platform/draft/index.ts";
 // Pre-lookup judgment: may the status of this original request be checked once, right now?
 // Pure: it sends nothing, stores nothing and spends nothing. R08 spends the grant and statusReads just before sending.
 
@@ -19,7 +20,8 @@ function isWellFormed(input: PlanInput): boolean {
   const { newGrant, requests } = input;
   if (![input.caseId, input.site, input.requestId].every(isText)) return false;
   if (!Array.isArray(requests) || !requests.every((item) => isRecord(item))) return false;
-  if (!isRecord(newGrant) || !isText(newGrant.grant)) return false;
+  if (!isRecord(newGrant) || !isText(newGrant.grant) || newGrant.grant.trim() !== newGrant.grant ||
+      !requestNumber(input.requestId)) return false;
   if (!isTextList(newGrant.sites) || !isTextList(newGrant.purposes) || !isTextList(newGrant.requestIds)) return false;
   if (!isTextList(input.spent)) return false;
   if (typeof input.retry !== "boolean") return false;

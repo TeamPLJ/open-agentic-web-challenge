@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { dedupCandidate } from "../candidates/dedup-candidate.ts";
 import { externalImports, recordGlobalIo } from "../testing/io-guard.ts";
-import { checkEvidence } from "./check-evidence.ts";
+import { checkEvidence, maskedBio, type Attestation } from "./check-evidence.ts";
 
 /** Issue #14 base input for the reason cases (1 to 5). */
 function reasonInput(overrides: Record<string, unknown> = {}) {
@@ -159,14 +159,14 @@ for (const [name, overrides, expected] of draftCases) {
   });
 }
 
-const syntheticCases: [string, Record<string, unknown>, unknown][] = [
+const syntheticCases: [string, Record<string, unknown>, unknown, Attestation?][] = [
   [
     "case 11: a specific change qualifies as SYNTHETIC",
     { private: false, change: "광고에 얼굴 삽입" },
-    qualifiedResult("SYNTHETIC"),
+    qualifiedResult("SYNTHETIC"), {change:"광고에 얼굴 삽입"},
   ],
-  ["a change needs no denial", { denied: undefined, change: "my face was added" }, qualifiedResult("SYNTHETIC")],
-  ["both reasons are kept in order", { change: "my face was added" }, qualifiedResult("NCII", "SYNTHETIC")],
+  ["a change needs no denial", { denied: undefined, change: "my face was added" }, qualifiedResult("SYNTHETIC"), {change:"my face was added"}],
+  ["both reasons are kept in order", { change: "my face was added" }, qualifiedResult("NCII", "SYNTHETIC"), {change:"my face was added"}],
   ["denial alone is HOLD", { private: false }, HOLD],
   ["private material alone is HOLD", { denied: false }, HOLD],
   ...["", "  ", "모름", "미확인", "unknown", " Not Sure ", "I don't know", "I DON’T KNOW", "unknown.", " 모르겠어요 ", "잘   모르겠어요…",
@@ -179,9 +179,9 @@ const syntheticCases: [string, Record<string, unknown>, unknown][] = [
     ],
   ),
 ];
-for (const [name, claim, expected] of syntheticCases) {
+for (const [name, claim, expected, attestation] of syntheticCases) {
   test(name, () => {
-    assert.deepStrictEqual(checkEvidence(draftInput({ claim: draftClaim(claim) })), expected);
+    assert.deepStrictEqual(checkEvidence(draftInput({ claim: draftClaim(claim) }),undefined,attestation), expected);
   });
 }
 
@@ -203,16 +203,40 @@ function profileInput({
 
 const workshop = { identity: "Gaon Workshop" };
 const impersonation = qualifiedResult("IMPERSONATION");
-const profileCases: [string, Parameters<typeof profileInput>[0], unknown][] = [
-  ["case 12: a denied account claiming to be the person qualifies as IMPERSONATION", {}, impersonation],
+test("a full public identity claim still needs the named harm and current account evidence", () => {
+  const claim = {identity:"Alex"};
+  for (const bio of ["제가 바로 Alex예요.", "Alex 본인이 직접 운영합니다.", "I’m the real Alex.",
+      "Hello, this is Alex speaking.", "Alex's only official account.", "My name is Alex."]) {
+    assert.deepEqual(checkEvidence(profileInput({claim, bio}),undefined,{profile:maskedBio(bio,claim.identity)}), impersonation);
+    for (const change of [{ relation:undefined },{relation:"COMPROMISED"},{types:["SYNTHETIC"]},
+      {claim:{...claim, unauthorized:false}}, {version:2},{conflict:true}]) {
+      assert.deepEqual(checkEvidence(profileInput({claim, bio, ...change}),undefined,{profile:maskedBio(bio,claim.identity)}), HOLD);
+    }
+  }
+  for (const bio of ["Alex", "I’m not Alex.", "My name is Alex?", "I’m Alex's biggest fan.",
+      "저는 Alex의 팬입니다.", "‘제가 바로 Alex예요.’", "Alex 본인이라고 말했다.", "This is Alex. Parody."]) {
+    assert.deepEqual(checkEvidence(profileInput({claim,bio})), HOLD);
+  }
+  for (const [identity, bio] of [["Alex", "Alex야!"], ["가온", "가온이야!"],
+      ["가온공방 대표", "전 가온공방 대표입니다"]]) {
+    assert.deepEqual(checkEvidence(profileInput({claim:{identity}, bio})), HOLD);
+  }
+  for (const identity of ["A", "A+B (Labs)", "가온공방 대표"]) {
+    assert.deepEqual(checkEvidence(profileInput({claim:{identity}, bio:"I am " + identity}),undefined,{profile:maskedBio("I am "+identity,identity)}), impersonation);
+  }
+});
+
+const owner = {profile:"[identity] 본인입니다"};
+const profileCases: [string, Parameters<typeof profileInput>[0], unknown, Attestation?][] = [
+  ["case 12: a denied account claiming to be the person qualifies as IMPERSONATION", {}, impersonation,owner],
   ["case 13: a fan introduction is HOLD", { bio: "가온공방 팬입니다" }, HOLD],
-  ["the English self-introduction counts", { claim: workshop, bio: "I am Gaon Workshop" }, impersonation],
+  ["the English self-introduction counts", { claim: workshop, bio: "I am Gaon Workshop" }, impersonation,{profile:"i am [identity]"}],
   [
     "the official account sentence counts, whatever its case and final period",
     { claim: workshop, bio: "OFFICIAL ACCOUNT OF gaon workshop." },
-    impersonation,
+    impersonation,{profile:"official account of [identity]."},
   ],
-  ["a final period in the identity is ignored too", { claim: { identity: "Gaon Inc." }, bio: "I am Gaon Inc." }, impersonation],
+  ["a final period in the identity is ignored too", { claim: { identity: "Gaon Inc." }, bio: "I am Gaon Inc." }, impersonation,{profile:"i am [identity]"}],
   ["a quoted self-introduction is HOLD", { bio: '"가온공방 대표 본인입니다"라고 쓰면 사칭이에요' }, HOLD],
   ["an introduction with more text is HOLD", { claim: workshop, bio: "I am Gaon Workshop's biggest fan" }, HOLD],
   ["no identity is HOLD", { claim: { identity: undefined }, bio: "I am undefined" }, HOLD],
@@ -232,23 +256,23 @@ const profileCases: [string, Parameters<typeof profileInput>[0], unknown][] = [
       claim: { targets: ["PHOTO/17"] },
       publication: { service: "PHOTO", postId: "17", version: 1, bio: "가온공방 대표 본인입니다" },
     },
-    impersonation,
+    impersonation,owner,
   ],
   [
     "all three reasons are kept in order",
     { claim: { denied: true, private: true, change: "my face was added" } },
-    qualifiedResult("NCII", "SYNTHETIC", "IMPERSONATION"),
+    qualifiedResult("NCII", "SYNTHETIC", "IMPERSONATION"),{...owner,change:"my face was added"},
   ],
   [
     "only the reasons the victim named are kept in a draft",
     { claim: { denied: true, private: true }, types: ["IMPERSONATION"] },
-    impersonation,
+    impersonation,owner,
   ],
   ["no named reason among those found is HOLD for a draft", { types: ["NCII"] }, HOLD],
 ];
-for (const [name, overrides, expected] of profileCases) {
+for (const [name, overrides, expected, attestation] of profileCases) {
   test(name, () => {
-    assert.deepStrictEqual(checkEvidence(profileInput(overrides)), expected);
+    assert.deepStrictEqual(checkEvidence(profileInput(overrides),undefined,attestation), expected);
   });
 }
 
@@ -315,16 +339,16 @@ test("after the post version changes, the earlier publication is HOLD", () => {
 
 test("both paths leave the input unchanged and do no I/O", () => {
   const inputs = [
-    reasonInput({ facts: ["FALSE_BIO", "NO_CONSENT", "NO_CONSENT"], types: ["NCII"] }),
-    profileInput({ claim: { denied: true, private: true, exceptions: ["PROFILE/18"] }, types: ["IMPERSONATION"] }),
-  ];
-  for (const input of inputs) {
-    const snapshot = structuredClone(input);
+    [reasonInput({ facts: ["FALSE_BIO", "NO_CONSENT", "NO_CONSENT"], types: ["NCII"] }), undefined],
+    [profileInput({ claim: { denied: true, private: true, exceptions: ["PROFILE/18"] }, types: ["IMPERSONATION"] }), owner],
+  ] as const;
+  for (const [input, attestation] of inputs) {
+    const snapshot = structuredClone({input, attestation});
     let result: ReturnType<typeof checkEvidence> | undefined;
-    const calls = recordGlobalIo(() => void (result = checkEvidence(input)));
+    const calls = recordGlobalIo(() => void (result = checkEvidence(input, undefined, attestation)));
     assert.ok(result && "reasons" in result);
     assert.deepStrictEqual(calls, []);
-    assert.deepStrictEqual(input, snapshot);
+    assert.deepStrictEqual({input, attestation}, snapshot);
   }
 });
 

@@ -1,3 +1,5 @@
+import { decidingWithdrawal } from "../decision.ts";
+import { allowance, siteLimits } from "./allowance.ts";
 import { validSite, type Site } from "../../platform/common.ts";
 import { createStatusTab, runStatusRead, statusRetries, type StatusStopped } from "../../runtime/read/read-status.ts";
 import { runSessionCheckedStatusRead, type SessionInput, type SessionTab } from "../../runtime/read/read-session.ts";
@@ -19,8 +21,27 @@ type Action = {
 const writes = ["REPORT", "HASH", "PROTECT", "CANCEL"];
 
 /** Accounting hooks for R11/R08 and R09. The original R08 tab / R09 reserve owns the debit. */
-export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean, statusReads: number) {
+export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean, statusReads: number, sites = siteLimits()) {
   const status = createStatusTab(statusReads, []);
+  const listeners = new Set<() => void>();
+  // Replenishing a shared balance must not restart an automatic check
+  // authorized before another number consumed the last unit.
+  const windows = new WeakMap<SessionTab, number>();
+  const generation = { SOCIAL: 0, VIDEO: 0 };
+  sites.subscribe((site, blocked) => { if (blocked) generation[site]++; });
+  function statusChanged() {
+    queueMicrotask(() => { for (const listener of listeners) listener(); });
+  }
+  const checks = allowance(statusReads, () => status.statusReads, amount => {
+    generation.SOCIAL++;
+    generation.VIDEO++;
+    status.statusReads += amount;
+    statusChanged();
+  }, restored);
+  function submissions(initial: number, used: () => number) {
+    let limit = initial;
+    return allowance(initial, () => limit - used(), amount => { limit += amount; }, restored);
+  }
   const rechecked = new Set<string>();
   const entries: Entry[] = [];
   const seen = new WeakMap<Action, Set<Preparation>>();
@@ -33,7 +54,7 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
 
   function valid(action: Action) {
     try {
-      return validSite(action.site) && allowed(action.site) && Number.isSafeInteger(action.expires) &&
+      return !decidingWithdrawal() && validSite(action.site) && sites.allows(action.site) && allowed(action.site) && Number.isSafeInteger(action.expires) &&
         (action.purpose === "STATUS" || (!restored && writes.includes(action.purpose))) &&
         !used.has(action) && action.valid() === true && Date.now() < action.expires;
     } catch { return false; }
@@ -68,10 +89,14 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
       used.add(action);
       if (action.manualRecheck) rechecked.add(key);
       record(action, "status");
+      statusChanged();
       return deps.callRemote(name, args);
     } };
     if (input.sessionScope || input.grantRecord.sessionScope || window) {
       if (restored || !window || !input.sessionScope || !input.grantRecord.sessionScope) return stop;
+      const current = generation[action.site];
+      if (windows.has(window) && windows.get(window) !== current) return stop;
+      windows.set(window, current);
       return runSessionCheckedStatusRead(input, ports, status, window);
     }
     if (!restored) return runStatusRead(input, ports, status);
@@ -98,6 +123,10 @@ export function purposeUsage(restored: boolean, allowed: (site: Site) => boolean
     };
   }
 
-  return { prepare, statusState, readStatus, writeReserve,
+  return { prepare, statusState, readStatus, writeReserve, checks, submissions, sites,
+    onStatusChange(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
     report: () => ({ statusReads: status.statusReads, entries: structuredClone(entries) }) };
 }

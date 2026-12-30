@@ -31,19 +31,24 @@ async function openSession() {
 export function watchDesk(deskOrigin, site, current, stream, accounts, onChange = () => {}) {
   const opener = window.opener
   const dedicated = location.hash === '#connect'
-  let nonce, epoch, alias, port, timer, expires, connected = false
+  let nonce, epoch, alias, port, timer, expires, issued, sessionGroup, connected = false
   const control = new AbortController()
   const here = () => dedicated && location.hash === '#connect' && location.pathname === '/' &&
     !location.search && !!opener && !opener.closed && opener === window.opener && !control.signal.aborted
   const matches = state => here() && state?.role === 'VIEWER' && state.site === site &&
-    state.epoch === epoch && state.alias === alias
+    state.epoch === epoch && state.alias === alias && (!sessionGroup || sessionGroup === stream())
   // The old standalone HTTP harness has no connection flow. A linked
   // HTTPS desk must complete this handshake, even after popup navigation.
   const allowed = () => (!dedicated && !deskOrigin.startsWith('https://')) || (connected && Date.now() < expires && matches(current()))
-  function end() {
+  function end(event) {
+    if (control.signal.aborted) return
     clearTimeout(timer)
     control.abort()
-    port?.postMessage({ type: 'demo-ended' })
+    // Closing the popup only retires its private controls. A role/session
+    // change in a live popup invalidates this exact issuance in Desk too.
+    if (issued && !['pagehide', 'close', 'messageerror'].includes(event?.type) && !opener.closed) {
+      try { opener.postMessage({ type: 'demo-ended', id: issued }, deskOrigin) } catch {}
+    }
     port?.close()
     port = undefined
     connected = false
@@ -64,24 +69,32 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
   }
   async function connect(event) {
     const x = event.data
-    if (!here() || !deskOrigin || !nonce || port || event.source !== opener || event.origin !== deskOrigin ||
+    if (issued && event.source === opener && event.origin === deskOrigin && !event.ports.length &&
+        x?.type === 'demo-disconnect' && x.id === issued && Object.keys(x).length === 2) {
+      issued = undefined
+      return end()
+    }
+    if (!here() || !deskOrigin || !nonce || port || issued || event.source !== opener || event.origin !== deskOrigin ||
         event.ports.length !== 1 || x?.type !== 'demo-connect' || x.nonce !== nonce || x.epoch !== epoch ||
         x.site !== site || Object.keys(x).length !== 7 || typeof x.id !== 'string' || !/^[a-f0-9-]{36}$/.test(x.id) ||
         typeof x.photo !== 'boolean' || (x.purpose !== 'lookup' && (x.purpose !== 'login' || x.photo))) return
+    keepOpen = x.purpose === 'login'
     port = event.ports[0]
     port.onmessage = port.onmessageerror = end
     port.addEventListener('close', end)
     const account = accounts.find(a => a.alias === alias && a.role === 'VIEWER')?.account
     const group = stream()
+    sessionGroup = group
     const session = group + '.' + epoch
-    let space
+    let space, reportLink
     const valid = () => matches(current()) && account && group && group === stream()
     async function read(path) {
       if (!valid()) throw Error()
       const response = await fetch(localPath(path), {
         cache: 'no-store', credentials: 'same-origin', redirect: 'error',
         signal: AbortSignal.any([control.signal, AbortSignal.timeout(5000)]),
-        ...(path !== '/work/status-context' && { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        ...(path !== '/work/status-context' && { method: 'POST', headers: { 'Content-Type': 'application/json',
+            ...(path === '/demo-view' && { 'X-Case-Connect': '1' }) },
           body: JSON.stringify({ epoch, consented: true }) }),
       })
       const value = await response.json()
@@ -91,6 +104,10 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
           !/^[1-9]\d*$/.test(label) || !Number.isSafeInteger(Number(label)) || (space && Number(label) !== space) ||
           response.headers.get('X-Local-Account') !== account || response.headers.get('X-Local-Session') !== session)
         throw Error()
+      if (path === '/demo-view') {
+        reportLink = response.headers.get('X-Case-Link')
+        if (reportLink !== null && !/^case_[A-Za-z0-9_-]{43}$/.test(reportLink)) throw Error()
+      }
       space = Number(label)
       return value
     }
@@ -112,7 +129,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
                 return end()
               resolve()
             }
-            port.postMessage({ type: 'demo-photo-ready', id: x.id })
+            port.postMessage({ type: 'demo-photo-ready', id: x.id, account, session, space })
           })
           if (view.expiresAt <= Date.now()) throw Error()
           photo = await read('/compare-scope')
@@ -125,12 +142,20 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
       }
       expires = view?.expiresAt ?? Date.now() + 300000
       if (!valid() || expires <= Date.now()) throw Error()
-      clearTimeout(timer)
-      timer = setTimeout(end, Math.min(2147483647, expires - Date.now()))
-      connected = true
+      issued = x.id
+      port.onmessage = ({ data, ports }) => {
+        if (!valid() || Date.now() >= expires || ports.length || data?.type !== 'demo-accepted' ||
+            data.id !== issued || Object.keys(data).length !== 2) return end()
+        port.removeEventListener('close', end)
+        port.close()
+        port = undefined
+        clearTimeout(timer)
+        timer = setTimeout(end, Math.min(2147483647, expires - Date.now()))
+        connected = true
+        onChange()
+      }
       port.postMessage({ type: 'demo-connected', id: x.id, site, nonce, epoch, purpose: x.purpose,
-        account, session, space, view, photo })
-      onChange()
+        account, session, space, view, photo, ...(reportLink && {reportLink}) })
     } catch { end() }
   }
   if (dedicated) {
@@ -138,11 +163,53 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     window.addEventListener('hashchange', end, { signal: control.signal })
     window.addEventListener('pagehide', end, { signal: control.signal })
   }
+  let returning, failure, keepOpen = false
   function returnToDesk() {
     if (!dedicated || !connected || !allowed()) return false
-    try { opener.focus(); return true } catch { return false }
+    if (returning) return returning
+    const attempt = crypto.randomUUID()
+    failure = 'no-answer'
+    // A successful focus() call tells us nothing about the selected tab.
+    // Only the original case can attest that it is visible and focused.
+    returning = new Promise(resolve => {
+      const timeout = setTimeout(failed, 750)
+      // A tab switch may finish after the first message reaches Desk.
+      const retry = setTimeout(checkFocus, 150)
+      function finish(verified) {
+        clearTimeout(timeout)
+        clearTimeout(retry)
+        window.removeEventListener('message', confirm)
+        control.signal.removeEventListener('abort', failed)
+        resolve(verified)
+      }
+      function failed() { finish(false) }
+      function confirm({ source, origin, ports, data }) {
+        if (source !== opener || origin !== deskOrigin || ports.length || data?.type !== 'demo-focused' ||
+            data.id !== issued || data.attempt !== attempt || Object.keys(data).length !== 4 ||
+            typeof data.focused !== 'boolean' || !allowed()) return
+        if (!data.focused) { failure = 'no-focus'; return }
+        finish(true)
+      }
+      window.addEventListener('message', confirm)
+      control.signal.addEventListener('abort', failed, { once: true })
+      try { opener.focus() } catch {}
+      function checkFocus() {
+        if (!allowed()) return failed()
+        try { opener.postMessage({ type: 'demo-return', id: issued, attempt }, deskOrigin) } catch { failed() }
+      }
+      checkFocus()
+    }).then(verified => {
+      returning = undefined
+      if (!verified || !allowed()) return false
+      failure = undefined
+      if (keepOpen) return true
+      try { window.close() } catch {}
+      if (!window.closed) failure = 'not-closed'
+      return window.closed === true
+    })
+    return returning
   }
-  return { update, allowed, returnToDesk }
+  return { update, allowed, returnToDesk, keepOpen: () => keepOpen, returnFailure: () => failure }
 }
 
 // The browser uses an origin-wide worker to share a single invalidation stream.

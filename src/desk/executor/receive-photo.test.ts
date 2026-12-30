@@ -56,7 +56,7 @@ async function launch(t: TestContext, site: Site) {
 }
 
 type Change = (path: string, response: Response) => Promise<Response>;
-type Settings = { site?: Site; both?: boolean; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
+type Settings = { finishReview?:boolean; site?: Site; both?: boolean; seconds?: number; limit?: number; max?: number; match?: (bytes: Uint8Array) => Promise<ImageResult>;
   inspect?: Change; same?: boolean; badScope?: boolean; noLocation?: boolean; unprepared?: boolean; noAgent?: boolean };
 
 async function scene(t: TestContext, options: Settings = {}) {
@@ -86,7 +86,7 @@ async function scene(t: TestContext, options: Settings = {}) {
   config.add.remote = 1;
   if (options.seconds) config.limits.seconds = options.seconds;
   const ledger = createReadLedger(config);
-  const q = createPublicLookup(desk, { ledger, propose: async ({ target }) => {
+  const q = createPublicLookup(desk, { ledger, review: options.finishReview ? async () => "FINISH" : undefined, propose: async ({ target }) => {
     counts.model++;
     return { action: "get_post_public", args: target };
   }, demoView: key => server(key).view, photoScope: key => ({ ...context(key), ...server(key).scope,
@@ -654,4 +654,69 @@ test("only a detail-specific denial preserves report and status access", async t
       }
     });
   }
+});
+
+test("14 discovery finish cannot interrupt the pending photo path",async t=>{
+  const {desk,q,counts,pictures}=await scene(t,{finishReview:true});
+  desk.request("COPY",copy);
+  const result=await q.step(async data=>{const {site,clue,clueRef}=data.clues[0];return {site,clue,clueRef,type:"NCII"}});
+  assert.equal("finishProposed" in result,false);
+  assert.equal(result.state,"MATCH");
+  assert.equal(q.progress().state,"REPLAN");
+  assert.equal(counts.copy,0);
+  await q.step(async()=>assert.fail("mandatory photo check requires no proposal"));
+  assert.equal(counts.copy,1);
+  assert.equal(pictures().length,2);
+  assert.equal(q.progress().state,"CHECKED");
+});
+
+test("16 face resemblance cannot establish shared material, a verified copy can",async t=>{
+  for(const same of [true,false])await t.test(same?"same copy":"face only",async t=>{
+    const {desk,one,match}=await scene(t,same?{same}:{match:async()=>({
+      verdict:"MATCH",basis:"face",performed:["face"],crossChecked:true,human_review:false,faces:[{recheck:false}]})});
+    if(same)desk.request("COPY",copy);
+    else desk.request("FACE_PAST",face);
+    const ref=await one();
+    assert.equal(await match(ref,same?"COPY":"FACE_PAST"),"MATCH");
+    const source=desk.formSource(ref)!;
+    assert.ok(source.match);
+    assert.equal(source.materialBasis,same?"SAME_CONTENT":undefined);
+    assert.equal(source.applicable,same);
+  });
+});
+
+for (const mode of ["quality","human","error"]) test("35 unresolved "+mode,async t=>{
+  const {desk,q,one,match,pictures}=await scene(t,{match:async()=>mode==="quality"?
+    {verdict:"NO_FACE",performed:["face"],retry:"LOW_QUALITY"}:mode==="human"?
+    {verdict:"NO_MATCH",performed:["face"],human_review:true}:{verdict:"ERROR",performed:["face"]}});
+  desk.request("FACE_PAST",face);
+  const ref=await one();
+  assert.equal(await match(ref,"FACE_PAST"),undefined);
+  const item=q.progress().skipped.find(c=>c.candidateRef===ref)!;
+  assert.equal(item.reason,mode==="error"?"ERROR":"HOLD");
+  assert.equal(item.review,mode==="error"?undefined:mode.toUpperCase());
+  assert.deepEqual(pictures().filter(p=>p.path==="/compare/ticket").map(p=>p.args.quality),
+    mode==="quality"?["SMALL","DETAIL"]:["SMALL"]);
+  assert.deepEqual(desk.evidence(ref),hold);
+});
+
+test("113 exclude just before the comparison response and keep the other site usable",async t=>{
+  let dropped=false;
+  const {desk,q,match,counts}=await scene(t,{both:true,noLocation:true,inspect:async(path,reply)=>{
+    if(!dropped && path==="/compare/image") dropped=q.exclude("SOCIAL");
+    return reply;
+  }});
+  assert.ok(q.approve("VIDEO",siteOrigin("VIDEO"),{lookup:true,scope:"LIST",explore:true}));
+  const grant=desk.access("SOCIAL")!;
+  desk.request("COPY",copy);
+  await q.list("SOCIAL");
+  const ref=q.view().publicRefs[0];
+  assert.equal(await match(ref),undefined);
+  assert.ok(dropped && !grant.signal.aborted);
+  assert.equal(desk.candidate(ref),undefined);
+  assert.equal(counts.copy,0);
+  assert.equal((await q.list("VIDEO")).state,"MATCH");
+  const next=q.view().publicRefs.find(id=>desk.candidate(id)?.key[1]==="VIDEO")!;
+  assert.equal(await match(next),"MATCH");
+  assert.equal(counts.copy,1);
 });

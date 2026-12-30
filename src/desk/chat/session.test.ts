@@ -18,10 +18,10 @@ function open(answer: (message: string) => unknown = () => ({ reply: "Which acco
 
 const STOPPED = { display: "STOP", text: "Stopped." };
 
-test("send gives the trimmed message to Intake alone and shows the reply", async () => {
+test("send gives the original nonblank message to Intake alone and shows the reply", async () => {
   const { session, calls } = open();
   await session.send("  find the account first \n");
-  assert.deepStrictEqual(calls, [{ agent: "Intake", message: "find the account first" }]);
+  assert.deepStrictEqual(calls, [{ agent: "Intake", message: "  find the account first \n" }]);
   assert.deepStrictEqual(session.view().replies, ["Which account is it?"]);
   assert.strictEqual(session.view().error, null);
 });

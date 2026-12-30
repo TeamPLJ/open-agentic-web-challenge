@@ -1,0 +1,35 @@
+* { box-sizing:border-box }
+body { margin:0; font:1.03rem/1.62 -apple-system,BlinkMacSystemFont,Arial,sans-serif; background:#fbfcfa; color:#172f2b }
+main { width:min(100% - 2rem,58rem); margin:auto; padding-bottom:2rem; overflow-wrap:anywhere }
+header,footer,.toolbar,.manifest { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.75rem; padding-block:1rem }
+header,footer { border-block-end:1px solid #dce6e1 }
+header strong,h1,h2 { font-family:Georgia,serif; font-weight:500; line-height:1.1; letter-spacing:-.035em }
+header strong { font-size:1.6rem }
+a,dt,small { color:#176454; font-weight:650; text-underline-offset:.2em }
+:focus-visible { outline:3px solid #a64e00; outline-offset:3px }
+.intro,aside { margin-block:1.5rem; border-radius:1.2rem; background:#fef2df; padding:clamp(1.1rem,4vw,3rem) }
+small { text-transform:uppercase; letter-spacing:.12em; font-size:.8rem }
+h1 { font-size:clamp(2.6rem,6.5vw,4.25rem); margin:.55rem 0 1.4rem }
+h2 { font-size:clamp(1.85rem,4.5vw,2.7rem); margin:.65rem 0 1rem }
+p { max-width:66ch; margin:.5rem 0 1rem }
+.return,footer,#copied { color:#47615a; font-size:.93rem; margin:0 }
+article,#agents { margin:clamp(2.1rem,6vw,4.1rem) auto }
+article button { display:block; background:white; border:1px solid #cddad5; border-radius:1rem; padding:.6rem; width:100%; color:#176454; cursor:zoom-in }
+article img { display:block; width:100%; height:auto; border-radius:.6rem; margin-bottom:.55rem }
+aside { background:#e7f3ef }
+dl { display:grid; grid-template-columns:minmax(7rem,1fr) 4fr; gap:.8rem; padding:1rem 0; border-block:1px solid #dce6e1 }
+dd { margin:0 }
+button,input { font:inherit; border-radius:.75rem; padding:.65rem .9rem; min-width:0; max-width:100% }
+button { border:none; background:#176454; color:white; font-weight:600; cursor:pointer }
+input { flex:1 1 22rem; background:white; color:inherit; border:1px solid #829c95 }
+dialog { width:min(97vw,110rem); height:94dvh; max-width:97vw; max-height:94dvh; border:none; border-radius:1rem; color:inherit; padding:.9rem }
+dialog[open] { display:flex; flex-direction:column }
+dialog::backdrop { background:#092720aa }
+.toolbar { padding:0 0 .75rem }
+.viewport { overflow:auto; overscroll-behavior:contain; border-top:1px solid #dce6e1 }
+.viewport img { display:block; min-width:100%; width:max-content }
+@media(max-width:34rem) { dl { grid-template-columns:1fr; gap:.15rem } dd { margin-bottom:.85rem } header a { font-size:.92rem } }
+
+/* The last scene is the receipt excerpt, including in the enlarged view. */
+img[src$="desk-story-6.png"] { aspect-ratio:1190/540; object-fit:cover; object-position:center 48%; height:auto }
+.viewport img[src$="desk-story-6.png"] { width:max(100%,1190px) }

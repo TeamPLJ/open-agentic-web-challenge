@@ -1,4 +1,4 @@
-import { bases, isLocal, profile } from "../../runtime/router/model-profiles.ts";
+import { bases, profile } from "../../runtime/router/model-profiles.ts";
 import { localModels } from "../../site-config.ts";
 import { completionsUrl } from "../../runtime/router/call-byok-model.ts";
 
@@ -20,7 +20,7 @@ export function providerNote(provider: string): string {
   const url = address.includes("://") ? address : `https://${address}`;
   if (!URL.canParse(url)) return "";
   const hostname = new URL(url).hostname.replace(/\.+$/, "");
-  if (/(^|\.)otari\.ai$/.test(hostname)) return "Otari does not support a fixed recipient here. Choose a direct provider for this case.";
+  if (/(^|\.)otari\.ai$/.test(hostname)) return "Desk cannot verify the final recipient on this Otari route. Choose a direct provider for this case.";
   if (/(^|\.)openrouter\.ai$/.test(hostname)) return "Use https://openrouter.ai/api/v1 with a publisher/model ID and one provider slug. OpenRouter and that provider can receive messages. Fallbacks are disabled.";
   if (hostname !== "anthropic.com" && !hostname.endsWith(".anthropic.com")) return "";
   return "Use https://api.anthropic.com/v1. Desk requests direct browser access for Anthropic. Your organization's settings may block it.";
@@ -46,17 +46,46 @@ export const candidates: readonly ProviderPreset[] = [
     name: (i === 0 ? "Ollama" : "LM Studio") + " · Local", provider, model: "",
   })),
 ];
-export function disclosure(base: string) {
-  if (!base) return "";
-  if (isLocal(base)) return "Local server. Enter an installed model ID. Leave the token blank unless your server requires it. Allow this desk’s origin in CORS. Check server logs and disable cloud forwarding before using case assistance.";
-  let dest: string | undefined;
-  try { dest = completionsUrl(base); } catch { return ""; }
-  switch (dest && profile(dest)) {
-    case "google": return "Google Gemini API. Check account, age, region and commercial use requirements. Check whether your plan permits human review of inputs. Never send personal, confidential or sensitive data.";
-    case "openai": return "OpenAI API. Check your project’s Chat Completions permission, billing limit and data controls. Use a temporary key.";
-    case "anthropic": return providerNote(base) + " Check your Anthropic commercial terms and retention settings.";
-    case "router": return "OpenRouter forwards to the provider you specify. Enter its provider slug. Only that provider is requested, without fallback. Check both providers’ location and retention policies.";
-    case "otari": case "eu": return "Mozilla Otari can forward requests to other providers. Processing locations and retention vary. Only the fixed connection test is available. No conversation or case data can be sent.";
-    default: return providerNote(base) || "Custom service. Confirm who operates it, where it forwards requests and how long it keeps them. Do not enable case assistance unless you trust every recipient.";
+type Policy = { main:string; detail:string; sources:[string,string][] };
+export const policyDate = "2026-12-31";
+// Select the notice by the normalized request destination, never the menu label.
+export function providerPolicy(destination:string, recipient?:string):Policy {
+  switch (profile(destination)) {
+    case "openai": return {
+      main:"OpenAI API. Inputs and replies are excluded from training by default. Abuse logs may contain them for up to 30 days. Authorized staff or contractors may review stored content for limited purposes.",
+      detail:"Data sharing is opt-in. Legal obligations or safety requirements can extend retention. Modified abuse monitoring and zero retention require approval. Employees may handle support, abuse and legal issues. Contractors may review abuse. Check project access and data controls.",
+      sources:[["OpenAI · Data controls","https://developers.openai.com/api/docs/guides/your-data/"],["Enterprise privacy at OpenAI","https://openai.com/enterprise-privacy/"]],
+    };
+    case "google": return {
+      main:"Google Gemini API. Developers aged 18+ in supported regions, for work or business only. No consumer use or services for minors. Unpaid inputs and outputs may improve products and models and undergo human review. Never send personal, sensitive or confidential information. Paid content is excluded from product improvement. Abuse monitoring retains prompts, context and output for 55 days. Flagged content may be reviewed by staff. Your billing status is unverified.",
+      detail:"A paid API project needs active Cloud Billing. Clients in the EEA, UK or Switzerland require Paid Services. Paid data terms apply there even to free quota. Abuse monitoring can support enforcement models. Verify eligibility, region and your project before use.",
+      sources:[["Gemini API Additional Terms of Service","https://ai.google.dev/gemini-api/terms"],["Google · Abuse monitoring","https://ai.google.dev/gemini-api/docs/usage-policies"]],
+    };
+    case "anthropic": return {
+      main:"Anthropic API. Commercial terms exclude customer content from model training. Inputs and replies are normally deleted within 30 days. Safety review and longer retention can apply. Human access for this account is unverified.",
+      detail:"Contract and feature exceptions apply. Covered models require some retention and review. For policy flags, content can be kept up to 2 years and safety scores up to 7 years. Legal holds may last longer. Verify your commercial terms and direct browser access.",
+      sources:[["Anthropic · Commercial Terms of Service","https://www.anthropic.com/legal/commercial-terms"],["How long do you store my organization’s data?","https://privacy.claude.com/en/articles/7996866-how-long-do-you-store-my-organization-s-data"]],
+    };
+    case "router": return {
+      main:"OpenRouter relays messages to "+(recipient || "one provider you must specify")+". No fallback. OpenRouter records request metadata. Content logging and product improvement are opt-in. Safety checks may lead to retention and human review. Upstream training, retention period, human access and location are unverified.",
+      detail:"Use one provider slug and a publisher/model ID. Check both parties’ policies. Private logs can be visible to organization admins. Safety Retention endpoints and suspected child sexual abuse material can trigger preservation, review or reporting. Log duration is unverified.",
+      sources:[["OpenRouter · Data Collection","https://openrouter.ai/docs/guides/privacy/data-collection"],["OpenRouter · Provider Routing","https://openrouter.ai/docs/guides/routing/provider-selection"]],
+    };
+    case "otari": case "eu": return {
+      main:"Mozilla Otari"+(profile(destination)==="eu"?" EU":"")+" · Connection test only. Only “Reply with OK.” can be sent. No chat or case data. Request metadata may be logged for billing and analytics. The final provider, location, training, retention and human review are unverified.",
+      detail:"The gateway can route to another company. Its notice distinguishes request metadata from content handled by the upstream provider. An EU address alone cannot establish every processing location.",
+      sources:[["Mozilla AI Otari Privacy Notice","https://otari.ai/privacy"]],
+    };
+    default: {
+      const index=localModels.findIndex(base=>completionsUrl(base)===destination);
+      return {
+        main:(index===0?"Ollama local address. ":index===1?"LM Studio local address. ":"Custom server. ")+
+          "Operator, forwarding, final recipient, training or improvement, log purpose and duration, location and human review are unverified.",
+        detail:index>=0?"Enter an installed model ID. Check server logs, cloud forwarding and browser access (CORS). Use a token only if required.":"Check the operator’s policy and every forwarding destination. Desk has no verified source for this server.",
+        sources:index===0?[["Ollama · Local FAQ","https://docs.ollama.com/faq"]]:index===1?[["LM Studio as a Local LLM API Server","https://lmstudio.ai/docs/developer/core/server"]]:[],
+      };
+    }
   }
 }
+
+export const dataScope="Chat sends each whole message, including sensitive details you type. For this case your AI may automatically reuse original requests it selects for review and follow-up. It may receive topics, the current step, sites, comparison method, available actions, counts, hold and receipt status, public handles, profile excerpts, post IDs, excerpts including names, candidate states and grouping labels. Photos, device comparison values and separate private answers stay off the model route.";

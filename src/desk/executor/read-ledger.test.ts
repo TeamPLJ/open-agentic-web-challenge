@@ -186,12 +186,21 @@ test("elapsed time includes overlapping active work once and excludes the wait f
     assert.throws(() => ledger.internal("local"), (error: Blocked) => error.reason.limit === "seconds");
   });
   assert.equal(ledger.report().runningMs, 1001);
+  assert.equal(ledger.report().pausedMs, 0);
   const addition = ledger.extension("seconds")!;
   now += 75_000;
   assert.equal(ledger.report().runningMs, 1001);
+  assert.equal(ledger.report().pausedMs, 75_000);
   assert.equal(ledger.extend(addition), true);
   assert.equal(ledger.extend(addition), false);
   assert.equal(ledger.report().limits.seconds, 61);
+  await ledger.run(signal, async () => {
+    now += 10;
+    assert.equal(ledger.report().pausedMs, 75_000);
+  });
+  now += 500;
+  assert.equal(ledger.report().pausedMs, 75_500);
+  assert.equal(ledger.report().runningMs, 1011);
 });
 
 test("a positive timeout floor must not permit preparation or writes after the executor deadline", () => {
@@ -202,4 +211,63 @@ test("a positive timeout floor must not permit preparation or writes after the e
   assert.equal(ledger.remainingMs(), 0);
   config.limits.seconds = 0;
   assert.equal(createReadLedger(config).remainingMs(), 0);
+});
+
+test("12 status checks require one fresh extension, preserving spent grants and all other balances", async () => {
+  const ledger = createReadLedger(localLimits(), 12);
+  const usage = ledger.purposes;
+  let calls = 0;
+  const check = (id: string) => usage.readStatus({ site: "VIDEO", purpose: "STATUS", requestId: id,
+    valid: () => true, expires: Date.now() + 60_000 }, status("G" + id, id), { callRemote: async () => { calls++; } });
+  for (let n = 1; n <= 12; n++) {
+    assert.equal(usage.checks.extension(), undefined);
+    assert.equal((await check("Q" + n)).calls, 1);
+  }
+  assert.equal((await check("Q13")).calls, 0);
+  const spent = usage.statusState("VIDEO", "Q1").spent;
+  const first = usage.checks.extension()!;
+  const duplicate = usage.checks.extension()!;
+  assert.equal(first.used, 12);
+  assert.equal(first.approve(), true);
+  assert.equal(duplicate.approve(), false);
+  assert.equal(calls, 12);
+  assert.deepEqual(usage.statusState("VIDEO", "Q1").spent, spent);
+  assert.equal((await check("Q1")).calls, 0);
+  assert.equal((await check("Q13")).calls, 1);
+  assert.equal(usage.checks.remaining(), 11);
+  assert.equal(ledger.report().used.remote, 0);
+  assert.equal(usage.report().entries.length, 13);
+  assert.equal(createReadLedger({ ...localLimits(), restored: true }, 0).purposes.checks.extension(), undefined);
+});
+
+test("site expiry never authorizes a call until manual resume, stale decisions and hard stops stay blocked", t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const ledger = createReadLedger(localLimits(), 12);
+  const prepare = (site: "VIDEO" | "SOCIAL") => (["REPORT", "HASH", "PROTECT", "CANCEL", "STATUS"] as const)
+    .map(purpose => ledger.purposes.prepare({ site, purpose, requestId: "Q", expires: now + 60_000, valid: () => true }, "session"));
+  ledger.remote("list", "VIDEO", "Frame", () => {});
+  ledger.limit("VIDEO",now + 10_000);
+  const old = ledger.sites.hold("VIDEO")!;
+  assert.equal(ledger.sites.resume(old), false);
+  now = old.until;
+  assert.ok(prepare("VIDEO").every(ok => !ok));
+  assert.ok(prepare("SOCIAL").every(Boolean));
+  assert.equal(ledger.remote("list", "VIDEO", "Frame", () => assert.fail()), false);
+  ledger.limit("VIDEO",now + 20_000);
+  assert.equal(ledger.sites.resume(old), false);
+  const next = ledger.sites.hold("VIDEO")!;
+  now = next.until;
+  assert.equal(ledger.sites.resume({ ...next }), false);
+  assert.ok(ledger.sites.resume(next));
+  assert.equal(ledger.sites.resume(next), false);
+  assert.ok(prepare("VIDEO").every(Boolean));
+  assert.equal(ledger.report().used.remote, 1);
+  assert.equal(ledger.purposes.checks.remaining(), 12);
+  ledger.limit("VIDEO");
+  const last = ledger.sites.hold("VIDEO")!;
+  ledger.sites.stop();
+  now = last.until;
+  assert.equal(ledger.sites.resume(last), false);
+  assert.ok(prepare("VIDEO").every(ok => !ok));
 });

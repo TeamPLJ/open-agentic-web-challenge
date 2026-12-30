@@ -321,3 +321,23 @@ test("only confirmed non-receipt releases this exact unresolved attempt for a ne
   assert.equal((await flow.submit(draft("51", "QV2").read, accepted)).state, "SENT");
   assert.equal(flow.attempts().length, 2);
 });
+
+test("the thirteenth report needs an explicit extension, never a replay of an old approval", async () => {
+  const { flow, usage } = setup(12);
+  for (let n = 1; n <= 12; n++) {
+    assert.equal(flow.allowance.extension(), undefined);
+    assert.equal((await flow.submit(draft(String(n), "QV" + n).read, accepted)).state, "SENT");
+  }
+  const last = draft("13", "QV13");
+  assert.deepEqual(await flow.submit(last.read, accepted), stopped);
+  const offer = flow.allowance.extension()!;
+  assert.equal(offer.amount, 12);
+  assert.ok(offer.approve());
+  assert.equal(offer.approve(), false);
+  assert.equal(flow.attempts().length, 12);
+  assert.deepEqual(await flow.submit(draft("1", "QV1").read, accepted), stopped);
+  assert.equal((await flow.submit(last.read, accepted)).state, "SENT");
+  assert.equal(flow.remaining(), 11);
+  assert.equal(usage.checks.remaining(), 1);
+  assert.equal(usage.report().entries.filter(row => row.stage === "submission").length, 13);
+});

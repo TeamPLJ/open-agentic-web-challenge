@@ -1,3 +1,4 @@
+import { requestNumber } from "../../platform/draft/index.ts";
 import type { SessionScope as IssuedScope } from "../../runtime/recover/types.ts";
 import { autoLookupAllowed, type SessionScope } from "./session-scope.ts";
 
@@ -85,6 +86,7 @@ function consentedPurposes(consents: Partial<Consents> | undefined): Set<Purpose
  * external call. The result is always recomputed; any `active` in the input is ignored.
  */
 export function issueGrant(input: IssueInput): Grant {
+  if (typeof input.grant !== "string" || !input.grant || input.grant.trim() !== input.grant) return rejected();
   if (typeof input.caseId !== "string" || input.caseId.trim() === "") return rejected();
   if (!Array.isArray(input.sites) || input.sites.length === 0) return rejected();
   if (input.revoked?.includes(input.grant)) return rejected();
@@ -166,6 +168,6 @@ function requestIdsFor(input: IssueInput, purposes: Purpose[]): string[] | null 
 
   if (purposes.length !== 1 || input.sites.length !== 1 || ids.length !== 1) return null;
   const [id] = ids;
-  if (typeof id !== "string" || id.trim() === "") return null;
+  if (!requestNumber(id)) return null;
   return [id];
 }

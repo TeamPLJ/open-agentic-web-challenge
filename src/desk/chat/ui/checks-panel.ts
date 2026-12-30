@@ -1,3 +1,4 @@
+import { command } from "./lookup-command.ts";
 import type { startInvestigation } from "../../investigation/investigation.ts";
 import type { createPublicLookup } from "../../executor/public-lookup.ts";
 import { element } from "./panel.ts";
@@ -107,13 +108,14 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     const { change, site, completed, next, remainingWork, stats } = offer;
     const label = { seconds: "seconds of execution", remote: "remote calls", agent: "agent calls" }[change.limit];
     const detail = document.createElement("p");
+    detail.className = "allowance-change";
     detail.textContent = "Used " + change.used + " of " + change.cap + " " + label + ". " +
       "Remote calls so far: " + stats.used.remote + ". Agent calls: " + stats.used.agent +
       ". Active time: " + stats.used.seconds + " seconds. " + (site === "VIDEO" ? "Frame" : "Weave") +
       " setup completed: " + (completed.join(", ") || "none") + ". " +
       "Known unfinished tasks: " +
       remainingWork + ". Next step: " + next + ". " +
-      "Continue allows up to " + change.amount + " more " + label + ". Your AI provider may charge extra.";
+      "Continuing allows up to " + change.amount + " more " + label + ". Your AI provider may charge extra.";
     area.append(detail);
   }
   for (const [value, label] of [["CONTINUE", "Continue"], ["VIEW", "View current results"], ["STOP", "Stop"]] as const) {
@@ -121,6 +123,8 @@ export function showChecks(report: Report, choose: (choice: "CONTINUE" | "VIEW" 
     const button = document.createElement("button");
     button.type = "button";
     button.textContent = label;
+    if (value === "VIEW") command(button, "results");
+    if (value === "CONTINUE") button.className = "extend-investigation";
     button.addEventListener("click", () => {
       area.replaceChildren();
       choose(value);

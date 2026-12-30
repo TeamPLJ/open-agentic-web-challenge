@@ -132,7 +132,7 @@ export async function siteResponse(response, site) {
 }
 
 // Only the site login belongs here. Desk keeps the case identity and exclusions private.
-export function connectionStatus({ alias, role, site }, roleName, phase) {
+export function connectionStatus({ alias, role, site }, roleName, phase, keepOpen = false) {
   const name = site === 'VIDEO' ? 'Frame' : 'Weave'
   const viewer = role === 'VIEWER'
   const connected = viewer && phase === 'connected'
@@ -141,8 +141,8 @@ export function connectionStatus({ alias, role, site }, roleName, phase) {
   if (!viewer) {
     next = 'Choose a Viewer in Test accounts to connect to Desk.'
   } else if (connected) {
-    title = 'Connected to Desk'
-    next = 'Keep this window open so Desk can check your login. Connecting doesn’t send a report.'
+    title = keepOpen ? 'Connected successfully. Keep this window open.' : 'Connected successfully. You can close this window.'
+    next = keepOpen ? 'Switch back to Desk for the requested action. Connecting doesn’t send a report.' : 'Connecting doesn’t send a report.'
   } else if (phase === 'waiting') {
     title = 'Connecting to Desk…'
     next = 'Keep this window open while Desk checks your login.'
@@ -156,9 +156,9 @@ export function connectionStatus({ alias, role, site }, roleName, phase) {
       <span>Signed in as <strong>@${esc(alias)}</strong> · ${esc(roleName)}</span>
     </div>
     <p>${next}</p>
-    <button type="button" data-act="return-desk"${connected ? '' : ' hidden'}>Return to Desk ↗</button>
-    ${connected ? `<small>If you’re still here, switch to your original Desk tab.</small>
-      <p class="connection-recovery">Closing this window disconnects ${name}. To connect again, choose <strong>Reconnect ${name}</strong> in Desk.</p>` : ''}`
+    <button type="button" data-act="return-desk"${connected ? '' : ' hidden'}>${keepOpen ? 'Return to Desk' : 'Close and return to Desk'}</button>
+    ${connected ? `<small>If the browser doesn’t switch, select your original Desk tab. ${keepOpen ? 'Leave this window open.' : 'You may then close this window.'}</small>
+      <p class="connection-recovery">When permission expires, choose <strong>Reconnect ${name}</strong> in Desk.</p>` : ''}`
 }
 
 export function connectionPanel({ role }, guide) {

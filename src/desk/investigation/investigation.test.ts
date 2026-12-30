@@ -36,6 +36,22 @@ test("D02 → investigation retains all declared reasons and the location alongs
   assert.deepEqual(intake.statement, statement);
 });
 
+test("a confirmed, typed handle targets an account only, separate from a same-number link or an exclusion", () => {
+  const entry = { site: "VIDEO", alias: "@51", confirmed: true };
+  const directAccounts = [entry, { ...entry, site: "OTHER" }, { ...entry, alias: "@@51" },
+    { ...entry, alias: "other", confirmed: false }, { ...entry, alias: " two " }];
+  const record = bindIntake({ ...input, directAccounts, statement: { ...input.statement,
+    accounts: [{ site: "VIDEO", alias: "mine", own: true, allowed: false, takenOver: false }] } });
+  assert.ok("eligible" in record);
+  assert.deepEqual(record.clues, [
+    { site: "VIDEO", clue: "URL", service: "VIDEO", postId: "51" },
+    { site: "VIDEO", clue: "ACCOUNT", alias: "51" },
+  ]);
+  assert.deepEqual(bindIntake({ ...input, subject: "OTHER", directAccounts }), { state: "GUIDANCE", calls: 0 });
+  assert.deepEqual(bindIntake({ ...input, purpose: "FACE_DISCOVERY", type: null, types: [], intimate: null,
+    clue: undefined, directAccounts }), { state: "INVALID", calls: 0 });
+});
+
 test("R06 permits an internal PAST step even with zero remote calls left", () => {
   const budget = checkBudget({ ...policy, remoteStep: false });
   assert.ok("allowed" in budget);
@@ -765,7 +781,7 @@ test("a terminal failure after a change replaces the old gap and prevents anothe
   }
 });
 
-test("local checks survive site reauthorization without reviving candidates or widening D05 face scope", async t => {
+test("site reauthorization retains case copy consent and requires a fresh D05 face grant", async t => {
   const { calls, destroyed } = fake(t, ["COPY", "FACE_PAST"]);
   const desk = startInvestigation({ ...input, addresses: ["https://social.example/PHOTO/17"] },
     site => site === "SOCIAL" ? { ...context, site, origin: "https://social.example" } : context);
@@ -781,6 +797,10 @@ test("local checks survive site reauthorization without reviving candidates or w
   assert.equal(await desk.match({ candidateRef: old, kind: "COPY" }, policy), undefined);
   const fresh = candidate(desk).candidate;
   assert.notEqual(old, fresh);
+  assert.equal(await desk.match({ candidateRef: fresh, kind: "FACE_PAST" }, policy), undefined);
+  assert.deepEqual(destroyed, ["FACE_PAST"]);
+  assert.equal(desk.progress(policy).skipped.find(x => x.kind === "FACE_PAST")?.reason, "NO_CONSENT");
+  desk.request("FACE_PAST", face);
   for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: fresh, kind }, policy);
   desk.authorize("SOCIAL", consent);
   const plan = desk.plan({ ...byUrl, site: "SOCIAL" }, remote);
@@ -790,10 +810,10 @@ test("local checks survive site reauthorization without reviving candidates or w
   for (const kind of ["COPY", "FACE_PAST"]) await desk.match({ candidateRef: row.candidate, kind }, policy);
   assert.deepEqual(calls, ["COPY", "COPY", "FACE_PAST", "COPY"]);
   desk.withdraw("VIDEO");
-  assert.deepEqual(destroyed, []);
+  assert.deepEqual(destroyed, ["FACE_PAST"]);
   assert.equal(desk.progress(policy).performed.length, 1);
   desk.close();
-  assert.deepEqual(destroyed, ["COPY", "FACE_PAST"]);
+  assert.deepEqual(destroyed, ["FACE_PAST", "FACE_PAST", "COPY"]);
 });
 
 test("an account or session change destroys the face scope even across a lookup withdrawal", async t => {
@@ -1572,7 +1592,7 @@ test("a compromised account can narrow impersonation without releasing other res
   for (const stale of [true, false]) {
     const desk = open({
       types: ["NCII", "SYNTHETIC", "IMPERSONATION"],
-      statement: { ...input.statement, identity: "Cat", unauthorized: true },
+      statement: { ...input.statement, confirmedChange:input.statement.change, identity: "Cat", unauthorized: true },
       captures: [{ ocr: "ok", edited: "ok", confirmed: true, site: "VIDEO" }],
     });
     const [url, account] = desk.authorize("VIDEO", consent);
@@ -1585,6 +1605,7 @@ test("a compromised account can narrow impersonation without releasing other res
     const { candidate: ref } = desk.receiveLookup(lookup(true), videoLookup(profileTool, framePosts))[0];
     const bio = "I am Cat";
     desk.receive(lookup(), { ...post, bio, relation: "OTHER" });
+    desk.reviewBio(ref)?.confirm(new AbortController().signal);
     const before = desk.evidence(ref);
     assert.ok("qualified" in before && before.reasons.includes("IMPERSONATION"));
     const late = lookup();
@@ -1608,7 +1629,7 @@ test("a discovered match needs a separate statement for this candidate and revis
   assert.ok("purpose" in plan);
   const row = desk.receive(plan, { ...post, alias:"example" })!;
   desk.request("COPY", copy);
-  const statement = { change:"My face was pasted into a product ad.", forPost: { ref:row.candidate, version:1 } };
+  const statement = { confirmedChange:"My face was pasted into a product ad.", change:"My face was pasted into a product ad.", forPost: { ref:row.candidate, version:1 } };
   assert.deepEqual(desk.evidence(row.candidate, statement), {state:"HOLD"});
   await desk.match({kind:"COPY", candidateRef:row.candidate}, policy);
   assert.deepEqual(desk.evidence(row.candidate), {state:"HOLD"});

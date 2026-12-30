@@ -440,3 +440,21 @@ test("a late status reply or clock reversal spends one read but never confirms d
     assert.deepEqual(f.accepted, []);
   }
 });
+
+test("a manual balance extension cannot revive another number's old automatic permission", async t => {
+  let now = 20_000;
+  t.mock.method(Date, "now", () => now);
+  const usage = purposeUsage(false, () => true, 2);
+  const a = fixture([pending, pending], { usage });
+  const b = fixture([{ ...pending, requestId: "QV2" }], { usage });
+  b.owner.requestId = "QV2";
+  assert.ok(await a.check("enable"));
+  assert.ok(await b.check("manual"));
+  assert.ok(usage.checks.extension()?.approve());
+  now += 15_000;
+  assert.equal(await a.check("auto"), false);
+  assert.deepEqual(a.sent, ["QV1"]);
+  assert.equal(usage.checks.remaining(), 2);
+  assert.ok(await a.check("manual"));
+  assert.equal(usage.checks.remaining(), 1);
+});

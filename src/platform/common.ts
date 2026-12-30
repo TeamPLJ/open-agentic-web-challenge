@@ -2,7 +2,7 @@ export type Site = 'SOCIAL' | 'VIDEO'
 export type Service = 'PROFILE' | 'PHOTO' | 'VIDEO'
 export type Position = { service: Service; postId: string }
 export type Versioned = Position & { version: number }
-export type PublicPost = Versioned & { alias?: string; displayName?: string; bio?: string; duration?: number }
+export type PublicPost = Versioned & { alias?: string; displayName?: string; bio?: string; duration?: number; caption?: string; tag?: string }
 export type Row = PublicPost & { author?: string; fixture?: string }
 export type Obj = Record<string, unknown>
 export function record(x: unknown): x is Obj {
@@ -51,6 +51,10 @@ export function key(p: Position) {
 export function publicPost(row: Row): PublicPost {
   const { service, postId, version, alias, bio, displayName, duration } = row
   const out: PublicPost = { service, postId, version }
+  if (service !== 'PROFILE' && text(row.caption, 300) && text(row.tag, 50)) {
+    out.caption = row.caption
+    out.tag = row.tag
+  }
   if (validAlias(alias)) out.alias = alias
   if (text(displayName, 64)) out.displayName = displayName
   if (text(bio, 300)) out.bio = bio

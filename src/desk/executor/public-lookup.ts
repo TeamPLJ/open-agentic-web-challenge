@@ -1,5 +1,6 @@
 import { exact, validSite, type Service, type Site } from "../../platform/common.ts";
-import { pageLimit, pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
+import { completedChecks } from "./completed-checks.ts";
+import { validPage, pageLimit, pageRequest, pageTool, type PageRequest } from "../../platform/public-page.ts";
 import { checkBeforeSend } from "../../runtime/read/read-check.ts";
 import { filterPage, filterLookupRequest } from "../profile-filter/filter-lookup-request.ts";
 import { receivePhoto, type ScopeReader } from "./receive-photo.ts";
@@ -18,22 +19,26 @@ import { bounded, createPublicPeer, PeerError, validDemoView, type DemoViewReade
 import { Blocked, createReadLedger, localLimits, type Extension, type Limits, type ReadLedger } from "./read-ledger.ts";
 
 type Channel = {
-  listing?: boolean; pageSize?: number; uncertain?: boolean;
-  site: Site; grant: string; signal: AbortSignal; peer: Peer;
+  excluded?: Map<string, number | undefined>;
+  locations?: Map<string, number>;
+  heldPhotos?: Set<string>; listing?: boolean; pageSize?: number; uncertain?: boolean;
+  site: Site; grant: string; lifetime: AbortSignal; signal: AbortSignal; peer: Peer;
   latest: Map<string, Job>; tried: Set<string>; blocked?: "DENIED" | "RATE_LIMIT" | "MODEL_CHANGE"; message?: string;
 };
 type Status = "NEW" | "ACTIVE" | "PAUSED" | "CLOSED" | "ERROR" | LookupFailure | "MATCH" | "CHANGED";
 type Job = {
   channel: Channel; handle: Attempt; binding: Binding; answer: Record<string, unknown>; key: string;
   reason: "FIRST" | "RECHECK" | "RETRY"; status: Status; sent: boolean; plan?: PublicPlan;
-  choice?: Selection<Service>; limit?: BudgetBlocked["limit"]; prior?: Job; receivedVersion?: number;
+  throttled?: boolean; choice?: Selection<Service>; limit?: BudgetBlocked["limit"]; prior?: Job; receivedVersion?: number;
 };
 type Event = { site: Site; tool: "lookup_profile" | "get_post_public"; requestId: string; attemptId: string; reason: Job["reason"]; outcome: Status };
 type Offer = { change: Extension; site: Site; next: string; completed: string[]; remainingWork: number };
 type Pause = Readonly<{ sites: readonly Site[] }>;
-export type ReadOutcome = { status: "MATCH" | "CHANGED" | "EMPTY"; count: number };
+export type ReadOutcome = { status: "MATCH" | "CHANGED" | LookupFailure; count: number };
+export type ReadHistory = readonly (ReadOutcome & { site: Site })[];
+export type ReviewDecision = "NORMALIZE" | "FINISH" | "HOLD";
 type Options = {
-  review?: (outcome: ReadOutcome, signal: AbortSignal) => Promise<void>;
+  review?: (outcome: ReadOutcome, signal: AbortSignal, history: ReadHistory, overlap?: number[][]) => Promise<ReviewDecision | void>;
   propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
   photoScope?: ScopeReader;
   demoView?: DemoViewReader;
@@ -72,10 +77,15 @@ function keyFor(clue: { alias?: string; service?: string; postId?: string }) {
 export function createPublicLookup(desk: Desk, options: Options) {
   const ledger = options.ledger ?? createReadLedger(options.config ?? localLimits());
   const channels = new Map<Site, Channel>();
+  const connections = new Map<Site, AbortSignal>();
+  const excludedGrants = new Set<string>();
+  const completed = completedChecks();
+  desk.closed.addEventListener("abort", completed.clear, { once: true });
   const jobs = new Map<Attempt, Job>();
   const events: Event[] = [];
   let planning: AbortController | undefined;
-  let reviewing = false;
+  let reviewing: AbortController | undefined;
+  let reviewHold: Channel | undefined;
   let reviewUnavailable = false;
   let tabId: string | undefined;
   const markers = [...(options.privateMarkers ?? [])];
@@ -100,7 +110,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
   function live(channel: Channel) {
     if (closed || channel.signal.aborted || channels.get(channel.site) !== channel) return;
     const access = desk.access(channel.site);
-    if (!access?.grant.active || access.grant.grant !== channel.grant || access.signal !== channel.signal) return;
+    if (!access?.grant.active || access.grant.grant !== channel.grant || access.signal !== channel.lifetime ||
+        access.workSignal.aborted || channel.signal.aborted || channels.get(channel.site) !== channel) return;
     // A still-live login cannot extend the separate, pinned public view.
     // Withdraw only this delegation. The abort handler also replaces any
     // pause handle, leaving the other sites paused until the next click.
@@ -108,7 +119,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       withdraw(channel.site);
       return;
     }
-    return access;
+    return { ...access, signal: channel.signal };
   }
   function refreshAccess() {
     for (const channel of channels.values()) live(channel);
@@ -130,6 +141,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     paused = Object.freeze({ sites: Object.freeze(sites) });
     offer = undefined;
     planning?.abort();
+    reviewing?.abort();
     return paused;
   }
 
@@ -162,7 +174,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
   // A single peer setup may have several waiters. Report its attempted
   // settings change once, no matter which approved lookup started setup.
   function modelChange(channel: Channel, error: unknown) {
-    if (!(error instanceof PeerError) || error.code !== "MODEL_CHANGE") return false;
+    if (!(error instanceof PeerError) || error.code !== "MODEL_CHANGE" || channel.signal.aborted ||
+        channels.get(channel.site) !== channel) return false;
     if (channel.blocked !== "MODEL_CHANGE") {
       channel.blocked = "MODEL_CHANGE";
       channel.message = error.message;
@@ -171,12 +184,31 @@ export function createPublicLookup(desk: Desk, options: Options) {
     return true;
   }
 
-  function withdraw(site: Site) {
-    desk.withdraw(site);
+  // UI only. Neither the planner view nor a draft can refer to these rows.
+  function reviewLocations(site: Site) {
+    const channel = channels.get(site);
+    const rows = channel?.locations;
+    if (!channel || !rows || !live(channel) || !completed.previous(site)) return [];
+    return Array.from(rows, ([target, version]) => ({
+      target, version, current: () => channel.locations === rows && rows.get(target) === version &&
+        !!live(channel) && !!completed.previous(site),
+    }));
+  }
+  function exclude(site: Site): boolean {
+    if (closed || !validSite(site)) return false;
+    if (!desk.exclude(site)) return false;
+    offer=undefined;
+    planning?.abort();
+    return true;
+  }
+
+  function withdraw(site: Site, expired = false) {
+    if (!expired) completed.forget(site);
+    desk.withdraw(site, expired ? "SESSION_LOST" : "WITHDRAWN");
   }
 
   function approve(site: Site, origin: string, consent: Consent, occupied?: (target: string) => boolean) {
-    if (closed || hardLimit || !validSite(site)) return false;
+    if (closed || hardLimit || !validSite(site) || desk.excluded(site)) return false;
     if (consent?.lookup !== true || origin !== siteOrigin(site) || (consent.scope === "LIST" && consent.explore !== true)) {
       withdraw(site);
       return false;
@@ -187,18 +219,24 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // A rejected new delegation must not reopen a finished plan or consume
     // an outstanding allowance decision belonging to another site.
     if (options.demoView && !validDemoView(options.demoView(site), site, origin)) return false;
-    desk.authorize(site, consent, occupied);
+    const resumeList = !!options.demoView && consent.scope === "LIST";
+    desk.authorize(site, consent, resumeList ? target =>
+      channels.get(site)?.excluded?.has(target) || !!occupied?.(target) : occupied);
     const access = desk.access(site);
     if (!access || access.context.origin !== origin) return false;
     if (tabId && access.context.tab !== tabId) {
       withdraw(site);
       return false;
     }
-    const { signal } = access;
+    const { signal: lifetime, workSignal } = access;
+    const signal = AbortSignal.any([lifetime, workSignal]);
     const grant = access.grant.grant;
+    const rejected = (source: Site) => {
+      if (!signal.aborted && channels.get(site) === channel) options.onViewRejected?.(source);
+    };
     const peer = createPublicPeer(site, origin, signal, ledger, () => !!live(channel), () => permitted(channel),
-      options.demoView, options.onViewRejected);
-    const channel: Channel = { site, grant, signal, peer, latest: new Map(), tried: new Set() };
+      options.demoView, rejected);
+    const channel: Channel = { site, grant, lifetime, signal, peer, latest: new Map(), tried: new Set() };
     if (!peer.authorizedView() || signal.aborted) {
       peer.discard(false);
       withdraw(site);
@@ -210,10 +248,42 @@ export function createPublicLookup(desk: Desk, options: Options) {
       channel.message = "This site has limited requests. Try again later.";
     }
     channels.set(site, channel);
+    connections.set(site, lifetime);
+    lifetime.addEventListener("abort", () => {
+      if (connections.get(site) === lifetime) connections.delete(site);
+      void withdrawGrant(ledger.tab, grant, {});
+    }, { once: true });
+    if (resumeList) completed.start(site, { ...access, signal });
+    else completed.forget(site);
+    const unsubscribe = ledger.sites.subscribe((source, blocked) => {
+      if (site !== source || blocked || channel.blocked !== "RATE_LIMIT" || !live(channel)) return;
+      channel.blocked = undefined;
+      channel.message = undefined;
+      channel.heldPhotos?.clear();
+      offer = undefined;
+      // A refused tool call spent its attempt. Keep its history and bind
+      // the next attempt to the same request, only while still current.
+      for (const prior of [...channel.latest.values()]) {
+        if (!prior.throttled || !current(prior)) continue;
+        const handle = issue(prior.answer, { ...prior, prior }, prior.sent ? "RETRY" : prior.reason);
+        const next = jobs.get(handle)!;
+        next.plan = prior.plan;
+        next.choice = prior.choice;
+      }
+    });
     concluding = false;
     signal.addEventListener("abort", () => {
-      channels.delete(site);
-      if (!channels.size) reviewUnavailable = false;
+      unsubscribe();
+      if (channels.get(site) === channel) channels.delete(site);
+      if (!lifetime.aborted) {
+        excludedGrants.add(grant);
+        completed.forget(site);
+        // Keep paid attempts in the ledger. Only the active plan loses this site's history.
+      }
+      if (reviewHold === channel) {
+        reviewHold = undefined;
+        reviewUnavailable = false;
+      }
       if (paused) {
         // A stale Resume button must not apply to a different set of grants.
         const sites = paused.sites.filter(key => key !== site);
@@ -221,8 +291,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
       planning?.abort();
       peer.discard(changing);
-      void withdrawGrant(ledger.tab, grant, {});
       for (const [attempt, job] of jobs) if (job.channel === channel) jobs.delete(attempt);
+      channel.locations?.clear();
       channel.latest.clear();
       channel.tried.clear();
       offer = undefined;
@@ -233,6 +303,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   /** Ends every delegation this tab's lookups and on-device checks hold (D16). */
   function changeSettings() {
+    completed.clear();
     changing = true;
     paused = undefined;
     planning?.abort();
@@ -240,7 +311,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     try {
       desk.revoke("COPY");
       desk.revoke("FACE_PAST");
-      for (const site of channels.keys()) withdraw(site);
+      for (const site of connections.keys()) withdraw(site);
     } finally { changing = false; }
   }
 
@@ -258,18 +329,21 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   function pendingPages() {
-    return [...channels.values()].filter(channel => {
+    const pages = [...channels.values()].filter(channel => {
       const { site, peer } = channel;
-      return permitted(channel) && !channel.listing && desk.pageState(site) === "PENDING" &&
+      return permitted(channel) && !channel.listing && desk.pageReady(site) &&
           peer.supports(pageTool) && !ledger.obstacle(peer.delegate, peer.callsToResult(), 0);
     });
+    // Start each permitted discovery source before exhausting the first.
+    // The cursor stays with its grant, including across pause or withdrawal.
+    return pages.sort((a,b) => Number(desk.firstDiscoveryPage(b.site)) - Number(desk.firstDiscoveryPage(a.site)));
   }
 
   // The executor owns the page size and cursor. No planner input can enter this request.
   async function list(site: Site, limit?: number) {
     const channel = channels.get(site);
     const size = limit === undefined ? channel?.pageSize ?? pageLimit : limit;
-    if (!channel || channel.listing || !permitted(channel) || desk.pageState(site) !== "PENDING" ||
+    if (!channel || channel.listing || !permitted(channel) || !desk.pageReady(site) ||
         !pageRequest({ cursor: null, limit: size }) || (channel.pageSize && channel.pageSize !== size)) return stop;
     const { peer, signal } = channel;
     let page: PageRequest | undefined;
@@ -278,7 +352,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     channel.pageSize = size;
     try {
       return await ledger.run(signal, async () => {
-        if (!permitted(channel) || desk.pageState(site) !== "PENDING") return stop;
+        if (!permitted(channel) || !desk.pageReady(site)) return stop;
         await connect(channel);
         const access = live(channel);
         if (!access || !permitted(channel) || access.scope !== "LIST") return stop;
@@ -312,11 +386,31 @@ export function createPublicLookup(desk: Desk, options: Options) {
             (reply.code === "LOOKUP_FAILED" || reply.code === "DENIED" || reply.code === "UNSUPPORTED")) {
           throw new PeerError(reply.code);
         }
-        const rows = desk.receivePage(site, original, valid ? reply : undefined);
+        // Cursors and candidate references never cross a grant. Only exclude
+        // unchanged, completed versions during this synchronous page admission.
+        let history;
+        if (valid && completed.hasHistory(site) && validPage(reply, site, original)) {
+          history = await completed.exclusions(site, reply.posts);
+          if (!live(channel) || !desk.pageCurrent(site, original)) return stop;
+          channel.excluded = history?.skipped;
+        }
+        const skipped = channel.excluded;
+        let rows;
+        try { rows = desk.receivePage(site, original, valid && !concluding && photoAllowed(channel) ? reply : undefined); }
+        finally { channel.excluded = undefined; }
         if (rows === "UNKNOWN") throw new PeerError("ERROR");
         if (!rows) {
           if (live(channel)) channel.message = "Could not confirm the full public page. Some posts remain unchecked.";
           return held;
+        }
+        if (skipped && live(channel)) {
+          history?.admit();
+          const locations = channel.locations ??= new Map();
+          for (const {key} of rows) locations.delete(key[2] + "/" + key[3]);
+          for (const [target, version] of skipped) {
+            if (version === undefined) locations.delete(target);
+            else locations.set(target, version);
+          }
         }
         return { state: "MATCH", rows } as const;
       });
@@ -341,6 +435,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
       if (page && code === "PAGE_REJECTED") {
         if (desk.rejectCursor(site, page)) {
+          channel.locations = undefined;
           channel.message = "The page expired or the catalog changed. Checking again from the first page requires fresh permission.";
         } else {
           desk.receivePage(site, page, undefined);
@@ -348,13 +443,16 @@ export function createPublicLookup(desk: Desk, options: Options) {
         }
         return progress().state === "REPLAN" ? { state: "REPLAN" } as const : held;
       }
-      if (page) desk.receivePage(site, page, undefined);
-      channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
       if (error instanceof PeerError && error.code === "RATE_LIMIT") {
+        // Explicit refusal: retain the cursor, never refund the sent call.
+        if (page) desk.releasePage(site, page);
+        channel.message = "This site has limited requests. Public pages are on hold.";
         channel.blocked = "RATE_LIMIT";
-        ledger.limit(site);
+        ledger.limit(site, error.retryAt);
         return { state: "RATE_LIMIT" } as const;
       }
+      if (page) desk.receivePage(site, page, undefined);
+      channel.message = "The public page could not be confirmed. Some posts remain unchecked.";
       channel.uncertain = true;
       return held;
     } finally {
@@ -376,16 +474,37 @@ export function createPublicLookup(desk: Desk, options: Options) {
     });
   }
 
-  function view(available = routes()) {
+  // Derive facts from live R08 evidence, not the number of past successful
+  // attempts. An old MATCH can lose all of its candidates after a revision.
+  function observations() {
+    const byAttempt = new Map<string, Set<string>>();
+    for (const { attemptId, body, grant, site } of ledger.tab.evidence) {
+      if (!attemptId || typeof body !== "string" || !validSite(site) || channels.get(site)?.grant !== grant) continue;
+      const refs = byAttempt.get(attemptId) ?? new Set<string>();
+      refs.add(body);
+      byAttempt.set(attemptId, refs);
+    }
+    return [...jobs.values()].flatMap(job => {
+      const { status } = job;
+      if (status !== "MATCH" && status !== "CHANGED" && !confirmed(status)) return [];
+      const refs = byAttempt.get(job.handle.attemptId);
+      const count = refs?.size ?? 0;
+      const outcome: ReadOutcome = { status: status === "MATCH" && !count ? "CHANGED" : status, count };
+      return [{ job, refs, outcome }];
+    });
+  }
+
+  function view(available = routes(), details?: {candidateRef:string;site:Site;type:"IMPERSONATION"}[]) {
     refreshAccess();
     const base = desk.plannerView(ledger.budget());
+    const facts = new Map(observations().map(({ job, outcome }) => [job, outcome]));
     const history = [...jobs.values()].filter(job => job.sent || confirmed(job.status))
-      .map(job => ({ site: job.channel.site, ref: job.binding.ref, status: job.status, sent: job.sent }));
+      .map(job => ({ site: job.channel.site, ref: job.binding.ref, status: job.status, sent: job.sent, ...facts.get(job) }));
     const candidates = base.publicRefs.flatMap(candidateRef => {
       const row = desk.candidate(candidateRef);
       return row ? [{ candidateRef, site: row.key[1] }] : [];
     });
-    return { ...base, candidates, clues: available.map(({ item, tried }) => ({ ...item, tried })), history,
+    return { ...base, candidates, ...(details && {details}), clues: available.map(({ item, tried }) => ({ ...item, tried })), history,
       remaining: ledger.tab.quota.remaining };
   }
 
@@ -541,6 +660,15 @@ export function createPublicLookup(desk: Desk, options: Options) {
       },
     };
     if (!job.choice) {
+      // R08 rechecks at dispatch. Apply R07 before the partner model also,
+      // so a marked value never reaches its prompt.
+      const plan = job.plan;
+      const account = plan.purpose === "ACCOUNT";
+      const args = account ? { alias: plan.alias } : { service: plan.service, postId: plan.postId };
+      const filtered = filterLookupRequest({ network: site, permitted: access.context.site,
+        action: account ? "lookup_profile" : "get_post_public", args, fields: Object.keys(args),
+        privateMarkers: markers, freeText: false }, { port: { send() {} } });
+      if ("state" in filtered) return refuse(job);
       const connection = await connect(channel);
       if (!bound.ready()) return refuse(job);
       const name = job.plan.purpose === "ACCOUNT" ? "lookup_profile" : "get_post_public";
@@ -564,6 +692,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
       job.choice = chosen;
     }
     const result = await dispatch(bound, job.choice);
+    if (channel.signal.aborted || channels.get(site) !== channel) {
+      return job.sent ? { state: "DISCARDED" } as const : refuse(job);
+    }
     if (!job.sent) {
       if (current(job) && permitted(channel)) project(job);
       return refuse(job);
@@ -602,7 +733,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
         return failure(job, "DENIED");
       }
       channel.blocked = "RATE_LIMIT";
-      ledger.limit(channel.site);
+      job.throttled = true;
+      ledger.limit(channel.site, error.retryAt);
       status(job, "CLOSED");
       return { state: "RATE_LIMIT" } as const;
     }
@@ -613,41 +745,50 @@ export function createPublicLookup(desk: Desk, options: Options) {
   // Review only individual reads. R08 removes discarded revisions and grants
   // from evidence, while multiple clues may still point to the same candidate.
   // Neither local comparisons nor public-list discoveries enter this summary.
-  async function reviewResults(review: NonNullable<Options["review"]>) {
-    if (reviewing || paused || hardLimit || unresolved() || routes().length) return;
+  async function reviewResults(review: NonNullable<Options["review"]>, last: Job) {
+    if (reviewing || paused || hardLimit || unresolved() || unfinished().clues.length) return;
     refreshAccess();
-    const batch = [...jobs.values()];
-    if (batch.some(job => ["ACTIVE", "NEW", "PAUSED"].includes(job.status))) return;
-    const outcomes = batch.filter(job => job.sent &&
-      (job.status === "MATCH" || job.status === "CHANGED" || job.status === "EMPTY"));
-    if (!outcomes.length) return;
-    const sources = [...new Set(outcomes.map(job => job.channel))];
-    const grants = AbortSignal.any(sources.map(source => source.signal));
-    reviewing = true;
+    if ([...jobs.values()].some(job => ["ACTIVE", "NEW", "PAUSED"].includes(job.status))) return;
+    const outcomes = observations();
+    if (!outcomes.length || !live(last.channel)) return;
+    const sources = [...new Set(outcomes.map(({ job }) => job.channel))];
+    const action = new AbortController();
+    const grants = AbortSignal.any([action.signal, ...sources.map(source => source.signal)]);
+    reviewing = action;
     try {
-      await ledger.run(grants, () => {
+      const refs = new Set(outcomes.flatMap(({ refs }) => [...(refs ?? [])]));
+      // Send only positions in this review. D08 withdrawal or a newer
+      // revision removes the old support from observations before grouping.
+      const overlap = [...refs].map(ref => outcomes.flatMap(({refs},i) =>
+        refs?.has(ref) ? [i+1] : [])).filter(group => group.length > 1);
+      const history = outcomes.map(({ job, outcome }) => ({ site: job.channel.site, ...outcome }));
+      const status = refs.size ? "MATCH" : history.findLast(row => row.status !== "EMPTY")?.status ?? "EMPTY";
+      const decision = await ledger.run(grants, () => {
         // Leave at least half the remaining runtime for local checks and submission.
         const ms = Math.min(15_000, Math.floor(ledger.remainingMs() / 2));
         if (!ms) throw new PeerError("WITHDRAWN");
         return bounded(AbortSignal.any([grants, AbortSignal.timeout(ms)]), ledger, signal => {
           if (paused || hardLimit || sources.some(source => !live(source))) throw new PeerError("WITHDRAWN");
-          const attempts = new Set(outcomes.map(job => job.handle.attemptId));
-          const refs = new Set<string>();
-          for (const { attemptId, body, grant, site } of ledger.tab.evidence) {
-            if (attemptId && attempts.has(attemptId) && typeof body === "string" &&
-                sources.some(source => source.site === site && source.grant === grant)) refs.add(body);
-          }
-          const status = refs.size ? "MATCH" : outcomes.some(job => job.status !== "EMPTY") ? "CHANGED" : "EMPTY";
           ledger.internal("planning");
-          return review({ status, count: refs.size }, signal);
+          return review({ status, count: refs.size }, signal, history, overlap);
         }, false);
       });
+      if (grants.aborted || paused || hardLimit || sources.some(source => !live(source))) return;
+      const fresh = observations();
+      if (fresh.length !== outcomes.length || fresh.some(({ job, refs }, i) =>
+          job !== outcomes[i].job || refs?.size !== outcomes[i].refs?.size ||
+          (refs && [...refs].some(ref => !outcomes[i].refs?.has(ref))))) return;
       reviewUnavailable = false;
+      reviewHold = decision === "HOLD" ? last.channel : undefined;
+      return decision;
     } catch {
-      // Review is advisory. Preserve the actual lookup response and any remaining work.
-      if (!grants.aborted && !paused) reviewUnavailable = true;
+      // Never replay a successful read or discard its evidence on provider failure.
+      if (!grants.aborted && !paused) {
+        reviewUnavailable = true;
+        reviewHold = last.channel;
+      }
     } finally {
-      reviewing = false;
+      reviewing = undefined;
     }
   }
 
@@ -663,10 +804,17 @@ export function createPublicLookup(desk: Desk, options: Options) {
         try { return await execute(job); }
         catch (error) { return failed(job, error); }
       });
-      if (options.review && job.sent && live(job.channel) &&
-          (reply.state === "MATCH" || reply.state === "CHANGED" || reply.state === "END_CLUE")) {
-        await reviewResults(options.review);
+      if (job.channel.signal.aborted) return job.sent ? { state: "DISCARDED" } as const : stop;
+      if (options.review && live(job.channel) &&
+          (reply.state === "MATCH" || reply.state === "CHANGED" || confirmed(job.status))) {
+        const decision = await reviewResults(options.review, job);
         if (!live(job.channel)) return held;
+        // A final review can direct mandatory local work or flag a hold.
+        // It cannot consume a cursor, authorize a retry or suppress a separate list.
+        if (decision === "NORMALIZE" || decision === "FINISH") await runChecks(true);
+        if (!live(job.channel)) return held;
+        if (decision === "HOLD" && progress().state === "HOLD") return held;
+        if (decision === "FINISH" && ["HOLD","CHECKED"].includes(progress().state)) return { ...reply, finishProposed: true } as const;
       }
       return reply.state === "END_CLUE" && continuation() ? { state: "CONTINUE", code: reply.code } as const : reply;
     } catch (error) {
@@ -744,7 +892,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const pages = pendingPages();
     const page = !picture && !pending.length && !clues.length && pages[0];
     const detail = !picture && !pending.length && !clues.length && !page ? details[0] : undefined;
-    const local = checks.length && !ledger.obstacle(undefined, 0, concluding ? 0 : 1)
+    const localPlanner = !concluding && !options.review;
+    const local = checks.length && !ledger.obstacle(undefined, 0, localPlanner ? 1 : 0)
       ? desk.candidate(checks[0].candidateRef) : undefined;
     const localChoice = local && !pending.length && !clues.length && !page && !picture && !detail;
     const job = picture ? undefined : pending[0];
@@ -752,12 +901,13 @@ export function createPublicLookup(desk: Desk, options: Options) {
       detail?.channel ?? (local && channels.get(local.key[1] as Site));
     if (!channel) return;
     const next = picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
-    const projection = localChoice ? ledger.project(undefined, false, !concluding) : ledger.project(channel.peer.delegate, true);
+    const projection = localChoice ? ledger.project(undefined, false, localPlanner) : ledger.project(channel.peer.delegate, true);
     const decision = ledger.judge(projection);
     if (concluding && "allowed" in decision) return;
-    const limit = "allowed" in decision ? job?.limit ?? (job?.choice || page || picture ? undefined : "agent") : decision.limit;
+    const limit = "allowed" in decision ? job?.limit ??
+      (job?.choice || page || picture || (localChoice && !localPlanner) ? undefined : "agent") : decision.limit;
     if (!job && !picture && local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
-        "allowed" in ledger.judge(ledger.project(undefined, false, true))) return;
+        "allowed" in ledger.judge(ledger.project(undefined, false, localPlanner))) return;
     const change = ledger.extension(limit);
     if (!change || !(localChoice ? live(channel) : picture ? photoAllowed(channel) : permitted(channel))) return;
     // Each pending photo includes its own post refresh. Do not count that
@@ -794,9 +944,25 @@ export function createPublicLookup(desk: Desk, options: Options) {
   function progress() {
     refreshAccess();
     const report = desk.progress(ledger.budget());
+    // A paused image job is resumable, but remains a held location in
+    // the coverage display until the user explicitly releases the site.
+    for (const coverage of report.coverage) {
+      const held = channels.get(coverage.site)?.heldPhotos;
+      if (!held?.size) continue;
+      for (const ref of held) {
+        const checks = report.skipped.filter(check => check.candidateRef === ref);
+        if (coverage.unchecked && checks.some(check => check.next) &&
+            !checks.some(check => ["HOLD", "ERROR", "UNKNOWN", "CHANGED"].includes(check.reason)) &&
+            !report.performed.some(check => check.candidateRef === ref && check.finding?.recheck)) {
+          coverage.held++;
+          coverage.unchecked--;
+        }
+      }
+    }
     if (paused && !unresolved()) return { ...report, state: "PAUSED" };
     if (ledger.budget().projected.parallel > 0) return { ...report, state: "WAIT" };
     if (hardLimit || unresolved()) return { ...report, state: "HOLD" };
+    if (reviewHold && report.state === "CHECKED") return { ...report, state: "HOLD" };
     if (continuation()) return { ...report, state: "CONTINUE" };
     if (pendingPhoto()) return { ...report, state: "REPLAN" };
     if (concluding) {
@@ -818,7 +984,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
     }
     const local = report.skipped.some(check => check.reason === "RUNNING" ||
-      (!check.next && check.reason === "PENDING" && !ledger.obstacle(undefined, 0, 1)));
+      (!check.next && check.reason === "PENDING" && !ledger.obstacle(undefined, 0, options.review ? 0 : 1)));
     const unavailable = [...channels.values()].some(channel => channel.blocked);
     if (!local && (unavailable || report.state === "CONTINUE" || report.state === "REPLAN")) {
       return { ...report, state: "HOLD" };
@@ -841,6 +1007,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
   function report() {
     const warnings = [...channels.values()].flatMap(channel => live(channel) && channel.message
       ? [{ site: channel.site, message: channel.message }] : []);
+    if (reviewHold && live(reviewHold)) warnings.push({ site: reviewHold.site, message: reviewUnavailable
+      ? "The model could not review the lookup results. Verified results are preserved."
+      : "The model recommended holding the lookup results for review." });
     if (!closed && !ledger.budget().projected.parallel) {
       // Scope and budget are transient. Never persist them over a cursor
       // warning, and never leave a stale warning after consent is restored.
@@ -854,16 +1023,13 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
     }
     return { ...ledger.report(), warnings, hardLimit, reviewUnavailable, attempts: structuredClone(events),
-      evidence: ledger.tab.evidence.length };
+      evidence: ledger.tab.evidence.filter(item => typeof item.grant !== "string" || !excludedGrants.has(item.grant)).length };
   }
 
-  // A proposed end concerns discovery only. Finish the mandatory, currently
-  // executable B01 checks, leave every other gap visible and keep evidence
-  // revocable until the user closes the case. Never ask R05 to repeat itself.
-  async function completeChecks() {
-    const { skipped } = desk.progress(ledger.budget());
-    for (const check of skipped) {
-      if (paused || !concluding || closed || hardLimit || unresolved()) break;
+  async function runChecks(localOnly: boolean) {
+    for (const check of desk.progress(ledger.budget()).skipped) {
+      if (paused || closed || hardLimit || unresolved() || (!localOnly && !concluding)) break;
+      if (localOnly && check.next) continue;
       if (check.reason !== "PENDING") continue;
       if (check.next) {
         const status = photoStatus(check);
@@ -871,6 +1037,11 @@ export function createPublicLookup(desk: Desk, options: Options) {
       }
       await match({ kind: check.kind, candidateRef: check.candidateRef });
     }
+  }
+
+  // Ending discovery never waives a mandatory check or hides a gap.
+  async function completeChecks() {
+    await runChecks(false);
     return { ...progress(), finishProposed: true } as const;
   }
 
@@ -880,9 +1051,14 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   async function plannedRun(handle?: Attempt) {
-    const signal = handle && jobs.get(handle)?.channel.signal;
+    const channel = handle && jobs.get(handle)?.channel;
     const reply = await run(handle);
-    return signal?.aborted ? afterLoss() : reply;
+    if (channel?.signal.aborted) return afterLoss();
+    // Keep the verified transport result in run() and the ledger. An invalid
+    // review must not produce a success message in the interactive flow.
+    if (channel && reviewHold === channel && reviewUnavailable && progress().state === "HOLD")
+      return { ...held, plannerFailed: true } as const;
+    return reply;
   }
 
   async function plannedPage(channel: Channel) {
@@ -921,10 +1097,18 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (report.state !== "REPLAN") return report;
     const page = pendingPages()[0];
     const { clues, details } = unfinished();
-    if (!clues.length && !report.skipped.some(item => item.reason === "PENDING" && !item.next)) {
-      if (page) return plannedPage(page);
-      if (details.length) return plannedRun(request(details[0].answer));
+    const local = report.skipped.find(item => item.reason === "PENDING" && !item.next);
+    // The provider adapter never chooses among local checks. Do not meter
+    // its deterministic fallback as a model call after a hold or timeout.
+    if (options.review && local && (!clues.length || !ledger.tab.quota.remaining)) {
+      const done = await match({ kind: local.kind, candidateRef: local.candidateRef });
+      return done ? { state: "CHECKED_LOCAL" } as const : held;
     }
+    if (!clues.length && !local) {
+      if (page) return plannedPage(page);
+    }
+    const ordering = !clues.length && !local && details.length > 0;
+    const offeredDetails = new Set<string>();
     const action = new AbortController();
     planning = action;
     // Pin the actual R05 allowlist before handing out the mutable, redacted
@@ -940,7 +1124,10 @@ export function createPublicLookup(desk: Desk, options: Options) {
         // With no remote call left, only an internal check or a proposed
         // finish is selectable. Keep D08 references for the local checks.
         remoteAvailable = ledger.tab.quota.remaining > 0;
-        const context = view(remoteAvailable ? unfinished().clues : []);
+        const available = unfinished();
+        const options = ordering && remoteAvailable ? available.details.map(item => ({...item.answer})) : undefined;
+        for (const item of options ?? []) offeredDetails.add(item.candidateRef);
+        const context = view(remoteAvailable ? available.clues : [], options);
         if (!remoteAvailable) context.candidates = [];
         for (const clue of context.clues) offeredClues.add(clue.clueRef);
         for (const check of context.checks) {
@@ -966,10 +1153,18 @@ export function createPublicLookup(desk: Desk, options: Options) {
       const ref = answer.candidateRef;
       if (typeof ref !== "string" || !versions.has(ref) || desk.candidate(ref)?.version !== versions.get(ref)) return stop;
     }
+    if (ordering && remoteAvailable && answer.hold !== true && (typeof answer.candidateRef !== "string" ||
+        !offeredDetails.has(answer.candidateRef) || answer.type !== "IMPERSONATION" ||
+        !unfinished().details.some(({answer:item}) => item.site === answer.site &&
+          item.candidateRef === answer.candidateRef))) return stop;
+    if (exact(answer, ["hold"]) && answer.hold === true) {
+      pauseLookup();
+      return held;
+    }
     if (exact(answer, ["finish"]) && answer.finish === true) {
       const latest = progress();
       if (latest.state === "WAIT" || unresolved() ||
-          (!latest.investigated && ![...jobs.values()].some(job => confirmed(job.status)))) {
+          (!latest.investigated && !observations().length)) {
         return { ...latest, finishProposed: true } as const;
       }
       concluding = true;
@@ -988,27 +1183,35 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   async function match(proposal: unknown) {
-    if (closed || paused || hardLimit) return;
+    if (closed || paused || hardLimit || !isPlainRecord(proposal) || typeof proposal.candidateRef !== "string") return;
+    const target = desk.candidate(proposal.candidateRef);
+    const owner = target && channels.get(target.key[1] as Site);
+    if (!target || !owner || !live(owner)) return;
+    const ref = proposal.candidateRef;
+    const currentTarget = () => !!live(owner) && desk.candidate(ref)?.version === target.version;
     try {
-      return await ledger.run(new AbortController().signal, async () => {
-        if (closed || paused || hardLimit) return;
+      return await ledger.run(owner.signal, async () => {
+        if (closed || paused || hardLimit || !currentTarget()) return;
         ledger.internal("local");
-        return desk.match(proposal, ledger.budget(), async task => {
+        const result = await desk.match(proposal, ledger.budget(), async task => {
           const site = task.row.key[1] as Site;
           const channel = channels.get(site);
           const access = channel && live(channel);
-          if (!channel || !access || !options.photoScope || !photoAllowed(channel)) {
+          if (!channel || channel !== owner || !access || !options.photoScope || !photoAllowed(channel)) {
             return { finding: { code: "HOLD", recheck: false }, same: false };
           }
           try {
             return await receivePhoto({ site, desk, access, scope: options.photoScope, peer: channel.peer, ledger,
-              markers, permitted: () => photoAllowed(channel), paused: () => !!paused }, task);
+              markers, rejected: source => { if (!channel.signal.aborted && channels.get(site) === channel) options.onViewRejected?.(source); },
+              permitted: () => photoAllowed(channel), paused: () => !!paused }, task);
           } catch (error) {
             if (!modelChange(channel, error) && live(channel) && error instanceof PeerError) {
               if (error.code === "RATE_LIMIT") {
-                ledger.limit(site);
+                ledger.limit(site, error.retryAt);
                 channel.blocked = "RATE_LIMIT";
                 channel.message = "This site has limited requests. Further image checks are on hold.";
+                (channel.heldPhotos ??= new Set()).add(task.row.candidate);
+                return "PAUSED";
               } else if (error.code === "ERROR") {
                 channel.uncertain = true;
                 channel.message = "Could not verify the image request or post refresh. Further calls are on hold.";
@@ -1017,6 +1220,21 @@ export function createPublicLookup(desk: Desk, options: Options) {
             return { finding: { code: "ERROR", recheck: false }, same: false };
           }
         });
+        if (owner.signal.aborted || channels.get(owner.site) !== owner) return;
+        if (result && options.demoView && exact(proposal, ["candidateRef", "kind"]) &&
+            typeof proposal.candidateRef === "string") {
+          const ref = proposal.candidateRef;
+          const row = desk.candidate(ref);
+          const report = desk.progress(ledger.budget());
+          const done = report.performed.filter(check => check.candidateRef === ref);
+          if (row && done.length && !done.some(check => check.finding?.recheck) &&
+              !report.skipped.some(check => check.candidateRef === ref)) {
+            const [, site, service, postId] = row.key;
+            await completed.complete(site as Site, { service: service as Service, postId, version: row.version },
+              done.some(check => check.result === "MATCH"), () => !!live(owner) && desk.candidate(ref)?.version === row.version);
+          }
+        }
+        if (!owner.signal.aborted && channels.get(owner.site) === owner) return result;
       });
     } catch { return; }
   }
@@ -1056,7 +1274,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     } catch (error) {
       if (!live(channel) || !dispatched || signal.aborted) return false;
       if (error instanceof PeerError && error.code === "RATE_LIMIT") {
-        ledger.limit(site);
+        ledger.limit(site, error.retryAt);
         channel.blocked = "RATE_LIMIT";
         channel.message = "This site has limited requests. Try again later.";
       } else if (error instanceof PeerError && error.code === "SITE_DENIED") {
@@ -1083,10 +1301,35 @@ export function createPublicLookup(desk: Desk, options: Options) {
     }));
   }
 
-  return { refreshVideo, reportContext, approve, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
+  function canResumeDiscovery() {
+    if (!concluding || closed || hardLimit || paused || planning || unresolved() ||
+        ledger.budget().projected.parallel) return false;
+    // Inspect the same permitted routes synchronously without dispatching them.
+    concluding = false;
+    try {
+      const { pending, clues, details } = unfinished();
+      return pendingPages().some(page => "allowed" in ledger.judge(ledger.project(page.peer.delegate, true))) ||
+        [...pending, ...clues, ...details].some(item =>
+          "allowed" in ledger.judge(ledger.project(item.channel.peer.delegate, true)) &&
+          (("choice" in item && item.choice) || "allowed" in ledger.judge(ledger.project(undefined, false, true))));
+    } finally {
+      concluding = true;
+    }
+  }
+
+  return { previousChecks: completed.previous, reviewLocations, forgetChecks: completed.forget, siteHold: ledger.sites.hold, canResumeDiscovery,
+    resumeDiscovery() {
+      if (!canResumeDiscovery()) return false;
+      concluding = false;
+      return true;
+    },
+    resumeSite: (item: Parameters<typeof ledger.sites.resume>[0]) => !closed && !hardLimit && ledger.sites.resume(item),
+    include: (site:Site)=>!closed && !hardLimit && validSite(site) && desk.include(site),
+    refreshVideo, reportContext, approve, exclude, withdraw, changeSettings, view: () => view(), request, run, retry, recheck, confirmFailure, report, step, list,
     // Public pagination uses an executor-owned cursor and needs no model proposal.
     nextList: () => pendingPages()[0]?.site,
     hasPhotoCheck: () => !!pendingPhoto(),
+    photoSite: () => pendingPhoto()?.channel.site,
     reopenTarget(site: Site, target: string) {
       if (!closed && desk.reopenTarget(site, target)) concluding = false;
     },
@@ -1094,13 +1337,15 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // Hold the checkpoint internally while the outcome is uncertain. After
     // revoking that site the user must still resume any remaining grants.
     pause: pauseLookup, paused: () => { refreshAccess(); return unresolved() ? undefined : paused; },
+    // An uncertain response hides the resumable handle. It does not release the pause.
+    pauseHeld: () => { refreshAccess(); return !!paused; },
     resumePaused, listRestart, restartList,
     stopWorkers: () => {
       hardLimit = true;
       paused = undefined;
-      ledger.limit("SOCIAL");
-      ledger.limit("VIDEO");
+      ledger.sites.stop();
       offer = undefined;
       planning?.abort();
+      reviewing?.abort();
     }, match };
 }

@@ -20,6 +20,12 @@ export type BoundStatement = {
 
 export type Guidance = { state: "GUIDANCE"; calls: 0 };
 
+export type FaceDiscovery = Omit<Eligible, "type" | "intimate"> & {
+  purpose: "FACE_DISCOVERY";
+  type: null;
+  intimate: null;
+};
+
 export type EligibilityResult = Eligible | BoundStatement | Guidance;
 
 /**
@@ -90,4 +96,26 @@ export function isHarmType(value: unknown): value is HarmType {
 
 function inputError(reason: string): TypeError {
   return new TypeError(`Invalid input: ${reason}.`);
+}
+
+/** Discovery is deliberately unavailable to callers requiring a reportable type. */
+export function checkInvestigation(input: unknown): EligibilityResult | FaceDiscovery {
+  if (!isRecord(input)) throw inputError("expected an object");
+  const { caseId, type, types, intimate, subject, region, clue, statement, person } = input;
+  if (input.purpose === "UNSUPPORTED") return { state: "GUIDANCE", calls: 0 };
+  if (input.purpose === "FACE_DISCOVERY") {
+    if (type !== null || !Array.isArray(types) || types.length || intimate !== null || clue !== undefined)
+      throw inputError("face discovery requires unknown harm and no clue");
+    if (caseId !== undefined && caseId !== null && caseId !== "" && !isExactText(caseId))
+      throw inputError("invalid case id");
+    if (!caseId || subject !== "SELF_ADULT" || region !== "US")
+      return { state: "GUIDANCE", calls: 0 };
+    if (statement !== undefined) {
+      const bound = readStatement(statement, person);
+      if ((bound.claim.targets as unknown[]).length) throw inputError("unexpected targets");
+      return { caseId, ...bound };
+    }
+    return { caseId, purpose: "FACE_DISCOVERY", type, types: [], intimate, subject, region };
+  }
+  return checkEligibility(input);
 }

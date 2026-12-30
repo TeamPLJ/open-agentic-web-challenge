@@ -1,3 +1,4 @@
+import { connectFixture } from "./fixture-connect.mjs";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { festival, scheduled } from "../src/platform/fixtures/festival.ts";
@@ -12,11 +13,13 @@ export async function openTeamPreview(context, sites) {
 }
 
 export async function checkTeamFeeds(context, desk, sites) {
+  await connectFixture(desk);
   await desk.click("#show-guide");
   const {kits} = JSON.parse(readFileSync("scripts/people-release.json","utf8"));
-  const links = await desk.locator("#reference-kit a[download]").evaluateAll(list => list.map(a=>a.href));
-  const count = process.env.PLJ_SAMPLES_DIR ? 15 : process.env.PLJ_LOCAL_RILEY ? 5 : 0;
+  const links = await desk.locator("#reference-kit a[download], #kit-resources a[download]").evaluateAll(list => list.map(a=>a.href));
+  const count = process.env.PLJ_SAMPLES_DIR || process.env.PLJ_LOCAL_RILEY ? 5 : 0;
   assert.equal(await desk.locator("#reference-kit").evaluate(el=>el.hidden), !count);
+  assert.equal(await desk.locator("#kit-resources").evaluate(el=>el.hidden), !count);
   if (count) {
     assert.equal(links.length,count);
     assert.equal(new Set(links).size,count);
@@ -28,13 +31,14 @@ export async function checkTeamFeeds(context, desk, sites) {
         return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await response.arrayBuffer())),
           n => n.toString(16).padStart(2,"0")).join("");
       },url);
-      assert.equal(hash,kits[["Riley","Jordan","Casey"][Math.floor(index/5)]][index%5]);
+      assert.equal(hash,kits.Riley[index]);
     }
     console.log("Kit downloads verified",count);
-  } else {
-    for (const path of ["face-1.jpg","samples/Jordan/original.jpg","samples/Casey/scene.jpg"])
-      assert.equal(await desk.evaluate(async path=>(await fetch(path)).status,path),404);
   }
+  const excluded = ["samples/Jordan/original.jpg","samples/Casey/scene.jpg"];
+  if (!count) excluded.push("face-1.jpg","original.jpg","scene.jpg");
+  for (const path of excluded)
+    assert.equal(await desk.evaluate(async path=>(await fetch(path)).status,path),404);
   await desk.locator("#guide-feeds").evaluate(el => { el.closest("details").open=true; });
   const feed = async (label, origin) => {
     const opened = context.waitForEvent("page");

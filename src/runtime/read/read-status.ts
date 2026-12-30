@@ -1,3 +1,4 @@
+import { requestNumber } from "../../platform/draft/index.ts";
 // Status check (STATUS grant, R08 ticket 03): report_status spends statusReads only and records the grant in spent.
 // Pure: no storage writes, no console output. The remote call is injected through deps.
 
@@ -128,24 +129,24 @@ export function checkStatusBeforeSend(input: StatusInput, tab: StatusTab): boole
   if (input.caseId !== grant.caseId) return false;
   if (grant.account !== undefined && input.account !== grant.account) return false;
   if (grant.session !== undefined && input.session !== grant.session) return false;
-  if (!grant.sites.includes(input.site)) return false;
+  if (!grant.grant || grant.grant.trim() !== grant.grant || input.spent.includes(grant.grant)) return false;
+  if (grant.sites.length !== 1 || grant.sites[0] !== input.site) return false;
 
   if (input.action !== "report_status") return false;
   if (grant.purposes.length !== 1 || grant.purposes[0] !== "STATUS") return false;
   if (!sameKeys(input.args, ["requestId"])) return false;
 
   const requestId = input.args.requestId;
-  if (typeof requestId !== "string" || !Array.isArray(grant.requestIds) || !grant.requestIds.includes(requestId)) {
+  if (!requestNumber(requestId) || !Array.isArray(grant.requestIds) || grant.requestIds.length !== 1 || grant.requestIds[0] !== requestId) {
     return false;
   }
 
   if (input.cancel !== undefined) {
     const { cancel } = input;
-    if (!matchesCancelRead(cancel, requestId) || input.restored || !grant.grant.trim() ||
-        grant.sites.length !== 1 || grant.requestIds.length !== 1 ||
+    if (!matchesCancelRead(cancel, requestId) || input.restored ||
         grant.account !== input.account || grant.session !== input.session ||
         ("sessionScope" in input && input.sessionScope !== undefined) ||
-        ("sessionScope" in grant && grant.sessionScope !== undefined) || input.spent.includes(grant.grant)) return false;
+        ("sessionScope" in grant && grant.sessionScope !== undefined)) return false;
     const { scope } = cancel;
     if (scope.account !== input.account || scope.session !== input.session || scope.caseId !== input.caseId ||
         scope.site !== input.site || !matchesViewer(scope, viewer(input))) return false;

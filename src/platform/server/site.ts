@@ -9,7 +9,7 @@ import type { Req as JsonReq } from './json.ts'
 import { Reply } from '../worker/transport.ts'
 import { Library, accounts } from '../fixtures/catalog.ts'
 import { exact, serviceAt, validId, type Site } from '../common.ts'
-import { serve, body, json, fail, protect, type Req, type Res } from './http.ts'
+import { serve, body, json, fail, denyGrant, protect, type Req, type Res } from './http.ts'
 
 export type Context = { site: Site; origin: string; desk: string; db: Library; current?: () => boolean }
 export type Extension = (req: Req, res: Res, path: string, ctx: Context) => Promise<boolean>
@@ -38,13 +38,35 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     const get = req.method === 'GET'
     if (secure && route !== req.url) return fail(res, 404)
     if (req.headers['x-compare-scope'] !== undefined && !route.startsWith('/compare/')) return fail(res, 403)
+    const caseLink = req.headers['x-case-link']
+    if (caseLink !== undefined || route.startsWith('/case-report/')) {
+      const op = route.slice('/case-report/'.length)
+      const h = req.headers
+      if (!desk || h.origin !== desk || h.cookie !== undefined || h.authorization !== undefined ||
+          h['x-demo-view'] !== undefined || !/^\/case-report\/(preview|number|ready|send|status|close)$/.test(route) ||
+          route !== req.url) return fail(res, 403)
+      res.setHeader('Access-Control-Allow-Origin',desk)
+      res.setHeader('Vary','Origin')
+      if (req.method === 'OPTIONS') {
+        const fields = String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').map(v=>v.trim()).sort()
+        if (h['access-control-request-method'] !== 'POST' || fields.join(',') !== 'content-type,x-case-link') return fail(res,403)
+        res.writeHead(204,{'Access-Control-Allow-Headers':'Content-Type, X-Case-Link','Access-Control-Allow-Methods':'POST'})
+        return res.end()
+      }
+      if (req.method !== 'POST' || typeof caseLink !== 'string') return fail(res,403)
+      const input = await body(req)
+      const run = pool.reportLink(caseLink)
+      if (!run) return fail(res,403)
+      const result = run(op,input)
+      return result === undefined ? fail(res,412) : json(res,200,result)
+    }
     const view = req.headers['x-demo-view']
     if (view !== undefined) {
       if (route !== '/mcp' || req.method !== 'POST' || !desk || req.headers.origin !== desk ||
           typeof view !== 'string' || req.headers.cookie !== undefined || req.headers.authorization !== undefined ||
           req.headers['x-compare-scope'] !== undefined) return fail(res, 403)
       const visitor = pool.lookup(view)
-      if (!visitor || !extend) return fail(res, 403)
+      if (!visitor || !extend) return denyGrant(req, res, desk)
       const current = () => pool.lookup(view) === visitor
       if (!await extend(req, res, route, { ...ctx, db: visitor.db, current })) return fail(res, 403)
       return
@@ -61,7 +83,7 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     if (route.startsWith('/compare/')) {
       const value = req.headers['x-compare-scope']
       const handler = req.method === 'OPTIONS' ? preflight : typeof value === 'string' && pool.comparison(value)
-      if (!handler) return fail(res, 403)
+      if (!handler) return denyGrant(req, res, desk)
       return handler.handle(req, res)
     }
     // Public definitions and the read-only MCP never open or forward a login.
@@ -222,6 +244,11 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       res.setHeader('X-Local-Account', accounts[session.identity].account)
       const reply = path === '/demo-view' ? pool.issueView(space) : pool.authorize(space)
       if (!reply) return fail(res, 429)
+      if (path === '/demo-view' && req.headers['x-case-connect'] === '1' && space.route) {
+        const token = pool.issueReportLink(space)
+        if (!token) return fail(res,403)
+        res.setHeader('X-Case-Link',token)
+      }
       return json(res, 200, reply)
     }
     const result = change(db, session, path, x)

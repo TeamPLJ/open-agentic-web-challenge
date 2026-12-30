@@ -1,3 +1,5 @@
+import { pendingDecision, decidingWithdrawal } from "../../decision.ts";
+import { showAllowance } from "./allowance-controls.ts";
 import { connectionControl } from "./connection-control.ts";
 import { verifiedLogin, type LiveCase } from "./live-case.ts";
 import type { DemoConnections } from "../../executor/demo-connections.ts";
@@ -115,9 +117,11 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     clearTimeout(timer);
     error = "";
     const seq = ++generation;
+    while (decidingWithdrawal() && !disposed && seq===generation) await pendingDecision();
+    if (disposed || seq !== generation) return;
     const ok = await engine.check(mode);
     if (disposed || generation !== seq) return;
-    if (!ok) error = "Status not verified. Check your login, site window and remaining checks.";
+    if (!ok) error = "Status not verified. Check your connection and remaining checks.";
     const state = engine.view();
     if (state.autoCheck && state.nextAt) {
       timer = setTimeout(() => { void check("auto"); }, Math.max(1, state.nextAt - Date.now()));
@@ -169,7 +173,8 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
     if (mismatch) line.append(note("The reply did not match the report. The previous result was kept."));
     if (entry && closed(entry)) return;
     if (state.history === "NOT_FOUND") {
-      line.append(note("No matching report found. This does not prove non-delivery. Do not resend."));
+      line.append(note((entry?.receiptId || (delivery && !delivery.progress) ? "" : "Delivery unconfirmed. ") +
+        "No matching report found. This does not prove non-delivery. Do not resend."));
       if (!state.directCheck && !state.busy && (restored || remaining > 0)) {
         line.append(note("If the delivery window is open, wait until it ends before using your one recheck."));
         if (restored) line.append(note("If you used a different account, sign in with the original one and reopen the file for your remaining recheck."));
@@ -186,12 +191,18 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
       return;
     }
     if (state.busy || state.autoCheck) {
-      line.append(note(state.busy ? "Checking…" : "Automatic checks remaining for this number · " + Math.min(state.remaining ?? 0, remaining)),
-        button("Stop checking", stop));
+      if (state.busy) line.append(note("Checking…"));
+      if (state.autoCheck) line.append(note("Automatic checks remaining for this number · " +
+        Math.min(state.remaining ?? 0, remaining) + " · 15 seconds apart. Stopping keeps your report."));
+      line.append(button("Stop checking", stop));
+      return;
+    }
+    if (!usage.sites.allows(site)) {
+      line.append(note("Status checks are paused for this site."));
       return;
     }
     if (!restored && remaining < 1) {
-      line.append(note("No status checks left. Check directly on the site."));
+      showAllowance(line, "Status checks", usage.checks, changed, () => usage.sites.allows(site));
       return;
     }
     if (!restored) line.append(note("Status checks remaining across this case · " + remaining));
@@ -205,6 +216,11 @@ function statusRow(options: Options, caseId: string, pair: CaseRequest, sent?: S
 
 export function reportRows(options: Options) {
   const rows = new Map<string, ReturnType<typeof statusRow>>();
+  const unsubscribe = options.usage.onStatusChange(options.changed);
+  const unwatch = options.usage.sites.subscribe((site, blocked) => {
+    if (blocked) for (const row of rows.values()) if (row.site === site) row.stop();
+    options.changed();
+  });
   const key = (pair: CaseRequest) => JSON.stringify([pair.site, pair.requestId]);
   function draw(line: HTMLElement, caseId: string, pair: CaseRequest, sent?: SentReport) {
     const id = key(pair);
@@ -267,7 +283,7 @@ export function reportRows(options: Options) {
         } else row.stop();
       }
     },
-    close() { for (const row of rows.values()) row.dispose(); rows.clear(); } };
+    close() { unsubscribe(); unwatch(); for (const row of rows.values()) row.dispose(); rows.clear(); } };
 }
 
 export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Options["usage"], peer?: SiteWindow, links?: DemoConnections) {
@@ -280,7 +296,8 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
   let file: { caseId: string; requests: CaseRequest[] } | undefined;
   let ended = false;
   function changed() { queueMicrotask(draw); }
-  const rows = reportRows({sessions, peer, restored:true, usage, changed});
+  const createRows = () => reportRows({sessions, peer, restored:true, usage, changed});
+  let rows = createRows();
   const unsubscribe = links?.subscribe((site, state) => {
     if (state === "ended") rows.stop(site);
     draw();
@@ -293,20 +310,24 @@ export function restoreReports(area: HTMLElement, sessions: LoginMap, usage: Opt
     }
     for (const pair of file.requests) {
       const line = document.createElement("article");
-      line.append(note((pair.site === "VIDEO" ? "Frame" : "Weave") + " · " + pair.requestId));
+      line.append(note((pair.site === "VIDEO" ? "Frame" : "Weave") + " · Original request number · " + pair.requestId));
       rows.draw(line, file.caseId, pair);
       output.append(line);
     }
   }
   area.hidden = false;
-  area.replaceChildren(note("Read-only recovery. Previous investigation and submission totals are unavailable. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records. Choosing a file replaces this view and stops any active check. Reopening a file keeps the same retry limits."), input, output);
+  const heading = document.createElement("h2");
+  heading.textContent = "Check a request";
+  area.replaceChildren(heading, note("Read-only recovery. Previous investigation and submission totals are unavailable. Sign in again and allow a check for one report. Reset or expired demo spaces cannot recover previous records. Choosing a file replaces this view, stops any active check and disconnects previous site access. Reopening a file keeps the same retry limits."), input, output);
   input.onchange = async () => {
     const picked = input.files?.[0];
     input.value = "";
     if (!picked || ended) return;
     const seq = ++generation;
-    rows.close();
     file = undefined;
+    rows.close();
+    links?.reset();
+    rows = createRows();
     output.replaceChildren();
     const restored = await readCaseFile(picked).catch(() => ({ state: "INVALID" as const }));
     if (ended || seq !== generation) return;

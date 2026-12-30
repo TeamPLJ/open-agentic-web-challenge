@@ -79,7 +79,8 @@ async function release(port?: Reservation) {
 export function cancelFlow(options: Options) {
   const limit = positive(options.remaining) ? options.remaining : 0;
   const entries: Entry[] = [];
-  const remaining = () => limit - entries.length;
+  const allowance = options.usage.submissions(limit, () => entries.length);
+  const { remaining } = allowance;
   let version = 0;
   let controller: AbortController | undefined;
   let submit: ((draft: Draft) => Promise<WriteResult>) | undefined;
@@ -197,7 +198,7 @@ export function cancelFlow(options: Options) {
     } catch { return; }
   }
 
-  return { prepare, withdraw, attempts: () => structuredClone(entries), approve(draft: Draft) {
+  return { prepare, withdraw, allowance, attempts: () => structuredClone(entries), approve(draft: Draft) {
     const once = submit;
     submit = undefined;
     return once ? once(draft) : Promise.resolve(stop());

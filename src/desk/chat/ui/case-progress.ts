@@ -22,6 +22,7 @@ const reasons = {
   CHECK_EXCEPTIONS: "Confirm which accounts to exclude again.",
   EXCEPTION: "Excluded because of your account or sharing choices.",
   INSUFFICIENT_EVIDENCE: "More evidence is needed for this post.",
+  CHOOSE_REASON: "Choose a category in the draft panel to prepare one report for this post.",
   DRAFT_NOT_READY: "Check the current post and preview before preparing a draft.",
   MISSING_FIELDS: "Answer the remaining questions.",
   INVALID_FIELDS: "Correct the highlighted answers.",

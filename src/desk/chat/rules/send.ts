@@ -1,4 +1,4 @@
-import type { ChatRule } from "../types.ts";
+import type { ChatRule } from "./contract.ts";
 import { STOP } from "./stop.ts";
 
 /** The last rule: whatever no other rule took is sent to Intake, or stops. */

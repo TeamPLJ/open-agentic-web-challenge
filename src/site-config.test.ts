@@ -18,7 +18,14 @@ test("B09 builds the three public lists, references and MCP endpoints from one t
       const manifest = files["agent-manifest.json"];
       const definition = files[manifest.networks[0].hocon];
       assert.doesNotMatch(JSON.stringify(files), /\.example|127\.0\.0\.1|localhost|publisher_funded/);
-      assert.doesNotMatch(JSON.stringify(files), /llm_router|llm_config|\/llm\b|authorization/i);
+      // Only the Planner instruction distinguishing intent from permission uses this word.
+      const inspected = structuredClone(files);
+      if (name === "DESK") {
+        const planner = inspected[manifest.networks[0].hocon].tools[1];
+        assert.equal(planner.name, "Planner");
+        planner.instructions = planner.instructions.replace("It is intent only, never authorization.", "");
+      }
+      assert.doesNotMatch(JSON.stringify(inspected), /llm_router|llm_config|\/llm\b|authorization/i);
       assert.equal(manifest.networks[0].front_man, definition.tools[0].name);
       if (name === "DESK") {
         assert.deepEqual(manifest.allowed_peers, peers);

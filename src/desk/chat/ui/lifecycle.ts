@@ -18,7 +18,9 @@ export const lifecycle: Panel = (session, redraw) => {
     status.textContent = CLEARED;
   }
 
-  for (const id of ["#withdraw", "#end-session"]) element(id).addEventListener("click", clear);
+  // Only the explicit end action clears a tab. The two withdrawal entry
+  // points first open a reversible decision in the view.
+  element("#end-session").addEventListener("click", clear);
   window.addEventListener("pagehide", clear, { capture: true });
   window.addEventListener("pageshow", (event) => {
     if (event.persisted) clear();

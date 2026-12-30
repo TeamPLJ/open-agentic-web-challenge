@@ -1,0 +1,111 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readFileSync } from "node:fs";
+import { editFrom, allowed } from "../turn.ts";
+import { publicAgent } from "../run-agent.ts";
+import type { DeskNetwork } from "../../executor/desk-network.ts";
+
+const source = JSON.parse(readFileSync(new URL("../../../runtime/public/site/desk/desk.network.json", import.meta.url), "utf8"));
+const plannerInstructions = source.tools.find((tool: { name:string }) => tool.name==="Planner").instructions;
+const network = { plannerInstructions, start:"Intake", delegate:()=>true } as unknown as DeskNetwork;
+
+test("only the current model proposal determines an edit, never the user's words or reply prose", async () => {
+  const options = allowed(["sites:both","sites:none","sites:Frame"]);
+  for (const edit of [undefined,...options]) {
+    const roles: string[] = [];
+    const result = await publicAgent(network)({agent:"Intake",message:"위브만 빼고 나머지 검색해 줘"},{
+      procedure:"sites",options,signal:new AbortController().signal,
+      callModel:async messages=>{
+        if (messages[0].content.includes("You are Intake.")) {
+          roles.push("Intake");
+          return {reply:'{"delegate":"Planner"}'};
+        }
+        roles.push("Planner");
+        assert.match(messages[0].content,/You are Planner\./);
+        assert.ok(messages[0].content.includes("Allowed edit codes: "+JSON.stringify(options)));
+        return {reply:JSON.stringify({reply:"Weave",edit})};
+      },
+    });
+    assert.deepEqual(roles,["Intake","Planner"]);
+    assert.deepEqual(result,edit ? {reply:"Weave",edit} : {reply:"Weave"});
+    assert.equal(editFrom(result,options),edit);
+  }
+});
+test("an unsupported or mixed proposal never reaches a control",()=>{
+  for (const value of [{reply:"x",edit:"submit"},{reply:"x",edit:"sites:both",grant:true},
+    {reply:"x",edit:"method:face"},{edit:"sites:both"},{reply:"x",edit:["sites:both"]}])
+    assert.equal(editFrom(value,["sites:both"]),undefined);
+  assert.equal(editFrom({reply:"x",edit:"add:IMPERSONATION"},["add:IMPERSONATION"]),"add:IMPERSONATION");
+  assert.equal(editFrom({reply:"x",edit:"replace:SYNTHETIC:IMPERSONATION"},["replace:SYNTHETIC:IMPERSONATION"]),"replace:SYNTHETIC:IMPERSONATION");
+});
+
+test("an invalid structured edit or a retired chat cannot act through a pending turn", async () => {
+  const {createChatSession} = await import("../session.ts");
+  let reply: (value: unknown) => void = () => assert.fail();
+  let issued=0, applied=0;
+  const session = createChatSession({
+    configureModel:()=>({route:"none",ready:false}),
+    runAgent:()=>{ issued++; return new Promise(resolve=>{reply=resolve;}); },
+  });
+  const send = (message:string)=>session.send(message,undefined,{step:"sites",confirmedMessage:"위브만 빼고 나머지 검색해 줘",current:()=>true,options:["sites:Frame"],apply:()=>{applied++;}});
+  assert.equal(await send("저는 17살인데 왜 확인해요?"),false);
+  assert.equal(issued,0);
+  const first = send("위브만 빼고 나머지 검색해 줘");
+  reply({reply:"ok",edit:"sites:Frame",grant:true});
+  assert.ok(await first);
+  assert.equal(applied,0);
+  const second = send("위브만 빼고 나머지 검색해 줘");
+  session.clear();
+  reply({reply:"ok",edit:"sites:Frame"});
+  assert.equal(await second,false);
+  assert.equal(applied,0);
+});
+
+for (const comparison of ["face","copy","both","none",undefined] as const) {
+  test("03 compound question and site selection " + (comparison ?? "unresolved"), async () => {
+    const {createChatSession} = await import("../session.ts");
+    const message = comparison === "face" ? "두 곳 다 얼굴 사진으로 찾아줘. 비용은 어떻게 돼?" :
+      "두 곳 모두 찾아줘. 비용도 알려줘. " + (comparison ?? "방식은 아직 못 정했어.");
+    const reply = "모델 요금은 제공자에 따라 달라요." + (comparison ? "" : " 어떤 대조를 원하세요?");
+    const edits: unknown[] = [];
+    const session = createChatSession({configureModel:()=>({route:"none",ready:false}),
+      runAgent:(input,ctx)=>publicAgent(network)(input,{...ctx,callModel:async messages=>{
+        if (messages[0].content.includes("You are Intake.")) return {reply:'{"delegate":"Planner"}'};
+        assert.doesNotMatch(messages[0].content,/Never combine an edit with a question/);
+        assert.match(messages[0].content,/scope:both:face/);
+        assert.match(messages[0].content,/preserve independent choices and clarify conflicts/);
+        assert.match(messages[0].content,/Address any accompanying question in reply/);
+        assert.match(messages[0].content,/scope:SITE:METHOD for simultaneous site and method changes/);
+        return {reply:JSON.stringify({reply,edit:comparison ? `scope:both:${comparison}` : "sites:both"})};
+      }})});
+    assert.ok(await session.send(message,undefined,{step:"sites",confirmedMessage:message,current:()=>true,
+      options:["sites:both","scope:both:face","scope:both:copy","scope:both:both","scope:both:none"],apply:edit=>{edits.push(edit);}}));
+    assert.deepEqual(session.view().replies,[reply]);
+    assert.deepEqual(edits,[comparison ? `scope:both:${comparison}` : "sites:both"]);
+  });
+}
+
+test("03 reject mixed permissions, invalid comparisons and incompatible actions",()=>{
+  for (const value of [{edit:"scope:Frame:face"}, {edit:"scope:both:face",grant:true},{edit:"sites:none",comparison:"face"}, {edit:"review",comparison:"face"},
+    {edit:"sites:both",comparison:"submit"},{edit:"sites:both",comparison:["face","copy"]},
+    {edit:"sites:both",comparison:"face",grant:true},{edit:"sites:Frame",comparison:"both"}])
+    assert.equal(editFrom({reply:"ok",...value},["sites:both","sites:none","review","scope:both:face"]),undefined);
+});
+
+test("03 guided scope binds only available sites to one UI update", async () => {
+  const { scopeEdits } = await import("./guided-replies.ts");
+  const sites = [{name:"SOCIAL",disabled:false},{name:"VIDEO",disabled:false}];
+  const applied: string[][] = [];
+  const select = (site:string, method:string) => { applied.push([site,method]); };
+  const edits = scopeEdits(sites,select);
+  assert.equal(Object.keys(edits).length,12);
+  edits["scope:both:face"]?.();
+  edits["scope:Frame:copy"]?.();
+  edits["scope:Weave:both"]?.();
+  assert.deepEqual(applied,[["both","face"],["VIDEO","copy"],["SOCIAL","both"]]);
+  sites[0].disabled = true;
+  edits["scope:both:face"]?.();
+  assert.equal(applied.length,3);
+  assert.deepEqual(Object.keys(scopeEdits(sites,select)),
+    ["scope:Frame:face","scope:Frame:copy","scope:Frame:both","scope:Frame:none"]);
+});

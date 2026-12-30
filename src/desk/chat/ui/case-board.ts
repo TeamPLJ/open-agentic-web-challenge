@@ -6,7 +6,7 @@ import type { Site } from "../../investigation/intake.ts";
 import { draftReason, postTitle, refusalReason, siteNames } from "./case-progress.ts";
 
 type Draft = Pick<Display, "site" | "target" | "outcome" | "reasonCode"> & {
-  allowed: boolean; checking: boolean; questions: readonly string[];
+  pending?: "HUMAN"|"QUALITY"|"ERROR"|"DETAIL"|"COMPARE"|"FACT"|"DEFERRED"; allowed: boolean; checking: boolean; questions: readonly string[];
 };
 export type BoardAttempt = { site: Site; target: string; pending: boolean; delivery?: Delivery; previous?: boolean };
 const labels = {
@@ -24,13 +24,23 @@ function card(item: Draft | BoardAttempt, status: Card["status"], reason: string
 }
 
 export function draftCard(item: Draft) {
+  if (item.pending === "HUMAN") return card(item,"held","Requires human review. The face comparison was inconclusive.");
+  if (item.pending === "QUALITY") return card(item,"held","Image quality remains insufficient after a detail check.");
+  if (item.pending === "ERROR") return card(item,"held","Comparison failed. No conclusion is available.");
+  if (item.pending === "DETAIL") return card(item,"checking","Post details unverified. Retrieve details before assessment.");
+  if (item.pending === "COMPARE") return card(item,"held","Comparison incomplete. Recheck before classification.");
   if (!item.allowed) return card(item, "waiting", "Allow draft preparation.");
   if (item.checking) return card(item, "checking", "Verifying the current post.");
+  if (item.pending === "FACT") return card(item,"waiting","Similarity alone is insufficient. Confirm the change when asked.");
+  if (item.pending === "DEFERRED") return card(item,"held","Change not confirmed. Resume with Review held posts.");
   const reason = item.reasonCode === "MISSING_FIELDS" && item.questions.includes("timeRange")
     ? "Video start time needed." : draftReason(item.reasonCode);
   const status = item.outcome === "READY" ? "ready" : item.outcome === "EXCLUDED" ? "excluded" :
     item.outcome === "WAITING" ? "waiting" : "held";
-  return card(item, status, reason);
+  const action = status === "excluded" ? " No report will be prepared." :
+    item.outcome === "UNAVAILABLE" ? " See direct reporting guidance." :
+    status === "held" && item.reasonCode === "INSUFFICIENT_EVIDENCE" ? " Recheck before reporting." : "";
+  return card(item, status, reason + action);
 }
 
 // The caller has already filtered the attempt ledger by account and space and
