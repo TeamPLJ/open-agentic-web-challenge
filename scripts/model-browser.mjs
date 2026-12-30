@@ -116,7 +116,7 @@ try {
     if (await page.isVisible("#google-use")) await page.selectOption("#google-use","eligible");
     if (verifiedPresets.includes(item)) {
       assert.ok(await page.isHidden("#provider-consent"));
-      assert.equal(await page.innerText(save),"I agree and connect to OpenAI");
+      assert.equal(await page.innerText(save),"I agree and save my OpenAI key in this tab");
       assert.equal(await page.getAttribute(save,"type"),"button");
       await page.press("#model-key","Enter");
       await page.evaluate(() => document.querySelector("#key-form").requestSubmit());

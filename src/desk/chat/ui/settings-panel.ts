@@ -160,7 +160,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
         const shown = scope();
         const entered = key.value;
         direct = () => scope() === shown && entered === key.value;
-        button.textContent = "I agree and connect to " + labels.get(choice.value);
+        button.textContent = "I agree and save my " + labels.get(choice.value) + " key in this tab";
       }
       element("#google-limit").textContent=eligible() ? "" :
         "Gemini is unavailable until you meet the developer, age, region and billing requirements. You can choose another provider.";
