@@ -705,6 +705,101 @@ test('reversed Continue responses retire only the stale login and still require 
   for (const prior of [initial, older, newer]) assert.equal((await send('/private/state', prior)).status, 401)
 })
 
+for (const site of ['SOCIAL', 'VIDEO'] as const) test(site + ' one viewer connection covers a reviewed report across DO evictions', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { login, send, post, objects, databases, calls, env } = platform(site)
+  const owner = await login(), other = await login()
+  const args = { epoch: 1, consented: true }
+  const plain = await post('/private/demo-view', args, owner)
+  assert.equal(plain.headers.has('x-case-link'), false)
+  const pair = async (who = owner) => {
+    const res = await post('/private/demo-view', args, { ...who, 'x-case-connect': '1' })
+    const token = res.headers.get('x-case-link')
+    assert.equal(res.status, 200)
+    assert.ok(token && /^case_[\w-]{43}$/.test(token))
+    const value = await res.json()
+    assert.deepEqual(Object.keys(value).sort(), ['expiresAt', 'view'])
+    return { token, view: value.view as string }
+  }
+  const { token, view } = await pair()
+  const second = await pair(), neighbor = await pair(other)
+  const target = site === 'VIDEO' ? video : { service: 'PROFILE', postId: '17', version: 2 }
+  const path = '/case-report/'
+  const headers = { origin: desk, 'x-case-link': token }
+  const call = (op: string, data: unknown, link = token) => post(path + op, data, { ...headers, 'x-case-link': link })
+  const opts = { origin: desk, 'access-control-request-headers': 'x-case-link, content-type', 'access-control-request-method': 'POST' }
+  const pre = await send(path + 'preview', opts, 'OPTIONS')
+  assert.equal(pre.status, 204)
+  assert.equal(pre.headers.get('access-control-allow-origin'), desk)
+  const before = calls.length
+  const invalid: Record<string, string>[] = [{ origin: 'https://other.test' }, owner,
+    { authorization: 'unrelated' }, { 'x-demo-view': view }, { 'x-compare-scope': view },
+    { 'x-case-link': view }, { 'x-case-link': '' }]
+  for (const bad of invalid) {
+    assert.equal((await post(path + 'preview', target, { ...headers, ...bad })).status, 403)
+  }
+  assert.equal((await send(path + 'preview', { ...opts, 'access-control-request-headers': 'cookie' }, 'OPTIONS')).status, 403)
+  assert.equal((await post('/mcp', {}, headers)).status, 403)
+  assert.equal((await post('/compare/image', {}, headers)).status, 403)
+  assert.equal((await post('/private/session', undefined, { 'x-case-link': token })).status, 403)
+  assert.equal(calls.length, before)
+  assert.equal((await call('preview', { ...target, version: 999 })).status, 412)
+  const preview = await call('preview', target)
+  assert.equal(preview.headers.get('access-control-allow-origin'), desk)
+  assert.equal(preview.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await preview.json(), { previewRef: '/preview/' + target.service + '/' + target.postId + '/' + target.version })
+  objects.clear()
+  for (const link of [second.token, neighbor.token]) assert.equal((await call('number', target, link)).status, 412)
+  const { requestId } = await (await call('number', target)).json()
+  assert.ok(requestId)
+  const payload = { requestId, postId: target.postId, formId: site === 'VIDEO' ? 'Y1' : 'F1', category: 'NCII' }
+  objects.clear()
+  assert.equal((await call('send', payload)).status, 412)
+  assert.equal((await call('ready', { requestId }, second.token)).status, 412)
+  assert.equal(await (await call('ready', { requestId })).json(), true)
+  objects.clear()
+  assert.equal((await call('ready', { requestId })).status, 412)
+  assert.equal((await call('send', { ...payload, postId: '999' })).status, 412)
+  const receipt = await (await call('send', payload)).json()
+  assert.equal(receipt.code, 'PENDING')
+  assert.ok(receipt.receiptId)
+  objects.clear()
+  assert.equal((await call('send', payload)).status, 412)
+  assert.deepEqual(await (await call('status', { requestId })).json(), receipt)
+  assert.equal((await (await call('status', { requestId }, neighbor.token)).json()).code, 'NOT_FOUND')
+  for (const db of databases.values()) {
+    const row = db.sql.prepare('SELECT data FROM space').get()
+    assert.ok(row && !String(row.data).includes(token))
+  }
+  assert.equal(await (await call('close', {})).json(), true)
+  objects.clear()
+  assert.equal((await call('status', { requestId })).status, 403)
+  assert.equal((await call('preview', target, second.token)).status, 200)
+  assert.equal((await post('/private/role', { epoch: 1, identity: 'OPERATOR' }, owner)).status, 200)
+  assert.equal((await post('/private/role', { epoch: 2, identity: 'VIEWER' }, owner)).status, 200)
+  objects.clear()
+  assert.equal((await call('preview', target, second.token)).status, 403)
+  const stop = await pair(other)
+  assert.equal((await post('/private/logout', { epoch: 1 }, other)).status, 204)
+  assert.equal((await call('preview', target, stop.token)).status, 403)
+  const cleared = await login(), retired = await pair(cleared)
+  assert.equal((await post('/private/reset', { epoch: 1 }, cleared)).status, 204)
+  objects.clear()
+  assert.equal((await call('preview', target, retired.token)).status, 410)
+  const fresh = await login(), life = await pair(fresh)
+  await call('preview', target, life.token)
+  const expired = await (await call('number', target, life.token)).json()
+  assert.ok(expired.requestId)
+  now += 120_001
+  assert.equal((await call('ready', { requestId: expired.requestId }, life.token)).status, 412)
+  now += 3_600_000
+  assert.equal((await call('preview', target, life.token)).status, 403)
+  const last = await pair(await login())
+  env.DEMO_END_AT = new Date(now).toISOString()
+  assert.equal((await call('preview', target, last.token)).status, 410)
+})
+
 test('both SQLite spaces retain deletions, original receipts and visitor boundaries after a compatible restart', async t => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)

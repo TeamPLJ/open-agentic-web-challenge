@@ -1,5 +1,6 @@
 import type { Grant } from './routing.ts'
 import type { Session } from '../fixtures/catalog.ts'
+import type { CaseState } from '../server/case-reports.ts'
 
 // Subset of DurableObjectStorage shared with the node:sqlite test adapter.
 export type Storage = {
@@ -16,7 +17,9 @@ export type Snapshot = {
   owner: string
   generation: number
   session: Session
-  login: { hash: string; stream: string; expires: number; grants?: (Grant & { generation: number; epoch: number })[] } | null
+  login: { hash: string; stream: string; expires: number; grants?: (Grant & {
+    generation: number; epoch: number; reports?: CaseState
+  })[] } | null
   library: unknown
   inbox: unknown
   usage: unknown
