@@ -41,7 +41,7 @@ test("Enter and Send pass the entire draft once, regardless of selection", t => 
   const form = field("#chat-form");
   const send = field('[data-agent-check="send"]');
   field("main").dataset.thread = "true";
-  guidedReplies(() => assert.fail("no local action"), () => false);
+  guidedReplies(() => assert.fail("no local action"));
   form.addEventListener("submit", event => sent.push(outgoing.get(event)));
   const enter = (options = {}) => input.dispatchEvent(Object.assign(
     new Event("keydown", { cancelable: true }), { key: "Enter" }, options));

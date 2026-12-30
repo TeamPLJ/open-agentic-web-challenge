@@ -303,7 +303,7 @@ if (network === null || !guideNetwork) {
       if (el === manage) protection.scrollIntoView({ block: "start" });
     });
   }
-  const guide = guidedReplies(message => receive?.(message, []), () => directQuestions);
+  const guide = guidedReplies(() => directQuestions);
   session.onReset(guide.clearDrafts);
   document.getElementById("fix-eligibility")!.onclick = () => {
     guide.openDevice(intake.querySelector<HTMLSelectElement>('[name="subject"]')?.value === "OTHER" ? "subject" : "region");
