@@ -5,6 +5,7 @@ import { comparisonAssets, digest, mediaFor, type Resolve } from '../compare/man
 import { Library, accounts, type Session } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
 import { body, json, type Req } from '../server/json.ts'
+import { caseReports } from '../server/case-reports.ts'
 import { change, mediaKey, contextHeaders } from '../server/private.ts'
 import { byteRange } from '../server/range.ts'
 import { asset, incoming, Reply, type Env } from './transport.ts'
@@ -216,7 +217,8 @@ export class PlatformSpace {
         }
         // Reconcile on activation. A warm read of state or a video range
         // has no side effects. Work contexts, however, can issue new tags.
-        if (this.#visitor === v && (cold || (req.method === 'POST' && !access.grant) || path.startsWith('/private/work/')))
+        if (this.#visitor === v && (cold || (req.method === 'POST' && !access.grant) ||
+            access.grant?.purpose === 'report' || path.startsWith('/private/work/')))
           await this.#save(v, registrations)
         return output
       })
@@ -233,6 +235,29 @@ export class PlatformSpace {
     const { grant } = access
     if (grant) {
       if (!this.#authorized(v, grant)) return res.deny()
+      if (grant.purpose === 'report') {
+        const data = await body(req)
+        if (!this.#authorized(v, grant) || !v.login) return res.deny()
+        const grants = v.login.grants
+        const connection = grants?.find(g => g.purpose === 'report' && g.hash === grant.hash)
+        if (!grants || !connection) return res.deny()
+        const op = full.slice('/case-report/'.length)
+        if (op === 'close') {
+          if (!exact(data, [])) return res.deny(400)
+          v.login.grants = grants.filter(g => g !== connection)
+          json(res, 200, true)
+        } else {
+          // Rebuild only this live viewer's state, including after hibernation.
+          // Keep number, receipt, alarm and link in the same SQL transaction.
+          const reports = caseReports(db.site, { session, generation: v.generation,
+            stream: v.login.stream, route: inbox }, Date.now, connection.reports)
+          const result = reports.run(op, data)
+          connection.reports = reports.snapshot()
+          if (result === undefined) return res.deny(412)
+          json(res, 200, result)
+        }
+        return res.response()
+      }
       if (grant.purpose === 'view') return async () => {
         const read = await publicRead(this.#env)
         return this.#serial(async () => {
@@ -314,6 +339,14 @@ export class PlatformSpace {
         const token = issueScope(this.#env, access.id, expiresAt, purpose)
         const hash = digest(token)
         if (grants.some(g => g.hash === hash)) return res.deny(429)
+        if (purpose === 'view' && request.headers.get('x-case-connect') === '1') {
+          if (grants.filter(g => g.purpose === 'report' && g.expires > Date.now()).length >= 128) return res.deny(429)
+          const link = issueScope(this.#env, access.id, expiresAt, 'report')
+          const proof = digest(link)
+          if (grants.some(g => g.hash === proof)) return res.deny(429)
+          grants.push({ purpose: 'report', hash: proof, expires: expiresAt, generation: v.generation, epoch: session.epoch })
+          res.setHeader('X-Case-Link', link)
+        }
         grants.push({ purpose, hash, expires: expiresAt, generation: v.generation, epoch: session.epoch })
         json(res, 200, purpose === 'view' ? { view: token, expiresAt } : { scope: token, expiresAt })
       } else {

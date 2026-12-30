@@ -2,7 +2,7 @@ import { serviceAt, validId, validSite } from '../common.ts'
 import { Library } from '../fixtures/catalog.ts'
 import { publicRead } from './public-read.ts'
 import { Reply, incoming, asset, platformPolicy, type Env } from './transport.ts'
-import { address, clearCookies, createHeader, endAt } from './routing.ts'
+import { address, clearCookies, createHeader, endAt, reportPath } from './routing.ts'
 export { PlatformSpace } from './space.ts'
 
 // Only the immutable examples and their short-lived page cursors are anonymous.
@@ -12,13 +12,13 @@ const examples = {
   festival: { SOCIAL: new Library('SOCIAL', true), VIDEO: new Library('VIDEO', true) },
 }
 
-function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) {
+function publicAccess(request: Request, env: Env, res: Reply, compare: boolean, report: boolean) {
   const h = request.headers, source = h.get('origin')
-  const allow = compare ? ['Content-Type', 'X-Compare-Scope']
+  const allow = report ? ['Content-Type', 'X-Case-Link'] : compare ? ['Content-Type', 'X-Compare-Scope']
     : ['Content-Type', 'MCP-Protocol-Version', 'Accept', 'X-Demo-View']
   res.setHeader('Vary', 'Origin')
   if (h.has('cookie') || h.has('authorization') ||
-      (source !== env.DESK_ORIGIN && (compare || source !== null || request.method === 'OPTIONS'))) return res.deny()
+      (source !== env.DESK_ORIGIN && (report || compare || source !== null || request.method === 'OPTIONS'))) return res.deny()
   if (source) {
     res.setHeader('Access-Control-Allow-Origin', env.DESK_ORIGIN)
     res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS')
@@ -27,6 +27,7 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean) 
   if (request.method === 'OPTIONS') {
     const names = (h.get('access-control-request-headers') ?? '').toLowerCase().split(',').filter(Boolean)
     if (h.get('access-control-request-method') !== 'POST' ||
+        (report && names.map(n => n.trim()).sort().join(',') !== 'content-type,x-case-link') ||
         names.some(name => !allow.some(value => value.toLowerCase() === name.trim()))) return res.deny()
     return res.writeHead(204).response()
   }
@@ -44,7 +45,10 @@ async function route(request: Request, env: Env, res: Reply) {
 
   const events = path === '/private/events'
   const compare = path === '/compare/ticket' || path === '/compare/image'
+  const report = reportPath.test(path)
   if (h.has(createHeader) || (h.has('x-demo-view') && path !== '/mcp') || (h.has('x-compare-scope') && !compare) ||
+      (h.has('x-case-link') && (!report || request.method !== 'POST')) ||
+      (h.has('x-case-connect') && (path !== '/private/demo-view' || request.method !== 'POST' || h.get('x-case-connect') !== '1')) ||
       (h.has('upgrade') && !events) || (events && (request.method !== 'GET' ||
         h.get('upgrade')?.toLowerCase() !== 'websocket' || h.get('origin') !== env.SITE_ORIGIN))) return res.deny()
   const share = /^\/(PROFILE|PHOTO|VIDEO)\/(\d+)$/.exec(path)
@@ -57,11 +61,11 @@ async function route(request: Request, env: Env, res: Reply) {
     return res.response(request.method === 'HEAD' ? null : html.body)
   }
 
-  const external = path === '/mcp' || compare
+  const external = path === '/mcp' || compare || report
   if (external) {
-    const response = publicAccess(request, env, res, compare)
+    const response = publicAccess(request, env, res, compare, report)
     if (response) return response
-    if (!compare && !h.has('x-demo-view')) {
+    if (path === '/mcp' && !h.has('x-demo-view')) {
       const read = await publicRead(env)
       return read(incoming(request), res, examples[env.FEED_EDITION ?? 'classic'][env.SITE])
     }

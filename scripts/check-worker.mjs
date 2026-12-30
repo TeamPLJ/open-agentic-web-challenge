@@ -219,8 +219,19 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
       assert.ok(!result.headers.has("set-cookie") && !result.headers.has("access-control-allow-credentials"));
       if (status === 200) assert.equal((await result.json()).result.structuredContent.code,expected);
     };
+    const linked = (link,op,data) => probe("/case-report/"+op,{
+      method:"POST",headers:{Origin:desk,"Content-Type":"application/json","X-Case-Link":link},
+      body:JSON.stringify(data),
+    });
     if (saved) {
       const {headers, neighbor, target, receipt, label, generation} = saved;
+      // Rebuild the original connection after a real process restart. No
+      // popup or cookie is available to Desk, and closing must be final.
+      const number = await linked(saved.link,"number",saved.item);
+      assert.equal(number.status,200);
+      await number.body?.cancel();
+      assert.equal((await linked(saved.link,"close",{})).status,200);
+      assert.equal((await linked(saved.link,"preview",saved.item)).status,403);
       const view = await probe("/private/work/context",{headers});
       assert.equal(view.headers.get("x-local-session"),label);
       assert.equal(view.headers.get("x-local-space"),generation);
@@ -340,7 +351,7 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
     const view = await probe("/private/work/context",{headers});
     const label = view.headers.get("x-local-session"), generation = view.headers.get("x-local-space");
     assert.ok(label && Number(generation) > 0);
-    const {reportTag:target, postId, service} = (await view.json()).posts[0];
+    const {reportTag:target, postId, service, version} = (await view.json()).posts[0];
     const tagged = {...headers,"If-Match":target};
     const issued = await write("work/report-number",tagged,{});
     assert.equal(issued.status,200);
@@ -359,7 +370,15 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
     assert.equal(comparison.headers.get("x-local-space"),generation);
     assert.equal(comparison.headers.get("x-local-account"),"U1");
     const {scope} = await comparison.json();
-    return {headers,neighbor,target,receipt,label,generation,scope,personal:await grant(headers,1),other:await grant(neighbor,1)};
+    const connected = await write("demo-view",{...headers,"X-Case-Connect":"1"},{epoch:1,consented:true});
+    const link = connected.headers.get("x-case-link");
+    assert.ok(link && /^case_[\w-]{43}$/.test(link),"missing private case connection");
+    const item = {service,postId,version};
+    const preview = await linked(link,"preview",item);
+    assert.equal(preview.status,200);
+    assert.equal(preview.headers.get("access-control-allow-origin"),desk);
+    assert.deepEqual(await preview.json(),{previewRef:"/preview/"+service+"/"+postId+"/"+version});
+    return {headers,neighbor,target,receipt,label,generation,scope,link,item,personal:await grant(headers,1),other:await grant(neighbor,1)};
   } finally {
     if (child.exitCode === null) child.kill();
     await exit;
