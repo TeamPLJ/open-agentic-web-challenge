@@ -47,8 +47,8 @@ if (network === null || !guideNetwork) {
   const assistant = consultation((message, types, search, questions, prompt, proposedName) => {
     receive?.(message, types, search, questions);
     if (proposedName) guide.offerName(proposedName);
-    if (questions) guide.planQuestions(questions, prompt);
-    if (search) guide.proposeSearch(search);
+    const applied = !search || guide.proposeSearch(search) !== false;
+    if (questions) guide.planQuestions(questions, applied ? prompt : undefined);
   }, event => guide.procedure(event));
   const draws = [assistant, errorPanel, settingsPanel(chat), reportPanel, investigation, lifecycle]
     .map(panel => panel(session, redraw, network));
@@ -139,6 +139,11 @@ if (network === null || !guideNetwork) {
   // in this tab only. A changed connection or an ended case discards it.
   let kept: { text: string; start: number; end: number; scroll: number; focus: Element | null } | undefined;
   const changed = new Set<string>();
+  intake.addEventListener("sites-cleared", () => {
+    // A later clue edit removed the pending site choice before returning to chat.
+    changed.delete("SOCIAL");
+    changed.delete("VIDEO");
+  });
   session.onReset(() => { kept = undefined; });
   function change(view: CaseView) {
     if (view === "chat") {
@@ -340,8 +345,11 @@ if (network === null || !guideNetwork) {
   });
   caseActions(view => travel.open(view));
   document.getElementById("return-board")!.onclick = () => { travel.open("details"); };
-  for (const type of ["input", "change"]) intake.addEventListener(type, event => {
+  for (const type of ["input", "change", "click"]) intake.addEventListener(type, event => {
     const field = event.target;
+    // Checkbox .click() also generates input/change. Only a visitor click counts as a scope edit.
+    const scope = field instanceof HTMLInputElement && ["SOCIAL","VIDEO","face","copy"].includes(field.name);
+    if (scope ? type !== "click" || !event.isTrusted : type === "click") return;
     if (travel.view() !== "chat" && (field instanceof HTMLInputElement || field instanceof HTMLSelectElement ||
         field instanceof HTMLTextAreaElement) && field.name) changed.add(field.name);
   });

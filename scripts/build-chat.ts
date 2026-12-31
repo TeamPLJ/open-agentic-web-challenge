@@ -8,7 +8,7 @@ import { dirname, join } from "node:path";
 import { createRequire } from "node:module";
 
 import { createHash } from "node:crypto";
-import { INTAKE_INSTRUCTIONS, PROCEDURES } from "../src/desk/chat/intake-definition.ts";
+import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS, PROCEDURES } from "../src/desk/chat/intake-definition.ts";
 import { kit } from "../src/desk/write/sample-kit.ts";
 import { festivalEdition } from "../src/platform/fixtures/festival.ts";
 import { localModels } from "../src/site-config.ts";
@@ -28,6 +28,7 @@ const tsc = createRequire(import.meta.url).resolve("typescript/bin/tsc");
 execFileSync(process.execPath, [tsc, "-p", "tsconfig.chat.json", "--removeComments", "--outDir", out], { stdio: "inherit" });
 writeFileSync(join(out,"desk/chat/intake-definition.js"),
   "export const PROCEDURES = " + JSON.stringify(PROCEDURES) + ";\n" +
+  "export const INTAKE_OPERATIONS = Object.freeze(" + JSON.stringify(INTAKE_OPERATIONS) + ");\n" +
   "export const INTAKE_INSTRUCTIONS = " + JSON.stringify(INTAKE_INSTRUCTIONS) + ";\n");
 copyFileSync("src/desk/chat/ui/chat.css", out + "/chat.css");
 const story = "src/desk/chat/ui/how-it-works";

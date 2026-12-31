@@ -2,7 +2,14 @@ import type { ChatSession } from "./types.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { procedureRule, questionPlan, type IntakeQuestion, type Procedure } from "./procedure.ts";
 
+type Source = "default" | "proposed" | "user" | "unknown";
+export type ScopeSource = Readonly<{sites: Source; method: Source}>;
+function source(value?: Source): Source {
+  return value === "default" || value === "proposed" || value === "user" ? value : "unknown";
+}
+
 export type StepContext = {
+  scopeSource?: ScopeSource;
   step: Procedure;
   // Labels come only from the fixed controls below. Never send a rendered
   // question, a post, a form field, a filename or a previous utterance.
@@ -85,23 +92,30 @@ export async function planControls(session: ChatSession, network: DeskNetwork, c
       !sites.every(s=>s==="Weave" || s==="Frame") || (method && !["face","copy","both","none"].includes(method))) return;
   const available=context.available && Object.keys(context.available);
   if (available && (step!=="plan" || available.length<2 || !questionPlan(available))) return;
+  // A more specific description can apply to an offered ID without renaming it.
+  const descriptions: Record<string,string> = available ? {} : {[step]:rule};
   const alternatives:Partial<Record<IntakeQuestion,string[]>>={};
   for (const id of available ?? []) {
     const actions=context.available?.[id as IntakeQuestion];
     if (!actions?.length || knownChoices(actions).length!==actions.length) return;
+    const description = procedureRule(id==="identity" && context.identityStep ? context.identityStep : id as IntakeQuestion);
+    if (!description) return;
+    descriptions[id] = description;
     alternatives[id as IntakeQuestion]=[...actions];
   }
   const goal=session.view().goal;
   const input = { ...(available ? {available,choices:alternatives} : {step,choices}), sites, method,
+    ...(step !== "matches" && {scopeSource:{
+      sites:source(context.scopeSource?.sites), method:source(context.scopeSource?.method)
+    }}),
     ...(goal && {goal}), ...(result && {result:resultContext(result)})};
   const messages = [
     {role:"system", content:network.plannerInstructions +
       "\n" + (network.operationInstructions?.("Planner",step==="matches" ? "summary" : "stage") ?? "") +
-      "\nThis is a verified stage update, not a user message. Return only JSON. " +
-      (available ? "Choose one missing question from available. "+available.map(id=>id+": "+procedureRule(id==="identity" && context.identityStep ? context.identityStep : id as IntakeQuestion)).join(" ") :
-        "Question ID: "+step+". "+rule) +
-      (step==="matches" ? " Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(counts) :
-        " Keys: question, actions, reply.")},
+      "\nThis is a verified stage update, not a user message. Return only JSON." +
+      "\nQuestion descriptions by ID: "+JSON.stringify(descriptions)+"\n" +
+      (step==="matches" ? "Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(counts) :
+        "Keys: question, actions, reply.")},
     {role:"user", content: JSON.stringify(input)},
   ];
   const response = await session.askForLookup(messages, signal);

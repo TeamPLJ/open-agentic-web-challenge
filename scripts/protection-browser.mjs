@@ -49,6 +49,7 @@ export async function withLookupCase(browser, sites, run, main, personId) {
   const social = JSON.parse(readFileSync("src/platform/social-agent/social.network.json","utf8")).tools[0];
   const suffix = "\nReturn a single JSON value only. Never submit or authorize anything.";
   const preparations = [];
+  let weaveSelected = false;
   function decide(req) {
     const { messages } = req.postDataJSON();
     const data = JSON.parse(messages[1].content);
@@ -71,8 +72,9 @@ export async function withLookupCase(browser, sites, run, main, personId) {
         method:["No photo","Face photos","A shared copy","Face and copy"],
         connect:["Connect Weave"], matches:["View investigation"]
       };
-      const prompt = instructions("Planner",data.step==="matches" ? "summary" : "stage")+"\nThis is a verified stage update, not a user message. Return only JSON. ";
-      const sites = data.sites.length ? ["Weave"] : [];
+      const prompt = instructions("Planner",data.step==="matches" ? "summary" : "stage")+"\nThis is a verified stage update, not a user message. Return only JSON.\nQuestion descriptions by ID: ";
+      const sites = weaveSelected ? ["Weave"] : [];
+      const scopeSource = {sites:weaveSelected ? "user" : "default",method:"default"};
       const method = "none";
       if (data.available) {
         const available = data.available;
@@ -80,22 +82,22 @@ export async function withLookupCase(browser, sites, run, main, personId) {
         assert.ok(available.every(k=>["issue","subject","region","intimate","identity","sites","method"].includes(k)));
         const ruleFor = k => k === "identity" && personId === "1074" && data.choices.identity?.length === 3 ? "unauthorized" : k;
         const choices = Object.fromEntries(available.map(k=>[k,labels[ruleFor(k)]]));
-        expect(prompt+"Choose one missing question from available. "+
-          available.map(id=>id+": "+procedures[ruleFor(id)]).join(" ")+" Keys: question, actions, reply.",
-          {available,choices,sites,method});
+        const descriptions = Object.fromEntries(available.map(id=>[id,procedures[ruleFor(id)]]));
+        expect(prompt+JSON.stringify(descriptions)+"\nKeys: question, actions, reply.",
+          {available,choices,sites,method,scopeSource});
         return {question:available[0], actions:choices[available[0]], reply:"What applies to you?"};
       }
       const step = data.step;
       assert.ok(Object.hasOwn(labels,step));
       const choices=labels[step];
-      const rule = prompt+"Question ID: "+step+". "+procedures[step];
+      const rule = prompt+JSON.stringify({[step]:procedures[step]})+"\n";
       if (step === "matches") {
         const fields = ["checked","possible","held"];
-        expect(rule+" Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(fields),
+        expect(rule+"Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(fields),
           {step,choices,sites,method,result:{checked:1,possible:0,held:0,representativeOnly:false}});
         return {question:step,actions:choices,fields};
       }
-      expect(rule+" Keys: question, actions, reply.", {step,choices,sites,method});
+      expect(rule+"Keys: question, actions, reply.", {step,choices,sites,method,scopeSource});
       return {question:step,actions:choices,reply:"Which option would you like?"};
     }
     if (data.choices) {
@@ -208,7 +210,11 @@ export async function withLookupCase(browser, sites, run, main, personId) {
       assert.deepEqual(reads.map(p => [p.name, p.arguments]), id ? [["get_post_public", args]] : []);
     }
     checkLookup();
-    await run({ page, click, origin, visits, writes, bodies, checkLookup, preparations });
+    async function chooseWeave() {
+      weaveSelected = true;
+      await page.check("#lookup-options [name=SOCIAL]");
+    }
+    await run({ page, click, origin, visits, writes, bodies, checkLookup, preparations, chooseWeave });
   } finally {
     await context.close();
   }

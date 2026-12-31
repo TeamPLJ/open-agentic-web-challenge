@@ -9,7 +9,7 @@ import { proposal } from "./case-model.ts";
 import type { RunAgent } from "./types.ts";
 import { deskOptions } from "../../runtime/public/desk-options.ts";
 
-import { INTAKE_INSTRUCTIONS } from "./intake-definition.ts";
+import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS } from "./intake-definition.ts";
 export { INTAKE_INSTRUCTIONS };
 import { reviewTurn, resultContext, resultStep } from "./review-turn.ts";
 
@@ -17,7 +17,7 @@ import { reviewTurn, resultContext, resultStep } from "./review-turn.ts";
 const NOT_CONNECTED = "No planner or tool is connected to this chat yet. Do not claim to have looked anything up. If the request needs a lookup, say the visitor can start a case on this page.";
 
 export const runAgent: RunAgent = ({ message }, { callModel }) => callModel([
-  { role: "system", content: `${INTAKE_INSTRUCTIONS}\n\n${NOT_CONNECTED}` },
+  { role: "system", content: `${INTAKE_INSTRUCTIONS}\n${INTAKE_OPERATIONS.preview}\n${NOT_CONNECTED}` },
   { role: "user", content: message },
 ]);
 
@@ -85,43 +85,51 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     }) + "\n" : "";
     // A question at any step can concern the whole process. Reference only
     // the verified public roles, never the visible question or private case data.
-    const roles = {
-      Intake: network.roleInstructions?.("Intake") ?? INTAKE_INSTRUCTIONS, Planner: network.plannerInstructions,
-      Normalizer: network.roleInstructions?.("Normalizer"), Drafter: network.roleInstructions?.("Drafter"),
-    };
+    const intake = network.roleInstructions?.("Intake") ?? INTAKE_INSTRUCTIONS;
+    const part = (key: keyof typeof INTAKE_OPERATIONS) =>
+      network.operationInstructions?.("Intake",key) ?? INTAKE_OPERATIONS[key];
     const guidance = rule ? "Current step: " + procedure + ". Current Desk rule: " + rule + " " : "";
     if (!network.preview && network.publicOptions) support = supportedSites(network.publicOptions().supported);
     const recent = (["SYNTHETIC", "IMPERSONATION", "INTIMATE", "Weave", "Frame", "post link",
       "method:face", "method:copy", "method:both", "method:none"] as const)
       .filter(label => topics?.includes(label));
     const originals = [message, ...activeReview];
-    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string) => {
-      onStage?.(role);
+    const history = recent.length ? "Earlier chat topics only (unverified, never consent): " + recent.join(", ") +
+      ". Follow the latest correction. Use these labels only if relevant. " : "";
+    const services = () => support?.length ? "Verified public options for this turn: " + JSON.stringify(support) +
+      ". The services describe post types. The search method is separate from the post type. " +
+      support.map(({name}) => name === "Frame"
+        ? "Frame supports on-device face comparison on representative images only. Video footage remains unchecked. "
+        : "Weave supports on-device face comparison on available public images. ").join("") +
+      "Each site needs a connection. Image comparison needs separate consent. " : "";
+    function intakePrompt(guide:boolean) {
+      const parts = [intake, "You are Intake."];
+      if (!network.preview) {
+        if (rule) parts.push(part("followUp"), guidance, "Model usage may incur charges at the provider’s rates. No current price is available.");
+        if (evidence) parts.push(part("caseEvidence"), evidence);
+        if (activeReview.length) parts.push(part("review"));
+        parts.push(history, services());
+      }
+      if (guide) parts.push(part("guide"));
+      parts.push(part(network.preview ? "preview" : "connected"));
+      return parts.filter(Boolean).join("\n");
+    }
+    function plannerPrompt() {
       const operation = !rule ? "initial" : procedure==="change" ? "change" : followUp ? "results" :
         procedure==="identity" ? "identity" : "answer";
-      const instructions = role==="Planner" && !network.preview && network.operationInstructions
-        ? [roles.Planner, network.operationInstructions(role,"visitor"), network.operationInstructions(role,operation)].join("\n")
-        : roles[role];
-      const intake = role === "Intake" && !network.preview;
-      const messages = [
-        { role: "system", content: instructions +
-          "\nYou are " + role + ". Respond in English. Preserve source identifiers and quoted evidence. " +
-          (network.preview
-            ? "This is a standalone chat preview. No partner is connected here. Describe connected-desk steps as guidance only. "
-            : "Lead the consultation using your role above. Site actions run separately under verified permissions. ") +
-          (intake && rule ? "Model usage may incur charges at the provider’s rates. No current price is available. " : "") +
-          (recent.length ? "Earlier chat topics only (unverified, never consent): " + recent.join(", ") +
-            ". Follow the latest correction. Use these labels only if relevant. " : "") +
-          guidance + evidence +
-          (guide ? "get_desk_options is available for missing service information. " : "") +
-          (support?.length ? "Verified public options for this turn: " + JSON.stringify(support) +
-            ". The services describe post types. The search method is separate from the post type. " +
-            support.map(({name}) => name === "Frame"
-              ? "Frame supports on-device face comparison on representative images only. Video footage remains unchecked. "
-              : "Weave supports on-device face comparison on available public images. ").join("") +
-            "Each site needs a connection. Image comparison needs separate consent. " : "") +
-          "Respond with a single JSON object, no prose outside JSON. Never include URLs, HTML or claims of completed site actions. " +
-          (intake || network.preview ? "" : rule ?
+      const read = network.operationInstructions;
+      const parts = [network.plannerInstructions];
+      if (read) {
+        parts.push(read("Planner","visitor"));
+        if (operation !== "initial" && operation !== "change") parts.push(read("Planner","continuing"));
+        parts.push(read("Planner",operation));
+      }
+      return parts.join("\n") +
+        "\nYou are Planner. Respond in English. Preserve source identifiers and quoted evidence. " +
+        "Lead the consultation using your role above. Site actions run separately under verified permissions. " +
+        history + guidance + evidence + services() +
+        "Respond with a single JSON object, no prose outside JSON. Never include URLs, HTML or claims of completed site actions. " +
+        (rule ?
             "Visitor message. Allowed edit codes: "+JSON.stringify(allowed(options))+
             ". Answer choices: "+JSON.stringify(answers??[])+
             (procedure==="issue" && answers?.length ? ". For uncertainty propose the exact deferral label as answer. Do not infer a category." : "") +
@@ -131,11 +139,14 @@ export function publicAgent(network: DeskNetwork): RunAgent {
               "For this turn statement and discussion have exactly kind and reply. Never add reviewRefs, even unchanged or empty, to either. " +
               "Only priority can contain reviewRefs and requires the refocus edit. For count or receipt questions use the separate verified fields format." : "") :
             "Initial visitor message. Allowed search codes: "+JSON.stringify(searches)+
-            ". Question IDs with public control labels: "+JSON.stringify(initialChoices)) },
-        { role: "user", content: !network.preview && (intent || activeReview.length)
-          ? JSON.stringify({current:message, activeReview:activeReview.map((original,i)=>({id:i+1,original})), intent})
-          : message },
-      ];
+            ". Question IDs with public control labels: "+JSON.stringify(initialChoices));
+    }
+    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string) => {
+      onStage?.(role);
+      const user = { role: "user", content: !network.preview && (intent || activeReview.length)
+        ? JSON.stringify({current:message, activeReview:activeReview.map((original,i)=>({id:i+1,original})), intent})
+        : message };
+      const messages = [{role:"system",content:role === "Intake" ? intakePrompt(guide) : plannerPrompt()}, user];
       const first = await callModel(messages, guide ? deskOptions.name : undefined);
       if ("state" in first || !first.guideCall) return first;
       if (!guide || !network.publicOptions || signal.aborted) return { state: "STOP", calls: 0 } as const;
@@ -144,7 +155,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       const id = first.guideCall;
       const guideOptions = network.publicOptions();
       support = supportedSites(guideOptions.supported);
-      return callModel([...messages,
+      return callModel([{role:"system",content:intakePrompt(false)}, user,
         { role: "assistant", content: "", tool_calls: [
           { id, type: "function", function: { name: deskOptions.name, arguments: "{}" } },
         ] },

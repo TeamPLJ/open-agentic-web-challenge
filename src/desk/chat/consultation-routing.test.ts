@@ -22,6 +22,21 @@ async function exercise(intake:object,planner:object,params:Partial<Parameters<R
   });
   return {result,turns,checks};
 }
+test("Intake uses only current context and Planner combines just the applicable visitor operation",async()=>{
+  const {Intake, Planner}=source.metadata.operations;
+  for(const procedure of [undefined,"identity","sites","matches","change"] as const) {
+    const activeReview=procedure==="change" ? ["earlier request"] : [];
+    const {turns}=await exercise({delegate:"Planner",intent:"review"}, {reply:"OK"}, {procedure,activeReview});
+    assert.equal(turns.length,2);
+    const [first,second]=turns;
+    assert.equal(first.system.includes(Intake.review),!!activeReview.length);
+    assert.equal(first.system.includes(Intake.caseEvidence),procedure==="change" || procedure==="matches");
+    assert.equal(first.system.includes(Intake.followUp),!!procedure);
+    const op=!procedure ? "initial" : procedure==="sites" ? "answer" : procedure==="matches" ? "results" : procedure;
+    for (const key of ["initial","change","results","identity","answer","continuing"])
+      assert.equal(second.system.includes(Planner[key]),key===op || (key==="continuing" && !!procedure && procedure!=="change"),key);
+  }
+});
 const general={reply:"Comparison happens on your device."};
 test("113 connected consultation passes even an Intake-only explanation to Planner",async()=>{
  const {result,turns,checks}=await exercise({reply:"Legacy explanation."},general);
