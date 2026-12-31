@@ -788,7 +788,25 @@ test("113 Planner can clarify missing facts without promoting unrelated or user-
   }
   await assert.rejects(model({hold:true,choice:4}).postQuestion(next.facts,rest,undefined,signal));
   assert.equal(await model({hold:true}).postQuestion(next.facts,rest,undefined,signal),undefined);
+  const held=model({hold:true,reason:"More facts needed."});
+  assert.equal(await held.postQuestion(next.facts,rest,undefined,signal),undefined);
+  await assert.rejects(held.postQuestion(next.facts,[{choice:1,action:"ASK"}],undefined,signal));
+  await assert.rejects(model({hold:true,choice:1,reason:"More facts needed."}).postQuestion(next.facts,rest,undefined,signal));
   assert.ok(next.apply("",undefined,signal,rest));
   assert.equal(draw().selected,undefined);
   assert.ok(draw().open);
+});
+
+test("117 preserve only accountable investigation and review decisions",async()=>{
+  assert.equal((await model({choice:2,goal:null}).choose(context,signal) as {clueRef:string}).clueRef,"c3");
+  assert.deepEqual(await model({reply:"hold",reason:"Not enough evidence."}).choose(context,signal),{hold:true});
+  const ref=crypto.randomUUID();
+  const groups=[{ref,service:"PHOTO" as const,advertised:false,hasContext:true}];
+  const plan=[{choice:1,action:"ASK" as const}];
+  for(const input of [plan,{plan:[{...plan[0],group:null}],order:[]}])
+    assert.deepEqual(await model(input).prioritize(groups,undefined,signal,[],true),{ref,plan,order:undefined});
+  const question="What changed?";
+  assert.deepEqual(await model({choice:1,reply:question,hold:false}).postQuestion(groups,plan,undefined,signal),{ref,question});
+  for(const extra of [{choice:"1"},{hold:true},{reply:"Something different?"},{approve:true}])
+    await assert.rejects(model({choice:1,question,...extra}).postQuestion(groups,plan,undefined,signal));
 });

@@ -1,10 +1,10 @@
-import { exact } from "../../platform/common.ts";
+import { exact, record } from "../../platform/common.ts";
 import type { draftBook } from "../drafting/book.ts";
 
 type Snapshot = ReturnType<ReturnType<typeof draftBook>["review"]>;
 type Member = {ref:string;version:number};
 export type Relation = Readonly<{service:string;link:number;check:number}>;
-export type Advice = Readonly<{together:number[][];confirm:number[][];separate:number[]}>;
+export type Advice = Readonly<{together:number[][];confirm:number[][];separate:number[];unresolved?:number[]}>;
 
 // Labels are ordinals inside one review. No addresses, person, account,
 // version, approval, statement or reason for an exception leaves the tab.
@@ -54,27 +54,35 @@ export function relationInput(options:readonly Relation[]) {
   return rows;
 }
 
-export function validateRelations(raw:unknown, rows:readonly Relation[]):Advice {
+export function validateRelations(raw:unknown, rows:readonly Relation[], displayOnly=false):Advice {
+  // Missing buckets can only be empty if the supplied ones account for
+  // every row exactly once. Never infer a relationship for a missing row.
+  if (record(raw)) raw = {together:[], confirm:[], separate:[], ...raw};
   if (!exact(raw,["together","confirm","separate"])) throw bad();
-  const used=new Set<number>();
-  function index(n:unknown) {
-    if(typeof n!=="number" || !Number.isSafeInteger(n) || !rows[n-1] || used.has(n)) throw bad();
-    used.add(n);
-    return n;
+  if (!Array.isArray(raw.together) || !Array.isArray(raw.confirm) || !Array.isArray(raw.separate)) throw bad();
+  // Count references before keeping any group. A conflict invalidates every
+  // proposal using that row, even if the first occurrence looked valid.
+  const mentions=new Map<number,number>();
+  for (const ids of [...raw.together,...raw.confirm,raw.separate]) {
+    if (!Array.isArray(ids)) throw bad();
+    for (const id of ids) {
+      if (!Number.isSafeInteger(id)) throw bad();
+      mentions.set(id,(mentions.get(id)??0)+1);
+    }
   }
-  function read(value:unknown, key:"link"|"check") {
-    if(!Array.isArray(value))throw bad();
-    return value.map(set=>{
-      if(!Array.isArray(set)||set.length<2)throw bad();
-      const ids=set.map(index);
-      const label=rows[ids[0]-1][key];
-      if(!label || ids.some(n=>rows[n-1][key]!==label))throw bad();
-      return ids;
-    });
+  const unique=(id:number)=>!!rows[id-1] && mentions.get(id)===1;
+  function linked(sets:number[][], key:"link"|"check") {
+    return sets.filter(ids=>ids.length>=2 && ids.every(unique) && rows[ids[0]-1][key] &&
+      ids.every(id=>rows[id-1][key]===rows[ids[0]-1][key]));
   }
-  const together=read(raw.together,"link"), confirm=read(raw.confirm,"check");
-  if(!Array.isArray(raw.separate))throw bad();
-  const separate=raw.separate.map(index);
-  if(used.size!==rows.length)throw bad();
+  const together=linked(raw.together,"link"), confirm=linked(raw.confirm,"check");
+  const separate=raw.separate.filter(unique);
+  const used=new Set([...together.flat(),...confirm.flat(),...separate]);
+  if(used.size!==rows.length || together.length!==raw.together.length ||
+      confirm.length!==raw.confirm.length || separate.length!==raw.separate.length) {
+    if(!displayOnly || !used.size) throw bad();
+    // Advisory text only. No incomplete grouping enters the decision plan.
+    return {together,confirm,separate,unresolved:rows.map((_,i)=>i+1).filter(n=>!used.has(n))};
+  }
   return {together,confirm,separate};
 }

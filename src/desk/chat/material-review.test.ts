@@ -9,6 +9,10 @@ test("a review suggestion cannot connect unverified, cross-scope, duplicate or m
   assert.doesNotMatch(JSON.stringify(rows),/local-only|privateNote|90/);
   const normal={together:[[2,1]],confirm:[[4,3]],separate:[5]};
   assert.deepEqual(validateRelations(normal,rows),normal);
+  assert.deepEqual(validateRelations({separate:[1,2,3,4,5]},rows),{together:[],confirm:[],separate:[1,2,3,4,5]});
+  assert.deepEqual(validateRelations({...normal,separate:[1]},rows,true),
+    {together:[],confirm:[[4,3]],separate:[],unresolved:[1,2,5]});
+  assert.throws(()=>validateRelations({...normal,approve:true},rows,true));
   for(const bad of [
     {...normal,together:normal.confirm,confirm:normal.together},
     {...normal,separate:[]},{...normal,separate:[0,5]},

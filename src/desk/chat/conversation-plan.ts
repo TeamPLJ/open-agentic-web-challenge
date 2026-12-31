@@ -37,6 +37,8 @@ export function knownChoices(choices: string[]) {
   return choices.filter(value => labels.has(value));
 }
 
+import { offeredLabel, optionalFields } from "./response.ts";
+import { proposal } from "./case-model.ts";
 import { safeReply } from "./reply-safety.ts";
 import { counts, renderCounts, resultContext } from "./review-turn.ts";
 export { safeReply };
@@ -44,25 +46,33 @@ export { safeReply };
 // The callback that owns this exact question rechecks its case and version
 // before binding any of these names. No function or URL comes from the model.
 export function readPlan(raw: string, context: StepContext): Plan | undefined {
-  let data;
-  try { data = JSON.parse(raw); } catch { return; }
-  const choices=context.available ?
-    (typeof data?.question==="string" && Object.hasOwn(context.available,data.question) ?
-      context.available[data.question as IntakeQuestion] : undefined) :
-    data?.question===context.step ? context.choices : undefined;
-  if (!choices || !data || typeof data !== "object" ||
-      Object.keys(data).sort().join() !== (context.step==="matches" ? "actions,fields,question" : "actions,question,reply") ||
-      !Array.isArray(data.actions) || !data.actions.length ||
-      new Set(data.actions).size !== data.actions.length ||
-      !data.actions.every((name: unknown) => typeof name === "string" && choices.includes(name) && labels.has(name))) return;
+  let parsed: unknown;
+  try { parsed = proposal(raw); } catch { return; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
+  const data = optionalFields(parsed as Record<string,unknown>, ["fields"], ["fields"]);
+  const id = offeredLabel(data.question, context.available ? Object.keys(context.available) : [context.step]);
+  if (!id) return;
+  const choices = context.available ? context.available[id as IntakeQuestion] : context.choices;
+  if (!choices || !Array.isArray(data.actions) || !data.actions.length) return;
+  // Only discard commentary on a read-only stage. Never render model counts.
+  if (context.step==="matches" && (data.reply == null || data.reply==="" || safeReply(data.reply)))
+    delete data.reply;
+  const expected = context.step==="matches" ? "fields" : "reply";
+  if (Object.keys(data).some(k=>!["actions","question",expected].includes(k))) return;
+  const actions: string[] = [];
+  for (const action of data.actions) {
+    const label = offeredLabel(action,choices);
+    if (!label || !labels.has(label) || actions.includes(label)) return;
+    actions.push(label);
+  }
   const required = choices.filter(name => name!=="Account options");
-  if (!required.every(name => data.actions.includes(name))) return;
+  if (!required.every(name => actions.includes(name))) return;
   if (context.step==="matches") {
     const reply = renderCounts(data.fields,context.result,true);
-    return reply ? {question:context.step, reply, actions:data.actions} : undefined;
+    return reply ? {question:context.step, reply, actions} : undefined;
   }
   if (!safeReply(data.reply)) return;
-  return data;
+  return {question:id as Procedure, reply:data.reply, actions};
 }
 
 export async function planControls(session: ChatSession, network: DeskNetwork, context: StepContext, signal: AbortSignal) {
@@ -86,10 +96,11 @@ export async function planControls(session: ChatSession, network: DeskNetwork, c
     ...(goal && {goal}), ...(result && {result:resultContext(result)})};
   const messages = [
     {role:"system", content:network.plannerInstructions +
+      "\n" + (network.operationInstructions?.("Planner",step==="matches" ? "summary" : "stage") ?? "") +
       "\nThis is a verified stage update, not a user message. Return only JSON. " +
       (available ? "Choose one missing question from available. "+available.map(id=>id+": "+procedureRule(id==="identity" && context.identityStep ? context.identityStep : id as IntakeQuestion)).join(" ") :
         "Question ID: "+step+". "+rule) +
-      (step==="matches" ? " Keys: question, actions, fields. Count keys: "+JSON.stringify(counts) :
+      (step==="matches" ? " Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(counts) :
         " Keys: question, actions, reply.")},
     {role:"user", content: JSON.stringify(input)},
   ];

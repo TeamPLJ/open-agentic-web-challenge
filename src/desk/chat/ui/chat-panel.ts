@@ -21,10 +21,12 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
     let rendered = 0;
     let pending: HTMLElement | undefined;
 
+    let stage = "";
     let still = false;
     let longWait: ReturnType<typeof setTimeout> | undefined;
 
     function waitForReply(answer: HTMLElement) {
+      stage = "";
       pending = answer;
       const label = document.createElement("span");
       label.className = "reply-wait";
@@ -100,8 +102,10 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
       const priority = error?.action === "priority";
       const outcome = priority ? "I couldn’t change the review order." : "I couldn’t apply that request.";
       const status = priority ? "Your current order and any holds are unchanged." :
-        "Your progress is unchanged. This message didn’t send anything to Weave or Frame.";
-      const cause = modelFailure ? explainInChat(modelFailure) : outcome;
+        "Your progress is unchanged. No site action was started by this message.";
+      const cause = modelFailure ? (stage ? stage + " · " : "") + explainInChat(modelFailure) :
+        priority ? "Planner · "+outcome : error?.display === "INTAKE_FAILED" ? "Intake · Your AI replied, but the answer didn’t match the required format for understanding your message." :
+        error?.display === "PLANNER_FAILED" ? "Planner · Your AI replied, but the proposed next step was incomplete or didn’t match the current choices." : outcome;
       const options = model?.ready ? "You can edit your request or try again. I’ll only retry if you ask, and charges may apply." :
         "Reconnect your AI before sending a new message. Nothing will be retried automatically.";
       answer.textContent = cause + " " + status + "\n" + options;
@@ -115,7 +119,7 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
           element<HTMLSelectElement>("#provider-choice").focus();
         };
         reconnect = { controls, finish: () => {
-          answer.textContent = outcome + " Nothing was retried automatically.";
+          answer.textContent = cause + " Nothing was retried automatically.";
           controls.remove();
           reconnect = undefined;
         } };
@@ -124,7 +128,7 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
         return;
       }
       const close = (reason: EndReason) => {
-        const summary = reason === "question" && modelFailure ? cause : outcome;
+        const summary = cause;
         answer.textContent = summary + " " + outcomes[reason];
         // Only an accepted retry sent this edit. Never carry it across connections.
         if (reason !== "retry" && reason !== "connection" &&
@@ -216,6 +220,11 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
         log.append(turn);
         recovery?.close(retried ? "retry" : "another");
         if (!retried) input.value = remaining;
+      }, role => {
+        if (!slot || pending !== slot.answer) return;
+        stage = role;
+        const label = pending.querySelector(".reply-wait");
+        if (label) label.textContent = role === "Planner" ? "Planner is preparing your next step…" : "Intake is reading your request…";
       });
       redraw();
       const taken = await sent;
@@ -236,6 +245,18 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
         }
       }
       redraw();
+      // Keep the stored reply intact. Only collapse an exact repetition
+      // when the current question was actually rendered beside this turn.
+      if (taken && slot && proposal?.[4]) {
+        const prompt = proposal[4] as {reply?: unknown};
+        const body = slot.answer.textContent ?? "";
+        if (typeof prompt.reply === "string" && body.endsWith(prompt.reply) &&
+            document.querySelector("#local-question")?.textContent?.endsWith(prompt.reply)) {
+          const prefix = body.slice(0, -prompt.reply.length).trimEnd();
+          if (prefix) slot.answer.textContent = prefix;
+          else slot.answer.hidden = true;
+        }
+      }
     });
 
     return view => {

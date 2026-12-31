@@ -151,7 +151,7 @@ export function createByokChat(runAgent: RunAgent) {
       finish(current);
       return result;
     },
-    async send(message, suggest, procedure, accepted) {
+    async send(message, suggest, procedure, accepted, onStage) {
       if (waiting()) return false;
       const { model, keyHeld } = chat.view();
       if (!approved || probeOnly(approved.destination, approved.model) || !model?.ready ||
@@ -161,7 +161,7 @@ export function createByokChat(runAgent: RunAgent) {
       }
       const current = approved;
       failure = undefined;
-      const taken = await chat.send(message, suggest, procedure, accepted);
+      const taken = await chat.send(message, suggest, procedure, accepted, onStage);
       finish(current);
       return taken;
     },

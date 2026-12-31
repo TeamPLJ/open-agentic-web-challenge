@@ -273,7 +273,7 @@ export function investigationTurns(options?:{guided:boolean}) {
       const choices:Option[]=[];
       if (canReviewMatches()) choices.push(["Review possible matches",()=>false]);
       choices.push(["View investigation",()=>false]);
-      return {id:"matches",text:summaryText(),choices};
+      return {id:"matches",text:summaryText(),choices,...(error && {notice:error})};
     }
     if (guided && requested && stateAtPrompt?.allowed) {
       const review = Array.from(access.querySelectorAll<HTMLButtonElement>("button")).filter(b=>
@@ -335,7 +335,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         return {id:"delivery",text:guidance || receipt,choices:extras};
       }
       if (delivery) extras.unshift(["View delivery status", () => { reviewedReceipt = ""; }]);
-      if (approval) return {id:"approval",choices:extras,text:"Review the destination and details below. Only the button on that report can send it."};
+      if (approval) return {id:"approval",choices:extras,text:"Waiting for your approval. Review the destination and details below. Only the button on that report can send it."};
       if (row) {
         const field = row.querySelector<HTMLTextAreaElement>('[name="postChange"]')!;
         const button = field.form!.querySelector("button")!;

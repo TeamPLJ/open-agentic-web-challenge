@@ -299,3 +299,54 @@ test("29 planner refusal, malformed response, budget and success produce distinc
     } finally {fetch.mock.restore()}
   }
 });
+
+test("a mixed draft reply preserves review scope until an explicit valid retry",async t=>{
+  const {session}=await open(publicAgent(network));
+  const initial="Review ads first.";
+  const message="Prepare a draft for alterations on Weave.";
+  const delegate={delegate:"Planner"};
+  const draft={fields:["possible","held"],reasons:["UNRESOLVED"],status:true,
+    edit:"draft:Weave:SYNTHETIC",reviewRefs:[0]};
+  const replies=[delegate,{reply:"Let’s review.",reviewRefs:[0]},delegate,{...draft,reply:"Here are the results."},delegate,draft];
+  const fetch=t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(replies.shift())));
+  assert.ok(await session.send(initial,()=>assert.fail()));
+  const applied:string[]=[];
+  const step:import("./turn.ts").Turn={confirmedMessage:message,step:"matches",current:()=>true,
+    result:{checked:20,possible:3,held:1,representativeOnly:false,reasons:["UNRESOLVED"]},
+    options:["draft:Weave:SYNTHETIC"],apply:(edit:string)=>{applied.push(edit);}};
+  assert.equal(await session.send(message,undefined,step),false);
+  assert.equal(fetch.mock.callCount(),4);
+  assert.equal(session.view().error?.display,"PLANNER_FAILED");
+  assert.deepEqual(applied,[]);
+  assert.deepEqual(session.reviewRequest?.(),[initial]);
+  assert.ok(await session.send(message,undefined,step));
+  assert.deepEqual(applied,[draft.edit]);
+  assert.deepEqual(session.reviewRequest?.(),[message]);
+});
+
+test("mixed draft offer is local, single-use and bound to the live review",async t=>{
+  const {session}=await open(publicAgent(network));
+  const initial="Review short clips first.",message="Prepare an alteration draft for Weave.";
+  const delegate={delegate:"Planner"}, draft={fields:["possible"],edit:"draft:Weave:SYNTHETIC",
+    reviewRefs:[0],reply:"Here are 900 results."};
+  const replies=[delegate,{reply:"Let’s review.",reviewRefs:[0]},delegate,draft,delegate,draft];
+  const fetch=t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(replies.shift())));
+  assert.ok(await session.send(initial,()=>assert.fail()));
+  const applied:string[]=[];
+  for (const stale of [true,false]) {
+    let live=true, confirm:()=>boolean=()=>assert.fail("no offer");
+    assert.ok(await session.send(message,undefined,{confirmedMessage:message,step:"matches",current:()=>live,
+      result:{checked:20,possible:3,held:1,representativeOnly:false},
+      options:["draft:Weave:SYNTHETIC"],apply:edit=>{applied.push(edit);},
+      offerDraft:(code,apply)=>{assert.equal(code,draft.edit);confirm=apply;}}));
+    assert.deepEqual(applied,[]);
+    assert.deepEqual(session.reviewRequest?.(),[initial]);
+    assert.doesNotMatch(session.view().replies.at(-1)!,/900/);
+    live=!stale;
+    assert.equal(confirm(),!stale);
+    assert.equal(confirm(),false);
+  }
+  assert.equal(fetch.mock.callCount(),6);
+  assert.deepEqual(applied,[draft.edit]);
+  assert.deepEqual(session.reviewRequest?.(),[message]);
+});

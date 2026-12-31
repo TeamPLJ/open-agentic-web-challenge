@@ -231,6 +231,7 @@ test("one contextual question, scoped proposal, hold, and a single version-bound
   assert.deepEqual([b.field.value,c.field.value],["",""]);
   const approve = drafts.set(".approve-report",new Node("Approve and send demo report"));
   assert.equal(turn().id,"approval");
+  assert.match(turn().text,/Waiting for your approval/);
   assert.equal(reply(approve.textContent),false);
   assert.equal(approve.clicks,0);
 });
@@ -525,7 +526,7 @@ test("19 follow-up within identical public features stays on the chosen version 
 });
 
 function pendingPreparation(t:TestContext) {
-  const {access}=setup(t);
+  const {access,doc}=setup(t);
   t.after(clearResults);
   const life=new AbortController();
   const owner={
@@ -549,8 +550,16 @@ function pendingPreparation(t:TestContext) {
     b.click=()=>{assert.ok(control.checked);seen.push(access.dataset.reviewSite+"/"+b.dataset.concern);};
   access.set("button",revoke,alteration,privatePost);
   const turns=investigationTurns({guided:true});
-  return {access,control,revoke,alteration,privatePost,turns,life,seen};
+  return {access,control,revoke,alteration,privatePost,turns,life,seen,doc};
 }
+
+test("117 site lookup failure stays visible alongside verified results",t=>{
+  const {doc,turns}=pendingPreparation(t);
+  const warning="Weave — The public list could not be checked. Some posts remain unchecked.";
+  doc.querySelector("#lookup-error")!.textContent=warning;
+  assert.equal(turns().id,"matches");
+  assert.equal(turns().notice,warning);
+});
 
 test("112 defer concern until live permission, then scope to selected site and type once",t=>{
   const {access,turns,seen}=pendingPreparation(t);

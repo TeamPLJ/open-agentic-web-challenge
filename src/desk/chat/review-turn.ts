@@ -81,6 +81,18 @@ export function reviewTurn(step:"change"|"matches", choice:unknown, options?:rea
       else if (status.delivery || status.receiptConfirmed===false)
         notes.push("I cannot verify a receipt from this information. Check the original request before sending again.");
     }
+    // The visitor can request a control without also asking for a count
+    // or receipt. Describe the proposal, never claim that it succeeded.
+    const controls = {
+      pause:"Pause requested for the current investigation.",
+      resume:"Use the resume control to confirm continuing with the remaining allowance.",
+      end:"Use the end control to confirm stopping the investigation.",
+      results:"Review the available investigation results.",
+      revisit:"Review the held questions for this case.",
+      hold:"Use the hold control to confirm leaving this item unresolved."
+    };
+    if (typeof choice.edit==="string" && Object.hasOwn(controls,choice.edit))
+      notes.push(controls[choice.edit as keyof typeof controls]);
     const reply=notes.join("\n");
     const edit="edit" in choice ? editFrom({reply,edit:choice.edit},options) : undefined;
     if ("edit" in choice && !edit || !reply) return;

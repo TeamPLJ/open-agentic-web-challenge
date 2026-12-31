@@ -65,7 +65,7 @@ const explain: Record<string, string> = {
   EXCEPTION: "Excluded under your account or publication permissions.",
   INSUFFICIENT_EVIDENCE: "There is insufficient evidence for this post.",
   CHOOSE_REASON: "Choose a category below to prepare one report for this post.",
-  DRAFT_MODEL_HELD: "No draft returned. Recheck this site to retry, or withdraw preparation.",
+  DRAFT_MODEL_HELD: "This post has no verified draft. Review its facts and form, then retry this post or withdraw preparation. AI charges may apply.",
   DRAFT_NOT_READY: "Preparation on hold. A current post and preview are required.",
   MISSING_FIELDS: "Waiting for the details below.",
   INVALID_FIELDS: "Check the highlighted field below.",
@@ -201,7 +201,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       return desk.reviewBio(ref);
   }
 
-  function prepare(site: Site, retry = false, automatic = false, onlyRef?: string) {
+  function prepare(site: Site, retry = false, automatic = false, only?: Pick<Display,"ref"|"target"|"version"> & {held?:boolean}) {
     if (decidingWithdrawal() || closed || running || !ledger.allows(site) || checking.has(site) || !book.allowed(site)) return;
     const signal = desk.access(site)?.signal;
     if (!signal) return;
@@ -209,13 +209,15 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     // and opt-in on the same site must never revive an older job.
     const job: Promise<void> = Promise.resolve().then(async () => {
       if (closed || signal.aborted || checking.get(site) !== job) return;
-      const items = visibleReview().list.filter(item => item.site === site && (!onlyRef || item.ref === onlyRef));
+      const items = visibleReview().list.filter(item => item.site === site && (!only ||
+        (item.ref===only.ref && item.version===only.version && item.target===only.target && (!only.held || item.reasonCode==="DRAFT_MODEL_HELD"))));
       const seen = attempted.get(signal) ?? new Set<string>();
       attempted.set(signal, seen);
       for (const item of items) {
         if (decidingWithdrawal() || closed || signal.aborted || checking.get(site) !== job || !book.allowed(site)) break;
         // A later search on the other site must not retry a failed preview.
         // A new version, an explicit correction or a manual recheck can run.
+        if (!retry && item.reasonCode==="DRAFT_MODEL_HELD") continue;
         const key = JSON.stringify([item.ref, item.version]);
         const offer=bioOffer(item.ref);
         if (automatic && ((!offer && item.reasonCode !== "DRAFT_NOT_READY") || seen.has(key))) continue;
@@ -271,11 +273,11 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const draft=runtime?.draft;
     if (document.querySelector("main")?.dataset.thread!=="true") return book.allow(site);
     if (!draft) return false;
-    return book.allow(site,(input,signal,stillCurrent)=>ledger.run(signal,async()=>{
+    return book.allow(site,(input,signal,stillCurrent,failed)=>ledger.run(signal,async()=>{
       if (!stillCurrent() || signal.aborted || closed || !book.allowed(site) || !ledger.allows(site) ||
           document.querySelector("main")?.dataset.thread!=="true") return;
       ledger.internal("planning","Drafter",site);
-      return draft(input,signal);
+      return draft(input,signal,stillCurrent,failed);
     }));
   }
 
@@ -405,9 +407,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
             if (reports.occupied(target)) return;
             reads.reopenTarget(site, target);
             refreshLookup?.();
-            const ref = visibleReview().list.find(i => i.target === target)?.ref;
-            if (ref) book.discardNumber(ref, requestId);
-            if (book.allowed(site) && !running && !checking.has(site)) void prepare(site, true);
+            const post = visibleReview().list.find(i => i.target === target);
+            if (post) book.discardNumber(post.ref, requestId);
+            if (post && book.allowed(site) && !running && !checking.has(site)) void prepare(site, true, false, post);
             else draw(running);
           }));
       }
@@ -462,7 +464,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       }
       input.value = "";
       book.edit(ref, "change", change, false);
-      void prepare(site, false, false, ref);
+      void prepare(site, false, false, {ref,target,version});
     };
     return form;
   }
@@ -555,6 +557,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         if (!advice || signal.aborted || !current()) return;
         const names=(ids:number[])=>ids.map(i=>items[i-1].target+" v"+items[i-1].version).join(", ");
         const messages=[
+          ...(advice.unresolved ? ["Some suggestions could not be verified. Only independent suggestions are shown."] : []),
           ...advice.together.map(ids=>"Review together: "+names(ids)+"."),
           ...advice.confirm.map(ids=>"Check privately whether these are the same material: "+names(ids)+"."),
           ...(advice.separate.length?["Review separately: "+names(advice.separate)+"."]:[]),
@@ -753,6 +756,17 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const box = node("article");
       box.dataset.target = target;
       box.dataset.outcome = item.outcome;
+      if (item.reasonCode==="DRAFT_MODEL_HELD") {
+        const retry=button("Retry this draft",()=>{
+          if (!retry.isConnected || checking.has(site) || !book.allowed(site) || closed || running) return;
+          void prepare(site,true,false,{ref,target,version,held:true});
+        });
+        retry.disabled=busy || checking.has(site);
+        const reason=item.draftFailure==="hold" ? "The AI left this post on hold." :
+          item.draftFailure==="response" ? "The draft response did not match the verified form or evidence." :
+          "The draft request could not be completed.";
+        box.append(node("p",reason),retry);
+      }
       const proposed=review.disposition(ref,version);
       if (proposed) box.dataset.reviewDecision=proposed;
       const source = sources.get(ref);
@@ -858,7 +872,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         box.append(details);
       }
       if (approval) box.append(node("p","Demo only. This sends one report to the fictional site. No real report is filed."),approval);
-      if (item.outcome==="UNAVAILABLE" || item.reasonCode==="CHOOSE_REASON") box.dataset.inChat="";
+      if (item.outcome==="UNAVAILABLE" || item.reasonCode==="CHOOSE_REASON" || item.reasonCode==="DRAFT_MODEL_HELD") box.dataset.inChat="";
       // Preserve every result. Keep actionable rows, questions and
       // receipts ahead of a long list of non-actionable review outcomes.
       if ((list.length > 5 || source.canDescribe) && ["HELD", "EXCLUDED"].includes(item.outcome) &&

@@ -108,7 +108,9 @@ async function snapshot(origin: string, signal: AbortSignal, preview: boolean) {
   return Object.freeze({
     ...(preview && { preview: true }),
     start, delegate, allowedPeers, plannerInstructions: instructions.get("Planner")!,
-    operationInstructions: (role:"Planner"|"Normalizer", operation:"reviewCandidates"|"postQuestion") => {
+    operationInstructions: (role:"Planner"|"Normalizer", operation:
+      "reviewCandidates"|"postQuestion"|"visitor"|"initial"|"answer"|"identity"|"results"|"change"|
+      "stage"|"summary"|"chooseDetail"|"chooseClue"|"partnerRead"|"assessReads"|"bio"|"pickQuestion"|"reviewMaterials") => {
       const prompt=definition.metadata?.operations?.[role]?.[operation];
       if (typeof prompt!=="string" || !prompt.trim()) throw invalid();
       return prompt;

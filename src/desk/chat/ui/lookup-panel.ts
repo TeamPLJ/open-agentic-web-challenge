@@ -103,9 +103,17 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const cycle = reviewCycle();
   let held: {key:string;reason:string}|undefined;
   let groupRetry = false;
+  // Keep only the validated, anonymous decision, never text or ephemeral refs.
+  // A failed follow-up question must not trigger a new classification.
+  let pendingQuestion: {
+    key:string; decision:string; grant:AbortSignal;
+    plan:import("../case-model.ts").ReviewPlan;
+    order?:import("../../eligibility/check-eligibility.ts").HarmType[];
+  } | undefined;
   let offeredReview: (()=>boolean) | undefined;
   let groupLimit: Blocked["reason"] | undefined;
   function cancelGrouping() {
+    pendingQuestion=undefined;
     choosing?.abort();
     choosing = undefined;
   }
@@ -180,7 +188,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let consentPending = !canResume();
   let lastModelNote = "";
   function modelNote() {
-    if (!runtime?.useProvider) return "";
+    if (!runtime?.useProvider || consentPending) return "";
     const failure = runtime.failure?.();
     if (failure) {
       if (shownInChat(failure)) return "";
@@ -189,7 +197,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       return document.querySelector('[data-testid="chat-error"]')?.textContent?.includes(hint) ? "" : hint;
     }
     if (runtime.ready?.() === false)
-      return "AI checks are on hold. Review AI settings and reconnect before resuming.";
+      return "AI checks are paused. Review your AI settings and confirm access for this case.";
     return "";
   }
   let revision = 0;
@@ -513,7 +521,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         else if (links.state(site) !== "blocked" && !cancelledLogins.has(site)) line.append("Confirm the viewer account in this site’s window, then return to Desk. ");
       }
       if (consentPending) {
-        line.append("Further lookup is on hold. Review the current case and AI settings before reconnecting. ");
+        line.append("Lookup is paused. Review the current case and confirm any pending AI settings before continuing. ");
       } else if (active) {
         const login = sessions.get(site);
         if (links && login) {
@@ -786,6 +794,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (!item) draw();
     if (!runtime || ended || paused() || !canResume() || (runtime.useProvider && !model)) return;
     running = true;
+    const planFailure=()=>runtime.failure?.() ? "Investigation paused. Completed checks are preserved." :
+      "Planner · I couldn’t verify the investigation plan against the allowed targets and actions. Completed checks are preserved.";
     const valid = () => !decidingWithdrawal() && active === revision && !ended && !viewing && canResume() && !reads.paused() &&
       (!runtime.useProvider || !!runtime.ready?.());
     try {
@@ -806,7 +816,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         if (!valid()) return;
         if ("plannerFailed" in resumed) {
           rerun = false;
-          message = "Investigation paused. The model did not return a usable next step.";
+          message = planFailure();
           return;
         }
         if (resumed.state === "STOP") {
@@ -829,12 +839,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         }
         if ("plannerFailed" in reply) {
           rerun = false;
-          message = "Investigation paused. The model did not return a usable next step.";
+          message = planFailure();
           break;
         }
         if (reply.state === "STOP") {
           if (page && !desk.publicScope(page)) continue;
-          message = "Investigation paused. The proposed step could not be verified against the allowed targets and tools.";
+          message = planFailure();
           break;
         }
         if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT", "END_CLUE", "CHANGED"].includes(reply.state)) break;
@@ -871,6 +881,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function requestReview(restart = false) {
     if (ended || choosing || !provider || !settled()) return;
     if (restart) {
+      pendingQuestion=undefined;
       held=undefined;
       cycle.reset();
       offeredReview=undefined;
@@ -916,17 +927,24 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       progressNote.textContent = "Reviewing the available posts…";
       area.append(progressNote);
       const goal=runtime.drafts?.reviewRequest?.();
-      const selection = await ledger.run(owner.signal,async()=>{
-        // The model call now owns a ledger slot, so progress reports WAIT.
-        if (!valid(true)) return;
-        ledger.internal("planning","Normalizer");
-        return provider.prioritize(group.facts,goal,owner.signal,group.coverage,true,true);
-      });
-      if (!valid()) return;
-      if (!selection || !("plan" in selection) || !selection.plan) throw new Error("Incomplete review");
-      const plan=selection.plan;
+      if (pendingQuestion?.grant.aborted || pendingQuestion?.key!==group.key ||
+          pendingQuestion?.decision!==group.decision) pendingQuestion=undefined;
+      if (!pendingQuestion) {
+        const selection = await ledger.run(owner.signal,async()=>{
+          if (!valid(true)) return;
+          ledger.internal("planning","Normalizer");
+          return provider.prioritize(group.facts,goal,owner.signal,group.coverage,true,true);
+        });
+        if (!valid()) return;
+        if (!selection || !("plan" in selection) || !selection.plan) throw new Error("Incomplete review");
+        pendingQuestion={key:group.key,decision:group.decision,grant:AbortSignal.any(grants),
+          plan:selection.plan,order:"ref" in selection ? selection.order : undefined};
+      }
+      const saved=pendingQuestion;
+      const plan=saved.plan;
+      const first=plan.find(row=>row.action==="ASK");
       const clarify=plan.some(row=>row.action==="FACT");
-      const picked=("ref" in selection || clarify) ? await ledger.run(owner.signal,async()=>{
+      const picked=(first || clarify) ? await ledger.run(owner.signal,async()=>{
         if (!valid(true)) return;
         // Planner resumes its own turn after the Normalizer delegate returns.
         ledger.internal("planning");
@@ -935,7 +953,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       if (!valid()) return;
       const active=current();
       if (!active) return;
-      const order=picked && "ref" in selection && selection.ref===picked.ref ? selection.order : undefined;
+      const order=first && picked && group.facts[first.choice-1]?.ref===picked.ref ? saved.order : undefined;
       const index=group.facts.findIndex(f=>f.ref===picked?.ref);
       if (picked?.ref && index<0) throw new Error("Expired option");
       const grant=AbortSignal.any(grants);
@@ -943,6 +961,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         throw new Error("Expired review");
       area.querySelector("[data-review-hold]")?.remove();
       if (visible) visible.remove();
+      pendingQuestion=undefined;
       cycle.complete(group,grant);
       groupRetry = false;
       held=undefined;
@@ -955,7 +974,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       if (valid()) {
         if (error instanceof Blocked) groupLimit = error.reason;
         message = error instanceof Blocked ? "Model review stopped at the investigation limit."
-          : "Your model could not prioritize these groups. You can retry or keep the current question.";
+          : pendingQuestion ? "The review is saved for these posts. Retry the question or keep the current one."
+          : "Your model could not verify the review plan. You can retry or keep the current question.";
         warning.textContent = message;
       }
     } finally {
@@ -986,6 +1006,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   }
 
   function changeSettings() {
+    pendingQuestion=undefined;
     windowForReport?.reset();
     clearResults();
     cancelGrouping();
@@ -1022,6 +1043,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     cancelGrouping();
     if (ended) return;
     revision++;
+    pendingQuestion=undefined;
     ended = true;
     releasePause();
     releasePlan();

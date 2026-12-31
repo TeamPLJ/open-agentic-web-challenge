@@ -1,3 +1,4 @@
+import { investigationEnvelope, reviewEnvelope, questionEnvelope } from "./response.ts";
 import { safeReply } from "./reply-safety.ts";
 import { relationInput, validateRelations, type Relation } from "./material-review.ts";
 import { suggestedTypes } from "./suggestions.ts";
@@ -75,6 +76,13 @@ export function proposal(raw: string): unknown {
  * account, statement and actual addresses are never part of the planner prompt. */
 export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askForLookup" | "showState" | "publicGoals">,
   redraw: () => void) {
+  function planner(op:"chooseDetail"|"chooseClue"|"partnerRead"|"assessReads") {
+    return network.plannerInstructions+"\n"+(network.operationInstructions?.("Planner",op) ?? "")+"\nOperation: "+op;
+  }
+  function normalizer(op:"pickQuestion"|"reviewMaterials"|"bio") {
+    return (network.roleInstructions?.("Normalizer") ?? network.plannerInstructions)+"\n"+
+      (network.operationInstructions?.("Normalizer",op) ?? "");
+  }
   async function ask(instructions: string, data: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     const result = await session.askForLookup([
@@ -126,15 +134,15 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     if (context.details?.length) {
       const details = context.details.map(({candidateRef,site,type})=>({candidateRef,site,type}));
       if (evidence.length !== details.length) throw invalid();
-      const decision = await ask(network.plannerInstructions+"\nOperation: chooseDetail",
-        {details:evidence,history,goals},signal);
+      const decision = investigationEnvelope(await ask(planner("chooseDetail"),
+        {details:evidence,history,goals},signal));
       if (exact(decision,["reply"]) && decision.reply === "hold") return {hold:true};
       if (!exact(decision,["choice"]) || typeof decision.choice !== "number" ||
           !Number.isSafeInteger(decision.choice) || !details[decision.choice-1]) throw invalid();
       return details[decision.choice-1];
     }
-    const answer = await ask(network.plannerInstructions+"\nOperation: chooseClue",
-      { choices, history, ...(goals.length && { goals }), ...(evidence.length && { evidence }), ...(tried.length && { tried }) }, signal);
+    const answer = investigationEnvelope(await ask(planner("chooseClue"),
+      { choices, history, ...(goals.length && { goals }), ...(evidence.length && { evidence }), ...(tried.length && { tried }) }, signal));
     if (exact(answer, ["reply"]) && answer.reply === "hold") return { hold: true };
     if (history.length && exact(answer, ["reply"]) && answer.reply === "finish") return { finish: true };
     let i = -1;
@@ -171,7 +179,7 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     if (!tools.includes(tool)) throw invalid();
     // Supply the verified capability and public target, not a prepared answer.
     // selectPublicTool rechecks every field against its own immutable target.
-    const answer = await ask(network.plannerInstructions+"\nOperation: partnerRead. Only "+tool+" is available. For unsupported actions return null.",
+    const answer = await ask(planner("partnerRead")+". Only "+tool+" is available. For unsupported actions return null.",
       { instructions, target }, signal);
     // Accept the previous single-envelope response format only here.
     // selectPublicTool still checks every field against the original grant and target.
@@ -191,8 +199,8 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
           !Number.isSafeInteger(i) || history[i-1]?.status !== "MATCH"))) throw invalid();
     if (count && !network.delegate("Planner", "Normalizer")) throw invalid();
 
-    const answer = await ask(network.plannerInstructions+"\nOperation: assessReads",
-      { status, count, ...(overlap.length && {overlap}), history: history.map(({ site, status, count }) => ({ site, status, count })) }, signal);
+    const answer = investigationEnvelope(await ask(planner("assessReads"),
+      { status, count, ...(overlap.length && {overlap}), history: history.map(({ site, status, count }) => ({ site, status, count })) }, signal));
     if (exact(answer, ["reply"]) && answer.reply === "hold") return "HOLD";
     if (exact(answer, ["reply"]) && answer.reply === "finish") return "FINISH";
     if (count && exact(answer, ["delegate"]) && answer.delegate === "Normalizer") return "NORMALIZE";
@@ -218,14 +226,14 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     // Legacy calls without review permission can pass public labels only.
     const goal = complete && sharePublicText ? request :
       request==="AD" || request==="PHOTO" || request==="VIDEO" ? request : undefined;
-    const instructions=complete ? network.operationInstructions?.("Normalizer","reviewCandidates") : undefined;
+    const instructions=complete ? network.operationInstructions?.("Normalizer","reviewCandidates") : normalizer("pickQuestion");
     const answer = await ask((instructions ?? network.roleInstructions?.("Normalizer") ?? network.plannerInstructions) +
       "\nOperation: "+(complete?"reviewCandidates":"pickQuestion"),
       complete ? {reviewTargets:options.map(({ref,...facts},i)=>({
         choice:i+1,...facts,...(sharePublicText && groups[i].publicText && {publicText:groups[i].publicText})
       })),referenceOnly:{allCandidates:candidates},goal} :
         {groups:options,goal,...(candidates.length && {candidates})},signal);
-    if (complete) return plannedReview(answer, options);
+    if (complete) return plannedReview(reviewEnvelope(answer), options);
     if (groups.length===1 && exact(answer,["reply"]) && answer.reply==="ask") return {ref:options[0].ref};
     if (exact(answer,["reply","reason"]) && answer.reply==="hold" &&
         (answer.reason==="CONTEXT" || answer.reason==="GOAL" || answer.reason==="FACT"))
@@ -245,14 +253,18 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
   async function relate(options:readonly Relation[],signal:AbortSignal) {
     if(!network.delegate("Planner","Normalizer"))throw invalid();
     const rows=relationInput(options);
-    const response=await ask((network.roleInstructions?.("Normalizer") ?? network.plannerInstructions)+"\nOperation: reviewMaterials",{rows},signal);
-    return validateRelations(response,rows);
+    const response=await ask(normalizer("reviewMaterials")+"\nOperation: reviewMaterials",{rows},signal);
+    return validateRelations(response,rows,true);
   }
 
   async function bio(profile:string,signal:AbortSignal) {
     const role=network.roleInstructions?.("Normalizer");
     if(!role || !profile.includes("[identity]") || !network.delegate("Planner","Normalizer")) throw invalid();
-    const answer=await ask(role,{task:"bio review",profile},signal);
+    const answer=await ask(normalizer("bio"),{task:"bio review",profile},signal);
+    if (typeof answer==="boolean") return answer;
+    // A reason is never evidence, a name, or authorization.
+    if (exact(answer,["selfClaim","reason"]) && typeof answer.reason==="string" &&
+        typeof answer.selfClaim==="boolean") return answer.selfClaim;
     if (!exact(answer,["selfClaim"]) || typeof answer.selfClaim!=="boolean") throw invalid();
     return answer.selfClaim;
   }
@@ -262,8 +274,8 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
       return {choice,group,action,service,advertised,publicText,followUp};
     });
     if (!options.length || !network.delegate(network.start,"Planner")) throw invalid();
-    const answer=await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",
-      {questionOptions:options,goal},signal);
+    const answer=questionEnvelope(await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",
+      {questionOptions:options,goal},signal));
     if (options.every(row=>row.action==="FACT") && exact(answer,["hold"]) && answer.hold===true) return;
     if (!exact(answer,["choice","question"]) || !safeReply(answer.question)) throw invalid();
     const picked=options.find(row=>row.choice===answer.choice);

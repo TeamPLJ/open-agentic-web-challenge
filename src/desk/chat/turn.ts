@@ -41,6 +41,7 @@ export type Turn = {
   receiptConfirmed?:boolean;
   confirmedMessage: string;
   current(): boolean;
+  offerDraft?(edit: Edit, confirm: () => boolean): void;
   accept?(result: unknown): boolean;
   apply(edit: Edit, confirmReview?: () => boolean): void | boolean;
 };

@@ -49,6 +49,8 @@ export type RunAgent = (
     onNameProposal?: (name: string) => void;
     onReviewSelection?: (selected: ReviewRequest) => void;
     onDelegationDenied?: () => void;
+    canConfirmDraft?: boolean;
+    onStage?: (stage: "Intake" | "Planner") => void;
     onInvalidReply?: (stage: "Intake" | "Planner", action?: "priority") => void },
 ) => Promise<unknown>;
 
@@ -142,7 +144,7 @@ export type ChatStore = {
 export type ChatSession = {
   consultationUsage?(): ReturnType<ConsultationLedger["report"]>;
   /** Reports an accepted request before dispatch. Resolves true only for a displayed reply. */
-  send(message: string, suggest?: (types: import("../eligibility/check-eligibility.ts").HarmType[], search?: import("./turn.ts").Search, questions?: import("./procedure.ts").IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, procedure?: import("./turn.ts").Turn, accepted?: () => void): Promise<boolean>;
+  send(message: string, suggest?: (types: import("../eligibility/check-eligibility.ts").HarmType[], search?: import("./turn.ts").Search, questions?: import("./procedure.ts").IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, procedure?: import("./turn.ts").Turn, accepted?: () => void, onStage?: (stage: "Intake" | "Planner") => void): Promise<boolean>;
   /** One bounded R05 call, isolated from chat history. */
   publicGoals?(): readonly string[];
   reviewRequest?(): ReviewRequest | undefined;
