@@ -148,24 +148,24 @@ test("default investigation requires a fresh decision every 100 calls beyond 100
   }
 });
 
-test("active time starts at three minutes and can only be extended twice by one minute", async t => {
+test("active time starts at five minutes and allows two 150-second extensions", async t => {
   let now = 0;
   t.mock.method(performance, "now", () => now);
   const ledger = createReadLedger(localLimits());
   const signal = new AbortController().signal;
-  for (const cap of [180, 240, 300]) {
-    const remaining = cap === 180 ? 180_000 : 60_000;
+  for (const cap of [300, 450, 600]) {
+    const remaining = cap === 300 ? 300_000 : 150_000;
     assert.equal(ledger.remainingMs(), remaining);
     assert.equal(ledger.extension("seconds"), undefined);
     await ledger.run(signal, async () => { now += remaining; });
     ledger.deadline();
     assert.equal(ledger.remainingMs(), 0);
     const change = ledger.extension("seconds");
-    if (cap === 300) {
+    if (cap === 600) {
       assert.equal(change, undefined);
       break;
     }
-    assert.deepEqual(change, { limit: "seconds", amount: 60, used: cap, cap });
+    assert.deepEqual(change, { limit: "seconds", amount: 150, used: cap, cap });
     assert.ok(ledger.extend(change!));
     assert.equal(ledger.extend(change!), false);
   }
@@ -193,7 +193,7 @@ test("elapsed time includes overlapping active work once and excludes the wait f
   assert.equal(ledger.report().pausedMs, 75_000);
   assert.equal(ledger.extend(addition), true);
   assert.equal(ledger.extend(addition), false);
-  assert.equal(ledger.report().limits.seconds, 61);
+  assert.equal(ledger.report().limits.seconds, 151);
   await ledger.run(signal, async () => {
     now += 10;
     assert.equal(ledger.report().pausedMs, 75_000);

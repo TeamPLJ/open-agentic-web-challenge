@@ -1,4 +1,4 @@
-import { bases, isLocal, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
+import { bases, isLocal, otariMode, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
 import { deskDestination, developmentProviders } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
 import { modelHints } from "./error-panel.ts";
@@ -10,6 +10,10 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     const form = element<HTMLFormElement>("#key-form");
     const choice = element<HTMLSelectElement>("#provider-choice");
     const region = element<HTMLSelectElement>("#otari-region");
+    const routing = element<HTMLSelectElement>("#otari-mode");
+    const auto = element<HTMLInputElement>("#auto-consent");
+    const selectedMode = () => choice.value === bases.otari && (routing.value === "auto" || routing.value === "fixed")
+      ? routing.value : undefined;
     const selectedBase = () => choice.value === bases.otari && region.value === "eu" ? bases.eu : choice.value;
     const provider = element<HTMLInputElement>("#model-provider");
     const name = element<HTMLInputElement>("#model-name");
@@ -53,11 +57,15 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       if (!developmentProviders && !deskDestination(preset.provider, true)) continue;
       if (firstByURL.has(preset.provider)) continue;
       firstByURL.set(preset.provider, preset);
-      const label = preset.provider === "https://api.openai.com/v1" ? "OpenAI" :
-        preset.name.startsWith("Mozilla Otari") ? preset.name + " · Test only" : preset.name;
+      const label = preset.provider === "https://api.openai.com/v1" ? "OpenAI" : preset.name;
       labels.set(preset.provider, label.split(" · ")[0]);
       if (preset.provider !== bases.eu)
         choice.add(new Option(label, preset.provider), developmentProviders ? choice.length - 1 : choice.length);
+    }
+
+    function selectedPreset() {
+      const preset = firstByURL.get(selectedBase());
+      return preset && selectedMode() === "auto" ? { ...preset, model: "alibaba/qwen3-32b" } : preset;
     }
 
     const connected = () => !!session.view().model?.ready && !session.pendingChange();
@@ -67,7 +75,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     let reconnectFrom: typeof linked;
     const sameRecipient = (next: typeof preview) => !!reconnectFrom && !!next &&
       next.destination === reconnectFrom.destination && next.model === reconnectFrom.model &&
-      next.recipient === reconnectFrom.recipient;
+      next.mode === reconnectFrom.mode && next.recipient === reconnectFrom.recipient;
 
     // Editing starts from the value on screen, which may be the visitor's own
     // model. Cancel returns to it. The provider's default is a separate choice.
@@ -86,27 +94,29 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       offerDefault();
     }
     function offerDefault() {
-      const preset = firstByURL.get(selectedBase());
+      const preset = selectedPreset();
       restore.hidden = !editing || !preset?.model || name.value.trim() === preset.model;
     }
     edit.onclick = () => {
       beforeEdit = name.value;
-      presentModel(firstByURL.get(selectedBase()), true);
+      presentModel(selectedPreset(), true);
       name.focus();
       name.select();
     };
     cancelEdit.onclick = () => {
       if (!editing) return;
       const changed = name.value !== beforeEdit;
+      if (changed && selectedMode()) key.value = "";
       name.value = beforeEdit;
-      presentModel(firstByURL.get(selectedBase()));
+      presentModel(selectedPreset());
       // A live connection was never touched, so there is nothing to review.
       if (changed) review();
       edit.focus();
     };
     restore.onclick = () => {
-      const preset = firstByURL.get(selectedBase());
+      const preset = selectedPreset();
       if (!editing || !preset?.model) return;
+      if (selectedMode()) key.value = "";
       name.value = preset.model;
       offerDefault();
       review();
@@ -139,11 +149,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     let firstChoice = true;
     let direct: (() => boolean) | undefined;
     let switched = false;
-    const scope = () => JSON.stringify([choice.value, selectedBase(), origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
+    const scope = () => JSON.stringify([choice.value, selectedBase(), selectedMode(), auto.checked, origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
     function clearConsent() {
       direct = undefined;
       agreed = sameKey = undefined;
       consent.checked = false;
+      auto.checked = false;
     }
     function showConsentError(message = "") {
       consent.setAttribute("aria-invalid", String(!!message));
@@ -153,6 +164,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     function describeConsent() {
       // A verified direct preset can ask for consent on the button itself.
       // Changes, custom routes and providers with extra conditions keep the checkbox.
+      element("#auto-check").hidden = selectedMode() !== "auto";
       const simple = !linked && !comparing && !reconnectFrom && origin === "PRESET" &&
         choice.value === provider.value && conditions.hidden && field.hidden &&
         verifiedPresets.some(p => p.provider === choice.value && p.model === name.value &&
@@ -177,12 +189,18 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       const { host } = new URL(preview.destination);
       const label = choice.value ? labels.get(choice.value) : undefined;
       const who = label ? label + " (" + host + ")" : host;
-      consentTarget.textContent = preview.recipient ? who + " and " + preview.recipient : who;
-      consentNotice.textContent = probeOnly(preview.destination)
+      consentTarget.textContent = preview.mode === "fixed" ? who + " and " + preview.model.split(":")[0] :
+        preview.mode === "auto" ? who + " and providers selected by Otari" : preview.recipient ? who + " and " + preview.recipient : who;
+      consentNotice.textContent = probeOnly(preview.destination, preview.model)
         ? "Only a fixed connection test can go to " + who + ". Chat is unavailable with this provider. It may charge you and keep a record of the test."
         : "Allow "+consentTarget.textContent+" to use "+preview.model+
           " for chat and this case’s investigation. Your full messages, including any sensitive details, selected requests and the public information listed above may be sent automatically during this work. Charges may apply. Connecting a site, comparing photos, preparing reports and sending each report still require separate permission.";
     }
+    auto.addEventListener("change", () => {
+      consent.checked = false;
+      agreed = sameKey = undefined;
+      showConsentError();
+    });
     consent.addEventListener("change", () => {
       showConsentError();
       if (consent.checked) {
@@ -201,16 +219,18 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       comparing=false;
       key.value="";
       choice.value=saved.selection;
+      routing.value=saved.mode ?? "fixed";
       region.value=saved.provider === bases.eu ? "eu" : "default";
       provider.value=originalAddress=saved.provider;
       name.value=saved.model;
       recipient.value=saved.recipient??"";
       googleUse.value=saved.qualification;
       origin=saved.origin==="PRESET" || saved.origin==="TYPED" ? saved.origin : undefined;
-      presentModel(firstByURL.get(selectedBase()));
+      presentModel(selectedPreset());
       preview=saved;
       layout();
       clearConsent();
+      auto.checked = saved.mode === "auto";
       consent.checked = saved.byCheckbox;
       describeConsent();
       showConsentError();
@@ -253,10 +273,13 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       key.required = !local;
       element('label[for="model-key"]').textContent = local ? "Server token (optional)" : "API key";
       const route=deskDestination(base,true);
+      element("#otari-format").textContent = selectedMode() === "auto"
+        ? "Use a catalog ID such as alibaba/qwen3-32b. The provider can change between requests."
+        : "Use provider:model, for example deepinfra:Qwen/Qwen3-32B. Check model availability with Otari.";
       const requiresGoogle=!!route && new URL(route).hostname==="generativelanguage.googleapis.com";
       conditions.hidden=!requiresGoogle;
       if (!requiresGoogle) googleUse.value="";
-      button.textContent = route && probeOnly(route) ? "Agree and save for testing" :
+      button.textContent = route && probeOnly(route, name.value.trim()) ? "Agree and save for testing" :
         comparing ? "Agree and switch" : "Agree and connect";
       field.hidden = deskDestination(base) !== router;
       recipient.required = !field.hidden;
@@ -271,7 +294,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       more.hidden=!target;
       if (!target) { more.open=false; return; }
       const who=recipient.value.trim();
-      const policy=providerPolicy(target,who);
+      const policy=providerPolicy(target,who,name.value.trim());
       const paragraph=(text:string)=>{
         const p=document.createElement("p");p.textContent=text;return p;
       };
@@ -279,7 +302,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       heading.textContent=target;
       note.append(heading,paragraph(policy.main),
         paragraph("Fees may apply. Your rates and contract are unverified. Use fictional material only. Keep credentials and real private information out of chat."));
-      if (!probeOnly(target)) note.append(paragraph(dataScope));
+      if (!probeOnly(target, name.value.trim())) note.append(paragraph(dataScope));
       sources.append(paragraph(policy.detail),paragraph("Stopping access prevents future sends. It cannot erase copies already sent. Reviewed "+policyDate+"."));
       for (const [title,url] of policy.sources) {
         const link=document.createElement("a");
@@ -306,12 +329,13 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
         origin = undefined;
       }
       layout();
-      preview = choice.value ? chat.inspect(provider.value.trim(), name.value.trim(), origin, key.value, recipient.value.trim() || undefined) : undefined;
+      preview = choice.value ? chat.inspect(provider.value.trim(), name.value.trim(), origin, key.value, recipient.value.trim() || undefined, selectedMode()) : undefined;
       clearConsent();
       describeConsent();
 
       destination.textContent = preview ? `Key destination: ${preview.destination}` +
           (preview.recipient ? " · Messages forwarded only to " + preview.recipient : "")
+        : selectedMode() ? "Enter a model ID that matches the selected routing format."
         : isLocal(provider.value.trim()) ? "Enter the ID of a model installed on your server."
         : recipient.required ? "Specify one upstream provider slug and a fixed publisher/model ID."
         : "Enter an external HTTPS base URL and model. Do not include credentials, query parameters or /chat/completions.";
@@ -319,7 +343,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     }
 
     function changeRoute() {
-      const preset = firstByURL.get(selectedBase());
+      const preset = selectedPreset();
       // Only the first choice can claim an unassigned key. Switching providers,
       // including from a blank custom address, always discards the old value.
       if (!firstChoice || linked || !preset || !verifiedPresets.includes(preset)) key.value = "";
@@ -333,9 +357,11 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       review();
     }
     choice.addEventListener("change", () => {
+      routing.value = "fixed";
       region.value = "default";
       changeRoute();
     });
+    routing.addEventListener("change", changeRoute);
     region.addEventListener("change", changeRoute);
     provider.addEventListener("input", event => {
       firstChoice = false;
@@ -347,6 +373,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       review();
     });
     name.addEventListener("input", () => {
+      if (selectedMode()) key.value = "";
       offerDefault();
       // While connected, a listed provider keeps its saved model until the
       // visitor enters a key for the new one. Cancel can still undo the edit.
@@ -399,9 +426,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     async function save(event: Event, explicit: boolean) {
       event.preventDefault();
       if (button.disabled || !choice.value || (linked && !comparing)) return;
-      if (choice.value === bases.otari && selectedBase() !== provider.value) {
+      if (choice.value === bases.otari && (selectedBase() !== provider.value ||
+          !["default", "eu"].includes(region.value) || !selectedMode() ||
+          selectedMode() !== otariMode(name.value.trim()) ||
+          (preview && (preview.mode !== selectedMode() || preview.model !== name.value.trim())))) {
         changeRoute();
-        showConsentError("Destination changed. Check the region and enter a fresh key.");
+        showConsentError("Check the Otari region, routing and model format. Enter a fresh key.");
         return;
       }
       const local = isLocal(provider.value.trim());
@@ -428,6 +458,11 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
         googleUse.focus();
         return;
       }
+      if (preview.mode === "auto" && !auto.checked) {
+        showConsentError("Confirm automatic provider selection before connecting.");
+        auto.focus();
+        return;
+      }
       if (explicit ? !direct?.() : !consent.checked || agreed !== scope() || !sameKey?.()) {
         clearConsent();
         if (explicit) {
@@ -450,7 +485,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       const same = sameRecipient(preview);
       const accepted = explicit ? scope() : agreed;
       const next={...preview,host:new URL(preview.destination).host,selection:choice.value,qualification:googleUse.value,byCheckbox:!explicit};
-      const committed=chat.review(preview.provider,preview.model,preview.origin,key.value,preview.recipient);
+      const committed=chat.review(preview.provider,preview.model,preview.origin,key.value,preview.recipient,preview.mode);
       const credential = key.value;
       key.value = "";
       direct = sameKey = undefined;
@@ -540,12 +575,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
             "Changing the provider, model or recipient will clear your unsent chat draft.") +
           " Nothing is resent automatically." : "";
       summary.textContent = saved ? saved.host + " · " + saved.model + " · Settings" : session.pendingChange() ? "Review AI settings" : "No AI connected · Connect your AI";
-      const testOnly = !!saved && probeOnly(saved.destination);
+      const testOnly = !!saved && probeOnly(saved.destination, saved.model);
       element("#data-provider").textContent = saved
         ? (testOnly ? "Connection test only · " : "Current AI · ") + describe(saved)
         : "No AI connected. Choose a provider and review the terms before chatting.";
       element("#data-scope").textContent = testOnly ? "Only a fixed test message can be sent to this destination." : dataScope;
-      element("#message-target").textContent = saved ? saved.host + (saved.recipient ? " → " + saved.recipient : "") : "Your AI";
+      element("#message-target").textContent = saved ? saved.host + (saved.mode === "auto" ? " → automatic provider" : saved.mode === "fixed" ? " → " + saved.model.split(":")[0] : saved.recipient ? " → " + saved.recipient : "") : "Your AI";
       keyLine.textContent = view.keyHeld ? "Key held in this tab." : "No key held.";
       line.textContent = view.caseAllowed === false ? "Settings saved for the connection test only. Choose a different provider for a case."
         : view.model?.ready && switched ? "AI settings saved. Reconnect each site to continue an investigation. No messages or reports were sent."

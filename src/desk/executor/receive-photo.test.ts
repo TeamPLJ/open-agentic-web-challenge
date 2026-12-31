@@ -600,7 +600,7 @@ for (const phase of ["photo", "verify post"] as const) test("pause before a last
   let clock = 0;
   t.mock.method(performance, "now", () => clock);
   const { desk, q, one, match, pictures, counts } = await scene(t, { site: "VIDEO", inspect: async (path, reply) => {
-    if (path === (phase === "photo" ? "/compare/ticket" : "/compare/image")) clock = 179_850;
+    if (path === (phase === "photo" ? "/compare/ticket" : "/compare/image")) clock = 299_850;
     // A 250 ms image response would outlive the remaining 150 ms if
     // dispatched before consent. After extension it fits comfortably.
     if (phase === "photo" && path === "/compare/image") await new Promise(resolve => setTimeout(resolve, 250));

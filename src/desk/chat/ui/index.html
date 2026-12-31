@@ -144,12 +144,20 @@
           <label for="provider-choice">Provider</label>
           <select id="provider-choice"><option value="" selected disabled>Choose a provider</option><option value="custom">Custom provider</option></select>
           <div id="setup-fields" hidden>
-          <label id="otari-area" hidden>Otari region
+          <div id="otari-area" hidden><label>Otari region
             <select id="otari-region" autocomplete="off">
               <option value="default">Default (api.otari.ai)</option>
               <option value="eu">EU (eu.api.otari.ai)</option>
             </select>
           </label>
+          <label>Provider routing
+            <select id="otari-mode" autocomplete="off">
+              <option value="fixed">Specify a provider</option>
+              <option value="auto">Let Otari choose</option>
+            </select>
+          </label>
+          <p id="otari-format"></p>
+          </div>
           <div id="custom-address" hidden>
             <p>Use an external HTTPS base URL with a domain name. IP addresses, local domains, credentials, query strings, fragments, percent escapes and /mcp or /chat/completions paths are unsupported. Use a listed option for local servers. Model IDs cannot contain spaces.</p>
             <label for="model-provider">Model base URL</label>
@@ -195,6 +203,7 @@
           <p id="change-notice" hidden>Using a different model, destination or key ends existing permissions. Enter your key and agree again to continue.</p>
           <div id="consent-field">
             <p id="consent-notice">Choose a provider and model to see who receives your messages.</p>
+            <label id="auto-check" hidden><input type="checkbox" id="auto-consent" autocomplete="off"> I allow Otari to choose the provider for each request. Different companies may receive my messages and case information.</label>
             <label id="consent-check"><input id="provider-consent" type="checkbox" autocomplete="off" aria-describedby="consent-notice consent-stop consent-error" disabled> I agree to share the information described above with <bdi id="consent-target">this provider</bdi>.</label>
             <p id="consent-stop">To stop sharing with your AI, choose Disconnect AI in Settings. This also ends site permissions. Earlier messages cannot be recalled. You can leave without connecting.</p>
             <p id="consent-error" role="alert" hidden></p>
@@ -206,7 +215,7 @@
         </fieldset>
       </form>
       <details class="help"><summary>Model and key help</summary>
-      <p id="model-notice">Choose a provider and check its model and destination. Otari supports connection tests only.
+      <p id="model-notice">Choose a provider and check its model and destination. For Otari, choose a region and how requests are routed.
         Direct browser access (CORS) is required. Check the provider’s documentation before using a key.
         Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.
         The model route also uses real tools and the network.</p>

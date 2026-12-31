@@ -4,7 +4,7 @@
 
 ## 연결 시험과 가상 광고 검색
 
-- Node 24와 Chrome을 준비하고 `npm ci` 후 `npm run test:local`로 기본 13건의 두 사이트와 상담·접수·복구를 확인합니다. [조사 한도](scripts/B09.md#b10-데스크-연결-확인)는 모든 구성에서 1,000회와 180초로 시작합니다.
+- Node 24와 Chrome을 준비하고 `npm ci` 후 `npm run test:local`로 기본 13건의 두 사이트와 상담·접수·복구를 확인합니다. [조사 한도](scripts/B09.md#b10-데스크-연결-확인)는 모든 구성에서 1,000회와 300초로 시작합니다.
 - 공개 CI의 확장 목록은 Weave 103건과 Frame 34건입니다. 예약 게시물 6건은 공개 시각이 지나야 보입니다. 영상에서는 대표 이미지만 대조합니다.
 - `npm run test:expanded`, `test:core`, `test:linked`는 이전 입력 화면을 사용하는 선택 시험입니다. 현재 화면에는 이 시험이 찾는 New case와 직접 입력 버튼이 없어 그대로 실행할 수 없습니다. 아래 자료를 쓰는 얼굴 인식·사본 대조 성능은 공개 CI에서 검증하지 않습니다.
 - 외부 자료를 쓰는 시험에는 저장소 밖의 승인된 가상 미디어와 기기 대조 모델이 필요합니다. `PLJ_MEDIA_DIR`은 [표본 목록](scripts/festival.ts)의 JPEG·MP4 폴더, `PLJ_LOCAL_RILEY`는 가상 성인 Riley의 face-1.jpg, face-2.jpg, face-3.jpg, original.jpg, scene.jpg 폴더, `PLJ_MODEL_ROOT`는 [모델 빌드](scripts/build-models.ts)로 만든 models 폴더의 상위 경로입니다. 기본 모델 경로는 `dist/desk`입니다. 개인 사진이나 API 키를 사용하지 마세요.
@@ -16,7 +16,7 @@
 - `npm run test:flows`는 Chrome에서 모델 연결·취소, 직접 신고 안내, 초안, 조사와 철회, 화면 크기 10종, 기본·확장 피드와 팀 미리보기를 확인합니다. 별도 키나 유료 호출은 필요 없습니다. 공개 CI에서는 기존 미디어를 반복 사용해 137건의 목록과 6건의 새 게시를 검사합니다. 인물 식별 성능은 이 결과로 판단할 수 없습니다.
 - 위 경로와 실제 자료를 준비하면 `npm run test:festival -- --cursor-wait`로 목록 만료·재동의, 사진·세로 영상·댓글과 예약 게시를 시험합니다. `npm run test:parts`는 `dist/desk/models`에 설치된 모델 조각을 확인합니다.
 - `npm run demo -- --festival --team`은 세 사이트만 열 수 있게 제한한 팀 미리보기입니다. 다른 시험과 함께 실행하려면 `PLJ_LOCAL_PORT`에 연속으로 쓸 수 있는 세 포트의 첫 번호를 지정합니다. 기본값은 4440입니다.
-- 공개판은 OpenAI, Gemini, Claude와 Otari를 제공합니다. Otari는 기본 또는 EU 지역에서 연결 시험만 가능합니다. 연결 시험은 선택한 제공자에 고정된 짧은 요청을 한 번 보냅니다. 사용료가 발생할 수 있으며 성공해도 조사 기능까지 보증하지 않습니다. OpenRouter, 주소 직접 입력, Ollama와 LM Studio는 개발 환경에서만 선택할 수 있습니다. [고지·판본·승인본 점검과 복구](scripts/B09.md)를 거친 뒤에만 공개 배포를 진행합니다.
+- 공개판은 OpenAI, Gemini, Claude와 Otari를 제공합니다. Otari는 기본·EU 지역에서 공급자 지정 또는 자동 선택으로 사건을 처리합니다. 자동 선택은 요청마다 수신 업체가 달라질 수 있어 별도 동의가 필요합니다. [모델 입력과 동의](src/desk/chat/README.md#모델-설정과-시험)를 확인하세요. 연결 시험은 선택한 제공자에 고정된 짧은 요청을 한 번 보냅니다. 사용료가 발생할 수 있으며 성공해도 조사 기능까지 보증하지 않습니다. OpenRouter, 주소 직접 입력, Ollama와 LM Studio는 개발 환경에서만 선택할 수 있습니다. [고지·판본·승인본 점검과 복구](scripts/B09.md)를 거친 뒤에만 공개 배포를 진행합니다.
 
 ## GitHub에서 설계 읽기
 

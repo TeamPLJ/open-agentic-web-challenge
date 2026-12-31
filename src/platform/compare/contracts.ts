@@ -9,7 +9,8 @@ export const longestSide = { SMALL: 480, DETAIL: 1024 } as const;
 // A valid request whose optional larger rendition cannot be supplied.
 // Site-wide throttling is still 429 and stops all operations on that site.
 export const detailUnavailable = 422;
-export const ticketLifetime = 20_000;
+export const ticketLifetime = 60_000;
+export const photoLifetime = 900_000;
 export function validTicketRequest(site: Site, data: unknown): data is TicketRequest {
   return exact(data, ["service", "postId", "version", "purpose", "quality"]) && data.purpose === "COMPARE" &&
     (data.quality === "SMALL" || data.quality === "DETAIL") && versioned(data, site);

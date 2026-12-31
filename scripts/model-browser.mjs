@@ -101,6 +101,25 @@ try {
     const router = item.name === "OpenRouter";
     assert.equal(await page.isVisible("#model-key"),true);
     await page.selectOption("#provider-choice",{value:item.provider === bases.eu ? bases.otari : item.provider});
+    if (item.provider === bases.otari) {
+      await page.fill("#model-key","fixed-only");
+      await page.check("#provider-consent");
+      await page.selectOption("#otari-mode","auto");
+      assert.equal(await page.inputValue("#model-key"),"");
+      assert.equal(await page.isChecked("#provider-consent"),false);
+      await page.fill("#model-key","auto-only");
+      await page.check("#provider-consent");
+      await page.click(save);
+      assert.ok(await page.isDisabled("#test-model"));
+      assert.match(await page.innerText("#consent-error"),/automatic provider/);
+      await page.check("#auto-consent");
+      await page.check("#provider-consent");
+      await page.click("#edit-model");
+      await page.fill("#model-name","vendor/other");
+      for (const field of ["#auto-consent","#provider-consent"]) assert.equal(await page.isChecked(field),false);
+      assert.equal(await page.inputValue("#model-key"),"");
+      await page.selectOption("#otari-mode","fixed");
+    }
     if (item.provider === bases.eu) {
       await page.fill("#model-key","default-only");
       await page.check("#provider-consent");
@@ -164,11 +183,6 @@ try {
     const log = page.locator('[data-testid="chat-reply"]');
     const error = page.locator('[data-testid="chat-error"]');
     assert.equal(await log.innerText(),"");
-    if (item.name.startsWith("Mozilla Otari")) {
-      assert.equal(await page.isVisible("#chat-message"),false);
-      assert.match(await page.innerText("#model-status"),/test only/);
-      continue;
-    }
     // Only the entire explicit submission goes to Intake. No input event sends it.
     await page.fill("#chat-message", "private fixture text");
 

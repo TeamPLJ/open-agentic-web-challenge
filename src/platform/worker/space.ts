@@ -1,3 +1,4 @@
+import { photoLifetime } from "../compare/contracts.ts";
 import { randomInt } from 'node:crypto'
 import { exact, positive, serviceAt, validId, type Site } from '../common.ts'
 import { comparisonAuthority } from '../compare/authority.ts'
@@ -331,7 +332,7 @@ export class PlatformSpace {
             data.epoch !== session.epoch || data.consented !== true) return res.deny()
         const purpose = path === '/demo-view' ? 'view' : 'compare'
         const loginUntil = Math.min(endAt(this.#env), v.login.expires)
-        const until = purpose === 'view' ? loginUntil : Math.min(loginUntil, Date.now() + 300_000)
+        const until = purpose === 'view' ? loginUntil : Math.min(loginUntil, Date.now() + photoLifetime)
         const expiresAt = Math.floor(until / 1000) * 1000
         if (expiresAt <= Date.now()) return res.deny()
         const grants = v.login.grants ??= []

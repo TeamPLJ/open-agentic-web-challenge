@@ -13,7 +13,7 @@
 import type { RouterResult } from "./decide-model-route.ts";
 import { deskOptions } from "../public/desk-options.ts";
 import { localModels } from "../../site-config.ts";
-import { anthropic, router, supportedEndpoint, validRecipient, isLocal, probeOnly } from "./model-profiles.ts";
+import { anthropic, router, supportedEndpoint, validRecipient, isLocal, isOtari, otariMode, probeOnly, type OtariMode } from "./model-profiles.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
@@ -40,6 +40,7 @@ export type ModelFailure = {
  * the address or from what a link, a peer or a query says about itself.
  */
 export type ProviderAddress = {
+  readonly otari?: Readonly<{ destination: string; model: string; mode: OtariMode }>;
   readonly recipient?: string;
   /** "TYPED" only if the visitor typed the address in. Anything else, or nothing, is external. */
   readonly origin?: "TYPED" | "PRESET" | "LINK" | "PEER" | "QUERY";
@@ -52,7 +53,7 @@ export type ProviderAddress = {
 
 /** No answer is a no: a missing or failing question does not send. */
 async function mayReceiveKey(address: ProviderAddress | undefined, destination: string): Promise<boolean> {
-  if (address?.origin === "TYPED") return true;
+  if (address?.origin === "TYPED" && !isOtari(destination)) return true;
   try {
     return (await address?.confirm?.(destination)) === true;
   } catch {
@@ -118,11 +119,18 @@ export async function callByokModel(
   const recipient = address?.recipient;
   if (!destination || (!localModels.length && !destination.startsWith("https://")) ||
       !validRecipient(destination, model, recipient)) return fail("SETUP", "SETTINGS");
-  // Otari has no fixed downstream recipient. Reconstruct the one allowed test
-  // request here so no extra fields, tool calls, or case details can be forwarded.
-  const probe = probeOnly(destination);
-  if (probe ? guide || messages.length !== 1 || messages[0]?.role !== "user" ||
-      messages[0].content !== "Reply with OK." : !supportedEndpoint(destination)) return fail("SETUP", "SETTINGS");
+  // Consent covers an exact region, selector and routing mode, even for a typed URL.
+  const probe = probeOnly(destination, model);
+  if (isOtari(destination)) {
+    if (probe) {
+      if (address?.otari || guide || messages.length !== 1 || messages[0]?.role !== "user" ||
+          messages[0].content !== "Reply with OK.") return fail("SETUP", "SETTINGS");
+    } else {
+      const consent = address?.otari;
+      if (!consent || consent.destination !== destination || consent.model !== model ||
+          consent.mode !== otariMode(model) || !address.confirm) return fail("SETUP", "SETTINGS");
+    }
+  } else if (address?.otari || !supportedEndpoint(destination)) return fail("SETUP", "SETTINGS");
   const held = readKey()?.trim();
   if ((!held && !local) || (held && !/^[!-~]+$/.test(held))) return fail("SETUP", "SETTINGS");
   if (held && (destination.includes(held) || model.includes(held))) return fail("STOP", "SETTINGS");

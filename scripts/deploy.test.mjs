@@ -217,6 +217,7 @@ test("account switch changes generated addresses, definitions and both SPACES co
     const manifest = publicFiles("DESK",current)["agent-manifest.json"];
     assert.deepEqual(manifest.allowed_peers,[current.SOCIAL.origin,current.VIDEO.origin]);
     for (const name of names) {
+      if (name !== "DESK") assert.deepEqual(publicFiles(name,current)["agent-manifest.json"].allowed_peers,[current[name].origin]);
       assert.equal(current[name].origin,"https://" + expected[name] + "." + account + ".workers.dev");
       const visible = ["agent-manifest.json","site.mjs"];
       const config = configuration(name,current,end,visible);

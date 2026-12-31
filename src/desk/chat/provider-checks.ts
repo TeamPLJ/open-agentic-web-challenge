@@ -1,4 +1,4 @@
-import { bases, profile } from "../../runtime/router/model-profiles.ts";
+import { bases, profile, otariMode } from "../../runtime/router/model-profiles.ts";
 import { localModels } from "../../site-config.ts";
 import { completionsUrl } from "../../runtime/router/call-byok-model.ts";
 
@@ -20,7 +20,7 @@ export function providerNote(provider: string): string {
   const url = address.includes("://") ? address : `https://${address}`;
   if (!URL.canParse(url)) return "";
   const hostname = new URL(url).hostname.replace(/\.+$/, "");
-  if (/(^|\.)otari\.ai$/.test(hostname)) return "Desk cannot verify the final recipient on this Otari route. Choose a direct provider for this case.";
+  if (/(^|\.)otari\.ai$/.test(hostname)) return "Use the listed Otari region and select provider routing before sending case data.";
   if (/(^|\.)openrouter\.ai$/.test(hostname)) return "Use https://openrouter.ai/api/v1 with a publisher/model ID and one provider slug. OpenRouter and that provider can receive messages. Fallbacks are disabled.";
   if (hostname !== "anthropic.com" && !hostname.endsWith(".anthropic.com")) return "";
   return "Use https://api.anthropic.com/v1. Desk requests direct browser access for Anthropic. Your organization's settings may block it.";
@@ -39,8 +39,8 @@ export const candidates: readonly ProviderPreset[] = [
   { name: "OpenAI · GPT-5.4 mini", provider: bases.openai, model: "gpt-5.4-mini" },
   { name: "Google · Gemini", provider: bases.google, model: "gemini-3.8-flash" },
   { name: "Anthropic · Claude", provider: bases.anthropic, model: "claude-opus-5-6" },
-  { name: "Mozilla Otari", provider: bases.otari, model: "alibaba/qwen3.8-flash" },
-  { name: "Mozilla Otari · EU", provider: bases.eu, model: "alibaba/qwen3.8-flash" },
+  { name: "Mozilla Otari", provider: bases.otari, model: "deepinfra:Qwen/Qwen3-32B" },
+  { name: "Mozilla Otari · EU", provider: bases.eu, model: "deepinfra:Qwen/Qwen3-32B" },
   { name: "OpenRouter", provider: bases.router, model: "openai/gpt-5.4-mini" },
   ...localModels.slice(0, 2).map((provider, i) => ({
     name: (i === 0 ? "Ollama" : "LM Studio") + " · Local", provider, model: "",
@@ -49,7 +49,7 @@ export const candidates: readonly ProviderPreset[] = [
 type Policy = { main:string; detail:string; sources:[string,string][] };
 export const policyDate = "2026-12-31";
 // Select the notice by the normalized request destination, never the menu label.
-export function providerPolicy(destination:string, recipient?:string):Policy {
+export function providerPolicy(destination:string, recipient?:string, model = ""):Policy {
   switch (profile(destination)) {
     case "openai": return {
       main:"OpenAI API. Inputs and replies are excluded from training by default. Abuse logs may contain them for up to 30 days. Authorized staff or contractors may review stored content for limited purposes.",
@@ -72,7 +72,11 @@ export function providerPolicy(destination:string, recipient?:string):Policy {
       sources:[["OpenRouter · Data Collection","https://openrouter.ai/docs/guides/privacy/data-collection"],["OpenRouter · Provider Routing","https://openrouter.ai/docs/guides/routing/provider-selection"]],
     };
     case "otari": case "eu": return {
-      main:"Mozilla Otari"+(profile(destination)==="eu"?" EU":"")+" · Connection test only. Only “Reply with OK.” can be sent. No chat or case data. Request metadata may be logged for billing and analytics. The final provider, location, training, retention and human review are unverified.",
+      main:"Mozilla Otari"+(profile(destination)==="eu"?" EU":" default")+" · "+
+        (otariMode(model)==="fixed" ? "Requested provider: "+model.split(":")[0]+". Desk will not retry with another provider." :
+         otariMode(model)==="auto" ? "Otari selects a provider. Different companies may receive successive requests, even for the same model." :
+         "Connection test only. Only “Reply with OK.” can be sent. No chat or case data.")+
+        " Request metadata may be logged. Further processing, location, training, retention and human review are unverified.",
       detail:"The gateway can route to another company. Its notice distinguishes request metadata from content handled by the upstream provider. An EU address alone cannot establish every processing location.",
       sources:[["Mozilla AI Otari Privacy Notice","https://otari.ai/privacy"]],
     };
