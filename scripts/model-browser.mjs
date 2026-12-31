@@ -104,6 +104,16 @@ try {
     if (item.provider === bases.eu) {
       await page.fill("#model-key","default-only");
       await page.check("#provider-consent");
+      await page.evaluate(() => {
+        document.querySelector("#otari-region").value = "eu";
+        document.querySelector("#key-form").requestSubmit();
+      });
+      assert.ok(await page.isDisabled("#test-model"));
+      assert.equal(await page.inputValue("#model-key"),"");
+      assert.equal(await page.isChecked("#provider-consent"),false);
+      await page.selectOption("#otari-region","default");
+      await page.fill("#model-key","default-only");
+      await page.check("#provider-consent");
       await page.selectOption("#otari-region","eu");
       assert.equal(await page.isChecked("#provider-consent"),false);
     }

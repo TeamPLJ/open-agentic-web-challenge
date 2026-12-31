@@ -399,7 +399,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     async function save(event: Event, explicit: boolean) {
       event.preventDefault();
       if (button.disabled || !choice.value || (linked && !comparing)) return;
-      if (choice.value !== "custom" && selectedBase() !== provider.value) {
+      if (choice.value === bases.otari && selectedBase() !== provider.value) {
         changeRoute();
         showConsentError("Destination changed. Check the region and enter a fresh key.");
         return;
