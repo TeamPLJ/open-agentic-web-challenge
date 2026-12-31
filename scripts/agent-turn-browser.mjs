@@ -5,6 +5,13 @@ import { consultationTurn, initialPlan, modelStep, choose as clickChoice, settle
 // Provider fixtures never inspect test labels or choose whether input is local.
 // Every chat message is sent in full after consent. Separate form entries stay local.
 export async function checkAgentTurns(context, sites) {
+  await checkScopeSources(context, sites);
+  await chatFixture(context, sites, false);
+}
+export async function checkScopeSources(context, sites) {
+  await chatFixture(context, sites, true);
+}
+async function chatFixture(context, sites, scopeOnly) {
   const page=await context.newPage();
   const endpoint="https://model.example/v1/chat/completions";
   const bodies=[], turns=[], outside=[], errors=[];
@@ -55,6 +62,44 @@ export async function checkAgentTurns(context, sites) {
     assert.equal(bodies.length,0);
     await connectFixture(page);
     assert.equal(bodies.length,0);
+    if (scopeOnly) {
+      const lastStage = () => consultationTurn(bodies.at(-1).messages).data;
+      await send("Check the photo.","subject",{...initialPlan(["SYNTHETIC"]),search:"scope:both:face"});
+      assert.equal(bodies.length,2);
+      await choose("Yes");
+      assert.deepEqual(lastStage().scopeSource,{sites:"proposed",method:"proposed"});
+      await choose("Yes");
+      await choose("Unsure");
+      await choose("Change sites");
+      await choose("Weave");
+      assert.deepEqual(lastStage().scopeSource,{sites:"user",method:"proposed"});
+      const before = bodies.length;
+      await send("Keep only Weave.","scope",{reply:"Weave only.",edit:"sites:Weave"});
+      assert.equal(bodies.length,before+2,"source-only update must not pay for a stage request");
+      await choose("Change sites");
+      assert.deepEqual(lastStage().scopeSource,{sites:"proposed",method:"proposed"});
+      await choose("No public search");
+      assert.deepEqual(lastStage().scopeSource,{sites:"user",method:"default"});
+      await choose("Change sites");
+      await choose("Both sites");
+      await editDevice(page,"addresses",sites.SOCIAL.origin+"/PHOTO/14");
+      assert.deepEqual(lastStage().sites,["Frame"]);
+      assert.equal(lastStage().scopeSource.sites,"user","a surviving selection keeps its source");
+      await jump(page,"permission");
+      await page.uncheck("#lookup-options [name=VIDEO]");
+      await page.check("#lookup-options [name=SOCIAL]");
+      await jump(page,"clues");
+      await page.fill("#device-value",sites.SOCIAL.origin+"/PHOTO/15");
+      await page.click("#apply-device");
+      await settle(page);
+      assert.equal(await task(),"sites","removing the last target is not an explicit refusal");
+      assert.deepEqual(lastStage().sites,[]);
+      assert.equal(lastStage().scopeSource.sites,"default");
+      assert.deepEqual(outside,[]);
+      assert.deepEqual(errors,[]);
+      console.log("PASS scope sources, no extra provider request or site access");
+      return;
+    }
     await send("A public ad appears altered.","subject",initialPlan(["SYNTHETIC"]));
     const replay = await import("node:fs/promises").then(fs=>fs.readFile(new URL("./agent-turns.txt",import.meta.url),"utf8"));
     const start=turns.length;
@@ -81,7 +126,9 @@ export async function checkAgentTurns(context, sites) {
     await send("아까 답을 잘못했어요. 피해자의 보호자입니다.","subject",{reply:"Correct age or identity",edit:"edit:subject"});
     await choose("Yes");
     assert.equal(await task(),"sites");
-    await choose("Both sites");await choose("No photo");await choose("Account options");
+    await choose("Both sites");await choose("No photo");
+    assert.deepEqual(consultationTurn(bodies.at(-1).messages).data.scopeSource,{sites:"user",method:"user"});
+    await choose("Account options");
     await choose("Enter account name");
     await editDevice(page,"current","@17");
     assert.equal(await page.isVisible("#exclusion-editor"),false);

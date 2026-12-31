@@ -7,7 +7,7 @@ import { checkPublicNetworks } from "../../runtime/network/index.mjs";
 import { checkBudget, type BudgetResult } from "../../runtime/engine/check-budget.ts";
 import { localLimits } from "./read-ledger.ts";
 import { nextAction } from "../../runtime/engine/next-action.ts";
-import { INTAKE_INSTRUCTIONS } from "../chat/intake-definition.ts";
+import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS } from "../chat/intake-definition.ts";
 
 const names = ["Intake", "Planner", "Normalizer", "Drafter"] as const;
 type Role = typeof names[number];
@@ -82,7 +82,10 @@ async function snapshot(origin: string, signal: AbortSignal, preview: boolean) {
     instructions.set(name, role.instructions);
   }
   // The tool cannot introduce an agent, peer reference or new instructions.
-  if (instructions.get(start) !== INTAKE_INSTRUCTIONS) throw invalid();
+  const intake = definition.metadata?.operations?.Intake;
+  if (instructions.get(start) !== INTAKE_INSTRUCTIONS || !intake || typeof intake !== "object" ||
+      Array.isArray(intake) || Object.keys(intake).length !== Object.keys(INTAKE_OPERATIONS).length ||
+      Object.entries(INTAKE_OPERATIONS).some(([key,value]) => intake[key] !== value)) throw invalid();
 
   // Investigation callers use this as a synchronous graph check. Their
   // executor owns actual attempts and elapsed time. Chat supplies its live decision.

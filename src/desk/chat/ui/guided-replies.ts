@@ -4,7 +4,7 @@ import { resultStep } from "../review-turn.ts";
 import { proposedAnswer } from "./typed-answer.ts";
 import { exclusion, withdrawal } from "./lookup-command.ts";
 import { retries, outgoing } from "./public-range.ts";
-import { knownChoices, readPlan, planControls, type StepContext } from "../conversation-plan.ts";
+import { knownChoices, readPlan, planControls, type ScopeSource, type StepContext } from "../conversation-plan.ts";
 import type { ChatSession } from "../types.ts";
 import type { DeskNetwork } from "../../executor/desk-network.ts";
 import { showConversationResults, updateConversationMeter, currentSummary, resultHeadline, showBreakdown } from "./conversation-results.ts";
@@ -114,7 +114,18 @@ export function guidedReplies(directQuestions: () => boolean) {
   let siteSelected = false;
   let methodSelected = false;
   let plan: IntakeQuestion[] | undefined;
-  let initialPrompt: unknown;
+  let initialPrompt: {prompt:unknown; scope:string} | undefined;
+  // Track provenance independently of question progress and permissions.
+  const defaults: ScopeSource = {sites:"default",method:"default"};
+  let scopeSource = defaults;
+  let lastStage: {task:string; source:string} | undefined;
+  function scopeKey() {
+    const {selected,face,copy} = scopeControls();
+    return JSON.stringify([selected.map(site=>site.name),face.checked,copy.checked,scopeSource]);
+  }
+  function setSource(axis:keyof ScopeSource, value:ScopeSource["sites"]) {
+    scopeSource = {...scopeSource,[axis]:value};
+  }
   const unsure = "I’m not sure yet.";
   let deferredIssue = false;
   // A choice for this turn (including a correction) does not revise the
@@ -127,6 +138,8 @@ export function guidedReplies(directQuestions: () => boolean) {
     clearProposal();
     occurrence++;
     previousOwner = undefined;
+    scopeSource = defaults;
+    lastStage = undefined;
     deferPlanning = false;
     facts.reset();
     invalidate();
@@ -148,22 +161,34 @@ export function guidedReplies(directQuestions: () => boolean) {
   intake.addEventListener("reset", reset);
   intake.addEventListener("details-returned", event=>{
     const names: string[]=(event as CustomEvent).detail?.fields ?? [];
-    if(names.some(n=>n==="SOCIAL" || n==="VIDEO")) siteSelected=true;
-    if(names.some(n=>n==="face" || n==="copy")) methodSelected=true;
+    if(names.some(n=>n==="SOCIAL" || n==="VIDEO")) { siteSelected=true; setSource("sites","user"); }
+    if(names.some(n=>n==="face" || n==="copy")) { methodSelected=true; setSource("method","user"); }
     if(names.length){selectedQuestion=undefined;revision++;version="";invalidate();}
   });
   function reconsiderScope() {
     revision++;
+    scopeSource = defaults;
     siteSelected = methodSelected = false;
   }
   intake.addEventListener("capture-scope", () => { revision++; siteSelected = false; });
+  intake.addEventListener("sites-cleared", () => {
+    siteSelected = false;
+    setSource("sites","default");
+  });
+  intake.addEventListener("click", event => {
+    const field = event.target;
+    if (changingScope || !(field instanceof HTMLInputElement) || field.disabled) return;
+    const axis = ["SOCIAL","VIDEO"].includes(field.name) ? "sites" :
+      ["face","copy"].includes(field.name) ? "method" : undefined;
+    if (axis) setSource(axis,event.isTrusted ? "user" : "unknown");
+  });
   // Correcting eligibility retires the connected investigation, including
   // its site and comparison choices. Keep other answers and the ledger.
   intake.addEventListener("eligibility-reopened", reconsiderScope);
   element("#edit-intake").addEventListener("click", () => { siteSelected = methodSelected = false; });
   let changingScope = false;
   let confirmingAnswer = false;
-  function scopeControls() {
+  function scopeControls(source: "user" | "proposed" = "user") {
     const sites = Array.from(intake.querySelectorAll<HTMLInputElement>("#lookup-options input:not([name^=explore])"));
     const selected = sites.filter(site => site.checked);
     const hasLink = sites.some(site => site.value === "TARGETS");
@@ -173,22 +198,28 @@ export function guidedReplies(directQuestions: () => boolean) {
       if (face.checked !== (mode === "face" || mode === "both")) face.click();
       if (copy.checked !== (mode === "copy" || mode === "both")) copy.click();
       methodSelected = true;
+      setSource("method",source);
     };
     // A combined scope change is one edit. Never plan against half of it.
     const update = (apply:()=>void) => {
-      if (changingScope || intake.hidden || sites.some(s=>s.disabled || !s.isConnected)) return false;
+      if (changingScope || intake.hidden || !sites.length || sites.some(s=>s.disabled || !s.isConnected)) return false;
       changingScope=true;
       try { apply(); } finally { changingScope=false; }
     };
-    const selectMethod = (mode:string) => update(()=>setMethod(mode));
-    const selectSites = (which: string, method?: string) => update(()=>{
-      for (const site of sites) {
-        if (site.checked !== (which === site.name || which === "both")) site.click();
-      }
-      siteSelected = true;
-      if (which === "none") { setMethod("none"); methodSelected = false; }
-      else if (method) setMethod(method);
-    });
+    const selectMethod = (mode:string) => face.disabled || copy.disabled ? false : update(()=>setMethod(mode));
+    const selectSites = (which: string, method?: string) => {
+      if ((method || which === "none") && (face.disabled || copy.disabled)) return false;
+      if (which !== "none" && (which === "both" ? sites.length !== 2 : !sites.some(site=>site.name===which))) return false;
+      return update(()=>{
+        for (const site of sites) {
+          if (site.checked !== (which === site.name || which === "both")) site.click();
+        }
+        siteSelected = true;
+        setSource("sites",source);
+        if (which === "none") { setMethod("none"); methodSelected = false; setSource("method","default"); }
+        else if (method) setMethod(method);
+      });
+    };
     return { sites, selected, hasLink, face, copy, selectMethod, selectSites };
   }
   function answerForIntake(candidate?:IntakeQuestion): Task | undefined {
@@ -361,7 +392,7 @@ export function guidedReplies(directQuestions: () => boolean) {
   }
   function intakeEdits(task:Task): NonNullable<Task["edits"]> {
     if (intake.hidden || element("#suggested").hidden || ["clarify","capture","accounts"].includes(task.id)) return {};
-    const {sites,selected,selectSites,selectMethod} = scopeControls();
+    const {sites,selected,selectSites,selectMethod} = scopeControls("proposed");
     if (!sites.length || sites.some(site=>site.disabled)) return {};
     const edits: NonNullable<Task["edits"]> = {
       ...scopeEdits(sites,selectSites),
@@ -572,9 +603,14 @@ export function guidedReplies(directQuestions: () => boolean) {
     if (byline) byline.hidden = !planText && !next.sites;
     if (localContext.textContent !== planText) localContext.textContent = planText;
     const limitation=element("#photo-checks").querySelector('fieldset[data-phase="ready"][data-notice="limited"] [role="status"]')?.textContent;
-    const tag = JSON.stringify([next.id,next.text,next.notice,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
+    const taskTag = JSON.stringify([next.id,next.text,next.notice,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
       scopeState.selected.map(s=>s.name),scopeState.face.checked,scopeState.copy.checked]);
+    const sourceTag = JSON.stringify(scopeSource);
+    const tag = JSON.stringify([taskTag,sourceTag]);
     if (tag === version && !replaced) return;
+    const sourceOnly = !replaced && lastStage?.task === taskTag && lastStage.source !== sourceTag;
+    lastStage = {task:taskTag,source:sourceTag};
+    if (sourceOnly) invalidate();
     clearBreakdown?.();
     clearBreakdown=undefined;
     if (confirming !== undefined || draftOffer) clearProposal();
@@ -603,15 +639,19 @@ export function guidedReplies(directQuestions: () => boolean) {
     const all = (next.choices ?? []).map(([name])=>name);
     const offeredNames = knownChoices(all);
     if (step === "photos" && next.file?.multiple && !next.file.files?.length && next.offerUpload) offeredNames.unshift("Attach photos");
-    const proposedPrompt=initialPrompt;
+    const stalePrompt = initialPrompt && initialPrompt.scope !== scopeKey();
+    const proposedPrompt = stalePrompt ? undefined : initialPrompt?.prompt;
+    const manualPlan = deferPlanning || sourceOnly || stalePrompt;
     initialPrompt=undefined;
     const wantsPlan = planner && !confirmingAnswer && (next.available || (
       (next.notice || ["issue","subject","region","intimate","sites","method","scope","matches"].includes(step) ||
        (step === "connect" && next.connection==="new") ||
        (step === "photos" && offeredNames.includes("Attach photos"))) &&
       offeredNames.length > 0));
-    if (wantsPlan && deferPlanning && next.available) {
-      question.textContent = "Your AI connection changed. Ask the new model for the next question when you’re ready. Charges may apply.";
+    if (wantsPlan && manualPlan && next.available) {
+      question.textContent = deferPlanning ?
+        "Your AI connection changed. Ask the new model for the next question when you’re ready. Charges may apply." :
+        "The plan changed. Ask for the next question when you’re ready. Charges may apply.";
       const resume = document.createElement("button");
       resume.type = "button";
       resume.textContent = "Ask for the next question";
@@ -624,12 +664,12 @@ export function guidedReplies(directQuestions: () => boolean) {
       choices.append(resume);
       return;
     }
-    if (wantsPlan && !deferPlanning) {
+    if (wantsPlan && !manualPlan) {
       const {selected,face,copy}=scopeState;
       const context:StepContext = {step,choices:offeredNames, available:next.available,identityStep:next.identityStep,
         sites:selected.map(s=>s.name==="SOCIAL"?"Weave":"Frame"),
         method:face.checked ? (copy.checked ? "both" : "face") : copy.checked ? "copy" : "none",
-        ...(step==="matches" && { result:currentSummary() })};
+        ...(step==="matches" ? { result:currentSummary() } : {scopeSource})};
       const key=JSON.stringify(context);
       if (key!==planKey) { invalidate(); planKey=key; }
       let attempted=false;
@@ -647,9 +687,10 @@ export function guidedReplies(directQuestions: () => boolean) {
         const deadline=AbortSignal.timeout(25000);
         const priorFailure=planner.session.view().modelFailure;
         // Apply all synchronous facts from this turn before issuing a single stage request.
-        void Promise.resolve().then(()=>attempted ? undefined : planControls(planner.session,planner.network,context,AbortSignal.any([owner.signal,deadline])))
+        void Promise.resolve().then(()=>attempted || owner.signal.aborted ? undefined : planControls(planner.session,planner.network,context,AbortSignal.any([owner.signal,deadline])))
           .catch(()=>undefined).then(answer=>{
           if (owner.signal.aborted || planRequest!==owner || planKey!==key ||
+              (context.scopeSource && (context.scopeSource.sites!==scopeSource.sites || context.scopeSource.method!==scopeSource.method)) ||
               main.dataset.thread!=="true" || current()?.id!==next.id) return;
           planRequest=undefined;
           if (!answer) {
@@ -987,14 +1028,21 @@ export function guidedReplies(directQuestions: () => boolean) {
   });
   return {
     refresh, openDevice: device.open, closeDevice: () => device.close(false), offerName:facts.offerName,
-    planQuestions(order: IntakeQuestion[], prompt?: unknown) { selectedQuestion = undefined; plan = [...order]; initialPrompt=prompt; },
+    planQuestions(order: IntakeQuestion[], prompt?: unknown) {
+      selectedQuestion = undefined;
+      plan = [...order];
+      initialPrompt = prompt === undefined ? undefined : {prompt,scope:scopeKey()};
+    },
     proposeSearch(search: Search) {
-      if (intake.hidden || element("#suggested").hidden) return;
-      const { sites, selectMethod, selectSites } = scopeControls();
+      if (intake.hidden || element("#suggested").hidden) return false;
+      const { sites, selectMethod, selectSites } = scopeControls("proposed");
       if (search.startsWith("method:")) return selectMethod(search.split(":")[1]);
-      if (search.startsWith("scope:")) return scopeEdits(sites, selectSites)[search]?.();
+      if (search.startsWith("scope:")) {
+        const apply = scopeEdits(sites, selectSites)[search];
+        return apply ? apply() : false;
+      }
       const target = search === "sites:Weave" ? "SOCIAL" : search === "sites:Frame" ? "VIDEO" : "both";
-      if (sites.length && sites.every(box => !box.disabled)) selectSites(target);
+      return selectSites(target);
     },
     procedure(event: Event) { return questionsForAI.get(event); },
     clearDrafts() { device.close(false); element("#device-handle").replaceChildren(); archive(); deferPlanning = true; clearProposal(); occurrence++; initialPrompt=undefined; invalidate(); results.reset(); revision++; version=""; input.value = notice.textContent = ""; },

@@ -13,7 +13,7 @@ export async function checkPeople(browser, sites) {
   ]) {
     const own = id === "1053", fake = id === "1074";
     const target = "PHOTO/" + id;
-    await withLookupCase(browser, sites, async ({ page, click, origin, visits, writes, bodies, checkLookup, preparations }) => {
+    await withLookupCase(browser, sites, async ({ page, click, origin, visits, writes, bodies, checkLookup, preparations, chooseWeave }) => {
       await page.check(fake ? "[value=IMPERSONATION]" : "[value=SYNTHETIC]");
       await page.selectOption("[name=intimate]", "no");
       await page.fill("[name=addresses]", origin + "/" + target);
@@ -32,7 +32,7 @@ export async function checkPeople(browser, sites) {
         await page.fill("[name=change]", "My face was added to a product endorsement without my permission.");
         await click("I confirm someone else made this change without my permission");
       }
-      await page.check("#lookup-options [name=SOCIAL]");
+      await chooseWeave();
       await page.locator("#local-choices").getByRole("button", {name:"Weave",exact:true}).waitFor();
       await reviewPanel(page);
       const connect = page.locator("#local-choices").getByRole("button", {name:"Connect Weave",exact:true});

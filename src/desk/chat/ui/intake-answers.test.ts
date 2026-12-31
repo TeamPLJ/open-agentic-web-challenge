@@ -3,6 +3,9 @@ import test from "node:test";
 import { publicFiles, settings } from "../../../../scripts/sites.ts";
 import { loadDeskNetwork } from "../../executor/desk-network.ts";
 import { editFrom, allowed } from "../turn.ts";
+import { planControls, readPlan, type StepContext } from "../conversation-plan.ts";
+import { procedureRule } from "../procedure.ts";
+import type { ChatSession } from "../types.ts";
 import { publicAgent } from "../run-agent.ts";
 // Use the shipped definition and its real loader. A partial fake network
 // silently omits operation guidance even though its model stub returns an edit.
@@ -17,6 +20,34 @@ async function publishedNetwork(t: import("node:test").TestContext) {
   try { return await loadDeskNetwork(sites.DESK.origin); }
   finally { fetch.mock.restore(); }
 }
+
+test("Planner gets only offered question IDs even when a different rule describes an option", async t => {
+  const network = await publishedNetwork(t);
+  const single: StepContext = {step:"identity", choices:["Not now"], sites:["Weave","Frame"], method:"face"};
+  const multiple: StepContext = {...single, step:"plan", choices:[], identityStep:"unauthorized",
+    available:{region:["Yes","No"], identity:["Yes","No","Not now"]}};
+  for (const context of [single, multiple, ...(["default","proposed","user"] as const).map(sites =>
+    ({...single,scopeSource:{sites,method:"proposed" as const}}))] as StepContext[]) {
+    const actions = context.available?.identity ?? context.choices;
+    const answer = {question:"identity", actions, reply:context.available ?
+      "Did another person pose as you without permission?" : "What name did the account use?"};
+    const session = {
+      pendingChange:()=>undefined, view:()=>({model:{ready:true}}),
+      askForLookup:async ([system, input]:{content:string}[])=>{
+        assert.doesNotMatch(system.content, /\bD\d{2}\b/);
+        const data = JSON.parse(input.content);
+        assert.deepEqual(data.scopeSource,context.scopeSource ?? {sites:"unknown",method:"unknown"});
+        const descriptions = JSON.parse(system.content.match(/^Question descriptions by ID: (.+)$/m)![1]);
+        assert.deepEqual(Object.keys(descriptions), data.available ?? [data.step]);
+        assert.equal(descriptions.identity, procedureRule(context.identityStep ?? "identity"));
+        return {reply:JSON.stringify(answer)};
+      }
+    } as unknown as ChatSession;
+    assert.deepEqual(await planControls(session,network,context,new AbortController().signal),answer);
+    for (const question of ["D09 impersonation","unauthorized"])
+      assert.equal(readPlan(JSON.stringify({...answer,question}),context),undefined);
+  }
+});
 
 test("only the current model proposal determines an edit, never the user's words or reply prose", async t => {
   const network=await publishedNetwork(t);

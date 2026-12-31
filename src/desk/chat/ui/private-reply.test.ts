@@ -1,3 +1,4 @@
+import { PROCEDURES } from "../intake-definition.ts";
 import { procedureFor, procedureRule } from "../procedure.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -23,7 +24,9 @@ test("112 only a unique proposed answer can be bound, never a raw utterance or p
 });
 
 test("procedure rules are scoped to the current question", () => {
-  assert.match(procedureRule(procedureFor("self"))!, /D02.*at least 18/);
+  for (const [id, rule] of Object.entries(PROCEDURES))
+    assert.doesNotMatch(rule, /\bD\d{2}\b/, id + " must not present a Desk work item as a question ID");
+  assert.match(procedureRule(procedureFor("self"))!, /at least 18.*reporting for themselves/);
   assert.match(procedureRule(procedureFor("region"))!, /US residents/);
   assert.doesNotMatch(procedureRule(procedureFor("change-PHOTO/1080"))!, /1080/);
   assert.equal(procedureFor("connect-VIDEO-renew-true"), "connect");

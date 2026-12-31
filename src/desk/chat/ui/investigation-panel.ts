@@ -431,6 +431,8 @@ export function investigationPanel(sessions: import("../../restore/status-channe
           options.append(extra);
         }
       }
+      // Changing a clue can remove one target without affecting the other site's selection.
+      if (previous.size && !options.querySelector("input:checked")) form.dispatchEvent(new Event("sites-cleared"));
     }
 
     addresses.addEventListener("input", () => {

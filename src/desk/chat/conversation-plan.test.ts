@@ -34,7 +34,7 @@ test("112 same request, one fact changed, actual published Planner gets next sta
   const order=["subject","region"];assert.ok(questionPlan(order));
   for(const pending of [true,false]){
     const step=nextQuestion(order,{issue:false,subject:pending,region:true,method:false,sites:false,intimate:false,identity:false})!;
-    const data={...subject,step,fields:"NEVER SENT",raw:"NEVER SENT",key:"NEVER SENT"};
+    const data={...subject,step,scopeSource:{sites:"user",method:"NEVER SENT",extra:"NEVER SENT"} as unknown as StepContext["scopeSource"],fields:"NEVER SENT",raw:"NEVER SENT",key:"NEVER SENT"};
     const plan=await planControls(session,network,data,signal.signal);
     assert.equal(plan?.question,pending?"subject":"region");
     assert.match(plan!.reply,pending?/acting/:/United States/);
@@ -42,6 +42,7 @@ test("112 same request, one fact changed, actual published Planner gets next sta
   for(const req of requests){
     assert.ok(req[0].content.startsWith(network.plannerInstructions));
     assert.doesNotMatch(JSON.stringify(req),/NEVER SENT/);
+    assert.deepEqual(JSON.parse(req[1].content).scopeSource,{sites:"user",method:"unknown"});
     for(const id of ["issue","subject","region","intimate","identity","sites","method"])assert.ok(req[0].content.includes(id));
   }
   signal.abort();
