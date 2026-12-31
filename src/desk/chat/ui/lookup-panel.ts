@@ -794,8 +794,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (!item) draw();
     if (!runtime || ended || paused() || !canResume() || (runtime.useProvider && !model)) return;
     running = true;
-    const planFailure=()=>runtime.failure?.() ? "Investigation paused. Completed checks are preserved." :
-      "Planner · I couldn’t verify the investigation plan against the allowed targets and actions. Completed checks are preserved.";
+    function pauseForPlan() {
+      // An unverified plan must not consume a queued automatic run.
+      rerun = false;
+      const cause = runtime?.failure?.() ? "" :
+        " I couldn’t verify the investigation plan against the allowed targets and actions.";
+      message = "Investigation paused."+cause+" Completed checks are preserved.";
+    }
     const valid = () => !decidingWithdrawal() && active === revision && !ended && !viewing && canResume() && !reads.paused() &&
       (!runtime.useProvider || !!runtime.ready?.());
     try {
@@ -815,8 +820,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         const resumed = await resuming;
         if (!valid()) return;
         if ("plannerFailed" in resumed) {
-          rerun = false;
-          message = planFailure();
+          pauseForPlan();
           return;
         }
         if (resumed.state === "STOP") {
@@ -838,13 +842,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           break;
         }
         if ("plannerFailed" in reply) {
-          rerun = false;
-          message = planFailure();
+          pauseForPlan();
           break;
         }
         if (reply.state === "STOP") {
           if (page && !desk.publicScope(page)) continue;
-          message = planFailure();
+          pauseForPlan();
           break;
         }
         if (!["MATCH", "REPLAN", "CHECKED_LOCAL", "RATE_LIMIT", "END_CLUE", "CHANGED"].includes(reply.state)) break;

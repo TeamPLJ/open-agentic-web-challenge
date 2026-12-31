@@ -411,7 +411,12 @@ for(const consented of [true,false]) test("113 model permission at setup gates P
     await ui.advance();
     assert.equal(actions,consented?1:0);
     const notice=roots.get("#lookup-error")?.textContent ?? "";
-    if (consented) assert.match(notice,/couldn’t verify the investigation plan/);
+    if (consented) {
+      assert.match(notice,/couldn’t verify the investigation plan/);
+      assert.match(notice,/investigation paused/i);
+      assert.ok(roots.get("#site-access")?.find("Resume investigation"));
+      assert.ok(roots.get("#site-access")?.find("End investigation"));
+    }
     else {
       assert.match(notice,/confirm access for this case/);
       assert.doesNotMatch(notice,/reconnect|connection failed|key/);

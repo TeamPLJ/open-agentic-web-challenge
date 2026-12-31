@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { settings, publicFiles, names } from "../scripts/sites.ts";
+import { checkDeskOperations } from "./desk/executor/desk-operations.ts";
 import { bindingHost } from "./desk/address/check-address.ts";
 
 test("B09 builds the three public lists, references and MCP endpoints from one table", () => {
@@ -33,6 +34,19 @@ test("B09 builds the three public lists, references and MCP endpoints from one t
       } else assert.equal(definition.tools[0].tools[0].url, row.origin + "/mcp");
     }
   }
+});
+
+test("Desk checks missing guidance against its owning role before publishing", () => {
+  const files = publicFiles("DESK",settings("production","team-plj"));
+  const {operations} = files["desk.network.json"].metadata;
+  checkDeskOperations(operations);
+  const missing = structuredClone(operations);
+  missing.Normalizer.answer = missing.Planner.answer;
+  delete missing.Planner.answer;
+  assert.throws(()=>checkDeskOperations(missing), /Planner\.answer/);
+  const blank = structuredClone(operations);
+  blank.Normalizer.bio = " ";
+  assert.throws(()=>checkDeskOperations(blank), /Normalizer\.bio/);
 });
 
 test("the source manifest offers no fictitious publisher router or visitor settings", () => {
