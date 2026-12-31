@@ -1288,7 +1288,7 @@ test("112 Drafter selects between verified reasons and only local identifiers co
     const draft=drafter(draftNetwork,{askForLookup:async messages=>{
       calls++;
       actual=[messages[0].content,JSON.parse(messages[1].content)];
-      return {reply:JSON.stringify({category,formId:"F1",request}),calls:1};
+      return {reply:JSON.stringify({category,formId:"F1",request,...(category==="NCII" && {hold:false,service:"PROFILE"})}),calls:1};
     }},()=>true);
     await prepare();
     assert.equal(calls,0);
@@ -1324,7 +1324,10 @@ test("112 Drafter invalid, stale and declined responses cannot cause number issu
     await prepare();
     assert.equal(calls,1);
     assert.deepEqual(issued,[]);
-    if (reply.request!=="late") assert.equal(item("PROFILE/83").reasonCode,"DRAFT_MODEL_HELD");
+    if (reply.request!=="late") {
+      assert.equal(item("PROFILE/83").reasonCode,"DRAFT_MODEL_HELD");
+      assert.equal(item("PROFILE/83").draftFailure,reply.hold ? "hold" : "response");
+    }
   }
 });
 

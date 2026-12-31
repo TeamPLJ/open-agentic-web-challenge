@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { sites as template } from "../src/site-config.ts";
+import { checkDeskOperations } from "../src/desk/executor/desk-operations.ts";
 import { optionsDefinition } from "../src/runtime/public/desk-options.ts";
 import { checkPublicList } from "../src/runtime/public/judge.mjs";
 import { checkPublicNetworks } from "../src/runtime/network/index.mjs";
@@ -37,6 +38,7 @@ export function publicFiles(site: Site, sites: Sites) {
   const definition = read((site === "DESK" ? desk : "src/platform/" + base + "-agent/") + hocon);
   let manifest;
   if (site === "DESK") {
+    checkDeskOperations(definition.metadata?.operations);
     const source = read(desk + "agent-manifest.json");
     const peers = [sites.SOCIAL, sites.VIDEO];
     // The read-only guide is local to each build. Standalone can describe

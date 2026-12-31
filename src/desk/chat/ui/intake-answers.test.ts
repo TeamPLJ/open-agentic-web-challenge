@@ -1,15 +1,25 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFileSync } from "node:fs";
+import { publicFiles, settings } from "../../../../scripts/sites.ts";
+import { loadDeskNetwork } from "../../executor/desk-network.ts";
 import { editFrom, allowed } from "../turn.ts";
 import { publicAgent } from "../run-agent.ts";
-import type { DeskNetwork } from "../../executor/desk-network.ts";
+// Use the shipped definition and its real loader. A partial fake network
+// silently omits operation guidance even though its model stub returns an edit.
+async function publishedNetwork(t: import("node:test").TestContext) {
+  const sites=settings("standalone");
+  const files=publicFiles("DESK",sites);
+  const fetch=t.mock.method(globalThis,"fetch",async(url:string)=>{
+    const body=files[new URL(url).pathname.slice(1)];
+    assert.ok(body);
+    return Object.defineProperty(Response.json(body,{headers:{"access-control-allow-origin":"*"}}),"url",{value:url});
+  });
+  try { return await loadDeskNetwork(sites.DESK.origin); }
+  finally { fetch.mock.restore(); }
+}
 
-const source = JSON.parse(readFileSync(new URL("../../../runtime/public/site/desk/desk.network.json", import.meta.url), "utf8"));
-const plannerInstructions = source.tools.find((tool: { name:string }) => tool.name==="Planner").instructions;
-const network = { plannerInstructions, start:"Intake", delegate:()=>true } as unknown as DeskNetwork;
-
-test("only the current model proposal determines an edit, never the user's words or reply prose", async () => {
+test("only the current model proposal determines an edit, never the user's words or reply prose", async t => {
+  const network=await publishedNetwork(t);
   const options = allowed(["sites:both","sites:none","sites:Frame"]);
   for (const edit of [undefined,...options]) {
     const roles: string[] = [];
@@ -62,24 +72,31 @@ test("an invalid structured edit or a retired chat cannot act through a pending 
 });
 
 for (const comparison of ["face","copy","both","none",undefined] as const) {
-  test("03 compound question and site selection " + (comparison ?? "unresolved"), async () => {
+  test("03 compound question and site selection " + (comparison ?? "unresolved"), async t => {
+    const network=await publishedNetwork(t);
     const {createChatSession} = await import("../session.ts");
     const message = comparison === "face" ? "두 곳 다 얼굴 사진으로 찾아줘. 비용은 어떻게 돼?" :
       "두 곳 모두 찾아줘. 비용도 알려줘. " + (comparison ?? "방식은 아직 못 정했어.");
     const reply = "모델 요금은 제공자에 따라 달라요." + (comparison ? "" : " 어떤 대조를 원하세요?");
     const edits: unknown[] = [];
+    let prompt="";
     const session = createChatSession({configureModel:()=>({route:"none",ready:false}),
       runAgent:(input,ctx)=>publicAgent(network)(input,{...ctx,callModel:async messages=>{
         if (messages[0].content.includes("You are Intake.")) return {reply:'{"delegate":"Planner"}'};
-        assert.doesNotMatch(messages[0].content,/Never combine an edit with a question/);
-        assert.match(messages[0].content,/scope:both:face/);
-        assert.match(messages[0].content,/preserve independent choices and clarify conflicts/);
-        assert.match(messages[0].content,/Address any accompanying question in reply/);
-        assert.match(messages[0].content,/scope:SITE:METHOD for simultaneous site and method changes/);
+        prompt=messages[0].content;
         return {reply:JSON.stringify({reply,edit:comparison ? `scope:both:${comparison}` : "sites:both"})};
       }})});
-    assert.ok(await session.send(message,undefined,{step:"sites",confirmedMessage:message,current:()=>true,
-      options:["sites:both","scope:both:face","scope:both:copy","scope:both:both","scope:both:none"],apply:edit=>{edits.push(edit);}}));
+    const sent=await session.send(message,undefined,{step:"sites",confirmedMessage:message,current:()=>true,
+      options:["sites:both","scope:both:face","scope:both:copy","scope:both:both","scope:both:none"],apply:edit=>{edits.push(edit);}});
+    assert.doesNotMatch(prompt,/Never combine an edit with a question/);
+    assert.match(prompt,/scope:both:face/);
+    assert.match(prompt,/preserve independent choices and clarify conflicts/);
+    assert.match(prompt,/Address any accompanying question in reply/);
+    assert.match(prompt,/scope:SITE:METHOD for simultaneous site and method changes/);
+    assert.ok(prompt.includes(network.operationInstructions("Planner","visitor")));
+    assert.ok(prompt.includes(network.operationInstructions("Planner","answer")));
+    assert.ok(!prompt.includes(network.operationInstructions("Planner","results")));
+    assert.ok(sent);
     assert.deepEqual(session.view().replies,[reply]);
     assert.deepEqual(edits,[comparison ? `scope:both:${comparison}` : "sites:both"]);
   });

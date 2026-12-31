@@ -7,6 +7,7 @@ import type {RunAgent} from "./types.ts";
 
 const source=JSON.parse(readFileSync(new URL("../../runtime/public/site/desk/desk.network.json",import.meta.url),"utf8"));
 const network={start:"Intake",plannerInstructions:source.tools[1].instructions,roleInstructions:()=>source.tools[0].instructions,
+  operationInstructions:(role:string,op:string)=>source.metadata.operations[role][op],
   delegate:()=>true,publicOptions:()=>({supported:[{name:"Weave",services:["PHOTO"]},{name:"Frame",services:["VIDEO"]}]})} as unknown as DeskNetwork;
 const message="얼굴 대조는 어떻게 작동하나요?";
 async function exercise(intake:object,planner:object,params:Partial<Parameters<RunAgent>[1]>={},net=network) {
@@ -90,7 +91,8 @@ test("113 Planner separates verified matches controls and visitor result edits f
   assert.match((result as {reply:string}).reply,/Possible matches: 5/);
   for (const extra of [{reply:"Check the findings."},{actions:["View investigation"]},{fields:["fake"]},{reviewRefs:[3]}])
     assert.deepEqual((await ask({...request,...extra})).result,{state:"STOP",calls:0});
-  assert.match(turns[1].system,/matches stage update has exactly question, actions and fields/);
+  assert.match(source.metadata.operations.Planner.summary,/matches stage update has exactly question, actions and fields/);
+  assert.doesNotMatch(turns[1].system,/matches stage update has exactly question, actions and fields/);
   assert.match(turns[1].system,/result edits.*omit reply/);
 });
 
@@ -120,4 +122,42 @@ test("113 active review is context only for a per-post statement",async()=>{
  const priority={kind:"priority",edit:"refocus",reply:"Change priority?",reviewRefs:[0]};
  assert.equal(((await ask(priority)).result as {edit:string}).edit,"refocus");
  assert.deepEqual(seen,[[message]]);
+});
+
+test("initial consultation marker preserves a complete plan without staging other actions", async () => {
+  const plan = {reply:"Let’s check the details.", questions:["region","subject"],
+    prompt:{question:"region",reply:"Do you live in the United States?",actions:["No","Yes"]}};
+  const ask = async (extra:object, procedure?:"region") => (await exercise({delegate:"Planner"},
+    {kind:"consultation",...plan,...extra}, {procedure,onReviewSelection:()=>assert.fail(),onNameProposal:()=>assert.fail()})).result;
+  assert.deepEqual(await ask({}),plan);
+  for (const extra of [{kind:"explanation"},{reviewRefs:[0]},{nameCandidates:[]},{edit:"sites:none"},
+    {answer:"Yes"},{tools:[]},{permission:true},{extra:null},{prompt:null},
+    {prompt:{...plan.prompt,question:"Where?"}},{prompt:{...plan.prompt,actions:["Yes"]}}])
+    assert.deepEqual(await ask(extra),{state:"STOP",calls:0});
+  assert.deepEqual(await ask({},"region"),{state:"STOP",calls:0});
+});
+
+test("117 format recovery uses only offered choices and verified controls",async()=>{
+ const intake={delegate:"Planner",intent:"A question",context:{topic:"search"},reply:""};
+ const params={procedure:"subject" as const,answers:["Yes","No"]};
+ const unsure="I’m not sure yet.";
+ const defer=await exercise(intake,{...general,answer:"I'm not sure yet."},{procedure:"issue",answers:[unsure]});
+ assert.deepEqual(defer.result,{...general,answer:unsure});
+ const partial={reply:"Let’s check.",questions:["subject"],prompt:{question:"subject",reply:"Are you an adult acting for yourself?"}};
+ const retained=await exercise(intake,{...partial,goal:null,suggestions:null});
+ assert.deepEqual(retained.result,{...partial,prompt:{...partial.prompt,actions:[]}});
+ assert.deepEqual((await exercise(intake,{kind:"explanation",...general,questions:[]})).result,
+   {kind:"explanation",...general});
+ const proposal={question:" Subject ",reply:"Check your answer.",answer:" YES ",suggestions:[]};
+ assert.deepEqual((await exercise(intake,proposal,params)).result,{reply:proposal.reply,answer:"Yes"});
+ for (const bad of [{question:"region"},{kind:"consultation"},{grant:true},{answer:"yes please"}])
+   assert.deepEqual((await exercise(intake,{...proposal,...bad},params)).result,{state:"STOP",calls:0});
+ for(const edit of ["pause","resume","end","results","revisit"] as const) {
+   const input={edit,fields:[],reasons:[],actions:[]};
+   const p={procedure:"matches" as const,options:[edit]};
+   assert.equal(((await exercise(intake,input,p)).result as {edit:string}).edit,edit);
+   assert.deepEqual((await exercise(intake,input,{...p,options:[]})).result,{state:"STOP",calls:0});
+ }
+ const {result}=await exercise(intake,{status:true},{procedure:"delivery",receiptConfirmed:false});
+ assert.match((result as {reply:string}).reply,/cannot verify a receipt/);
 });

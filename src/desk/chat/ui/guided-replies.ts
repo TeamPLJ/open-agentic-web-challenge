@@ -1,3 +1,4 @@
+import { modelHints } from "./error-panel.ts";
 import { deviceEditor } from "./device-editor.ts";
 import { resultStep } from "../review-turn.ts";
 import { proposedAnswer } from "./typed-answer.ts";
@@ -77,9 +78,11 @@ export function guidedReplies(directQuestions: () => boolean) {
   let revision = 0;
   let occurrence = 0;
   let previousOwner: Element | undefined;
+  let draftOffer: HTMLButtonElement | undefined;
   let confirming: number | undefined;
   let deferPlanning = false;
   function clearProposal() {
+    draftOffer = undefined;
     confirming = undefined;
     notice.replaceChildren();
     choices.hidden = false;
@@ -112,6 +115,8 @@ export function guidedReplies(directQuestions: () => boolean) {
   let methodSelected = false;
   let plan: IntakeQuestion[] | undefined;
   let initialPrompt: unknown;
+  const unsure = "I’m not sure yet.";
+  let deferredIssue = false;
   // A choice for this turn (including a correction) does not revise the
   // original intake plan or decide which other facts are needed.
   let selectedQuestion: IntakeQuestion | undefined;
@@ -129,6 +134,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     accountOptions = false;
     lastAnswer = undefined;
     plan = undefined;
+    deferredIssue = false;
     initialPrompt = undefined;
     correctingIntimate = false;
     selectedQuestion = undefined;
@@ -203,7 +209,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     const privateNeeded = correctingIntimate || (!discovery && (!plan?.length || plan.includes("intimate") || !!intake.querySelector('[value="NCII"]:checked')));
     const missing = facts.current(!privateNeeded);
     const pending = {
-      issue: !discovery && !intake.querySelector('[name="reason"]:checked'),
+      issue: !discovery && !(deferredIssue && (!siteSelected || (selected.length && !methodSelected))) && !intake.querySelector('[name="reason"]:checked'),
       subject: unanswered("subject"), region: unanswered("region"),
       intimate: privateNeeded && unanswered("intimate"), identity: !!missing,
       sites: !siteSelected, method: siteSelected && !!selected.length && !methodSelected,
@@ -223,8 +229,12 @@ export function guidedReplies(directQuestions: () => boolean) {
     }
     if (next === "issue") {
       const options = Array.from(intake.querySelectorAll<HTMLInputElement>('[name="reason"]'));
+      const alternatives: Option[] = options.map(o => [o.closest("label")!.textContent!.trim(), () => o.click()]);
+      // A local deferral is neither a harm classification nor a search choice.
+      if (!siteSelected || (selected.length && !methodSelected))
+        alternatives.push([unsure, () => { deferredIssue = true; }]);
       return {id:"issue", text:"Which issue fits this post? You can correct it later.",
-        choices:options.map(o => [o.closest("label")!.textContent!.trim(), () => o.click()]),
+        choices:alternatives,
       };
     }
     for (const key of fields) {
@@ -562,12 +572,12 @@ export function guidedReplies(directQuestions: () => boolean) {
     if (byline) byline.hidden = !planText && !next.sites;
     if (localContext.textContent !== planText) localContext.textContent = planText;
     const limitation=element("#photo-checks").querySelector('fieldset[data-phase="ready"][data-notice="limited"] [role="status"]')?.textContent;
-    const tag = JSON.stringify([next.id,next.text,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
+    const tag = JSON.stringify([next.id,next.text,next.notice,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
       scopeState.selected.map(s=>s.name),scopeState.face.checked,scopeState.copy.checked]);
     if (tag === version && !replaced) return;
     clearBreakdown?.();
     clearBreakdown=undefined;
-    if (confirming !== undefined) clearProposal();
+    if (confirming !== undefined || draftOffer) clearProposal();
     if (updating && history && history.entry.hidden) {
       history.entry.remove();
       history = undefined;
@@ -622,23 +632,33 @@ export function guidedReplies(directQuestions: () => boolean) {
         ...(step==="matches" && { result:currentSummary() })};
       const key=JSON.stringify(context);
       if (key!==planKey) { invalidate(); planKey=key; }
+      let attempted=false;
       if (proposedPrompt !== undefined) {
         const proposed=readPlan(JSON.stringify(proposedPrompt),context);
         if (proposed && !next.available) lastPlan={key,...proposed};
+        // Do not automatically pay for another try at the same question.
+        attempted=!next.available && !!proposedPrompt && typeof proposedPrompt==="object" &&
+          "question" in proposedPrompt && proposedPrompt.question===step;
       }
       if (!lastPlan) {
         question.textContent = "Planning the next step…";
         if (planRequest) return;
         const owner=planRequest=new AbortController();
+        const deadline=AbortSignal.timeout(25000);
+        const priorFailure=planner.session.view().modelFailure;
         // Apply all synchronous facts from this turn before issuing a single stage request.
-        void Promise.resolve().then(()=>planControls(planner.session,planner.network,context,AbortSignal.any([owner.signal,AbortSignal.timeout(25000)])))
+        void Promise.resolve().then(()=>attempted ? undefined : planControls(planner.session,planner.network,context,AbortSignal.any([owner.signal,deadline])))
           .catch(()=>undefined).then(answer=>{
           if (owner.signal.aborted || planRequest!==owner || planKey!==key ||
               main.dataset.thread!=="true" || current()?.id!==next.id) return;
           planRequest=undefined;
           if (!answer) {
             const fallback=[limitation,next.notice ?? next.text].filter(Boolean).join(" ");
-            question.textContent="I couldn’t verify the next step. Your answers are unchanged.\n"+fallback;
+            const failure=planner.session.view().modelFailure;
+            const cause=deadline.aborted ? "Planner · The AI timed out after 25 seconds while preparing the next question." :
+              failure && failure!==priorFailure ? "Planner · "+modelHints[failure.kind] :
+              "Planner · The AI question or its choices didn’t match this step.";
+            question.textContent=cause+" Your answers are unchanged. Retrying may incur AI charges.\n"+fallback;
             const retry=document.createElement("button");
             retry.type="button";
             retry.textContent="Retry this step";
@@ -646,7 +666,7 @@ export function guidedReplies(directQuestions: () => boolean) {
             choices.replaceChildren(retry);
             // Keep the local controls available. The failed model request
             // supplies neither the question nor an action.
-            missingQuestion=!!next.notice;
+            missingQuestion=!!next.notice && next.id==="identity";
             renderChoices(next,missingQuestion ? new Set(["Not now"]) : undefined);
             return;
           }
@@ -804,6 +824,7 @@ export function guidedReplies(directQuestions: () => boolean) {
       event.stopImmediatePropagation();
       return;
     }
+    if (draftOffer) clearProposal();
     outgoing.set(event, {message,remaining:""});
     if (!task) return;
     let turn=revision;
@@ -821,7 +842,8 @@ export function guidedReplies(directQuestions: () => boolean) {
     const confirmed=resultStep(step) ? receipt() : undefined;
     const live=()=>revision===turn && isCurrent(task,generation) &&
       (!resultStep(step) || (currentSummary()===snapshot && receipt()===confirmed));
-    const answers = ["subject","region","intimate","self","sites","method","private","ageAtCreation","consent","medium","operator","unauthorized","captureOther"].includes(step)
+    const answers = step==="issue" && task.choices?.some(([name])=>name===unsure) ? [unsure] :
+      ["subject","region","intimate","self","sites","method","private","ageAtCreation","consent","medium","operator","unauthorized","captureOther"].includes(step)
       ? knownChoices((task.choices??[]).map(([name])=>name)) : [];
     const confirmStatement = (value=raw, run?:()=>unknown, source=task) => {
       const confirm = document.createElement("button");
@@ -856,6 +878,24 @@ export function guidedReplies(directQuestions: () => boolean) {
     };
     questionsForAI.set(event, {confirmedMessage:message,step,answers,options,
       result:snapshot,receiptConfirmed:confirmed,current:live,
+      ...(step==="matches" && {offerDraft(code:Edit, apply:()=>boolean) {
+        const [,site,reason]=code.split(":");
+        const concern=reason==="SYNTHETIC" ? " for possible alterations" :
+          reason==="NCII" ? " for private intimate images" : "";
+        const review=draftOffer=document.createElement("button");
+        const keep=document.createElement("button");
+        review.type=keep.type="button";
+        review.textContent="Review "+site+" preparation"+concern;
+        keep.textContent="Keep current review";
+        const valid=()=>review.isConnected && draftOffer===review && !send.disabled && live();
+        review.onclick=()=>{
+          if (!valid()) return;
+          clearProposal();
+          if (!apply()) notice.textContent="This preparation is no longer available. Check your results.";
+        };
+        keep.onclick=()=>{ if (valid()) clearProposal(); };
+        notice.replaceChildren("Check the proposed scope. No preparation or submission has started. ",review,keep);
+      }}),
       accept(result) {
         if (!live()) return false;
         deferPlanning = false;

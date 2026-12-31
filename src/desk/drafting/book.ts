@@ -1,4 +1,4 @@
-import type { Composition, DraftInput, EvidenceKind } from "./drafter.ts";
+import type { Composition, DraftFailure, DraftInput, EvidenceKind } from "./drafter.ts";
 import { bindingHost } from "../address/check-address.ts";
 import { positive, validAlias, versioned, type Site, type Versioned } from "../../platform/common.ts";
 import { checkDeskDraft } from "../../platform/draft/desk.ts";
@@ -44,7 +44,7 @@ type RecordState = {
   composition?: Composition;
   // Scope for consecutive local Y1 answers, never a preference sent to the model.
   answerCategory?: HarmType;
-  draftHeld?: boolean;
+  draftHeld?: DraftFailure;
   confirmedMaterial?: symbol;
   ownPermission?: boolean; shared: Map<Field, Confirmation>; clock: number; previous?: SharedTarget; ready?: Ready; preview?: Preview;
   pending?: AbortController; observed?: AbortController;
@@ -55,10 +55,10 @@ type Work = {
 export type Display = Item & {
   options?:ReturnType<typeof formOptions>; prioritized?:boolean;
   ref: string; version: number; site: Site; reasons: HarmType[]; reason?: HarmType;
-  request?: string;
+  request?: string; draftFailure?: DraftFailure;
   questions: Field[]; editable: Field[]; draft?: Report; answerVersion?: number; expiresAt?: number; account?: string;
 };
-type PreparedDrafter = (input: DraftInput, signal: AbortSignal, current: () => boolean) => Promise<Composition | undefined>;
+type PreparedDrafter = (input: DraftInput, signal: AbortSignal, current: () => boolean, failed:(reason:DraftFailure)=>void) => Promise<Composition | undefined>;
 type Permission = { draft?:PreparedDrafter; grant: Grant; publicSignal: AbortSignal; life: AbortController };
 
 function location(source: Source): Location | undefined {
@@ -77,7 +77,7 @@ function invalidate(r: RecordState) {
   r.ready = undefined;
   r.composition = undefined;
   r.answerCategory = undefined;
-  r.draftHeld = false;
+  delete r.draftHeld;
   r.previous = undefined;
   r.clock++;
 }
@@ -460,7 +460,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         const options=formOptions(first,stage);
         if (!Object.keys(options).length) return;
         const preferred=r.preferred && options[r.preferred] ? r.preferred : undefined;
-        r.draftHeld=true;
+        r.draftHeld="unavailable";
         // D09 has already bound the statement to this publication. Keep private
         // evidence scoped to the forms that use it. An original-only permission
         // is not a declaration that all publication was denied.
@@ -480,7 +480,8 @@ export function draftBook(desk: Desk, ports: Ports) {
             source.correctionRevision===first.correctionRevision && permissions.get(where.site)?.draft===draft;
         };
         if (!stillCurrent()) return;
-        const result=await draft({service:where.service,options,preferred,confirmedEvidence},pending.signal,stillCurrent);
+        const result=await draft({service:where.service,options,preferred,confirmedEvidence},pending.signal,stillCurrent,
+          reason=>{ if (stillCurrent()) r.draftHeld=reason; });
         const fresh=current(r)?.source;
         if (pending.signal.aborted || r.pending!==pending || !fresh || fresh.revision!==first.revision ||
             fresh.correctionRevision!==first.correctionRevision || !result ||
@@ -494,7 +495,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         }
         r.answerCategory=undefined;
         r.composition=result;
-        r.draftHeld=false;
+        delete r.draftHeld;
         if (stage.questions.length) return;
       }
       if (where.service === "VIDEO" && !positive(first.post.duration)) {
@@ -664,6 +665,7 @@ export function draftBook(desk: Desk, ports: Ports) {
         out.questions = [sharedField];
       } else if (r.draftHeld && !r.pending) {
         out.reasonCode = "DRAFT_MODEL_HELD";
+        out.draftFailure=r.draftHeld;
       } else if (stage.hold) {
         out.reasonCode = stage.hold;
         if (stage.hold === "EXCEPTION") out.outcome = "EXCLUDED";

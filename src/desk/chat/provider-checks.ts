@@ -38,7 +38,7 @@ export const candidates: readonly ProviderPreset[] = [
   ...verifiedPresets,
   { name: "OpenAI · GPT-5.4 mini", provider: bases.openai, model: "gpt-5.4-mini" },
   { name: "Google · Gemini", provider: bases.google, model: "gemini-3.8-flash" },
-  { name: "Anthropic · Claude", provider: bases.anthropic, model: "claude-opus-5-6" },
+  { name: "Anthropic · Claude", provider: bases.anthropic, model: "claude-sonnet-5-6" },
   { name: "Mozilla Otari", provider: bases.otari, model: "deepinfra:Qwen/Qwen3-32B" },
   { name: "Mozilla Otari · EU", provider: bases.eu, model: "deepinfra:Qwen/Qwen3-32B" },
   { name: "OpenRouter", provider: bases.router, model: "openai/gpt-5.4-mini" },

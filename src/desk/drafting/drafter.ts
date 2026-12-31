@@ -1,4 +1,4 @@
-import { exact, type Service } from "../../platform/common.ts";
+import { exact, record, type Service } from "../../platform/common.ts";
 import { category, type Form } from "../../platform/forms/index.ts";
 import { safeReply } from "../chat/reply-safety.ts";
 import { proposal } from "../chat/case-model.ts";
@@ -13,12 +13,13 @@ export type DraftInput = {
   confirmedEvidence: readonly EvidenceKind[];
 };
 export type Composition = { category: HarmType; formId: Form; request: string };
-export type Drafter = (input: DraftInput, signal: AbortSignal) => Promise<Composition | undefined>;
+export type DraftFailure = "hold" | "response" | "unavailable";
+export type Drafter = (input: DraftInput, signal: AbortSignal, current?:()=>boolean, failed?:(reason:DraftFailure)=>void) => Promise<Composition | undefined>;
 
 // Rebuild the list from known codes. Never serialize the original statement or answer values.
 // The four-field site report gets its identifiers only after local checks.
 export function drafter(network:DeskNetwork, session:Pick<ChatSession,"askForLookup">, ready:()=>boolean):Drafter {
-  return async ({service,options,preferred,confirmedEvidence},signal) => {
+  return async ({service,options,preferred,confirmedEvidence},signal,current,failed) => {
     const instructions=network.roleInstructions?.("Drafter");
     if (!instructions || signal.aborted || !ready() || !network.delegate("Planner","Drafter")) return;
     if (!Array.isArray(confirmedEvidence)) return;
@@ -28,12 +29,22 @@ export function drafter(network:DeskNetwork, session:Pick<ChatSession,"askForLoo
       {role:"system",content:instructions},
       {role:"user",content:JSON.stringify({service,options,preferred,confirmedEvidence:kinds})}
     ],signal);
-    if (signal.aborted || !ready() || !("reply" in result)) return;
+    if (signal.aborted || !ready() || (current && !current())) return;
+    if (!("reply" in result)) { failed?.("unavailable"); return; }
     let draft:unknown;
-    try {draft=proposal(result.reply);} catch {return;}
+    try {draft=proposal(result.reply);} catch { failed?.("response"); return; }
+    if ((exact(draft,["hold"]) || (exact(draft,["hold","reason"]) && typeof draft.reason==="string")) &&
+        draft.hold===true) { failed?.("hold"); return; }
+    if (record(draft)) {
+      // Only an explicit non-hold or an exact echo of the bound service
+      // can accompany a complete draft. No target or form is inferred.
+      if (draft.hold===false) delete draft.hold;
+      if (draft.service===service) delete draft.service;
+    }
     if (!exact(draft,["category","formId","request"]) || !category(draft.category) ||
-        (preferred && preferred!==draft.category) || !safeReply(draft.request)) return;
+        (preferred && preferred!==draft.category) || !safeReply(draft.request)) { failed?.("response"); return; }
     const formId=options[draft.category];
     if (formId && formId===draft.formId) return {category:draft.category,formId,request:draft.request};
+    failed?.("response");
   };
 }

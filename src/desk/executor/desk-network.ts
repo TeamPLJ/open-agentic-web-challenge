@@ -1,3 +1,4 @@
+import type { OperationReader } from "./desk-operations.ts";
 import { sites, standalone } from "../../site-config.ts";
 import { optionsDefinition } from "../../runtime/public/desk-options.ts";
 import type { Site } from "../../platform/common.ts";
@@ -105,14 +106,15 @@ async function snapshot(origin: string, signal: AbortSignal, preview: boolean) {
     return ref === approvedOrigin + "/" + site ? [ref] : [];
   }
 
+  const operationInstructions: OperationReader = (role, operation) => {
+    const prompt=definition.metadata?.operations?.[role]?.[operation];
+    if (typeof prompt!=="string" || !prompt.trim()) throw invalid();
+    return prompt;
+  };
   return Object.freeze({
     ...(preview && { preview: true }),
     start, delegate, allowedPeers, plannerInstructions: instructions.get("Planner")!,
-    operationInstructions: (role:"Planner"|"Normalizer", operation:"reviewCandidates"|"postQuestion") => {
-      const prompt=definition.metadata?.operations?.[role]?.[operation];
-      if (typeof prompt!=="string" || !prompt.trim()) throw invalid();
-      return prompt;
-    },
+    operationInstructions,
     roleInstructions: (role: "Intake" | "Drafter" | "Normalizer") => instructions.get(role)!,
     ...(guide ? {
       publicOptions: () => ({

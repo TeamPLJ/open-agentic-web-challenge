@@ -76,7 +76,7 @@ function revisedTopics(previous: readonly ChatTopic[], edit: Edit): ChatTopic[] 
   return [...topics];
 }
 
-export async function send(store: ChatStore, message: string, suggest?: (types: HarmType[], search?: Search, questions?: IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, request?: Turn, accepted?: () => void): Promise<boolean> {
+export async function send(store: ChatStore, message: string, suggest?: (types: HarmType[], search?: Search, questions?: IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, request?: Turn, accepted?: () => void, onStage?: (stage: "Intake" | "Planner") => void): Promise<boolean> {
   const procedure = request?.step;
   if (request !== undefined && (!procedure || !procedureRule(procedure) ||
       request.confirmedMessage !== message || !request.current())) return false;
@@ -116,6 +116,8 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     let invalidStage: "Intake" | "Planner" | undefined;
     const result = await Promise.race([deadline, store.deps.runAgent({ ...output, message }, { signal: call.signal,
       ...(consultation && {activeReview:previous, onNameProposal:(value:string) => { proposedName = value; }, onReviewSelection: (selected: readonly string[]) => { selection = selected; }}),
+      canConfirmDraft: !!request?.offerDraft,
+      onStage: stage => { if (!dropped() && !call.signal.aborted) onStage?.(stage); },
       onDelegationDenied: () => { denied=true; },
       onInvalidReply: (stage, action) => { invalidStage = stage; rejectedAction = action; },
       ...(procedure && { procedure, answers:request?.answers, options: request?.options, result: request?.result, receiptConfirmed:request?.receiptConfirmed }),
@@ -139,6 +141,22 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
       return refuse(store,{state:"PLANNER_FAILED"});
     // Bind a chat answer to the still-current prompt before showing success.
     if (request?.accept && !request.accept(proposedName === undefined ? result : {...result, proposedName})) return refuse(store,{state:"PLANNER_FAILED"});
+    if ("draftOffer" in result) {
+      const code = editFrom({reply,edit:result.draftOffer},request?.options);
+      if (!request?.offerDraft || procedure!=="matches" || !code?.startsWith("draft:") ||
+          "edit" in result || "answer" in result) return refuse(store,{state:"PLANNER_FAILED"});
+      let open = true;
+      request.offerDraft(code, () => {
+        if (!open || dropped() || !request.current() || previous!==store.reviewRequest) return false;
+        open = false;
+        if (request.apply(code) === false || dropped()) return false;
+        if (selection) store.reviewRequest = selection.length ? selection : undefined;
+        delete store.view.goal;
+        return true;
+      });
+      store.view.replies.push(shown.display);
+      return true;
+    }
     store.view.replies.push(shown.display);
     // A refocus proposal must survive the existing visitor confirmation.
     const commit = () => {

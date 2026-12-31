@@ -238,3 +238,12 @@ test("partial, refused, ambiguous and contradictory completions cannot answer or
     assert.equal(requests.length, 1);
   }
 });
+
+test("117 a single text part cannot smuggle a second answer or a tool",async()=>{
+ const part={type:"text",text:"one answer"};
+ for(const content of [[part],[part,part],[{...part,action:"send"}],[{...part,type:"image"}]]) {
+   const {fetch}=fakeFetch(()=>Response.json({choices:[{message:{content}}]}));
+   assert.deepEqual(await callByokModel(ROUTE,MESSAGES,readKey,fetch,TYPED),
+     content.length===1 && content[0]===part ? {reply:part.text} : {state:"STOP",calls:0});
+ }
+});

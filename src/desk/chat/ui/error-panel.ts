@@ -4,13 +4,14 @@ import { element, type Panel } from "./panel.ts";
 export const modelHints = {
   INCOMPLETE: "The provider cut the answer short. No partial answer was used.",
   FILTERED: "The provider declined this request. No answer was used.",
-  TIMEOUT: "The reply timed out after 60 seconds. Check the provider before trying again.",
+  TIMEOUT: "The AI reply timed out after 60 seconds. The provider may still charge for the request.",
   SETTINGS: "Check the destination, model and key. Keep the key out of messages.",
   REFUSED: "Your provider refused access. Check model permissions and enter your key again.",
-  DIRECT: "A direct request failed. Browser access (CORS), a redirect or the network may be involved.",
+  DIRECT: "The browser couldn’t reach your AI provider. Check your connection and whether the provider allows browser access.",
   LIMIT: "Your provider reached a usage limit (429). Wait for the limit to reset, then try again with the same settings.",
   PROVIDER: "Your provider couldn’t complete this request. Try again later with the same settings.",
-  RESPONSE: "The provider did not return a usable chat completion.",
+  TOOL: "Your AI requested an unavailable action. That action was blocked.",
+  RESPONSE: "Your AI provider replied, but the answer was in an unexpected format. No answer was used.",
 };
 
 // Only the specific error shown on the failed chat turn is claimed.

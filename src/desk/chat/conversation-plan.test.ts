@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readPlan, safeReply, planControls, type StepContext } from "./conversation-plan.ts";
 import { totals } from "./ui/conversation-results.ts";
 import { photoSelection } from "./ui/photo-panel.ts";
+import { reviewTurn } from "./review-turn.ts";
 import { publicAgent } from "./run-agent.ts";
 import { questionPlan, nextQuestion } from "./procedure.ts";
 import { readFileSync } from "node:fs";
@@ -174,9 +175,13 @@ test("112 alteration declaration never binds a different operation or substitute
 });
 test("112 result follow-up cannot invent figures via the conversational route",async()=>{
  const ask=(choice:unknown)=>messageFor("What was held?",choice,"matches");
- for (const choice of [{reply:"7 are on hold."},{fields:["held"],reply:"후보 아홉, 보류 일곱"},{fields:["held"],explanation:"Nine matches. Seven held."},
+ for (const choice of [{reply:"7 are on hold."},{fields:["held"],explanation:"Nine matches. Seven held."},
    {fields:["held","9"]},{fields:["held"],edit:"draft:Frame"},{fields:["held","held"]},{fields:["held"],reasons:["LIMIT"]}])
    assert.deepEqual(await ask(choice),{state:"STOP",calls:0});
+ const mixed={fields:["held"],reply:"후보 아홉, 보류 일곱"};
+ // The raw response is still invalid. Only the verified fields can be salvaged.
+ assert.equal(reviewTurn("matches",mixed,[],{checked:128,possible:7,held:9,representativeOnly:true}),undefined);
+ assert.deepEqual(await ask(mixed),await ask({fields:["held"]}));
  assert.deepEqual(await ask({fields:["held","possible"]}),{reply:"On hold: 9 · Possible matches: 7.\nThe summary has no verified reason for the holds.\nA possible match does not establish harm.\nFrame covers representative images only."});
 });
 
@@ -254,10 +259,12 @@ test("112 dialogue: the same fields render the initial result and the visitor fo
  assert.equal(first?.reply,"Possible matches: 7 · On hold: 9 · Checked: 128.");
  assert.deepEqual(first.actions,context.choices);
  const ask=(answer:object)=>messageFor("Which results were possible matches and which were held?",answer,"matches");
- for(const answer of [{fields},{question:"matches",actions:[],fields}])
+ const mixed={fields,reply:"후보 아홉, 보류 일곱"};
+ assert.equal(reviewTurn("matches",mixed,[],context.result),undefined);
+ for(const answer of [{fields},{question:"matches",actions:[],fields},mixed])
    assert.equal((await ask(answer) as {reply:string}).reply.split("\n")[0],first.reply);
  for(const answer of [{question:"matches",actions:["submit"],fields},{question:"approval",actions:[],fields},
-   {fields,reply:"후보 아홉, 보류 일곱"},{fields:["held","held"]},{fields:["possible",9]}])
+   {fields:["held","held"]},{fields:["possible",9]}])
    assert.deepEqual(await ask(answer),{state:"STOP",calls:0});
 });
 
@@ -321,4 +328,18 @@ test("112 change questions can refer to current case evidence without becoming a
  for (const prompt of prompts) assert.match(prompt,/"receipt":"confirmed"/);
  assert.match((turn as {reply:string}).reply,/A receipt is confirmed/);
  assert.deepEqual(Object.keys(turn as object),["reply"]);
+});
+
+test("stage JSON accepts one complete fence and rejects duplicate members before binding",()=>{
+  assert.deepEqual(readPlan("```json\n"+raw({})+"\n```",subject),choice);
+  for(const bad of ['{"quest\\u0069on":"region",'+raw({}).slice(1),raw({})+raw({}),"Plan "+raw({}),raw({}).slice(0,-1)])
+    assert.equal(readPlan(bad,subject),undefined);
+});
+test("matches stage discards incidental prose but rejects edits",()=>{
+  const ctx:StepContext={step:"matches",sites:[],choices:["View investigation"],
+    result:{checked:12,possible:3,held:1,representativeOnly:false}};
+  const fields=["possible","checked","held"];
+  const update={fields,question:"matches",actions:ctx.choices,reply:"Review possible matches carefully."};
+  assert.equal(readPlan(JSON.stringify(update),ctx)?.reply,"Possible matches: 3 · Checked: 12 · On hold: 1.");
+  assert.equal(readPlan(JSON.stringify({...update,edit:"draft:Weave"}),ctx),undefined);
 });

@@ -1,0 +1,100 @@
+import { record, type Obj } from "../../platform/common.ts";
+
+// These are spelling changes to a closed, already offered vocabulary.
+// Never apply them to targets, user text, versions, credentials or tool arguments.
+export function offeredLabel(value: unknown, labels: readonly string[]) {
+  if (typeof value !== "string") return;
+  const spelling=(label:string)=>label.trim().replaceAll("’","'").toLowerCase();
+  const key = spelling(value);
+  const found = labels.filter(label => spelling(label) === key);
+  return found.length === 1 ? found[0] : undefined;
+}
+
+// Every caller names its own optional fields. [] can be an explicit change
+// (notably reviewRefs), so there is no global empty-value removal.
+export function optionalFields(input: Obj, nullable: string[], empty: string[] = []): Obj {
+  return Object.fromEntries(Object.entries(input).filter(([key, value]) =>
+    !(value === null && nullable.includes(key)) &&
+    !(Array.isArray(value) && !value.length && empty.includes(key))));
+}
+
+export function intakeEnvelope(input: unknown) {
+  if (!record(input) || input.delegate !== "Planner") return input;
+  const result = optionalFields(input, ["intent", "context"]);
+  if (result.reply === "") delete result.reply;
+  return result;
+}
+
+export function visitorEnvelope(input: unknown, step: string | undefined, answers?: readonly string[]) {
+  if (!record(input)) return input;
+  const result = optionalFields(input, step ? ["suggestions"] :
+    ["goal","prompt","suggestions","sites","questions","search","focus","preference"], ["suggestions"]);
+  if (result.kind === "explanation") {
+    // An explanation can never clear active review criteria.
+    return optionalFields(result, ["questions","prompt"], ["questions","reviewRefs","sites"]);
+  }
+  if (!step) {
+    if (record(result.prompt)) {
+      const prompt=optionalFields(result.prompt,["fields"],["fields"]);
+      // A question without controls cannot be used as a control set.
+      // Keep the independent plan and let the UI offer a local retry.
+      if (!("actions" in prompt)) prompt.actions=[];
+      result.prompt=prompt;
+    }
+    if (Array.isArray(result.search) && result.search.length === 1) result.search = result.search[0];
+    return result;
+  }
+  if ("answer" in result) {
+    if (offeredLabel(result.question,[step])) delete result.question;
+    result.answer = offeredLabel(result.answer,answers ?? []) ?? result.answer;
+  }
+  return result;
+}
+
+// Untrusted prose never becomes a result, receipt, approval or action.
+// Caller validates the remaining keys and renders only device evidence.
+export function resultEnvelope(input: Obj) {
+  const value = optionalFields(input, ["reasons","status"], ["reasons"]);
+  if (value.status === false) delete value.status;
+  if (value.status === true && !("fields" in value)) value.fields = [];
+  if (Array.isArray(value.fields)) {
+    if (value.reply === "" || value.reply === null) delete value.reply;
+    if (!("question" in value) && Array.isArray(value.actions) && !value.actions.length)
+      delete value.actions;
+  }
+  return value;
+}
+
+// Investigation decisions keep all identifiers as supplied. Missing goals
+// still go through the single-eligible-purpose check in chooseClue.
+export function investigationEnvelope(value: unknown) {
+  if (!record(value)) return value;
+  if (value.reply==="hold" && typeof value.reason==="string" && value.reason.trim())
+    return Object.fromEntries(Object.entries(value).filter(([k])=>k!=="reason"));
+  return "choice" in value ? optionalFields(value,["goal"]) : value;
+}
+
+export function reviewEnvelope(value: unknown) {
+  const input = Array.isArray(value) ? {plan:value} : value;
+  if (!record(input)) return input;
+  const result = optionalFields(input,["order"],["order"]);
+  if (Array.isArray(result.plan)) result.plan = result.plan.map(row =>
+    record(row) ? optionalFields(row,["group"]) : row);
+  return result;
+}
+
+export function questionEnvelope(value: unknown) {
+  if (!record(value)) return value;
+  if (value.hold===true && typeof value.reason==="string" && value.reason.trim()) {
+    const {reason,...rest}=value;
+    return rest; // postQuestion must still verify an all-FACT hold with no choice.
+  }
+  if (!("choice" in value)) return value;
+  const result = {...value};
+  if (result.hold===false) delete result.hold;
+  if ("reply" in result && (!("question" in result) || result.question===result.reply)) {
+    result.question=result.reply;
+    delete result.reply;
+  }
+  return result;
+}

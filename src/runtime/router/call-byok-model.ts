@@ -1,3 +1,4 @@
+import { exact } from "../../platform/common.ts";
 /**
  * The one model request of the BYOK route (R04-04). It goes to the chosen provider
  * and nowhere else: a refusal is not retried, forwarded or handed to another
@@ -17,6 +18,14 @@ import { anthropic, router, supportedEndpoint, validRecipient, isLocal, isOtari,
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
+// Only the public API's single text part is interchangeable with a string.
+// Multiple parts, refusals, media and embedded calls are never concatenated.
+function completionText(content: unknown) {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content) && content.length === 1 && exact(content[0],["type","text"]) &&
+      content[0].type === "text" && typeof content[0].text === "string") return content[0].text;
+}
+
 export type ByokRoute = Extract<RouterResult, { route: "BYOK" }>;
 
 export type ModelMessage = { readonly role: string; readonly content: string;
@@ -32,7 +41,7 @@ export type ModelFailure = {
   attempted: boolean;
   /** Parsed locally. No raw header or response text enters the view. */
   retryAt?: number;
-  kind: "SETTINGS" | "REFUSED" | "DIRECT" | "LIMIT" | "PROVIDER" | "RESPONSE" | "INCOMPLETE" | "FILTERED" | "TIMEOUT";
+  kind: "SETTINGS" | "REFUSED" | "DIRECT" | "LIMIT" | "PROVIDER" | "RESPONSE" | "TOOL" | "INCOMPLETE" | "FILTERED" | "TIMEOUT";
 };
 
 /**
@@ -180,10 +189,11 @@ export async function callByokModel(
     const message = choice?.message;
     if (choice?.finish_reason === "length") return fail("STOP", "INCOMPLETE", true);
     if (choice?.finish_reason === "content_filter" || message?.refusal) return fail("STOP", "FILTERED", true);
-    if (!message || message.function_call != null ||
+    if (message?.function_call != null || (choice?.finish_reason === "tool_calls" && !message?.tool_calls?.length))
+      return fail("STOP", "TOOL", true);
+    if (!message ||
         (message.role !== undefined && message.role !== "assistant") ||
-        (choice.finish_reason !== undefined && choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls") ||
-        (choice.finish_reason === "tool_calls" && !message.tool_calls?.length))
+        (choice.finish_reason !== undefined && choice.finish_reason !== "stop" && choice.finish_reason !== "tool_calls"))
       return fail("STOP", "RESPONSE", true);
     const calls = message?.tool_calls;
     if (calls != null && !(Array.isArray(calls) && !calls.length)) {
@@ -193,10 +203,10 @@ export async function callByokModel(
           typeof one.id !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(one.id) || (key && one.id.includes(key)) ||
           one.function?.name !== deskOptions.name || typeof one.function.arguments !== "string" ||
           (one.function.arguments !== "" && !/^\s*\{\s*\}\s*$/.test(one.function.arguments)))
-        return fail("STOP", "RESPONSE", true);
+        return fail("STOP", "TOOL", true);
       return { reply: "", guideCall: one.id };
     }
-    const reply = message?.content;
+    const reply = completionText(message.content);
     return typeof reply === "string" && reply.trim() && (!key || !reply.includes(key))
       ? { reply } : fail("STOP", "RESPONSE", true);
   } catch {

@@ -44,7 +44,7 @@ export function createChatSession(deps: ChatDependencies): ChatSession & { retir
       delete store.provider;
       reset(store);
     },
-    send: (message, suggest, procedure, accepted) => send(store, message, suggest, procedure, accepted),
+    send: (message, suggest, procedure, accepted, onStage) => send(store, message, suggest, procedure, accepted, onStage),
     reviewRequest: () => store.reviewRequest,
     publicGoals: () => (store.topics ?? []).filter(t =>
       t === "IMPERSONATION" || t === "SYNTHETIC" || t === "INTIMATE"),

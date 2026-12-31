@@ -1,7 +1,8 @@
-import { initialChoices, safeReply } from "./conversation-plan.ts";
+import { intakeEnvelope, visitorEnvelope, offeredLabel, resultEnvelope } from "./response.ts";
+import { initialChoices, readPlan, safeReply } from "./conversation-plan.ts";
 import { searches, searchFrom, allowed, editFrom, compoundEdit } from "./turn.ts";
 import { procedureRule, questionPlan } from "./procedure.ts";
-import { exact, text } from "../../platform/common.ts";
+import { exact, text, record } from "../../platform/common.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { reasonPlan, suggestedTypes } from "./suggestions.ts";
 import { proposal } from "./case-model.ts";
@@ -37,7 +38,9 @@ function publicChoice(raw: string, allowText: boolean) {
 function plannerTurn(choice: unknown) {
   if (exact(choice, ["delegate","intent"])) return choice.delegate==="Planner" && text(choice.intent,Infinity);
   if (exact(choice, ["delegate"])) return choice.delegate === "Planner";
-  if (!exact(choice, ["delegate", "context"]) || choice.delegate !== "Planner") return false;
+  if (!(exact(choice, ["delegate","context"]) ||
+      (exact(choice, ["delegate","intent","context"]) && text(choice.intent,Infinity))) ||
+      choice.delegate !== "Planner") return false;
   const data = choice.context;
   if (typeof data === "string") return text(data, Infinity);
   if (!data || typeof data !== "object" || Array.isArray(data)) return false;
@@ -63,7 +66,7 @@ function supportedSites(sites: Services) {
 }
 
 export function publicAgent(network: DeskNetwork): RunAgent {
-  return async ({ message }, { callModel, signal, topics, procedure, options, result, receiptConfirmed, answers, checkStep, activeReview = [], onNameProposal, onReviewSelection, onDelegationDenied, onInvalidReply }) => {
+  return async ({ message }, { callModel, signal, topics, procedure, options, result, receiptConfirmed, answers, checkStep, activeReview = [], onNameProposal, onReviewSelection, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
     // Only a closed action label may accompany a rejected reply. Never
     // display rejected prose or infer an action from the visitor's text.
     let rejectedAction: "priority" | undefined;
@@ -93,7 +96,12 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       .filter(label => topics?.includes(label));
     const originals = [message, ...activeReview];
     const ask = async (role: "Intake" | "Planner", guide = false, intent?:string) => {
-      const instructions = roles[role];
+      onStage?.(role);
+      const operation = !rule ? "initial" : procedure==="change" ? "change" : followUp ? "results" :
+        procedure==="identity" ? "identity" : "answer";
+      const instructions = role==="Planner" && !network.preview && network.operationInstructions
+        ? [roles.Planner, network.operationInstructions(role,"visitor"), network.operationInstructions(role,operation)].join("\n")
+        : roles[role];
       const intake = role === "Intake" && !network.preview;
       const messages = [
         { role: "system", content: instructions +
@@ -116,6 +124,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
           (intake || network.preview ? "" : rule ?
             "Visitor message. Allowed edit codes: "+JSON.stringify(allowed(options))+
             ". Answer choices: "+JSON.stringify(answers??[])+
+            (procedure==="issue" && answers?.length ? ". For uncertainty propose the exact deferral label as answer. Do not infer a category." : "") +
             (followUp ? ". Count keys: checked, possible, held." : "") +
             (procedure==="change" ?
               " Current per-post turn: activeReview gives context, not a list to echo. An answer about an alteration to this version is not a change to the review request. " +
@@ -145,7 +154,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const first = await ask("Intake", !rule && !!network.publicOptions);
     if ("state" in first) return first;
     if (signal.aborted) return stop;
-    let choice = publicChoice(first.reply, !!network.publicOptions);
+    let choice = intakeEnvelope(publicChoice(first.reply, !!network.publicOptions));
     // Older Intake versions may return prose. It can inform Planner, never finish
     // a connected turn, supply a capability, or skip the delegation budget.
     const legacy = !network.preview && exact(choice, ["reply"]) && safeReply(choice.reply) ? choice.reply : undefined;
@@ -155,12 +164,26 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     if (budget && "state" in budget) return { state: budget.state, calls: 0 };
     const planning = requested && network.delegate(network.start, "Planner", undefined, budget);
     if (requested && !planning) { onDelegationDenied?.(); return stop; }
+    let reviewProposed = false;
     if (planning) {
-      const intent = exact(choice,["delegate","intent"]) && typeof choice.intent==="string" ? choice.intent : legacy;
+      const intent = choice && typeof choice==="object" && "intent" in choice &&
+        typeof choice.intent==="string" ? choice.intent : legacy;
       const next = await ask("Planner", false, intent);
       if ("state" in next) return next;
       if (signal.aborted) return stop;
-      choice = publicChoice(next.reply, !!network.publicOptions);
+      choice = visitorEnvelope(publicChoice(next.reply, !!network.publicOptions),procedure,answers);
+      // Resolve the alternate initial envelope before staging any proposal.
+      if (choice && typeof choice === "object" && "kind" in choice && choice.kind === "consultation") {
+        const {kind, ...plan} = choice as Record<string, unknown>;
+        const ids = plan.questions;
+        if (procedure || network.preview || !questionPlan(ids) || !ids.length ||
+            ["answer","edit","reviewRefs","nameCandidates"].some(key => key in plan) ||
+            !readPlan(JSON.stringify(plan.prompt), {step:ids[0], choices:initialChoices[ids[0]], sites:[]})) {
+          onInvalidReply?.("Planner");
+          return stop;
+        }
+        choice = plan;
+      }
       if (choice && typeof choice === "object" && (("kind" in choice && choice.kind === "priority") ||
           ("edit" in choice && choice.edit === "refocus"))) rejectedAction = "priority";
       if (!network.preview && choice && typeof choice === "object" && "nameCandidates" in choice) {
@@ -205,6 +228,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             return stop;
           }
           // The session commits only after the response and action pass.
+          reviewProposed = true;
           onReviewSelection?.(Object.freeze(reviewRefs.map(id=>originals[id])));
         }
         choice = answer;
@@ -215,26 +239,41 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       return stop;
     };
     if (!network.preview && followUp) {
+      // Only verified display fields survive an incidental explanation.
+      // A mixed draft is a separate, reversible offer, never a direct edit.
+      let offer = false;
+      if (record(choice) && ("fields" in choice || choice.status===true)) {
+        const data = resultEnvelope(choice);
+        if ("reply" in data && safeReply(data.reply)) {
+          if (!("edit" in data) && !reviewProposed) delete data.reply;
+          else if (canConfirmDraft && procedure==="matches" && typeof data.edit==="string" &&
+              data.edit.startsWith("draft:")) {
+            delete data.reply;
+            offer = true;
+          }
+        }
+        choice = data;
+      }
       const accepted = planning && reviewTurn(procedure==="change" ? "change" : "matches", choice, options, result,
         rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
+      if (accepted && offer && "edit" in accepted && accepted.edit)
+        return {reply:accepted.reply, draftOffer:accepted.edit};
       if (accepted) return accepted;
       return invalidReply();
     }
     if (!network.preview && choice && typeof choice === "object" && "reply" in choice && !safeReply(choice.reply)) {
       return invalidReply();
     }
-    if (!rule && choice && typeof choice === "object" && (
+    if (!rule && planning && choice && typeof choice === "object" && (
         "goal" in choice || "questions" in choice || "search" in choice || "sites" in choice ||
         "preference" in choice || "focus" in choice)) {
-      // Some providers encode absent optional hints as null. Remove only
-      // those hints. Never loosen the action schema or drop unknown keys.
-      const normalized = Object.fromEntries(Object.entries(choice).filter(([key,value]) =>
-        value !== null || !["sites","focus","questions","search"].includes(key)));
-      if (Array.isArray(normalized.search) && normalized.search.length===1) normalized.search=normalized.search[0];
-      choice = normalized;
+      const normalized = choice as Record<string,unknown>;
       const {sites,preference,search,questions,goal,prompt,...rest} = normalized as Record<string,unknown>;
       if (goal !== undefined && (!planning || (goal!=="investigate" && goal!=="prepare"))) return invalidReply();
       if (questions !== undefined && (!planning || network.preview || !questionPlan(questions))) return invalidReply();
+      if (prompt && typeof prompt==="object" && "question" in prompt && questionPlan(questions)) {
+        prompt.question = offeredLabel(prompt.question,questions) ?? prompt.question;
+      }
       if (prompt !== undefined) {
         if (!questionPlan(questions) || !exact(prompt,["question","reply","actions"]) ||
             !questions.some(id=>id===prompt.question) || !safeReply(prompt.reply) ||
@@ -242,12 +281,6 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       }
       if (search !== undefined) {
         if (!planning || network.preview || !searchFrom(search)) return invalidReply();
-      }
-      // Empty public hints have the same meaning with or without a search.
-      // Keep all other fields for exact-schema validation below.
-      if (Array.isArray(rest.suggestions) && !rest.suggestions.length) {
-        delete rest.suggestions;
-        delete normalized.suggestions;
       }
       if (sites !== undefined && (!Array.isArray(sites) || !sites.every(site => site === "Weave" || site === "Frame") ||
           new Set(sites).size !== sites.length)) return invalidReply();

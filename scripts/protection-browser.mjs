@@ -57,7 +57,11 @@ export async function withLookupCase(browser, sites, run, main, personId) {
         { role:"system", content:system }, { role:"user", content:JSON.stringify(input) }
       ] }));
     }
-    const planner = operation => role("Planner") + "\nOperation: " + operation + suffix;
+    // Match the complete published fragments for this operation only.
+    // Keep comparing the entire request, including all visitor data.
+    const instructions = (agent, operation) => role(agent) + "\n" + metadata.operations[agent][operation];
+    const planner = (operation, detail = "") =>
+      instructions("Planner",operation) + "\nOperation: " + operation + detail + suffix;
     if (personId && (data.available || data.step)) {
       const { procedures } = metadata;
       const labels = {
@@ -67,7 +71,7 @@ export async function withLookupCase(browser, sites, run, main, personId) {
         method:["No photo","Face photos","A shared copy","Face and copy"],
         connect:["Connect Weave"], matches:["View investigation"]
       };
-      const prompt = role("Planner")+"\nThis is a verified stage update, not a user message. Return only JSON. ";
+      const prompt = instructions("Planner",data.step==="matches" ? "summary" : "stage")+"\nThis is a verified stage update, not a user message. Return only JSON. ";
       const sites = data.sites.length ? ["Weave"] : [];
       const method = "none";
       if (data.available) {
@@ -87,7 +91,7 @@ export async function withLookupCase(browser, sites, run, main, personId) {
       const rule = prompt+"Question ID: "+step+". "+procedures[step];
       if (step === "matches") {
         const fields = ["checked","possible","held"];
-        expect(rule+" Keys: question, actions, fields. Count keys: "+JSON.stringify(fields),
+        expect(rule+" Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(fields),
           {step,choices,sites,method,result:{checked:1,possible:0,held:0,representativeOnly:false}});
         return {question:step,actions:choices,fields};
       }
@@ -101,14 +105,14 @@ export async function withLookupCase(browser, sites, run, main, personId) {
     } else if (data.target) {
       const postId = personId ?? data.target.postId;
       assert.match(postId, /^\d+$/);
-      expect(planner("partnerRead. Only get_post_public is available. For unsupported actions return null."),
+      expect(planner("partnerRead",". Only get_post_public is available. For unsupported actions return null."),
         {instructions:social.instructions, target:{service:"PHOTO",postId}});
       models.push(fixtureDecision(data));
     } else if (data.status) {
       expect(planner("assessReads"), {status:"MATCH",count:1,history:[{site:"SOCIAL",status:"MATCH",count:1}]});
     } else if (data.task === "bio review") {
       assert.equal(personId,"1074");
-      expect(role("Normalizer")+suffix, {task:"bio review",profile:"official account of [identity]."});
+      expect(instructions("Normalizer","bio")+suffix, {task:"bio review",profile:"official account of [identity]."});
       preparations.push("bio");
       return {selfClaim:true};
     } else {
