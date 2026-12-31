@@ -41,8 +41,12 @@ export function reviewTurn(step:"change"|"matches", choice:unknown, options?:rea
   if (step==="matches" || "fields" in choice) {
     const planEdit="edit" in choice && typeof choice.edit==="string" &&
       (choice.edit.startsWith("exclude:") || choice.edit.startsWith("include:")) ? choice.edit : undefined;
-    if (step==="change" && "edit" in choice && !planEdit) return;
     if (!("fields" in choice) || !Array.isArray(choice.fields)) return;
+    // During a factual question, allow only a standalone proposal to
+    // open the site's existing permission confirmation, never an answer.
+    const withdraw = choice.fields.length === 0 && exact(choice, ["fields","edit"]) &&
+      (choice.edit === "withdraw:Frame" || choice.edit === "withdraw:Weave");
+    if (step==="change" && "edit" in choice && !planEdit && !withdraw) return;
     // A follow-up may repeat the stage identifier but cannot supply controls.
     if (exact(choice, ["question","actions","fields"])) {
       if (choice.question!=="matches" ||

@@ -141,6 +141,12 @@ export function createReadLedger(config: Limits, statusReads = 0) {
   // Synchronous until the actual send starts. Only tools/call is debited by spendOne.
   function remote(phase: Phase, site: Site, delegate: string, send: () => void) {
     if (decidingWithdrawal() || !allows(site)) return false;
+    // Avoid starting a one-use transfer or its post check in the last
+    // rounded second. Once sent, a timeout cannot safely be retried.
+    // Reserve at most a tenth of a short interval. Only an explicit
+    // extension can reopen this boundary, with the original debit intact.
+    if ((phase === "photo permission" || phase === "photo" || phase === "verify post") &&
+        remainingMs() < Math.min(1000, limits.seconds * 100) && extension("seconds")) timedOut = true;
     const entry = evaluate(phase, site, project(delegate, true));
     const before = tab.quota.remaining;
     if (phase !== "tools/call") tab.quota.remaining--;

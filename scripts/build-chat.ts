@@ -61,6 +61,7 @@ for (const name of selected) {
 if (flag === "--local") for (const person of ["Jordan", "Casey"]) for (const name of selected)
   rmSync(join(out, "samples", person, name + ".jpg"), {force:true});
 let html = readFileSync("src/desk/chat/ui/index.html", "utf8").replace("KIT_EDITION", festivalEdition);
+if (flag === "--production") html = html.replace('<option value="custom">Custom provider</option>', "");
 const expanded = flag === "--production" ? process.env.PLJ_FEED_EDITION === "festival"
   : flag === "--local" && process.env.PLJ_EXPANDED === "1";
 if (expanded) html = html.replace('<html lang="en">', '<html lang="en" data-feed="expanded">');

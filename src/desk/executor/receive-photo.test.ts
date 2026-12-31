@@ -596,6 +596,32 @@ test("an unfinished face recheck keeps a negative result incomplete", async t =>
   assert.equal(q.finish().state, "HOLD");
 });
 
+for (const phase of ["photo", "verify post"] as const) test("pause before a last-second Frame " + phase, async t => {
+  let clock = 0;
+  t.mock.method(performance, "now", () => clock);
+  const { desk, q, one, match, pictures, counts } = await scene(t, { site: "VIDEO", inspect: async (path, reply) => {
+    if (path === (phase === "photo" ? "/compare/ticket" : "/compare/image")) clock = 179_850;
+    // A 250 ms image response would outlive the remaining 150 ms if
+    // dispatched before consent. After extension it fits comfortably.
+    if (phase === "photo" && path === "/compare/image") await new Promise(resolve => setTimeout(resolve, 250));
+    return reply;
+  } });
+  const ref = await one();
+  desk.request("COPY", copy);
+  await match(ref);
+  assert.equal(q.progress().state, "CONTINUE");
+  const offer = q.continuation()!;
+  assert.equal(offer.next, phase);
+  assert.equal(offer.change.limit, "seconds");
+  assert.equal(pictures().length, phase === "photo" ? 1 : 2);
+  assert.equal(q.report().used.remote, phase === "photo" ? 7 : 8);
+  assert.equal((await q.resume(offer)).state, "REPLAN");
+  assert.equal(await match(ref), "MATCH");
+  assert.equal(pictures().length, 2);
+  assert.equal(counts.copy, 1);
+  assert.equal(q.report().used.remote, 9);
+});
+
 test("local comparison timeout resumes with a fresh ticket after clearing the old image", async t => {
   let attempt = 0;
   const { desk, q, one, match, buffers, pictures } = await scene(t, { seconds: 1, match: async () => {
