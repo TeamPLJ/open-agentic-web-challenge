@@ -191,3 +191,44 @@ test('U1 registrations, notice delivery, holds, timer events and cleanup never c
   assert.equal(b.route!.inbox.myRegistrations(b.session)?.rows.length,1)
   assert.deepEqual(events,[1,0])
 })
+
+test('local photo reapproval stays with the paired viewer and cannot revive a changed account', t => {
+  let time = Date.now()
+  t.mock.method(Date, 'now', () => time)
+  const site = spaces('SOCIAL','https://desk.example',undefined,{endAt:time+5000000})
+  t.after(site.close)
+  const a = site.create()!.space, b = site.create()!.space
+  const view = site.issueView(a)!, photo = site.authorize(a)!
+  assert.equal(site.pairPhoto(b,view.view,site.authorize(b)!),undefined)
+  assert.equal(site.pairPhoto(a,view.view,site.authorize(b)!),undefined)
+  const key = site.pairPhoto(a,view.view,photo)!
+  const data = {consented:true,previousExpiry:photo.expiresAt}
+  assert.equal(site.renewPhoto(key,{...data,previousExpiry:photo.expiresAt-1}),undefined)
+  assert.equal(site.renewPhoto(key,data),false)
+  time = photo.expiresAt
+  const next = site.renewPhoto(key,data)
+  assert.ok(next && next !== true)
+  assert.ok(site.comparison(next.scope))
+  assert.equal(site.lookup(view.view),a)
+  assert.equal(site.renewPhoto(key,data),undefined)
+  time = next.expiresAt
+  a.session.epoch++
+  assert.equal(site.renewPhoto(key,{...data,previousExpiry:time}),undefined)
+})
+
+test('a late photo renewal ends with its parent view', t => {
+  let time = Date.now()
+  t.mock.method(Date,'now',()=>time)
+  const site=spaces('SOCIAL','https://desk.example',undefined,{endAt:time+5000000})
+  t.after(site.close)
+  const a=site.create()!.space
+  const view=site.issueView(a)!, first=site.authorize(a)!
+  const key=site.pairPhoto(a,view.view,first)!
+  time=view.expiresAt-5000
+  const renewed=site.renewPhoto(key,{consented:true,previousExpiry:first.expiresAt})
+  assert.ok(renewed && renewed!==true)
+  assert.equal(renewed.expiresAt,view.expiresAt)
+  assert.ok(site.comparison(renewed.scope))
+  time=view.expiresAt
+  assert.equal(site.comparison(renewed.scope),undefined)
+})

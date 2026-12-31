@@ -18,6 +18,7 @@ const actions = [
   "replace:IMPERSONATION:SYNTHETIC","replace:IMPERSONATION:NCII",
   "clarify:add","clarify:replace","clarify:dismiss","review","accounts",
   "draft:Weave","draft:Frame","draft:Weave:SYNTHETIC","draft:Frame:SYNTHETIC","draft:Weave:NCII","draft:Frame:NCII","hold","revisit","pause","results","resume","end","withdraw:Weave","withdraw:Frame","exclude:Weave","exclude:Frame","include:Weave","include:Frame",
+  "renewPhoto:Weave","renewPhoto:Frame","restartList:Weave","restartList:Frame",
   "edit:subject","edit:region","edit:intimate","edit:last","refocus",
 ] as const;
 export type Edit = typeof actions[number];
@@ -41,6 +42,7 @@ export type Turn = {
   receiptConfirmed?:boolean;
   confirmedMessage: string;
   current(): boolean;
+  offerReview?(sites: readonly ("Weave"|"Frame")[], confirm: () => boolean): void;
   offerDraft?(edit: Edit, confirm: () => boolean): void;
   accept?(result: unknown): boolean;
   apply(edit: Edit, confirmReview?: () => boolean): void | boolean;

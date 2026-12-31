@@ -918,3 +918,44 @@ test('SQLite switches between the expanded feed and a compatible rollback reader
     assert.equal(has(await state(neighbor),'2001'),edition==='festival')
   }
 })
+
+test('photo renewal needs the paired live viewer, fresh consent and an expired original deadline', async t => {
+  let now = Date.now()
+  t.mock.method(Date,'now',()=>now)
+  const {login, post, objects, send} = platform()
+  const user = await login()
+  const initial = {epoch:1, consented:true}
+  const view = (await (await post('/private/demo-view',initial,user)).json()).view
+  const grant = await post('/private/compare-scope',initial,{...user,'x-photo-view':view})
+  const secret = grant.headers.get('x-photo-renewal')!
+  assert.match(secret,/^renew_/)
+  const headers = {origin:desk, 'x-photo-renewal':secret}
+  const {scope, expiresAt} = await grant.json()
+  const body = {consented:true,previousExpiry:expiresAt}
+  const path = '/compare/renew'
+  assert.equal((await send(path,{origin:desk,'access-control-request-method':'POST',
+    'access-control-request-headers':'content-type, x-photo-renewal'},'OPTIONS')).status,204)
+  assert.equal((await post(path,{...body,previousExpiry:expiresAt-1},headers)).status,403)
+  assert.equal((await post(path,body,headers)).status,409)
+  now = expiresAt
+  objects.clear()
+  assert.equal((await post(path,body,{...headers,...user})).status,403)
+  assert.equal((await post(path,body,{...headers,origin:'https://other.invalid'})).status,403)
+  assert.equal((await post(path,body,{...headers,'x-photo-renewal':view})).status,403)
+  assert.equal((await post(path,body,{...headers,'x-photo-renewal':scope})).status,403)
+  assert.equal((await post(path,{...body,consented:false},headers)).status,403)
+  assert.equal((await post('/compare/ticket',{},headers)).status,403)
+  const pair = await Promise.all([post(path,body,headers),post(path,body,headers)])
+  assert.deepEqual(pair.map(r=>r.status).sort(),[200,403])
+  const renewed = await pair.find(r=>r.ok)!.json()
+  assert.equal(renewed.expiresAt,now+900000)
+  assert.notEqual(renewed.scope,scope)
+  const ticket = () => post('/compare/ticket',{...video,purpose:'COMPARE',quality:'SMALL'},
+    {origin:desk,'x-compare-scope':renewed.scope})
+  assert.equal((await ticket()).status,200)
+  now = renewed.expiresAt
+  objects.clear()
+  assert.equal((await post(path,body,headers)).status,403)
+  assert.equal((await post(path,{close:true},headers)).status,200)
+  assert.equal((await post(path,{...body,previousExpiry:now},headers)).status,403)
+})

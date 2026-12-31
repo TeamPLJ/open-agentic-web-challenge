@@ -303,7 +303,10 @@ export async function checkDiscoveredOperator(browser,sites) {
       sent.push(JSON.stringify(messages));
       const {role,text,data}=consultationTurn(messages);
       const result=role==="Intake"?{delegate:"Planner"}:role==="Planner"&&text===story?
-        initialPlan(["IMPERSONATION"]):role==="Planner"?{fields:["checked"],edit:"draft:Weave"}:data.task==="bio review"?{selfClaim:data.profile==="official account of [identity]."}:
+        initialPlan(["IMPERSONATION"]):role==="Planner"?
+        {kind:"verified",fields:["checked"],status:true,edit:"draft:Weave",question:"Where should we start?"}:
+        data.step==="matches"?{step:data.step,actions:data.choices,fields:{checked:999,possible:2,held:0}}:
+        data.task==="bio review"?{selfClaim:data.profile==="official account of [identity]."}:
         data.confirmedEvidence?{category:"IMPERSONATION",formId:data.options.IMPERSONATION,request:"Please review this account."}:
         modelStep(data);
       return route.fulfill({headers,json:{choices:[{message:{content:JSON.stringify(result)}}]}});
@@ -333,11 +336,26 @@ export async function checkDiscoveredOperator(browser,sites) {
     await choose("Review investigation");
     await choose("Connect Weave");
     await stage("matches");await settle(p);
+    const summaryCount=()=>sent.filter(raw=>consultationTurn(JSON.parse(raw)).data?.step==="matches").length;
+    await p.locator("#local-reply .result-breakdown").waitFor();
+    assert.equal(summaryCount(),1);
+    assert.deepEqual(await p.locator(".local-history:not([hidden]) .past-option").filter({hasText:/^View investigation$/}).allTextContents(),[]);
     assert.equal(await p.locator(".approve-report").count(),0);
+    assert.doesNotMatch(await p.innerText("#local-question"),/999|didn’t match/);
     await send("Prepare drafts for Weave.");
+    const offer=p.locator("#local-warning").getByRole("button",{name:"Review Weave only"});
+    await offer.waitFor();
+    assert.equal(await p.locator(".approve-report").count(),0);
+    assert.equal(await p.isChecked('[data-prepare-site="SOCIAL"]'),false);
+    await offer.click();
     const bioChecks=()=>sent.filter(raw=>JSON.parse(raw).at(-1).content.includes('"task":"bio review"'));
     await p.getByRole("button",{name:"Allow drafts",exact:true}).waitFor();
     assert.equal(bioChecks().length,0);
+    await choose("Not now");
+    await stage("matches");
+    await p.locator("#local-reply .result-breakdown").waitFor();
+    assert.equal(summaryCount(),1);
+    await choose("Review Weave only");
     await choose("Allow drafts");
     if (await p.locator("#site-access .allow-model").count()) await choose("Allow model for this investigation");
     await stage("answer-operator");
@@ -366,4 +384,8 @@ export async function checkDiscoveredOperator(browser,sites) {
       (await p.textContent("#drafts")).slice(0,300),blocked);
     throw error;
   } finally {await ctx.close();}
+  if(process.argv.includes("--review-recovery")) {
+    const {checkTwoSiteReview}=await import("./recovery-browser.mjs");
+    await checkTwoSiteReview(browser,sites);
+  }
 }

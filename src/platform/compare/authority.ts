@@ -36,12 +36,13 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     return now;
   }
 
-  function authorize(session: Session, customScope?: string) {
+  function authorize(session: Session, customScope?: string, until=Infinity) {
     const now = cleanup();
     if (scopes.size >= 128) return;
     const scope = customScope ?? ("cmp_" + randomBytes(32).toString("base64url"));
     if (!scopePattern.test(scope) || scopes.has(digest(scope))) return;
-    const expiresAt = now + photoLifetime;
+    const expiresAt = Math.min(now + photoLifetime,until);
+    if (!(expiresAt>now)) return;
     scopes.set(digest(scope), { session, epoch: session.epoch, expires: expiresAt });
     return { scope, expiresAt };
   }

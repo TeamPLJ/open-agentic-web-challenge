@@ -1,4 +1,5 @@
 import test from "node:test";
+import { procedureRule } from "./procedure.ts";
 import assert from "node:assert/strict";
 import { readPlan, safeReply, planControls, type StepContext } from "./conversation-plan.ts";
 import { totals } from "./ui/conversation-results.ts";
@@ -86,7 +87,7 @@ test("112 observed 107 → 129, separate holds and locations, no premature 100%"
 
 import { clearResults, currentSummary, publishResults, summaryText, previousMatches } from "./ui/conversation-results.ts";
 test("112 expired review retains 97/5/6, discards old details and switches to the six remaining locations",()=>{
- const owner={candidateVersions:()=>[],closed:new AbortController().signal} as unknown as Parameters<typeof publishResults>[0];
+ const owner={access:()=>undefined,candidateVersions:()=>[],closed:new AbortController().signal} as unknown as Parameters<typeof publishResults>[0];
  const result=(known:number,checked:number,held:number,matched:number)=>({
   coverage:[{site:"SOCIAL",known,checked,held,unchecked:0,moreUnknown:false}],investigated:checked,
   performed:Array.from({length:checked},(_,i)=>({candidateRef:String(i),result:i<matched?"MATCH":"NO_MATCH"})),
@@ -94,13 +95,19 @@ test("112 expired review retains 97/5/6, discards old details and switches to th
  }) as unknown as Parameters<typeof publishResults>[1];
  const prior=(site:string)=>site==="SOCIAL"?{checked:97,matches:5}:undefined;
  const expected={checked:97,possible:5,held:6,representativeOnly:false};
+ const summary=()=>{
+   const {sites,revision,reasons,...counts}=currentSummary()!;
+   if (reasons) assert.deepEqual(reasons,["SESSION_LOST"]);
+   assert.ok(revision);assert.equal(sites?.[0].site,"Weave");
+   return counts;
+ };
  publishResults(owner,result(103,97,6,5),false,true);
- assert.deepEqual(currentSummary(),expected);
+ assert.deepEqual(summary(),expected);
  publishResults(owner,result(0,0,0,0),false,false,undefined,prior);
- assert.deepEqual(currentSummary(),expected);assert.match(summaryText(),/97 checked of 103, 6 on hold/);
+ assert.deepEqual(summary(),expected);assert.match(summaryText(),/97 checked of 103, 6 on hold/);
  assert.equal(previousMatches(),5);assert.match(summaryText(),/counts only/);
  publishResults(owner,result(6,0,6,0),false,true,undefined,prior);
- assert.deepEqual(currentSummary(),expected);assert.match(summaryText(),/0 checked of 6/);
+ assert.deepEqual(summary(),expected);assert.match(summaryText(),/0 checked of 6/);
  publishResults(owner,result(0,0,0,0),false,false);
  assert.equal(currentSummary()?.checked,0);assert.doesNotMatch(summaryText(),/earlier possible|97 checked/);
  clearResults();assert.equal(currentSummary(),undefined);
@@ -343,4 +350,35 @@ test("matches stage discards incidental prose but rejects edits",()=>{
   const update={fields,question:"matches",actions:ctx.choices,reply:"Review possible matches carefully."};
   assert.equal(readPlan(JSON.stringify(update),ctx)?.reply,"Possible matches: 3 · Checked: 12 · On hold: 1.");
   assert.equal(readPlan(JSON.stringify({...update,edit:"draft:Weave"}),ctx),undefined);
+});
+
+test("117 fixed stage owns its controls but a choice of stages still belongs to Planner",()=>{
+  const actionless={reply:"Are you acting for yourself and at least 18?"};
+  assert.deepEqual(readPlan(JSON.stringify(actionless),subject),{...choice,...actionless});
+  for (const step of ["subject","region"] as const) {
+    const copy={...choice,question:step,reply:procedureRule(step)};
+    assert.equal(readPlan(JSON.stringify(copy),{...subject,step})?.fallback,true);
+  }
+  const sentence={...choice,question:choice.reply};
+  assert.equal(readPlan(JSON.stringify(sentence),subject)?.fallback,true);
+  assert.equal(readPlan(JSON.stringify({...sentence,edit:"resume"}),subject),undefined);
+  const plan:StepContext={...subject,step:"plan",available:{subject:subject.choices,region:subject.choices}};
+  assert.equal(readPlan(JSON.stringify(sentence),plan),undefined);
+  for (const step of ["region","subject"]) {
+    assert.equal(readPlan(JSON.stringify({...actionless,actions:subject.choices,step}),plan)?.question,step);
+    assert.equal(readPlan(JSON.stringify({...actionless,actions:subject.choices,step,question:"sites"}),plan),undefined);
+  }
+});
+
+test("117 summary keys can be projected from an object, never its untrusted counts",()=>{
+  const result={checked:26,possible:3,held:4,representativeOnly:false};
+  const ctx:StepContext={step:"matches",sites:["Frame"],choices:["View investigation"],result};
+  const summary=(fields:unknown,extra:object={})=>readPlan(JSON.stringify({
+    step:"matches",question:"View some findings.",actions:ctx.choices,fields,...extra}),ctx);
+  const fields={held:4,possible:3,checked:26,reasons:["UNRESOLVED"]};
+  assert.equal(summary(fields)?.reply,"On hold: 4 · Possible matches: 3 · Checked: 26.");
+  for(const changed of [{held:-9},{held:99},{held:true},{newKey:"fake"}])
+    assert.equal(summary({...fields,...changed})?.reply,"Checked: 26 · Possible matches: 3 · On hold: 4.");
+  assert.equal(summary(fields,{question:"subject"}),undefined);
+  assert.equal(summary(fields,{actions:["submit"]}),undefined);
 });

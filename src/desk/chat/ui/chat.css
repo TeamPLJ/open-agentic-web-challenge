@@ -500,7 +500,8 @@ main[data-thread=true] [role=log] div p.local-history { margin-top:0; padding-to
 main[data-thread=true] [role=log] p:has(+ .local-history) { margin-bottom:0 }
 #conversation-results { margin-top:1rem; overflow:auto; max-height:40dvh; border:1px solid var(--line); padding:0 1rem; border-radius:1rem; background:white; overscroll-behavior:contain; overflow-wrap:anywhere }
 #conversation-results h3 { margin:.8rem 0 .3rem }
-#conversation-results button { position:sticky; top:.3rem; font-size:.85rem; margin:.3rem 0 }
+#conversation-results button { font-size:.85rem; margin:.3rem .3rem .3rem 0 }
+#conversation-results button:first-of-type { position:sticky; top:.3rem }
 #conversation-results p { padding:.55rem 0; margin:0; border-top:1px solid var(--line); font-size:.93rem }
 #local-reply .post-track { position:relative; padding-top:.45rem; margin-top:.75rem }
 .post-track::before,.post-fill { position:absolute; inset:0 0 auto; height:.45rem; border-radius:.4rem; background:var(--line) }
@@ -575,6 +576,9 @@ main[data-thread=true] #model-settings #key-status:not(:empty) { line-height:1.3
 
 /* Keep the active decision in the conversation. The complete record remains in Case details. */
 main[data-thread=true] #site-access :is(.preparation-choice,[data-draft-window]) { display:none }
+/* Case details keeps the full receipt history while chat follows the chosen site. */
+main[data-view=chat] #drafts[data-focus-site=VIDEO] article[data-receipt-site=SOCIAL],
+main[data-view=chat] #drafts[data-focus-site=SOCIAL] article[data-receipt-site=VIDEO],
 main[data-view=chat][data-task=approval] #drafts > :not(article:has(.approve-report),[data-material-confirmation],[data-in-chat]),
 main[data-view=chat][data-task=delivery] #drafts > :not(:has(article[data-request]),[data-preparation-controls]) { display:none }
 #drafts [data-preparation-controls] { border-block:1px solid var(--line); padding:.85rem 0; margin:.8rem 0 }
@@ -642,3 +646,8 @@ main[data-thread=true] #assistant-shell #device-edit:not([hidden]) + #chat-form 
 #device-handle {background:var(--mint); padding:.45rem .75rem; border-radius:.75rem; overflow-wrap:anywhere}
 #cancel-device {color:var(--teal); background:none}
 .sr-only { position:absolute; width:1px; height:1px; padding:0; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; border:0 }
+
+/* The answer being interpreted owns the current prompt until the request settles. */
+main:has(.reply-wait) #local-reply[data-await-answer] :is(#local-question,#local-choices,#local-warning) {
+  display:none;
+}

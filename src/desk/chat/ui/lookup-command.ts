@@ -1,6 +1,6 @@
 // Only the code that creates a live control can bind a lookup command.
 // Translated labels, attributes and model text do not grant actions.
-export type Command = "pause" | "resume" | "end" | "results" | "hold" | "revisit";
+export type Command = "pause" | "resume" | "end" | "results" | "hold" | "revisit" | "renewPhoto:Weave" | "renewPhoto:Frame" | "restartList:Weave" | "restartList:Frame";
 const commands = new WeakMap<HTMLButtonElement,{key:Command,paused:boolean}>();
 export function command(button:HTMLButtonElement,key:Command,paused=false) {
   commands.set(button,{key,paused});

@@ -18,9 +18,9 @@ export type StepContext = {
   available?: Partial<Record<IntakeQuestion,string[]>>;
   sites: ("Weave" | "Frame")[];
   method?: "face" | "copy" | "both" | "none";
-  result?: { checked: number; possible: number; held: number; representativeOnly: boolean; reasons?:string[] };
+  result?: import("./review-turn.ts").Counts;
 };
-export type Plan = { question: Procedure; reply: string; actions: string[] };
+export type Plan = { fallback?: boolean; question: Procedure; reply: string; actions: string[] };
 // These labels describe possible controls, never which question comes first.
 // The current UI constructs its own choices and checks the proposal against them.
 export const initialChoices = {
@@ -47,6 +47,7 @@ export function knownChoices(choices: string[]) {
 import { offeredLabel, optionalFields } from "./response.ts";
 import { proposal } from "./case-model.ts";
 import { safeReply } from "./reply-safety.ts";
+import { record } from "../../platform/common.ts";
 import { counts, renderCounts, resultContext } from "./review-turn.ts";
 export { safeReply };
 
@@ -57,9 +58,21 @@ export function readPlan(raw: string, context: StepContext): Plan | undefined {
   try { parsed = proposal(raw); } catch { return; }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const data = optionalFields(parsed as Record<string,unknown>, ["fields"], ["fields"]);
-  const id = offeredLabel(data.question, context.available ? Object.keys(context.available) : [context.step]);
+  const offered=context.available ? Object.keys(context.available) : [context.step];
+  const named=offeredLabel(data.question,offered);
+  const step=offeredLabel(data.step,offered);
+  if ("step" in data && !step || step && named && step!==named) return;
+  delete data.step;
+  // A fixed stage belongs to the caller. A sentence in its legacy ID field
+  // cannot determine button meaning. Keep the local question instead.
+  const sentence=!named && safeReply(data.question) && /[.?!。？！]$/u.test(data.question.trim()) &&
+    !procedureRule(data.question.trim().toLowerCase() as Procedure);
+  if ("question" in data && !named && !sentence) return;
+  if (context.available && sentence) return;
+  const id = named ?? step ?? (!context.available ? context.step : undefined);
   if (!id) return;
   const choices = context.available ? context.available[id as IntakeQuestion] : context.choices;
+  if (!context.available && !("actions" in data)) data.actions=choices;
   if (!choices || !Array.isArray(data.actions) || !data.actions.length) return;
   // Only discard commentary on a read-only stage. Never render model counts.
   if (context.step==="matches" && (data.reply == null || data.reply==="" || safeReply(data.reply)))
@@ -75,10 +88,21 @@ export function readPlan(raw: string, context: StepContext): Plan | undefined {
   const required = choices.filter(name => name!=="Account options");
   if (!required.every(name => actions.includes(name))) return;
   if (context.step==="matches") {
-    const reply = renderCounts(data.fields,context.result,true);
+    let keys=data.fields;
+    if (record(keys)) {
+      const fields=keys;
+      const order=Object.keys(fields).filter(key=>key!=="reasons");
+      // Object values are never used as evidence. A conflict loses only
+      // the proposed order. Actual figures always come from the device.
+      keys=order.length===counts.length && counts.every(k=>Object.hasOwn(fields,k) &&
+        fields[k]===context.result?.[k]) ? order : counts;
+    }
+    const reply = renderCounts(keys,context.result,true);
     return reply ? {question:context.step, reply, actions} : undefined;
   }
   if (!safeReply(data.reply)) return;
+  if (sentence || data.reply.trim()===procedureRule(id as Procedure)?.trim())
+    return {question:id as Procedure,reply:"",actions:[...choices],fallback:true};
   return {question:id as Procedure, reply:data.reply, actions};
 }
 
@@ -115,7 +139,7 @@ export async function planControls(session: ChatSession, network: DeskNetwork, c
       "\nThis is a verified stage update, not a user message. Return only JSON." +
       "\nQuestion descriptions by ID: "+JSON.stringify(descriptions)+"\n" +
       (step==="matches" ? "Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(counts) :
-        "Keys: question, actions, reply.")},
+        available ? "Keys: question, actions, reply." : "Write only {\"reply\":\"one short question for the visitor\"}. Desk already owns the step and controls.")},
     {role:"user", content: JSON.stringify(input)},
   ];
   const response = await session.askForLookup(messages, signal);

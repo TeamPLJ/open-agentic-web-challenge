@@ -759,7 +759,7 @@ document.addEventListener('click', async (event) => {
         recovery.setAttribute('role', 'status')
         const outcome = returnFailure()
         const reason = outcome === 'not-closed' ? 'Desk was active but this window stayed open.' :
-          outcome === 'no-focus' ? 'Desk responded but the tab switch was not confirmed.' :
+          outcome === 'no-focus' ? 'Connected. Desk responded but the tab switch was not confirmed.' :
           'No confirmation came back from Desk.'
         const action = keepOpen() ? 'Keep this window open and select your original Desk tab.' :
           'Select your original Desk tab. You can close this connection window manually.'

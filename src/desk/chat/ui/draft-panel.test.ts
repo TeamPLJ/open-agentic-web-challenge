@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import test, {type TestContext} from "node:test";
 import { Device } from "../../investigation/device.ts";
 import { startInvestigation } from "../../investigation/investigation.ts";
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
@@ -16,7 +16,12 @@ class Control {
   tag = "";
   onclick?: () => void;
   onsubmit?: (event: {preventDefault(): void}) => void;
-  addEventListener(type: string, task: () => void) { if (type === "click") this.onclick = task; }
+  reviewFocus?: () => void;
+  addEventListener(type: string, task: () => void) {
+    if (type === "click") this.onclick = task;
+    if (type === "review-focus") this.reviewFocus = task;
+  }
+  dispatchEvent(event: Event) { if(event.type==="review-focus") this.reviewFocus?.(); }
   setAttribute() {}
   append(...nodes: Control[]) { this.children.push(...nodes); }
   prepend(node: Control) { this.children.unshift(node); }
@@ -30,7 +35,7 @@ class Control {
   querySelector(tags: string) { return this.all().find(node => tags.split(", ").includes(node.tag)); }
 }
 
-test("the draft panel asks about one eligible version, keeps other posts on hold and respects withdrawal", async t => {
+async function matchedPanel(t:TestContext,both=false) {
   const root = new Control();
   const prior = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable:true, value:{
@@ -48,6 +53,7 @@ test("the draft panel asks about one eligible version, keeps other posts on hold
   const origin = siteOrigin("SOCIAL");
   const login = { site:"SOCIAL" as const, caseId:"case", person:"person", tab:"T", session:"S",
     account:"U1", space:1, expires:Date.now()+60000, origin };
+  const frame={...login, site:"VIDEO" as const, origin:siteOrigin("VIDEO")};
   // This tests the UI after comparison. The device and site results are simulated.
   const device = new Device({ FACE_PAST:{
     current:scope => ({scope, revision:1, expiresAt:login.expires,
@@ -59,29 +65,37 @@ test("the draft panel asks about one eligible version, keeps other posts on hold
     destroy() {},
   }});
   const desk = startInvestigation({ ...login, subject:"SELF_ADULT", region:"US", intimate:false,
-    type:"SYNTHETIC", types:["SYNTHETIC"], addresses:["11","12","13"].map(id => origin+"/PHOTO/"+id),
-    statement:{id:"E",revision:1,targets:[],exceptions:["PHOTO/13"]} }, () => login, undefined, device);
+    type:"SYNTHETIC", types:["SYNTHETIC"], addresses:both ? [origin+"/PHOTO/11",frame.origin+"/VIDEO/51"] : ["11","12","13"].map(id => origin+"/PHOTO/"+id),
+    statement:{id:"E",revision:1,targets:[],exceptions:["PHOTO/13"]} }, site => site==="VIDEO" ? frame : login, undefined, device);
   assert.ok("authorize" in desk);
   closeDesk = desk.close;
   const zero = {remote:0, depth:0, agent:0, parallel:0, seconds:0};
   const budget = {restored:false, chain:[], projected:zero,limits:{...zero,remote:10}};
   const clues = desk.authorize("SOCIAL",{scope:"TARGETS",lookup:true});
-  assert.equal(clues.length,3);
+  if(both) clues.push(...desk.authorize("VIDEO",{scope:"TARGETS",lookup:true}));
+  assert.equal(clues.length,both?2:3);
   desk.request("FACE_PAST",{consented:true,direct:true,source:"SELF",material:"local"});
   for (const clue of clues) {
     const plan = desk.plan({...clue,type:"SYNTHETIC"},{...budget,projected:{...zero,remote:1}});
-    assert.ok("purpose" in plan && plan.purpose === "PUBLIC" && plan.postId);
-    const result = desk.receive(plan,{site:"SOCIAL",service:"PHOTO",postId:plan.postId,version:1,
+    assert.ok("purpose" in plan && plan.purpose === "PUBLIC" && plan.postId && plan.service);
+    const result = desk.receive(plan,{site:plan.site,service:plan.service,postId:plan.postId,version:1,
       public:true,code:"MATCH",alias:"example"});
     assert.ok(result);
     await desk.match({kind:"FACE_PAST",candidateRef:result.candidate},budget);
   }
   const ledger = createReadLedger(localLimits());
   const reads = createPublicLookup(desk, {ledger,propose:async () => assert.fail("no model")});
-  const panel = draftPanel(desk, reads, ledger, () => assert.fail("no submission"), new Map([["SOCIAL",login]]));
+  const sessions=new Map<"SOCIAL"|"VIDEO",typeof login|typeof frame>([["SOCIAL",login]]);
+  if(both) sessions.set("VIDEO",frame);
+  const panel = draftPanel(desk, reads, ledger, () => assert.fail("no submission"), sessions);
   closePanel = panel.close;
   const active = () => root.all().filter(node => node.dataset.target && node.querySelector("textarea"));
   panel.draw(false);
+  return {root,desk,panel,active,ledger};
+}
+
+test("the draft panel asks about one eligible version, keeps other posts on hold and respects withdrawal", async t => {
+  const {root,desk,panel,active,ledger}=await matchedPanel(t);
   assert.equal(active().length,0);
   root.find("Allow Weave preparation")!.onclick!();
   await panel.pending();
@@ -162,4 +176,20 @@ test("112 only an authorized AI thread can review a masked public bio during pre
   assert.ok("qualified" in desk.evidence(row.candidate));
   panel.stop("SOCIAL");
   assert.deepEqual(desk.evidence(row.candidate),{state:"HOLD"});
+});
+
+test("117 review-focus switches site questions while retaining both targets without submission",async t=>{
+  const {root,active,panel,ledger}=await matchedPanel(t,true);
+  for(const site of ["Weave","Frame"]) {
+    root.find("Allow "+site+" preparation")!.onclick!();
+    await panel.pending();
+  }
+  for(const site of ["SOCIAL","VIDEO","SOCIAL"]) {
+    root.dataset.focusSite=site;
+    root.dispatchEvent(new Event("review-focus"));
+    assert.deepEqual(active().map(node=>node.dataset.site),[site]);
+    assert.deepEqual(root.all().filter(node=>node.dataset.target).map(node=>node.dataset.target).sort(),["PHOTO/11","VIDEO/51"]);
+    assert.equal(root.find("Approve and send demo report"),undefined);
+  }
+  assert.equal(ledger.report().used.remote,0);
 });

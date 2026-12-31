@@ -11,7 +11,7 @@ import { deskOptions } from "../../runtime/public/desk-options.ts";
 
 import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS } from "./intake-definition.ts";
 export { INTAKE_INSTRUCTIONS };
-import { reviewTurn, resultContext, resultStep } from "./review-turn.ts";
+import { reviewOffer, reviewTurn, resultContext, resultStep } from "./review-turn.ts";
 
 /** Standalone HTTP chat has no verified network. */
 const NOT_CONNECTED = "No planner or tool is connected to this chat yet. Do not claim to have looked anything up. If the request needs a lookup, say the visitor can start a case on this page.";
@@ -250,8 +250,30 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       return stop;
     };
     if (!network.preview && followUp) {
+      if (procedure!=="change" && record(choice) && ("reviewSites" in choice || ("question" in choice && "edit" in choice))) {
+        return reviewOffer(choice,options,result) ?? invalidReply();
+      }
+      // A dedicated discussion turn can accompany verified facts but cannot
+      // change scope, answer a factual question or invoke a site action.
+      if (procedure!=="change" && record(choice) && !reviewProposed && choice.kind==="discussion" &&
+          safeReply(choice.reply) && !("edit" in choice)) {
+        const {kind,reply,...refs}=choice;
+        if (!Object.keys(refs).length) return {reply};
+        const facts=reviewTurn("matches",resultEnvelope(refs),options,result,
+          rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
+        if (facts) return {reply:reply+"\n"+facts.reply};
+        return invalidReply();
+      }
       // Only verified display fields survive an incidental explanation.
       // A mixed draft is a separate, reversible offer, never a direct edit.
+      // Accept the legacy form of an explanation tied to specific reasons.
+      if (procedure!=="change" && record(choice) && !reviewProposed && !("edit" in choice) &&
+          !("kind" in choice) && safeReply(choice.reply) && Array.isArray(choice.reasons) && choice.reasons.length) {
+        const {reply,...refs}=choice;
+        const facts=reviewTurn("matches",resultEnvelope(refs),options,result,
+          rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
+        if (facts) return {reply:reply+"\n"+facts.reply};
+      }
       let offer = false;
       if (record(choice) && ("fields" in choice || choice.status===true)) {
         const data = resultEnvelope(choice);
@@ -306,6 +328,9 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       if (types && reasonPlan(types,preference)) return choice;
       if (preference === undefined && exact(rest,["reply"]) && text(rest.reply,Infinity)) return choice;
     }
+    if (planning && rule && exact(choice,["reply","answer","consultation"]) &&
+        safeReply(choice.reply) && safeReply(choice.consultation) && typeof choice.answer==="string" &&
+        answers?.includes(choice.answer)) return choice;
     if (planning && rule && exact(choice,["reply","answer"]) && safeReply(choice.reply) &&
         typeof choice.answer==="string" && (choice.answer==="verbatim" || answers?.includes(choice.answer))) return choice;
     if (planning && rule && compoundEdit(choice, procedure, options, answers)) return choice;

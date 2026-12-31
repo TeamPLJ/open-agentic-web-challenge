@@ -14,7 +14,8 @@ const examples = {
 
 function publicAccess(request: Request, env: Env, res: Reply, compare: boolean, report: boolean) {
   const h = request.headers, source = h.get('origin')
-  const allow = report ? ['Content-Type', 'X-Case-Link'] : compare ? ['Content-Type', 'X-Compare-Scope']
+  const renew = new URL(request.url).pathname === '/compare/renew'
+  const allow = renew ? ['Content-Type', 'X-Photo-Renewal'] : report ? ['Content-Type', 'X-Case-Link'] : compare ? ['Content-Type', 'X-Compare-Scope']
     : ['Content-Type', 'MCP-Protocol-Version', 'Accept', 'X-Demo-View']
   res.setHeader('Vary', 'Origin')
   if (h.has('cookie') || h.has('authorization') ||
@@ -27,6 +28,7 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean, 
   if (request.method === 'OPTIONS') {
     const names = (h.get('access-control-request-headers') ?? '').toLowerCase().split(',').filter(Boolean)
     if (h.get('access-control-request-method') !== 'POST' ||
+        (renew && names.map(n => n.trim()).sort().join(',') !== 'content-type,x-photo-renewal') ||
         (report && names.map(n => n.trim()).sort().join(',') !== 'content-type,x-case-link') ||
         names.some(name => !allow.some(value => value.toLowerCase() === name.trim()))) return res.deny()
     return res.writeHead(204).response()
@@ -45,8 +47,11 @@ async function route(request: Request, env: Env, res: Reply) {
 
   const events = path === '/private/events'
   const compare = path === '/compare/ticket' || path === '/compare/image'
+  const renew = path === '/compare/renew'
   const report = reportPath.test(path)
   if (h.has(createHeader) || (h.has('x-demo-view') && path !== '/mcp') || (h.has('x-compare-scope') && !compare) ||
+      (h.has('x-photo-renewal') && (!renew || request.method !== 'POST')) ||
+      (h.has('x-photo-view') && (path !== '/private/compare-scope' || request.method !== 'POST')) ||
       (h.has('x-case-link') && (!report || request.method !== 'POST')) ||
       (h.has('x-case-connect') && (path !== '/private/demo-view' || request.method !== 'POST' || h.get('x-case-connect') !== '1')) ||
       (h.has('upgrade') && !events) || (events && (request.method !== 'GET' ||
@@ -61,9 +66,9 @@ async function route(request: Request, env: Env, res: Reply) {
     return res.response(request.method === 'HEAD' ? null : html.body)
   }
 
-  const external = path === '/mcp' || compare || report
+  const external = path === '/mcp' || compare || renew || report
   if (external) {
-    const response = publicAccess(request, env, res, compare, report)
+    const response = publicAccess(request, env, res, compare || renew, report)
     if (response) return response
     if (path === '/mcp' && !h.has('x-demo-view')) {
       const read = await publicRead(env)

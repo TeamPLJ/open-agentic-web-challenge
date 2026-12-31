@@ -61,6 +61,15 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [],
   const reads = createPublicLookup(desk, {
     config, propose: async () => assert.fail("no model needed"),
     onViewRejected: site => desk.withdraw(site),
+    onPhotoRejected: () => {transport.photo=false;},
+    canRenewPhoto: source => source===site && !transport.photo,
+    renewPhoto: async (source,signal) => {
+      assert.equal(source,site);
+      assert.ok(!signal.aborted);
+      calls.push("/compare/renew");
+      transport.photo=true;
+      return true;
+    },
     demoView: () => ({ site, origin, expiresAt: session.expires, view: transport.view }),
     photoScope: () => transport.photo ? ({ ...session, site, expiresAt: session.expires, scope: "cmp_" + "s".repeat(43),
       grant: desk.access(site)?.grant.grant ?? "" }) : undefined,
@@ -357,6 +366,58 @@ test("a stale revision in the middle of a page neither admits a partial batch no
   assert.deepEqual(reads.view().publicRefs, []);
   assert.equal(reads.progress().coverage[0].known, 1);
   assert.match(reads.report().warnings[0].message, /page/i);
+});
+
+test("117 slow photo work cannot starve an already authorized next page",async t=>{
+  let clock=100;
+  t.mock.method(performance,"now",()=>clock);
+  const {desk,reads,transport,requests,transfers}=scene(t);
+  const cursor=crypto.randomUUID();
+  transport.pages.push(page([post("1"),post("2")],cursor),page([post("3")]));
+  desk.request("COPY",copy);
+  await reads.list(site,2);
+  transport.before=name=>{if(name==="/compare/image") clock+=51000;};
+  await reads.step();
+  assert.deepEqual(transfers,["1/1"]);
+  assert.equal(requests.length,1);
+  await reads.step();
+  assert.equal(requests[1]?.cursor,cursor);
+  assert.deepEqual(transfers,["1/1"]);
+  assert.ok(reads.hasPhotoCheck());
+});
+
+test("117 list consent cannot restore photo access, one fresh approval resumes only pending work",async t=>{
+  const {desk,reads,transport,calls,transfers}=scene(t);
+  const owner=desk.access(site)!.signal;
+  desk.request("COPY",copy);
+  transport.pages.push(page([post("1")],crypto.randomUUID()),"expired",page([post("1"),post("2")]));
+  await reads.list(site);
+  await reads.step();
+  await reads.list(site);
+  assert.ok(reads.listRestart(site));
+  transport.photo=false;
+  assert.ok(reads.restartList(reads.listRestart(site)!,consent));
+  await reads.list(site);
+  assert.equal(reads.report().photoBlocks.get(site),"PHOTO_UNAVAILABLE");
+  assert.equal(reads.progress().state,"HOLD");
+  assert.deepEqual(transfers,["1/1"]);
+  const held=reads.pause()!;
+  assert.ok(held);
+  assert.ok(reads.canRenewPhoto(site));
+  assert.equal(await reads.renewPhoto(site,AbortSignal.abort()),false);
+  assert.ok(!calls.includes("/compare/renew"));
+  const signal=new AbortController().signal;
+  assert.ok(await reads.renewPhoto(site,signal));
+  assert.equal(reads.paused(),held);
+  assert.equal(transfers.length,1);
+  assert.ok(reads.resumePaused(held));
+  assert.equal(await reads.renewPhoto(site,signal),false);
+  assert.equal(calls.filter(x=>x==="/compare/renew").length,1);
+  assert.equal(desk.access(site)!.signal,owner);
+  assert.ok(reads.hasPhotoCheck());
+  await reads.step();
+  assert.deepEqual(transfers,["1/1","2/1"]);
+  assert.equal(reads.progress().state,"CHECKED");
 });
 
 test("a transient photo warning clears and cannot hide a rejected cursor", async t => {
@@ -725,7 +786,17 @@ for (const denied of ["/compare/ticket", "/compare/image"]) {
     transport.denied = denied;
     await reads.step();
     assert.equal(calls.at(-1), denied);
-    assert.equal(original.signal.aborted, denied === "/compare/ticket");
+    assert.equal(original.signal.aborted,false);
+    assert.equal(transport.photo,denied === "/compare/image");
+    if(!transport.photo) {
+      assert.match(reads.report().warnings[0].message,/permission is unavailable/);
+      transport.photo=true;
+      assert.equal(reads.report().warnings.length,0);
+      transport.denied="";
+      await reads.step();
+      assert.equal(reads.progress().performed.length,1);
+      return;
+    }
     assert.equal(reads.progress().performed.length, 0);
   });
 }

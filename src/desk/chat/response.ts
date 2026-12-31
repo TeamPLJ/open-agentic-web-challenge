@@ -56,7 +56,7 @@ export function visitorEnvelope(input: unknown, step: string | undefined, answer
 export function resultEnvelope(input: Obj) {
   const value = optionalFields(input, ["reasons","status"], ["reasons"]);
   if (value.status === false) delete value.status;
-  if (value.status === true && !("fields" in value)) value.fields = [];
+  if ((value.status === true || (Array.isArray(value.reasons) && value.reasons.length)) && !("fields" in value)) value.fields = [];
   if (Array.isArray(value.fields)) {
     if (value.reply === "" || value.reply === null) delete value.reply;
     if (!("question" in value) && Array.isArray(value.actions) && !value.actions.length)

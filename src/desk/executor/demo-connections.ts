@@ -1,7 +1,7 @@
 import { casePeer } from "../drafting/case-peer.ts";
 import { decidingWithdrawal, onPendingConnection } from "../decision.ts";
 import { exact, positive, validSite, type Site } from "../../platform/common.ts";
-import { scopePattern } from "../../platform/compare/contracts.ts";
+import { photoLifetime, scopePattern } from "../../platform/compare/contracts.ts";
 import type { StatusLogin } from "../restore/status-channel.ts";
 import type { PhotoScope } from "./receive-photo.ts";
 import type { DemoView } from "./public-peer.ts";
@@ -15,9 +15,13 @@ type Owner = Pick<StatusLogin, "account" | "space">;
 type Link = {
   target: Window; deadline: number; stop: (reason?: ConnectionEnd) => void;
   reports?: ReturnType<typeof casePeer>;
+  renewal?: string; expiredAt?: number; serverExpiry?: number; binding?: {grant:string; signal:AbortSignal};
+  renewing?: AbortController; schedule?: () => void;
   login?: StatusLogin; view?: DemoView; photo?: Pick<PhotoScope, "scope" | "expiresAt"> & { grant?: string };
 };
-export type DemoConnections = ReturnType<typeof createDemoConnections>;
+type Connector = ReturnType<typeof createDemoConnections>;
+type Renewal = "photoState" | "canRenewPhoto" | "renewPhoto" | "onPhotoChange" | "rejectPhoto";
+export type DemoConnections = Omit<Connector, Renewal> & Partial<Pick<Connector, Renewal>>;
 
 function permit(data: unknown, field: "view" | "scope") {
   if (!exact(data, [field, "expiresAt"]) || !positive(data.expiresAt) || data.expiresAt <= Date.now()) return;
@@ -32,6 +36,23 @@ export function createDemoConnections(host: Window = window) {
   const tab = crypto.randomUUID();
   const links = new Map<Site, Link>();
   const listeners = new Set<Listener>();
+  const photoListeners = new Set<(site:Site)=>void>();
+  function changed(site: Site) { for (const listener of photoListeners) listener(site); }
+  function sendRenewal(origin:string, token:string, body:unknown, signal?:AbortSignal) {
+    return fetch(origin + "/compare/renew", {
+      method:"POST", credentials:"omit", cache:"no-store", redirect:"error", referrerPolicy:"no-referrer",
+      headers:{"Content-Type":"application/json","X-Photo-Renewal":token},
+      body:JSON.stringify(body), signal, keepalive: !signal,
+    });
+  }
+  function clearPhoto(link:Link) {
+    const token = link.renewal;
+    link.renewal = link.photo = link.binding = link.expiredAt = link.serverExpiry = undefined;
+    link.renewing?.abort();
+    link.renewing = undefined;
+    if (token && link.login && Date.now() < link.deadline)
+      void sendRenewal(link.login.origin,token,{close:true}).catch(()=>{});
+  }
   const states = new Map<Site, State>();
   function notify(site: Site, state: State, purpose: Purpose, reason?: ConnectionEnd) {
     states.set(site, state);
@@ -54,7 +75,7 @@ export function createDemoConnections(host: Window = window) {
   function changeSettings() {
     for (const [site, link] of links) {
       if (!live(site)) disconnect(site);
-      else link.view = link.photo = undefined;
+      else { clearPhoto(link); link.view = undefined; }
     }
   }
   host.addEventListener("pagehide", reset);
@@ -71,6 +92,8 @@ export function createDemoConnections(host: Window = window) {
     links.set(site, link);
     const stopWaiting = onPendingConnection(() => { if (!link.login) stop("cancelled"); });
     let port: MessagePort | undefined;
+    let renewableNonce: string | undefined;
+    link.schedule = checkLifetime;
     function dispatch(send: () => void) {
       let sent = false;
       const once = () => {
@@ -88,7 +111,12 @@ export function createDemoConnections(host: Window = window) {
       clearTimeout(timer);
       if (!valid()) return stop();
       const now = Date.now();
-      if (link.photo && link.photo.expiresAt <= now) link.photo = undefined;
+      if (link.photo && link.photo.expiresAt <= now) {
+        link.expiredAt = link.photo.expiresAt;
+        link.photo = undefined;
+        changed(site);
+        if (!valid()) return;
+      }
       // Poll the popup only while waiting. Confirmed grants have absolute
       // deadlines and are also checked synchronously on every access.
       const next = Math.min(link.deadline, link.photo?.expiresAt ?? Infinity);
@@ -102,7 +130,7 @@ export function createDemoConnections(host: Window = window) {
       if (awaiting?.attempt === attempt) { awaiting.check(); return; }
       awaiting?.clear();
       const doc = host.document;
-      const timeout = setTimeout(clear, 750);
+      const timeout = setTimeout(clear, 1600);
       function clear() {
         clearTimeout(timeout);
         host.removeEventListener("focus", check);
@@ -136,6 +164,7 @@ export function createDemoConnections(host: Window = window) {
       port?.postMessage("close");
       port?.close();
       if (link.login && Date.now() >= link.deadline && reason !== "withdrawn") reason = "expired";
+      clearPhoto(link);
       link.reports?.revoke();
       link.reports = undefined;
       link.login = link.view = link.photo = undefined;
@@ -150,6 +179,11 @@ export function createDemoConnections(host: Window = window) {
         if (x.type === "demo-return" && exact(x, ["type","id","attempt"]) &&
             typeof x.attempt === "string" && /^[a-f0-9-]{36}$/.test(x.attempt) &&
             live(site) === link && !link.target.closed) observeReturn(x.attempt);
+        return;
+      }
+      if (photo && !port && !event.ports.length && x?.type === "demo-renewable" && x.site === site &&
+          exact(x,["type","site","nonce","epoch"]) && typeof x.nonce === "string") {
+        renewableNonce = x.nonce;
         return;
       }
       if (x?.type !== "demo-ready") return;
@@ -178,11 +212,13 @@ export function createDemoConnections(host: Window = window) {
             data.type === "demo-photo-ready" && data.id === id) {
           photoOwner = identity(data);
           if (!photoOwner) return stop("mismatch");
-          return dispatch(() => port1.postMessage({ type: "demo-photo", id }));
+          return dispatch(() => port1.postMessage({ type: "demo-photo", id, ...(renewableNonce === nonce && {renew:true}) }));
         }
         const paired = purpose==="lookup" && typeof data?.reportLink==="string" && /^case_[A-Za-z0-9_-]{43}$/.test(data.reportLink);
+        const renew = photo && renewableNonce === nonce && typeof data?.renewal === "string" &&
+          /^renew_[A-Za-z0-9_-]{43}$/.test(data.renewal);
         if (photo !== !!photoOwner ||
-            !exact(data, ["type", "id", "site", "nonce", "epoch", "purpose", "account", "session", "space", "view", "photo", ...(paired ? ["reportLink"] : [])]) ||
+            !exact(data, ["type", "id", "site", "nonce", "epoch", "purpose", "account", "session", "space", "view", "photo", ...(paired ? ["reportLink"] : []), ...(renew ? ["renewal"] : [])]) ||
             data.type !== "demo-connected" || data.id !== id || data.site !== site || data.purpose !== purpose ||
             data.nonce !== nonce || data.epoch !== epoch) return stop();
         const viewer = identity(data);
@@ -197,6 +233,7 @@ export function createDemoConnections(host: Window = window) {
           const value = permit(data.photo, "scope");
           if (!value) return stop();
           link.photo = { scope: value.token, expiresAt: value.expiresAt };
+          if (renew && typeof data.renewal === "string") link.renewal = data.renewal;
         } else if (data.photo !== null) return stop();
         link.deadline = link.view?.expiresAt ?? (Date.now() + 300_000);
         stopWaiting();
@@ -227,7 +264,10 @@ export function createDemoConnections(host: Window = window) {
     const link = live(site);
     if (!link?.photo || link.photo.grant || signal.aborted || !grant) return;
     link.photo.grant = grant;
-    signal.addEventListener("abort", () => { link.photo = undefined; }, { once: true });
+    const binding = link.binding = {grant,signal};
+    signal.addEventListener("abort", () => {
+      if (link.binding === binding) clearPhoto(link);
+    }, { once: true });
   }
   function photoScope(site: Site): PhotoScope | undefined {
     const link = live(site);
@@ -236,7 +276,74 @@ export function createDemoConnections(host: Window = window) {
     const { space, session, origin } = link.login;
     return { ...photo, site, origin, space, session, grant: photo.grant };
   }
+  function rejectPhoto(site:Site) {
+    const link = live(site);
+    if (!link?.photo?.grant || !link.binding || link.binding.signal.aborted || link.renewing) return;
+    // The site's ticket endpoint can observe expiry before the local clock.
+    // Retain the one-use deadline, never the rejected scope or any ticket.
+    link.expiredAt = link.serverExpiry ?? link.photo.expiresAt;
+    link.photo = undefined;
+    link.schedule?.();
+    changed(site);
+  }
+  function photoState(site:Site): "expired"|"active"|"renewing"|"unavailable" {
+    const link = live(site);
+    if (!link?.binding || link.binding.signal.aborted || !link.view) return "unavailable";
+    if (link.renewing) return "renewing";
+    if (link.expiredAt || (link.photo && link.photo.expiresAt <= Date.now())) return "expired";
+    return link.photo ? "active" : "unavailable";
+  }
+  function canRenewPhoto(site:Site) {
+    return !decidingWithdrawal() && photoState(site) === "expired" && !!live(site)?.renewal;
+  }
+  async function renewPhoto(site:Site, signal?:AbortSignal) {
+    const link = live(site);
+    if (!canRenewPhoto(site) || !link?.login || !link.renewal || !link.binding || signal?.aborted) return false;
+    const previousExpiry = link.serverExpiry ?? link.expiredAt ?? link.photo?.expiresAt;
+    if (!previousExpiry) return false;
+    const binding = link.binding, token = link.renewal, origin = link.login.origin;
+    const pending = link.renewing = new AbortController();
+    const until = AbortSignal.any([pending.signal,binding.signal,AbortSignal.timeout(5000),...(signal ? [signal] : [])]);
+    let denied = false;
+    changed(site);
+    try {
+      if (until.aborted || decidingWithdrawal()) return false;
+      const localLimit = Date.now() + photoLifetime;
+      const response = await sendRenewal(origin, token, {previousExpiry,consented:true}, until);
+      // A 409 means the site still considers the old scope active. It must
+      // not extend local access or consume the user's next renewal option.
+      denied = response.status === 401 || response.status === 403;
+      if (response.status !== 200 || response.redirected || response.url !== origin + "/compare/renew" ||
+          response.headers.get("cache-control") !== "no-store" ||
+          response.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        void response.body?.cancel().catch(()=>{});
+        return false;
+      }
+      const value = permit(await response.json(),"scope");
+      if (!value || value.expiresAt > link.deadline || value.expiresAt <= previousExpiry ||
+          until.aborted || decidingWithdrawal() || live(site)!==link || link.binding!==binding ||
+          link.renewing!==pending || link.renewal!==token) return false;
+      // A slow device clock must not reject a valid grant. Never extend local
+      // use past 15 minutes; the server's exact deadline identifies the next request.
+      link.serverExpiry = value.expiresAt;
+      link.photo = {scope:value.token, expiresAt:Math.min(localLimit,value.expiresAt), grant:binding.grant};
+      link.expiredAt = undefined;
+      link.schedule?.();
+      return true;
+    } catch { return false; }
+    finally {
+      if (link.renewing === pending) {
+        link.renewing = undefined;
+        // A transient failure leaves only the expired grant. Another explicit
+        // approval uses the same one-use server deadline, never an automatic retry.
+        if (denied) clearPhoto(link);
+        changed(site);
+      }
+    }
+  }
   return { open, disconnect, reset, changeSettings, bindPhoto, photoScope,
+    photoState, canRenewPhoto, renewPhoto, rejectPhoto,
+    onPhotoChange(listener:(site:Site)=>void) { photoListeners.add(listener); return ()=>{photoListeners.delete(listener);}; },
     sessions: { get: (site: Site) => live(site)?.login, has: (site: Site) => !!live(site) },
     siteWindow(site: Site) {
       const target = live(site)?.target;

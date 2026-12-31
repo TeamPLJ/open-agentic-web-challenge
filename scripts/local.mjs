@@ -10,6 +10,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer, request } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mock } from "node:test";
 import { chromium } from "playwright-core";
 import { deskPolicy } from "./deploy-files.mjs";
 import { serveDesk } from "./desk.ts";
@@ -40,7 +41,7 @@ const tls = certificate();
 const pin = createHash("sha256").update(new X509Certificate(tls.cert).publicKey.export(
   { type: "spki", format: "der" })).digest("base64");
 
-function probe(row, path, method = "GET", headers = {}) {
+function probe(row, path, method = "GET", headers = {}, payload) {
   return new Promise((resolve, reject) => {
     const req = request({host: "127.0.0.1", servername: row.host, port: port(row), ca: tls.cert,
       path, method, headers: {Host: new URL(row.origin).host, ...headers}}, async res => {
@@ -48,8 +49,39 @@ function probe(row, path, method = "GET", headers = {}) {
       for await (const chunk of res) bytes.push(chunk);
       resolve({code: res.statusCode, headers: res.headers, body: Buffer.concat(bytes)});
     });
-    req.on("error", reject).end();
+    req.on("error", reject).end(payload);
   });
+}
+
+async function checkPhotoRenewal(row, session) {
+  const cookie = session.headers["set-cookie"].map(v => v.split(";")[0]).join("; ");
+  const post = (path, headers, body) => probe(row, path, "POST",
+    {"Content-Type":"application/json", ...headers}, JSON.stringify(body));
+  const login = {Origin:row.origin, Cookie:cookie};
+  const consent = {epoch:1, consented:true};
+  const view = await post("/private/demo-view", login, consent);
+  assert.equal(view.code, 200);
+  const paired = await post("/private/compare-scope",
+    {...login, "X-Photo-View":JSON.parse(view.body).view}, consent);
+  assert.equal(paired.code, 200);
+  const key = paired.headers["x-photo-renewal"];
+  assert.ok(/^renew_[\w-]{43}$/.test(key));
+  const {expiresAt, scope} = JSON.parse(paired.body);
+  const renew = (headers = {}) => post("/compare/renew",
+    {Origin:desk, "X-Photo-Renewal":key, ...headers}, {previousExpiry:expiresAt, consented:true});
+  assert.equal((await renew({"X-Photo-Renewal":scope})).code, 403);
+  assert.equal((await renew()).code, 409);
+  // The local server runs in this process. Advance both the grant and the
+  // comparison clocks together, restoring real time before Chrome starts.
+  const clock = mock.method(Date, "now", () => expiresAt);
+  try {
+    const fresh = await renew();
+    assert.equal(fresh.code, 200);
+    assert.equal(fresh.headers["access-control-allow-origin"], desk);
+    const next = JSON.parse(fresh.body);
+    assert.ok(next.scope !== scope && next.expiresAt > expiresAt);
+    assert.equal((await renew()).code, 403);
+  } finally { clock.mock.restore(); }
 }
 
 async function routes() {
@@ -69,9 +101,10 @@ async function routes() {
           name === "VIDEO" ? "/PHOTO/17" : "/VIDEO/51"])
       for (const method of ["GET", "HEAD"]) assert.ok((await probe(row, path, method)).code >= 400, path);
     if (name === "DESK") continue;
+    assert.equal((await probe(row,"/compare/renew","POST",{Origin:desk,"X-Photo-View":"invalid"})).code,403);
     for (const {origin} of rows) {
       for (const [route, header] of [["/mcp","x-demo-view"], ["/compare/image","x-compare-scope"],
-          ["/compare/ticket","x-compare-scope"], ["/private/session","content-type"]]) {
+          ["/compare/ticket","x-compare-scope"], ["/compare/renew","content-type,x-photo-renewal"], ["/private/session","content-type"]]) {
         const {code, headers} = await probe(row, route, "OPTIONS", {Origin: origin,
           "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": header});
         const allowed = origin === desk && !route.startsWith("/private");
@@ -100,6 +133,7 @@ async function routes() {
     assert.equal(bad.code,416);
     assert.equal(bad.headers["content-range"],"bytes */" + size);
   }
+  await checkPhotoRenewal(row,open);
 }
 
 const festival = process.argv.includes("--festival");
@@ -143,7 +177,9 @@ try {
   browser = await chromium.launch({channel:"chrome", headless:!preview || smoke, args:["--no-proxy-server",
     "--ignore-certificate-errors-spki-list=" + pin,
     "--host-resolver-rules=" + rows.map(r => "MAP " + r.host + " 127.0.0.1").join(", ")]});
-  if (preview) {
+  if (process.argv.includes("--review-recovery")) {
+    await checkDiscoveredOperator(browser,sites);
+  } else if (preview) {
     // An interactive preview must follow its real window and display scale. A
     // fixed viewport leaves space on the right and enlarges native menus.
     const context = await browser.newContext({serviceWorkers:"block", ...(!smoke && {viewport:null})});

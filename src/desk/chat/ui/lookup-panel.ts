@@ -1,6 +1,6 @@
 import { onPauseRequest, decidingWithdrawal } from "../../decision.ts";
 import { modelHints, shownInChat } from "./error-panel.ts";
-import { publishResults, clearResults } from "./conversation-results.ts";
+import { publishResults, clearResults, type Recovery } from "./conversation-results.ts";
 import { reportWindow } from "./report-window.ts";
 import { bindPlan, bindWithdrawal, command } from "./lookup-command.ts";
 import { siteResume } from "./allowance-controls.ts";
@@ -128,7 +128,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const imageGrants = new Map<Site, AbortController>();
   const registrations = new Map<Site, AbortSignal>();
   const registeredGrants = new WeakMap<AbortSignal, Map<Site, AbortSignal>>();
+  type Renewal = {site:Site; grant:AbortSignal; images:AbortSignal; registration?:AbortSignal; plan:number};
+  let confirmation:Renewal|undefined, renewing:Renewal|undefined;
+  let cancelRenewal:AbortController|undefined;
+  let registrationAdvance:Renewal|undefined;
   function releaseImages(site: Site) {
+    if(confirmation?.site===site) confirmation=undefined;
+    if(renewing?.site===site) cancelRenewal?.abort();
     imageGrants.get(site)?.abort();
     imageGrants.delete(site);
     registrations.delete(site);
@@ -162,6 +168,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     draw();
   }
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); },
+    onPhotoRejected: links?.rejectPhoto, canRenewPhoto: links?.canRenewPhoto, renewPhoto: links?.renewPhoto,
     photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: site => links?.disconnect(site, "rejected"),
     review: provider?.review,
     propose: runtime?.propose ?? (async (request, signal) => {
@@ -208,6 +215,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let comparing: Site | undefined;
   let rerun = false;
   const waiting = new Set<Site>();
+  const unwatchPhotos=links?.onPhotoChange?.(()=>queueMicrotask(draw));
   const unwatch = ledger.sites.subscribe(() => queueMicrotask(draw));
 
   function paused() { return viewing || reads.pauseHeld(); }
@@ -225,6 +233,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           (add?removed:permissions).get(site)!==choice) return false;
       if (!(add ? reads.include(site) : reads.exclude(site))) return false;
       scopeRevision++;
+      confirmation=undefined;
+      cancelRenewal?.abort();
       if (add) {
         removed.delete(site);
         permissions.set(site,choice);
@@ -255,6 +265,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   // A pending popup has no lookup grant yet. Cancel it so that even after a
   // later resume it cannot spend another call or add a site in the background.
   function cancelPending() {
+    confirmation=undefined;
+    cancelRenewal?.abort();
     cancelGrouping();
     rerun = false;
     for (const site of permissions.keys()) {
@@ -393,15 +405,21 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   // Capture the public signal before registration starts. A late registration
   // cannot satisfy a replacement grant, even for the same account.
+  // Consent captures these site grants before loading models. If the
+  // photo clock ran out during loading, retain only that same registration.
+  function photoConnection(site:Site) {
+    return !!links?.photoScope(site) || links?.photoState?.(site)==="expired" ||
+      (renewing?.site===site && renewing.grant===desk.access(site)?.signal && !renewing.images.aborted);
+  }
   function photosReady(site: Site, grant: AbortSignal, registration: AbortSignal) {
     if (registration.aborted || grant.aborted || reviewAccess(site)?.signal !== grant ||
-        !links?.photoScope(site) || !imageSelection.has(site)) return false;
+        !photoConnection(site) || !imageSelection.has(site)) return false;
     let original = registeredGrants.get(registration);
     if (!original) {
       original = new Map();
       for (const source of permissions.keys()) {
         const access = reviewAccess(source);
-        if (access && links.photoScope(source)) original.set(source, access.signal);
+        if (access && photoConnection(source)) original.set(source, access.signal);
       }
       registeredGrants.set(registration, original);
     }
@@ -453,6 +471,41 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     return state === "CHECKED" || state === "HOLD" || (state === "WAIT" && preparing);
   }
 
+  function validRenewal(item:Renewal) {
+    const {site,grant,images,registration,plan}=item;
+    return !ended && !running && !renewing && !decidingWithdrawal() && canResume() &&
+      permissions.has(site) && imageSelection.has(site) && scopeRevision===plan &&
+      reviewAccess(site)?.signal===grant && !grant.aborted && imageGrants.get(site)?.signal===images &&
+      !images.aborted && registrations.get(site)===registration && !registration?.aborted &&
+      links?.photoState?.(site)==="expired" && reads.canRenewPhoto(site);
+  }
+  async function renew(item:Renewal) {
+    if (confirmation!==item || !validRenewal(item)) return draw();
+    confirmation=undefined;
+    renewing=item;
+    const control=cancelRenewal=new AbortController();
+    const {site,registration,grant,images}=item;
+    const signal=AbortSignal.any([control.signal,grant,images,...(registration?[registration]:[])]);
+    const pending=reads.renewPhoto(site,signal);
+    draw();
+    const ok=await pending;
+    if(renewing!==item) return;
+    const registeredDuringRenewal=registrationAdvance===item;
+    registrationAdvance=undefined;
+    renewing=undefined;
+    cancelRenewal=undefined;
+    if(ended || signal.aborted || !permissions.has(site) || (registration && registrations.get(site)!==registration) ||
+        scopeRevision!==item.plan || desk.access(site)?.signal!==grant) return draw();
+    if(!ok) {
+      message=names[site]+" photo access could not be renewed. Your other results are still available.";
+      return draw();
+    }
+    message="";
+    if((registration || registeredDuringRenewal) && registrations.get(site) && !paused() && canResume() && !reads.continuation() && !reads.listRestart(site))
+      return advance();
+    draw();
+  }
+
   function draw() {
     if (ended) return;
     consentPending = !canResume();
@@ -476,7 +529,30 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     // Pause discovery without locking separate, user-initiated report actions.
     forms.draw(running);
     area.replaceChildren();
+    const recoveries=new Map<Site,Recovery>();
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
+    if (confirmation && !validRenewal(confirmation)) confirmation=undefined;
+    if (renewing) {
+      const busy=document.createElement("p");busy.className="photo-renewal-busy";
+      busy.textContent="Requesting renewed photo access on "+names[renewing.site]+"…";
+      area.append(busy);
+    }
+    if (confirmation) {
+      const item=confirmation, name=names[item.site];
+      const panel=document.createElement("div");panel.className="photo-renewal-confirm";
+      const text=document.createElement("p");
+      text.textContent="Renew photo access on "+name+" for up to 15 minutes, within your existing site permission? "+
+        (item.registration && !paused() && !reads.listRestart(item.site) ?
+          "Continue remaining approved checks. AI calls may cost extra. " :
+          "Any pending investigation or comparison approval is still required. ")+
+        "Existing limits apply. This does not send a report.";
+      const yes=button("Allow renewed photo access on "+name,()=>void renew(item));
+      yes.className="approve-photo-renewal";
+      const no=button("Not now",()=>{if(confirmation===item) confirmation=undefined;draw();});
+      no.className="cancel-photo-renewal";
+      panel.append(text,yes,no);
+      area.append(panel);
+    }
     if (stats.hardLimit) notes.push("The shared service limit has been reached.");
     if (message) notes.push(message);
     for (const site of ["SOCIAL", "VIDEO"] as const) {
@@ -501,6 +577,29 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     for (const [site, choice] of permissions) {
       const active = desk.publicScope(site);
       const source = purpose(site, choice.scope);
+      const registration=registrations.get(site), images=imageGrants.get(site)?.signal;
+      const grant=desk.access(site)?.signal;
+      const block=stats.photoBlocks.get(site);
+      const state=links?.photoState?.(site);
+      const scan=report.coverage.find(row=>row.site===site);
+      const pending=!!block || !!scan?.moreUnknown || !!scan?.unchecked || !registration;
+      const expired=state==="expired" && imageSelection.has(site) && active && pending;
+      const reason=stats.hardLimit ? "LIMIT" : block==="BUDGET" ? "BUDGET" :
+        losses.has(site) ? "SESSION_LOST" : undefined;
+      const item=expired && grant && images ? {site,grant,images,registration,plan:scopeRevision} : undefined;
+      const renewable=!!item && validRenewal(item);
+      recoveries.set(site,{registration,renewable,
+        ...(reason && {reasons:[reason]}),
+        ...(expired ? {photo:"expired"} : block==="PHOTO_UNAVAILABLE" ? {photo:"unavailable"} : {})});
+      if(item && renewable && !confirmation) {
+        const request=command(button("Renew photo access on "+names[site],()=>{
+          if(validRenewal(item)) confirmation=item;
+          draw();
+        }),site==="SOCIAL"?"renewPhoto:Weave":"renewPhoto:Frame");
+        request.className="renew-photo";
+        area.append(request);
+      }
+      if(expired && !block) notes.push(names[site]+" photo access expired.");
       const line = document.createElement("p");
       line.textContent = source + " ";
       line.dataset.lookupSite = names[site];
@@ -533,6 +632,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
             notes.push(reminder);
           }
           else line.append("Permission expires at " + new Date(login.expires).toLocaleTimeString("en-US") + ". ");
+          const photo=links.photoScope(site);
+          if(photo) line.append("Photo access expires at "+new Date(photo.expiresAt).toLocaleTimeString("en-US")+". ");
           if (needsPhotos.has(site)) line.append("The old image permission ended. Select photos and allow comparison again. ");
         }
         const preparation = forms.preparationChoice(site, settled);
@@ -749,7 +850,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
     const checks = element("#checks");
     checks.setAttribute?.("aria-live", running ? "off" : "polite");
-    publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations);
+    publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
@@ -778,6 +879,13 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   async function advance(item?: NonNullable<ReturnType<Reads["continuation"]>>) {
     if (ended) return;
+    if (renewing) {
+      // A just-finished registration has its own explicit comparison consent.
+      // Coalesce that advance with renewal without reviving a previous grant.
+      if(!item && !renewing.registration && registrations.has(renewing.site)) registrationAdvance=renewing;
+      return;
+    }
+    confirmation=undefined;
     if (decidingWithdrawal() || paused()) return draw();
     if (running) {
       rerun = true;
@@ -1061,6 +1169,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     imageSelection.clear();
     needsPhotos.clear();
     unsubscribe?.();
+    unwatchPhotos?.();
     unwatch();
     links?.reset();
     references.close();

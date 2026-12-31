@@ -218,6 +218,7 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
   let listener!: Parameters<DemoConnections["subscribe"]>[0];
   const approvals: unknown[] = [];
   const grants = new Map<Site, string>();
+  let expired=true, renewed=0;
   const links: DemoConnections = {
     sessions, subscribe(run) { listener = run; return () => true; },
     state: site => sessions.has(site) ? "connected" : "ended",
@@ -234,7 +235,17 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
       grants.set(site, grant);
       signal.addEventListener("abort", () => grants.delete(site), { once: true });
     },
+    photoState:site=>site==="SOCIAL" && expired ? "expired" : "active",
+    canRenewPhoto:site=>site==="SOCIAL" && expired,
+    renewPhoto:async(site,signal)=>{
+      assert.equal(site,"SOCIAL");
+      assert.ok(!signal?.aborted);
+      renewed++;
+      expired=false;
+      return true;
+    },
     photoScope(site) {
+      if(site==="SOCIAL" && expired) return;
       const login = sessions.get(site), grant = grants.get(site);
       if (login && login.expires > now && grant) return { ...login, grant, scope: "cmp_" + "x".repeat(43), expiresAt: login.expires };
     },
@@ -245,6 +256,25 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
     () => assert.fail(), sessions, { links }, undefined, true);
   close = ui.end;
   const old = ui.reviewAccess("SOCIAL")!, other = ui.reviewAccess("VIDEO")!;
+  ui.refreshStatement();
+  const area=roots.get("#site-access")!;
+  area.find("Renew photo access on Weave")!.onclick!();
+  const stale=area.find("Allow renewed photo access on Weave")!;
+  area.find("Not now")!.onclick!();
+  stale.onclick!();
+  assert.equal(renewed,0);
+  area.find("Renew photo access on Weave")!.onclick!();
+  const approve=area.find("Allow renewed photo access on Weave")!;
+  const lateRegistration=new AbortController();
+  approve.onclick!();approve.onclick!();
+  assert.ok(ui.photosReady("SOCIAL",old.signal,lateRegistration.signal));
+  await ui.advance();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(renewed,1);
+  assert.ok(ui.reviewAccess("SOCIAL","photo")?.current());
+  lateRegistration.abort();
+  assert.ok(old.current() && other.current());
+  assert.equal(approvals.length,0);
   const material = new AbortController();
   assert.equal(ui.reviewAccess("SOCIAL", "photo"), undefined);
   assert.ok(ui.photosReady("SOCIAL", old.signal, material.signal));

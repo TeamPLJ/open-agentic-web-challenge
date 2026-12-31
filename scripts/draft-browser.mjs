@@ -27,6 +27,7 @@ let alarmTime;
 const supplement = process.argv.includes("--supplement");
 const caseWithdraw = process.argv.includes("--case-withdraw");
 const caseReport = caseWithdraw || process.argv.includes("--case-report");
+const lostCaseReply = lost && caseReport && !caseWithdraw;
 const delivery = caseReport || references || supplement || closed || lost || process.argv.includes("--report");
 const caseTargets = [
   { origin: weave, postId: "17", formId: "F1" },
@@ -200,6 +201,7 @@ async function forward(route) {
     } else if (pathname.endsWith("/report-number")) assert.deepEqual(payload, {});
     else if (pathname.endsWith("/status") || pathname.endsWith("/restore-status")) {
       assert.deepEqual(Object.keys(payload), ["requestId"]);
+      if (lostCaseReply) assert.equal(origin, frame);
       statusReads.push({ path: pathname, id: payload.requestId });
     }
     else {
@@ -291,7 +293,14 @@ async function forward(route) {
   if (cancellation && !notices && pathname.endsWith("/work/status") &&
       JSON.parse(body.toString()).code === "AWAITING_CLOSE" && [2, 5].includes(statusReads.length))
     body = Buffer.from(JSON.stringify({code: "LOOKUP_FAILED"}));
-  if (lost && pathname.endsWith("/work/report")) return route.fulfill({status: 412, json: {error: "CHANGED"}});
+  if (lost && pathname.endsWith("/work/report")) {
+    if (!lostCaseReply) return route.fulfill({status: 412, json: {error: "CHANGED"}});
+    // Drop only Frame 51's reply, after the site has accepted the report.
+    if (origin === frame && req.postDataJSON().postId === "51") {
+      assert.ok(res.statusCode >= 200 && res.statusCode < 300);
+      return route.abort("failed");
+    }
+  }
   return route.fulfill({ status: res.statusCode, headers: returned, body });
 }
 
@@ -780,6 +789,11 @@ async function runReports(page, click, social, video) {
   async function checkCaseReport() {
     const approve = box => box.getByRole("button", { name: "Approve and send demo report", exact: true });
     const panel = page.locator("#case-report");
+    async function expectReport(box,form) {
+      await approve(box).waitFor();
+      const values=await box.locator(".report-comparison dd").allTextContents();
+      assert.deepEqual(values.slice(1,3),[form,"NCII"]);
+    }
     async function verify(total) {
       await panel.filter({ hasText: `Reports: ${total} sent, ${total} confirmed, 0 rejected, 0 unknown` }).waitFor();
       // Let requests triggered by the redraw reach the route handler.
@@ -787,7 +801,7 @@ async function runReports(page, click, social, video) {
       assert.deepEqual(errors, []);
       assert.doesNotMatch(await panel.innerText(), /Investigation paused/);
       assert.deepEqual(lookups, ["PROFILE/17", "VIDEO/51", "VIDEO/52"]);
-      assert.deepEqual(statusReads, []);
+      assert.deepEqual(statusReads, lostCaseReply ? [{path:"/private/work/status",id:reports[1].requestId}] : []);
       assert.equal(reports.length, total);
       assert.equal(peers.get(weave).inbox.size, 1);
       assert.equal(peers.get(frame).inbox.size, total - 1);
@@ -799,7 +813,7 @@ async function runReports(page, click, social, video) {
       }
     }
 
-    await profile.getByText(/Form F1 · NCII/).waitFor();
+    await expectReport(profile,"F1");
     await click("Allow Frame preparation");
     for (const id of ["51", "52"]) {
       await field("VIDEO/" + id, "medium").selectOption("IMAGE");
@@ -807,7 +821,7 @@ async function runReports(page, click, social, video) {
     }
     await field("VIDEO/51", "timeRange").fill("00:12");
     await check();
-    await first.getByText(/Form Y1 · NCII/).waitFor();
+    await expectReport(first,"Y1");
     assert.equal(await approve(second).count(), 0);
     assert.equal(reports.length, 0);
     if (caseWithdraw) {
@@ -844,13 +858,26 @@ async function runReports(page, click, social, video) {
     await area.locator("[data-request]").filter({ hasText: "PROFILE/17" }).getByText(/Receipt confirmed/).waitFor();
     assert.equal(reports.length, 1);
     await approve(first).click();
+    if (lostCaseReply) {
+      const row = area.locator("[data-request]").filter({ hasText: "VIDEO/51" });
+      await row.getByRole("button",{name:"Allow one status check",exact:true}).waitFor();
+      assert.doesNotMatch(await row.innerText(),/Receipt confirmed/);
+      assert.equal(reports.length, 2);
+      assert.deepEqual(statusReads, []);
+      const original = reports[1].requestId;
+      assert.equal(peers.get(frame).inbox.original("U1", original).current.code, "PENDING");
+      assert.ok((await row.innerText()).includes(original));
+      await row.getByRole("button", {name:"Allow one status check",exact:true}).click();
+      await row.getByText(/Receipt confirmed/).waitFor();
+      assert.deepEqual(statusReads, [{path:"/private/work/status",id:original}]);
+    }
     await verify(2);
     assert.equal(await approve(second).count(), 0);
     assert.equal(await area.locator("form [name]").count(), 1);
     assert.equal(await field("VIDEO/52", "timeRange").inputValue(), "");
     await field("VIDEO/52", "timeRange").fill("00:35");
     await check();
-    await second.getByText(/Form Y1 · NCII/).waitFor();
+    await expectReport(second,"Y1");
     await verify(2);
     await approve(second).click();
     await verify(3);
@@ -866,7 +893,9 @@ async function runReports(page, click, social, video) {
     await verify(3);
     await startCase(page);
     assert.equal(await panel.innerText(), "");
-    console.log("PASS C6 in one tab: 3 public lookups, 0 status reads, 2 then 3 confirmed reports, no resends.");
+    console.log(lostCaseReply
+      ? "PASS C6: lost Frame 51 reply recovered by one original-number check, 3 confirmed reports across both sites, no resends."
+      : "PASS C6 in one tab: 3 public lookups, 0 status reads, 2 then 3 confirmed reports, no resends.");
   }
 
   async function checkDrafts() {

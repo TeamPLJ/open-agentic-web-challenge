@@ -92,6 +92,7 @@ export function lookupControls(area: HTMLElement, reads: Reads, report: Report, 
       if (canResume() && reads.restartList(item, { lookup: true, scope: "LIST", explore: true })) advance();
       else draw();
     });
+    command(restart,site==="SOCIAL" ? "restartList:Weave" : "restartList:Frame");
     restart.className = "restart-list";
   }
 }
