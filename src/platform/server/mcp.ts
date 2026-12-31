@@ -23,7 +23,10 @@ export function publicMcp(options: McpOptions & { definitionUrl: URL }): Extensi
     }
     res.setHeader('Access-Control-Allow-Origin', '*')
     if (path === '/agent-manifest.json') {
-      json(res, 200, { networks: [{ name: options.site, front_man: definition.tools[0].name, hocon: network }] })
+      json(res, 200, {
+        networks: [{ name: options.site, front_man: definition.tools[0].name, hocon: network }],
+        ...(ctx.origin.startsWith('https://') && { allowed_peers: [ctx.origin] }),
+      })
     } else {
       const data = structuredClone(definition)
       data.tools[0].tools[0].url = ctx.origin + '/mcp'
