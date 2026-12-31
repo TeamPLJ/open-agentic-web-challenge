@@ -144,7 +144,13 @@
           <label for="provider-choice">Provider</label>
           <select id="provider-choice"><option value="" selected disabled>Choose a provider</option><option value="custom">Custom provider</option></select>
           <div id="setup-fields" hidden>
-          <div id="custom-address">
+          <label id="otari-area" hidden>Otari region
+            <select id="otari-region" autocomplete="off">
+              <option value="default">Default (api.otari.ai)</option>
+              <option value="eu">EU (eu.api.otari.ai)</option>
+            </select>
+          </label>
+          <div id="custom-address" hidden>
             <p>Use an external HTTPS base URL with a domain name. IP addresses, local domains, credentials, query strings, fragments, percent escapes and /mcp or /chat/completions paths are unsupported. Use a listed option for local servers. Model IDs cannot contain spaces.</p>
             <label for="model-provider">Model base URL</label>
             <input id="model-provider" type="url" placeholder="https://…/v1" aria-describedby="provider-note" autocomplete="off" spellcheck="false" required>
@@ -200,7 +206,7 @@
         </fieldset>
       </form>
       <details class="help"><summary>Model and key help</summary>
-      <p id="model-notice">To start, choose a provider or enter its OpenAI-compatible HTTPS base URL and model name.
+      <p id="model-notice">Choose a provider and check its model and destination. Otari supports connection tests only.
         Direct browser access (CORS) is required. Check the provider’s documentation before using a key.
         Some providers (for example, Anthropic) need direct browser access to be allowed, and your organization's settings may block it.
         The model route also uses real tools and the network.</p>

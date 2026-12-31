@@ -1,5 +1,5 @@
-import { isLocal, probeOnly, supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
-import { sites } from "../../site-config.ts";
+import { bases, isLocal, probeOnly, supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
+import { localModels, sites } from "../../site-config.ts";
 import { completionsUrl, type ModelFailure, type ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 import { connectRouter } from "./connect-router.ts";
 import { createChatSession } from "./session.ts";
@@ -14,9 +14,13 @@ type Choice = Readonly<{
 }>;
 
 const reserved = new Set<string>(Object.values(sites).map(site => site.host));
+// The release assembler checks that site-config exports an empty localModels.
+export const developmentProviders = localModels.length > 0;
+const publicBases = new Set<string>([bases.openai, bases.anthropic, bases.google, bases.otari, bases.eu]);
 
 /** A base URL only. Never accept a desk, peer, MCP path, or query carrying credentials. */
 export function deskDestination(provider: string, allowProbe = false): string | undefined {
+  if (!developmentProviders && !publicBases.has(provider)) return;
   if (isLocal(provider)) return completionsUrl(provider);
   if (!/^https:\/\/[^/]/i.test(provider) || /[?#%\p{C}]/u.test(provider)) return;
   try {

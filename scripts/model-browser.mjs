@@ -7,6 +7,7 @@ import { serveDesk } from "./desk.ts";
 import { text, deskPolicy } from "./deploy-files.mjs";
 import { candidates, verifiedPresets } from "../src/desk/chat/provider-checks.ts";
 import { localModels } from "../src/site-config.ts";
+import { bases } from "../src/runtime/router/model-profiles.ts";
 const html = text("dist/desk/index.html");
 const policy = deskPolicy(html, true);
 assert.ok(!deskPolicy(html)["Content-Security-Policy"].includes("127.0.0.1"));
@@ -70,7 +71,8 @@ try {
     await page.goto(base);
     await page.waitForSelector("main:not([inert])");
     if (!await page.isVisible("#provider-choice")) await page.click("#setup > summary");
-    assert.equal(await page.locator("#provider-choice option").count(),new Set(candidates.map(item => item.provider)).size + 2);
+    assert.equal(await page.locator("#provider-choice option").count(),new Set(candidates.map(item => item.provider)).size + 1);
+    assert.equal(await page.locator('#provider-choice option[value="' + bases.eu + '"]').count(),0);
     assert.equal(await page.inputValue("#provider-choice"),"");
   };
   await ready();
@@ -98,7 +100,13 @@ try {
     const local = localModels.includes(item.provider);
     const router = item.name === "OpenRouter";
     assert.equal(await page.isVisible("#model-key"),true);
-    await page.selectOption("#provider-choice",{value:item.provider});
+    await page.selectOption("#provider-choice",{value:item.provider === bases.eu ? bases.otari : item.provider});
+    if (item.provider === bases.eu) {
+      await page.fill("#model-key","default-only");
+      await page.check("#provider-consent");
+      await page.selectOption("#otari-region","eu");
+      assert.equal(await page.isChecked("#provider-consent"),false);
+    }
     if (item.model && await page.inputValue("#model-name") !== item.model) {
       await page.click("#edit-model");
       await page.fill("#model-name",item.model);

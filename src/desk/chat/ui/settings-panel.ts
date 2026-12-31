@@ -1,5 +1,5 @@
-import { isLocal, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
-import { deskDestination } from "../byok.ts";
+import { bases, isLocal, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
+import { deskDestination, developmentProviders } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
 import { modelHints } from "./error-panel.ts";
 import { providerPolicy, policyDate, dataScope, candidates, verifiedPresets, type ProviderPreset } from "../provider-checks.ts";
@@ -9,6 +9,8 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
   return (session, redraw) => {
     const form = element<HTMLFormElement>("#key-form");
     const choice = element<HTMLSelectElement>("#provider-choice");
+    const region = element<HTMLSelectElement>("#otari-region");
+    const selectedBase = () => choice.value === bases.otari && region.value === "eu" ? bases.eu : choice.value;
     const provider = element<HTMLInputElement>("#model-provider");
     const name = element<HTMLInputElement>("#model-name");
     const recipient = element<HTMLInputElement>("#model-recipient");
@@ -48,12 +50,14 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     const firstByURL = new Map<string, ProviderPreset>();
     const labels = new Map<string, string>();
     for (const preset of presets) {
+      if (!developmentProviders && !deskDestination(preset.provider, true)) continue;
       if (firstByURL.has(preset.provider)) continue;
       firstByURL.set(preset.provider, preset);
       const label = preset.provider === "https://api.openai.com/v1" ? "OpenAI" :
         preset.name.startsWith("Mozilla Otari") ? preset.name + " · Test only" : preset.name;
       labels.set(preset.provider, label.split(" · ")[0]);
-      choice.add(new Option(label, preset.provider), choice.length - 1);
+      if (preset.provider !== bases.eu)
+        choice.add(new Option(label, preset.provider), developmentProviders ? choice.length - 1 : choice.length);
     }
 
     const connected = () => !!session.view().model?.ready && !session.pendingChange();
@@ -70,7 +74,8 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     let editing = false;
     let beforeEdit = "";
     function presentModel(preset?: ProviderPreset, open = false) {
-      const custom = choice.value === "custom";
+      const custom = developmentProviders && choice.value === "custom";
+      element("#otari-area").hidden = choice.value !== bases.otari;
       element("#setup-fields").hidden = element("#setup-confirm").hidden = !choice.value;
       editing = open && !!preset?.model;
       element("#custom-address").hidden = !custom;
@@ -81,12 +86,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       offerDefault();
     }
     function offerDefault() {
-      const preset = firstByURL.get(choice.value);
+      const preset = firstByURL.get(selectedBase());
       restore.hidden = !editing || !preset?.model || name.value.trim() === preset.model;
     }
     edit.onclick = () => {
       beforeEdit = name.value;
-      presentModel(firstByURL.get(choice.value), true);
+      presentModel(firstByURL.get(selectedBase()), true);
       name.focus();
       name.select();
     };
@@ -94,13 +99,13 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       if (!editing) return;
       const changed = name.value !== beforeEdit;
       name.value = beforeEdit;
-      presentModel(firstByURL.get(choice.value));
+      presentModel(firstByURL.get(selectedBase()));
       // A live connection was never touched, so there is nothing to review.
       if (changed) review();
       edit.focus();
     };
     restore.onclick = () => {
-      const preset = firstByURL.get(choice.value);
+      const preset = firstByURL.get(selectedBase());
       if (!editing || !preset?.model) return;
       name.value = preset.model;
       offerDefault();
@@ -134,7 +139,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     let firstChoice = true;
     let direct: (() => boolean) | undefined;
     let switched = false;
-    const scope = () => JSON.stringify([choice.value, origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
+    const scope = () => JSON.stringify([choice.value, selectedBase(), origin, provider.value.trim(), name.value.trim(), recipient.value.trim(), googleUse.value]);
     function clearConsent() {
       direct = undefined;
       agreed = sameKey = undefined;
@@ -196,12 +201,13 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       comparing=false;
       key.value="";
       choice.value=saved.selection;
+      region.value=saved.provider === bases.eu ? "eu" : "default";
       provider.value=originalAddress=saved.provider;
       name.value=saved.model;
       recipient.value=saved.recipient??"";
       googleUse.value=saved.qualification;
       origin=saved.origin==="PRESET" || saved.origin==="TYPED" ? saved.origin : undefined;
-      presentModel(firstByURL.get(choice.value));
+      presentModel(firstByURL.get(selectedBase()));
       preview=saved;
       layout();
       clearConsent();
@@ -312,8 +318,8 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       redraw();
     }
 
-    choice.addEventListener("change", () => {
-      const preset = firstByURL.get(choice.value);
+    function changeRoute() {
+      const preset = firstByURL.get(selectedBase());
       // Only the first choice can claim an unassigned key. Switching providers,
       // including from a blank custom address, always discards the old value.
       if (!firstChoice || linked || !preset || !verifiedPresets.includes(preset)) key.value = "";
@@ -325,7 +331,12 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       origin = preset ? "PRESET" : undefined;
       presentModel(preset);
       review();
+    }
+    choice.addEventListener("change", () => {
+      region.value = "default";
+      changeRoute();
     });
+    region.addEventListener("change", changeRoute);
     provider.addEventListener("input", event => {
       firstChoice = false;
       choice.value = "custom";
@@ -388,6 +399,11 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
     async function save(event: Event, explicit: boolean) {
       event.preventDefault();
       if (button.disabled || !choice.value || (linked && !comparing)) return;
+      if (choice.value !== "custom" && selectedBase() !== provider.value) {
+        changeRoute();
+        showConsentError("Destination changed. Check the region and enter a fresh key.");
+        return;
+      }
       const local = isLocal(provider.value.trim());
       if (key.value.trim() && !/^[!-~]+$/.test(key.value.trim())) {
         keyError("Remove spaces inside the key or paste it again. Nothing was saved.");

@@ -20,7 +20,8 @@ npm run desk                 # http://127.0.0.1:4320 (다른 포트: node script
 ## 모델 설정과 시험
 
 - `provider-checks.ts`의 `candidates`는 편집 가능한 예시예요. 브라우저 실호출과 답변을 확인한 목록은 `verifiedPresets`로 따로 관리해요. 현재 확인된 조합은 OpenAI GPT-6 Luna예요.
-- 공개 빌드에서는 Luna, GPT-5.4 mini, Gemini, Claude, Mozilla Otari, Otari EU, OpenRouter 예시와 OpenAI 호환 HTTPS 주소 직접 입력을 지원해요. 외부 제공자에는 개인 키가 필요해요. OpenRouter에서는 실제 수신사 한 곳과 고정 모델을 지정하며 대체 경로를 끄고, Anthropic의 직접 브라우저 접근 헤더는 지정된 API 주소에만 보내요.
+- 공개 빌드에서는 OpenAI, Google Gemini, Anthropic Claude, Mozilla Otari 중 하나를 선택해요. OpenAI 모델 ID는 편집할 수 있어요. Otari는 한 항목에서 기본 또는 EU 지역을 선택하며 지역을 바꾸면 입력한 키와 동의가 지워져요. 외부 제공자에는 개인 키가 필요해요. Anthropic의 직접 브라우저 접근 헤더는 지정된 API 주소에만 보내요.
+- OpenRouter와 호환 주소 직접 입력은 개발 환경에서만 지원해요. OpenRouter에서는 실제 수신사 한 곳과 고정 모델을 지정하고 대체 경로를 꺼요.
 - 단독·로컬 개발 빌드에서는 Ollama와 LM Studio 예시도 보여요. `localhost` 또는 `127.0.0.1`의 HTTP 포트 11434·1234와 경로 `/v1`만 로컬 모델로 허용해요. 설치된 모델 ID를 입력하고 서버가 요구할 때만 토큰을 넣으세요. 브라우저에서 서버에 연결하려면 해당 Desk 출처를 CORS에서 허용해야 해요. 서버의 로그 보관과 외부 전달 설정도 확인하세요.
 - 설정 저장은 요청을 보내지 않아요. **Test connection**은 저장한 경로에 `Reply with OK.` 한 문장만 보내요. 대화나 사건 정보는 포함하지 않아요. Otari 두 곳에는 이 시험만 허용해요. **Cancel test**로 중단할 수 있고 30초가 지나도 중단돼요. 이미 전송한 요청에는 요금이 부과될 수 있어요. 연결 성공만으로 도구나 조사 동작을 검증할 수는 없어요.
 - 대화는 한 번의 전송에서 도구와 위임을 포함해 60초까지 기다려요. 중간에 끊긴 답변, 거절, 잘못된 종료 사유는 사용하지 않아요. 401·403이면 키를 버리고, 429이면 키를 유지하고 읽을 수 있는 `Retry-After`까지 기다려요.
