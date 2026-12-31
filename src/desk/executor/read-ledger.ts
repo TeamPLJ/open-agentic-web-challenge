@@ -22,8 +22,8 @@ export type Extension = { limit: Extendable; amount: number; used: number; cap: 
 // Shared by the desk and connected build. Setup, space checks and image
 // transfers spend the same allowance. Extensions require a fresh decision.
 export function localLimits(): Limits {
-  return { limits: { depth: 4, agent: 32, remote: 1000, parallel: 2, seconds: 180 },
-    maximum: { agent: 40, remote: 1500, seconds: 300 }, add: { agent: 2, remote: 100, seconds: 60 },
+  return { limits: { depth: 4, agent: 32, remote: 1000, parallel: 2, seconds: 300 },
+    maximum: { agent: 40, remote: 1500, seconds: 600 }, add: { agent: 2, remote: 100, seconds: 150 },
     restored: false, chain: ["Planner"] };
 }
 

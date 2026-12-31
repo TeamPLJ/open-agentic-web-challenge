@@ -127,23 +127,36 @@ test("a moderation event while loading bytes discards the buffer and never refun
   assert.equal((await image(ticket)).status, 403);
 });
 
+test("a late photo can still be fetched once inside both extended lifetimes", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { issue, image, auth, scope } = setup();
+  now += 301_000;
+  const ticket = await issue();
+  now += 21_000;
+  assert.equal((await image(ticket)).status, 200);
+  assert.equal((await image(ticket)).status, 403);
+  now += 578_000;
+  assert.equal((await auth.request("ticket", scope, request)).status, 403);
+});
+
 test("expired tickets stay invalid and a fresh version check is required", async t => {
   const { issue, image } = setup();
   const first = await issue();
-  const after = Date.now() + 20_001;
+  const after = Date.now() + 60_001;
   t.mock.method(Date, "now", () => after);
   assert.equal((await image(first)).status, 403);
   assert.equal((await image(await issue())).status, 200);
 });
 
-test("a space supports 300 issue and image pairs per hour, including across renewals", async t => {
+test("a space supports 600 issue and image pairs per hour, including across renewals", async t => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const { auth, issue, image, scope } = setup();
-  for (let i = 0; i < 300; i++) assert.equal((await image(await issue())).status, 200);
+  for (let i = 0; i < 600; i++) assert.equal((await image(await issue())).status, 200);
   assert.equal((await auth.request("ticket", scope, request)).status, 429);
   const snapshot = auth.snapshot();
-  assert.equal(snapshot.filter(row => row.step === "attempt").length, 600);
+  assert.equal(snapshot.filter(row => row.step === "attempt").length, 1200);
   auth.restore(snapshot);
   now += 3_599_999;
   const renewed = auth.authorize(visitor())!;
@@ -152,33 +165,33 @@ test("a space supports 300 issue and image pairs per hour, including across rene
   assert.equal((await auth.request("ticket", renewed.scope, request)).status, 200);
 });
 
-test("issuance stops at 300 even when no tickets have been redeemed", async () => {
+test("issuance stops at 600 even when no tickets have been redeemed", async () => {
   const { auth, issue, scope } = setup();
-  for (let i = 0; i < 300; i++) await issue();
+  for (let i = 0; i < 600; i++) await issue();
   assert.equal((await auth.request("ticket", scope, request)).status, 429);
 });
 
-test("standard images respect the 32 MiB rolling transfer limit across restarts", async () => {
+for (const quality of ["SMALL", "DETAIL"] as const) test(quality + " rolling byte limit across restarts", async () => {
   for (const extra of [0, 1]) {
     const { auth, issue, image } = setup();
-    const first = await image(await issue());
+    const first = await image(await issue(quality));
     assert.ok("bytes" in first && first.bytes);
     const size = first.bytes.byteLength;
-    auth.restore([{ at: Date.now(), step: "send", quality: "SMALL", length: 32 * 1024 * 1024 - size + extra }]);
+    auth.restore([{ at: Date.now(), step: "send", quality, length: (quality === "SMALL" ? 64 : 8) * 1024 * 1024 - size + extra }]);
     const { scope } = auth.authorize(visitor())!;
-    const issued = await auth.request("ticket", scope, request);
+    const issued = await auth.request("ticket", scope, { ...request, quality });
     assert.ok("value" in issued && issued.value);
     const response = await auth.request("image", scope, { ticket: issued.value.ticket });
-    assert.equal(response.status, extra ? 429 : 200);
+    assert.equal(response.status, extra ? (quality === "SMALL" ? 429 : 422) : 200);
   }
 });
 
 test("per-space detail limits survive renewal and do not spend the standard image allowance", async () => {
   const { auth, issue, image } = setup();
-  const issued = await Promise.all(Array.from({ length: 24 }, () => issue("DETAIL")));
+  const issued = await Promise.all(Array.from({ length: 48 }, () => issue("DETAIL")));
   const replies = await Promise.all(issued.map(image));
-  assert.equal(replies.filter(r => r.status === 200).length, 20);
-  assert.equal(replies.filter(r => r.status === 422).length, 4);
+  assert.equal(replies.filter(r => r.status === 200).length, 40);
+  assert.equal(replies.filter(r => r.status === 422).length, 8);
   const { scope } = auth.authorize(visitor())!;
   assert.equal((await auth.request("ticket", scope, { ...request, quality: "DETAIL" })).status, 422);
   assert.equal((await image(await issue())).status, 200);

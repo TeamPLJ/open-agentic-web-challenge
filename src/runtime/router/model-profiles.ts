@@ -14,8 +14,16 @@ export function profile(destination: string) {
   return Object.entries(bases).find(([, base]) => destination === base + "/chat/completions")?.[0];
 }
 
-export const probeOnly = (destination: string) => destination === bases.otari + "/chat/completions" ||
+export const isOtari = (destination: string) => destination === bases.otari + "/chat/completions" ||
   destination === bases.eu + "/chat/completions";
+
+export type OtariMode = "fixed" | "auto";
+export function otariMode(model: string): OtariMode | undefined {
+  if (/^[a-z0-9][\w.-]*:\w[\w.@+-]*(?:[/:]\w[\w.@+-]*)*$/.test(model)) return "fixed";
+  if (/^\w[\w.-]*(?:\/\w[\w.@+-]*)+$/.test(model)) return "auto";
+}
+
+export const probeOnly = (destination: string, model = "") => isOtari(destination) && !otariMode(model);
 
 // Only exact API endpoints receive provider-specific options. In particular,
 // an unrecognized path on a known relay must not skip recipient checks.

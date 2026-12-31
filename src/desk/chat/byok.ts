@@ -1,4 +1,4 @@
-import { bases, isLocal, probeOnly, supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
+import { bases, isLocal, isOtari, otariMode, type OtariMode, probeOnly, supportedEndpoint, validRecipient } from "../../runtime/router/model-profiles.ts";
 import { localModels, sites } from "../../site-config.ts";
 import { completionsUrl, type ModelFailure, type ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 import { connectRouter } from "./connect-router.ts";
@@ -10,6 +10,7 @@ type Choice = Readonly<{
   model: string;
   destination: string;
   recipient?: string;
+  mode?: OtariMode;
   origin: ProviderAddress["origin"];
 }>;
 
@@ -25,7 +26,7 @@ export function deskDestination(provider: string, allowProbe = false): string | 
   if (!/^https:\/\/[^/]/i.test(provider) || /[?#%\p{C}]/u.test(provider)) return;
   try {
     const destination = completionsUrl(provider);
-    if (!destination || (!supportedEndpoint(destination) && !(allowProbe && probeOnly(destination)))) return;
+    if (!destination || (!supportedEndpoint(destination) && !(allowProbe && isOtari(destination)))) return;
     const url = new URL(destination);
     const host = url.hostname.replace(/\.+$/, "");
     if (!host || reserved.has(host) || host === globalThis.location?.hostname ||
@@ -57,20 +58,21 @@ export function createByokChat(runAgent: RunAgent) {
     preview = pending = approved = address = failure = undefined;
   }
 
-  function review(provider: string, model: string, origin: Choice["origin"], entered = "", recipient?: string): Choice | undefined {
+  function review(provider: string, model: string, origin: Choice["origin"], entered = "", recipient?: string, mode?: OtariMode): Choice | undefined {
     invalidate();
     // Start a committed transition only after the visitor acts on a valid preview.
     chat.retire();
-    preview=inspect(provider,model,origin,entered,recipient);
+    preview=inspect(provider,model,origin,entered,recipient,mode);
     return preview;
   }
 
-  function inspect(provider:string,model:string,origin:Choice["origin"],entered="",recipient?:string):Choice|undefined {
+  function inspect(provider:string,model:string,origin:Choice["origin"],entered="",recipient?:string, mode?: OtariMode):Choice|undefined {
     const destination = deskDestination(provider, true);
     if (!destination || !model || !validRecipient(destination, model, recipient) || /[\s\p{C}]/u.test(model)) return;
+    if (mode !== (isOtari(destination) ? otariMode(model) : undefined)) return;
     const token = entered.trim();
     if (token && [provider, destination, model, recipient ?? ""].some(value => value.includes(token))) return;
-    return Object.freeze({ provider, model, origin, destination, ...(recipient && { recipient }) });
+    return Object.freeze({ provider, model, origin, destination, ...(mode && { mode }), ...(recipient && { recipient }) });
   }
 
   async function save(choice: Choice | undefined, entered: string) {
@@ -95,7 +97,8 @@ export function createByokChat(runAgent: RunAgent) {
     if (!view.model?.ready || (isLocal(choice.provider) ? view.model.route !== "LOCAL" :
         view.model.route !== "BYOK" || !view.keyHeld)) return false;
     approved = choice;
-    address = { origin: choice.origin, recipient: choice.recipient, confirm: target => approved === choice && target === choice.destination };
+    address = { ...(choice.mode && { otari: Object.freeze({ destination: choice.destination, model: choice.model, mode: choice.mode }) }),
+      origin: choice.origin, recipient: choice.recipient, confirm: target => approved === choice && target === choice.destination };
     pending = undefined;
     return true;
   }
@@ -133,14 +136,14 @@ export function createByokChat(runAgent: RunAgent) {
       const view = chat.view();
       if (!approved && view.model?.ready) view.model = { route: "none", ready: false };
       if (approved) {
-        view.caseAllowed = !probeOnly(approved.destination);
+        view.caseAllowed = !probeOnly(approved.destination, approved.model);
         view.recipient = [approved.destination, approved.model, approved.recipient].filter(Boolean).join(" · ");
       }
       if (failure) view.modelFailure = failure;
       return view;
     },
     async askForLookup(messages, signal) {
-      if (!approved || probeOnly(approved.destination)) return { state: "SETUP", calls: 0 };
+      if (!approved || probeOnly(approved.destination, approved.model)) return { state: "SETUP", calls: 0 };
       if (waiting()) return { state: "STOP", calls: 0 };
       const current = approved;
       failure = undefined;
@@ -151,7 +154,7 @@ export function createByokChat(runAgent: RunAgent) {
     async send(message, suggest, procedure, accepted) {
       if (waiting()) return false;
       const { model, keyHeld } = chat.view();
-      if (!approved || probeOnly(approved.destination) || !model?.ready ||
+      if (!approved || probeOnly(approved.destination, approved.model) || !model?.ready ||
           (model.route !== "LOCAL" && (model.route !== "BYOK" || !keyHeld))) {
         chat.showState({ state: "SETUP" });
         return false;

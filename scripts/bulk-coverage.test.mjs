@@ -155,14 +155,14 @@ test("both sites cover every festival ID and classic control once across two pau
   }
 });
 
-test("the default active deadline blocks the next read until a fresh extension and stops at five minutes", async t => {
+test("the default active deadline blocks the next read until a fresh extension and stops at ten minutes", async t => {
   let clock = 0;
   t.mock.method(performance, "now", () => clock);
   const ledger = createReadLedger(localLimits());
   const signal = new AbortController().signal;
   let sends = 0;
   const read = () => ledger.remote("list", "SOCIAL", "SocialAgent", () => sends++);
-  for (const cap of [180, 240, 300]) {
+  for (const cap of [300, 450, 600]) {
     await ledger.run(signal, async () => {
       clock += ledger.remainingMs() - 1;
       assert.equal(ledger.remainingMs(), 1);
@@ -176,8 +176,8 @@ test("the default active deadline blocks the next read until a fresh extension a
     clock += 30_000; // Operator thinking time is outside the active slot.
     assert.equal(ledger.report().used.seconds, cap);
     await assert.rejects(ledger.run(signal, async () => read()), e => e.reason?.limit === "seconds");
-    if (cap < 300) {
-      assert.equal(offer.amount, 60);
+    if (cap < 600) {
+      assert.equal(offer.amount, 150);
       assert.equal(ledger.extend(offer), true);
       assert.equal(ledger.extend(offer), false);
     } else assert.equal(offer, undefined);

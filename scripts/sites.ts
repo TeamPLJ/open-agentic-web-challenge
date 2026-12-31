@@ -55,7 +55,7 @@ export function publicFiles(site: Site, sites: Sites) {
     manifest = { networks: source.networks, allowed_peers: peers.map(p => p.origin) };
   } else {
     definition.tools[0].tools[0].url = sites[site].origin + "/mcp";
-    manifest = { networks };
+    manifest = { networks, allowed_peers: [sites[site].origin] };
   }
   const list = checkPublicList({ networks: manifest.networks, https: true, cors: true });
   const checked = checkPublicNetworks(list, { [hocon]: definition }, undefined);

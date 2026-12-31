@@ -28,7 +28,8 @@ for (const preset of candidates) test(preset.name + " uses exactly its saved rou
   const { provider } = preset;
   const local = localModels.includes(provider);
   const recipient = provider === bases.router ? "openai" : undefined;
-  const choice = chat.review(provider, preset.model || "installed", "PRESET", "", recipient);
+  const otari = provider === bases.otari || provider === bases.eu;
+  const choice = chat.review(provider, preset.model || "installed", "PRESET", "", recipient, otari ? "fixed" : undefined);
   assert.ok(choice);
   await chat.save(choice, local ? "" : token);
   assert.equal(chat.session.view().model?.route, local ? "LOCAL" : "BYOK");
@@ -44,10 +45,10 @@ for (const preset of candidates) test(preset.name + " uses exactly its saved rou
   assert.deepEqual(body.provider, recipient ? { only: [recipient], allow_fallbacks: false } : undefined);
   assert.equal(body.reasoning_effort, undefined);
   assert.deepEqual(chat.session.view().replies, []);
-  const restricted = provider === bases.otari || provider === bases.eu;
+
   const outcome = await chat.session.askForLookup([{role:"user",content:"fictional"}],new AbortController().signal);
-  assert.equal("state" in outcome, restricted);
-  assert.equal(seen.length, restricted ? 1 : 2);
+  assert.equal("state" in outcome, false);
+  assert.equal(seen.length, 2);
   chat.session.clear();
   assert.equal(await chat.testConnection(new AbortController().signal), false);
   assert.equal(chat.session.view().keyHeld, false);
@@ -107,7 +108,7 @@ test("local edit cancels a pending probe and fresh consent never reuses a remote
   assert.equal(seen[1].headers.get("authorization"),"Bearer local-only-token");
   assert.ok(!JSON.stringify(seen[1].body).includes("fresh"));
 });
-test("Otari has only the fixed test, even if an ordinary message resembles a probe", async t => {
+test("Unrecognized Otari routing has only the fixed test, even if an ordinary message resembles a probe", async t => {
   const seen = capture(t);
   for (const provider of [bases.otari, bases.eu]) {
     const chat = createByokChat(runAgent);
@@ -119,6 +120,11 @@ test("Otari has only the fixed test, even if an ordinary message resembles a pro
         { state: "SETUP", calls: 0 });
     }
     const route = { route: "BYOK", provider, model: "model", ready: true } as const;
+    assert.equal(await chat.testConnection(new AbortController().signal),true);
+    assert.deepEqual(seen.pop()?.body.messages,[{role:"user",content:"Reply with OK."}]);
+    assert.equal(seen.length,0);
+    assert.deepEqual(await callByokModel(route, [{role:"user",content:"Reply with OK."}], () => token,
+      fetch, {origin:"TYPED"}), {state:"STOP",calls:0});
     for (const messages of [[{ role: "user", content: "extra data" }],
       [{ role: "system", content: "extra data" }, { role: "user", content: "Reply with OK." }]]) {
       assert.deepEqual(await callByokModel(route, messages, () => token, fetch, { origin: "TYPED" }),
@@ -161,4 +167,38 @@ for (const status of [401, 403, 429]) test("connection test respects " + status 
   assert.equal(await probe(), false);
   assert.equal(await chat.session.send("draft"), false);
   assert.equal(request.mock.callCount(), 1);
+});
+
+test("Otari binds the consent to region, routing and edited model without retry", async t => {
+  const fixed = "bedrock:qwen.qwen3-32b-v1:0";
+  const auto = "alibaba/qwen3-32b";
+  const calls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (url:string, init:RequestInit) => {
+    assert.equal(init.redirect, "error");
+    calls.push(url + " " + JSON.parse(String(init.body)).model);
+    return new Response(null, {status:503});
+  });
+  const chat = createByokChat(runAgent);
+  const signal = new AbortController().signal;
+  const messages = [{role:"user",content:"fictional"}];
+  for (const provider of [bases.otari, bases.eu]) {
+    const destination = provider + "/chat/completions";
+    assert.equal(chat.review(provider, auto, "PRESET"), undefined);
+    assert.equal(chat.review(provider, auto, "PRESET", "", undefined, "fixed"), undefined);
+    for (const [mode,model] of [["fixed",fixed],["auto",auto]] as const) {
+      const before = calls.length;
+      const consent = {mode,model,destination};
+      for (const otari of [undefined, {...consent, model:"other"}, {...consent,destination:destination+"/other"},
+        {...consent,mode:mode==="auto"?"fixed" as const:"auto" as const}]) {
+        await callByokModel({route:"BYOK",provider,model,ready:true},messages,()=>token,fetch,
+          {origin:"TYPED",confirm:()=>true,otari});
+      }
+      assert.equal(calls.length,before);
+      await chat.save(chat.review(provider,model,"PRESET","",undefined,mode),token);
+      assert.equal(chat.session.view().caseAllowed,true);
+      await chat.session.askForLookup(messages,signal);
+      assert.deepEqual(calls.slice(before),[destination+" "+model]);
+      chat.session.clear();
+    }
+  }
 });

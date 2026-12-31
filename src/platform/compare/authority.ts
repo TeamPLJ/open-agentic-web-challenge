@@ -1,3 +1,4 @@
+import { photoLifetime } from "./contracts.ts";
 import { randomBytes } from "node:crypto";
 import { exact, type Site } from "../common.ts";
 import type { Library, Session } from "../fixtures/catalog.ts";
@@ -12,10 +13,10 @@ type Usage = { at: number; step: "attempt" | "issue" | "send"; quality?: Quality
 const hour = 3_600_000;
 const max = {
   // Issuing a ticket and redeeming it each consume one attempt.
-  attempts: 600, issued: 300, sent: 300, bytes: 32 * 1024 * 1024,
+  attempts: 1200, issued: 600, sent: 600, bytes: 64 * 1024 * 1024,
   // Small faces may need a second image. Keep a bounded subset of the
-  // 300 pairs and 32 MiB for those separately ticketed checks.
-  detailIssued: 24, detailSent: 20, detailBytes: 4 * 1024 * 1024,
+  // 600 pairs and 64 MiB for those separately ticketed checks.
+  detailIssued: 48, detailSent: 40, detailBytes: 8 * 1024 * 1024,
 };
 const error = (status: number) => ({ status } as const);
 
@@ -40,7 +41,7 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     if (scopes.size >= 128) return;
     const scope = customScope ?? ("cmp_" + randomBytes(32).toString("base64url"));
     if (!scopePattern.test(scope) || scopes.has(digest(scope))) return;
-    const expiresAt = now + 300_000;
+    const expiresAt = now + photoLifetime;
     scopes.set(digest(scope), { session, epoch: session.epoch, expires: expiresAt });
     return { scope, expiresAt };
   }
