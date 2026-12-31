@@ -4,8 +4,21 @@ import { postTitle } from "./case-progress.ts";
 import { element } from "./panel.ts";
 
 type Report = ReturnType<Desk["finish"]>;
-type Counts = {checked:number; possible:number; held:number; representativeOnly:boolean; reasons?:string[]};
-const names = { SOCIAL:"Weave", VIDEO:"Frame" };
+type Counts = NonNullable<import("../conversation-plan.ts").StepContext["result"]>;
+export type Recovery = {
+  photo?: "expired" | "unavailable";
+  reasons?: string[];
+  registration?: AbortSignal;
+  renewable?: boolean;
+};
+let revision = 0;
+const generations = new WeakMap<AbortSignal, number>();
+function generation(signal?:AbortSignal) {
+  if (!signal || signal.aborted) return 0;
+  if (!generations.has(signal)) generations.set(signal, ++revision);
+  return generations.get(signal)!;
+}
+const names = { SOCIAL:"Weave", VIDEO:"Frame" } as const;
 export function totals(report: Pick<Report,"coverage"|"performed"|"skipped"|"investigated"|"representativeOnly"|"unchecked">) {
   const possible = new Set(report.performed.filter(x=>x.result==="MATCH").map(x=>x.candidateRef)).size;
   const held = report.coverage.length ? report.coverage.reduce((n,c)=>n+c.held,0) :
@@ -18,7 +31,7 @@ export function totals(report: Pick<Report,"coverage"|"performed"|"skipped"|"inv
 }
 
 type Snapshot = {
-  owner: Desk; report: Report; running:boolean; settled:boolean; summary:Counts;
+  owner: Desk; report: Report; running:boolean; settled:boolean; summary:Counts; fingerprint:string;
   rows: {site:Site; target:string; version:number; result:string; matched:boolean; valid:()=>boolean}[];
   bySite:Map<Site,string>; holds:Map<Site,number>; earlierMatches:number;
   restored:{site:Site; target:string; version:number; valid:()=>boolean}[];
@@ -28,7 +41,8 @@ export function clearResults() { latest=undefined; }
 export function publishResults(owner:Desk,report:Report,running:boolean,settled:boolean,
   inspect?:(site:Site)=>{current():boolean}|undefined,
   earlier?:(site:Site)=>{checked:number; matches:number; listed?:boolean}|undefined,
-  locations?:(site:Site)=>{target:string; version:number; current:()=>boolean}[]) {
+  locations?:(site:Site)=>{target:string; version:number; current:()=>boolean}[],
+  recovery?:ReadonlyMap<Site,Recovery>) {
   if (!owner.candidateVersions || owner.closed?.aborted) return;
   const previous=latest?.owner===owner ? latest : undefined;
   const versions = owner.candidateVersions();
@@ -37,11 +51,15 @@ export function publishResults(owner:Desk,report:Report,running:boolean,settled:
   let {checked,possible,held,representativeOnly}=totals(report);
   let earlierMatches=0;
   const bySite=new Map<Site,string>();
+  const sites:NonNullable<Counts["sites"]>=[];
+  const permissions:number[]=[];
   const restored:Snapshot["restored"]=[];
   const holds=new Map<Site,number>();
   for (const site of ["SOCIAL","VIDEO"] as const) {
     const c=report.coverage.find(item=>item.site===site);
     const prior=earlier?.(site);
+    const health=recovery?.get(site);
+    permissions.push(generation(owner.access?.(site)?.signal),generation(health?.registration),Number(!!health?.renewable));
     if(prior) {
       checked+=prior.checked;
       possible+=prior.matches;
@@ -63,6 +81,7 @@ export function publishResults(owner:Desk,report:Report,running:boolean,settled:
       held+=retained-(c?.held ?? 0);
       holds.set(site,retained);
       bySite.set(site,previous.bySite.get(site)!);
+      sites.push({site:names[site],checked:prior.checked,held:retained,possible:prior.matches,earlier:true,reasons:["SESSION_LOST"]});
       continue;
     }
     const inventory = versions.filter(row=>row.site===site);
@@ -79,6 +98,16 @@ export function publishResults(owner:Desk,report:Report,running:boolean,settled:
     if (!c && report.coverage.length) { checked+=targetCount; held+=targetHolds; }
     holds.set(site,c?.held ?? targetHolds);
     const pending = c?.unchecked ?? report.unchecked.filter(row=>row.site===site).length;
+    const issues=new Set<string>(health?.reasons);
+    if(c?.cursorRejected) issues.add("LIST_REJECTED");
+    if(c?.moreUnknown) issues.add("LIST_PENDING");
+    if(listOnly) issues.add("LIST_ONLY");
+    if(targetHolds) issues.add("UNRESOLVED");
+    if(health?.photo) issues.add(health.photo==="expired"?"PHOTO_EXPIRED":"PHOTO_UNAVAILABLE");
+    sites.push({site:names[site], checked:c?.checked ?? targetCount, held:c?.held ?? targetHolds,
+      possible:matches, unchecked:pending, ...(c && {known:c.known,moreUnknown:c.moreUnknown}),
+      ...(prior && {earlier:true}), ...(site==="VIDEO" && representativeOnly && {representativeOnly:true}),
+      ...(health?.photo && {photo:health.photo}), ...(issues.size && {reasons:[...issues]})});
     const partial = (c?.held ?? targetHolds) || pending || c?.moreUnknown;
     const outcome = matches ? matches+" possible match"+(matches===1?"":"es") :
       (c?.checked ?? targetCount) && siteChecks.some(check=>check.result==="NO_MATCH" && !check.finding?.recheck) ?
@@ -104,7 +133,14 @@ export function publishResults(owner:Desk,report:Report,running:boolean,settled:
   });
   const reasons:string[]=[...new Set(report.unchecked.map(x=>x.reason))];
   if(report.skipped.some(x=>x.reason!=="PENDING" && x.reason!=="RUNNING")) reasons.push("UNRESOLVED");
-  latest={owner,report,running,settled,summary:{checked,possible,held,representativeOnly,...(reasons.length && {reasons})},bySite,rows,holds,earlierMatches,restored};
+  for (const item of sites) for (const reason of item.reasons ?? []) if(!reasons.includes(reason)) reasons.push(reason);
+  // Only the serial revision leaves this module. The local comparison key
+  // includes opaque generations and post versions, never a capability value.
+  const data={checked,possible,held,representativeOnly,sites,...(reasons.length && {reasons})};
+  const fingerprint=JSON.stringify([data,permissions,running,settled,versions,report.state,
+    rows.map(row=>row.matched),restored.map(({site,target,version})=>[site,target,version])]);
+  const summary=previous?.fingerprint===fingerprint ? previous.summary : {...data,revision:++revision};
+  latest={owner,report,running,settled,summary,fingerprint,bySite,rows,holds,earlierMatches,restored};
   if(!previous) owner.closed?.addEventListener("abort",()=>{if(latest?.owner===owner)clearResults();},{once:true});
 }
 export function previousMatches() {return latest?.earlierMatches ?? 0;}
@@ -125,12 +161,25 @@ export function resultReady() {
 export function matchSite(site: Site) {
   return !!latest?.rows.some(r=>r.site===site && r.matched && r.valid());
 }
+export function matchVersion(site:Site):string {
+  return JSON.stringify(latest?.rows.filter(row=>row.site===site && row.matched && row.valid())
+    .map(row=>[row.target,row.version]) ?? []);
+}
+function obstacles() {
+  return latest?.summary.sites?.flatMap(row=>{
+    const lines:string[]=[];
+    if(row.photo) lines.push(row.site+" photo access "+(row.photo==="expired"?"expired.":"is unavailable."));
+    if(row.reasons?.includes("LIST_REJECTED")) lines.push(row.site+" could not continue the public list.");
+    if(row.unchecked) lines.push(row.site+" still has "+row.unchecked+" unchecked "+(row.unchecked===1?"post.":"posts."));
+    return lines;
+  }) ?? [];
+}
 export function resultHeadline(headline?:string) {
   const s=latest?.summary;
   if (!s) return "";
   return [headline ?? "Checked: "+s.checked+" · Possible matches: "+s.possible+" · On hold: "+s.held+".",
     s.representativeOnly?"Frame covers representative images only, not the full video.":"",
-    previousStatus(),s.possible?"A possible match does not establish harm.":""].filter(Boolean).join("\n");
+    ...obstacles(),previousStatus(),s.possible?"A possible match does not establish harm.":""].filter(Boolean).join("\n");
 }
 export function summaryText(headline?:string) {
   return [resultHeadline(headline),resultBreakdown()].filter(Boolean).join("\n");
@@ -182,8 +231,8 @@ export function showBreakdown(question:HTMLElement,log:HTMLElement) {
 // posts on a labelled ruler until the list has an actual denominator.
 export function updateConversationMeter(local: HTMLElement, step?:string) {
   let track=local.querySelector<HTMLElement>(".post-track");
-  const visible=step==="progress" && (!!element("#site-access").querySelector(".working") ||
-    !!element("#photo-checks").querySelector('[data-phase="reading"]'));
+  const visible=step==="progress" && !element("#photo-checks").querySelector('[data-phase="reading"]') &&
+    !!element("#site-access").querySelector(".working");
   if(!visible) {
     track?.remove();
     local.querySelector(".checked-count")?.remove();
@@ -221,10 +270,13 @@ export function updateConversationMeter(local: HTMLElement, step?:string) {
 export function showConversationResults(local:HTMLElement) {
   const container=document.createElement("section");
   container.id="conversation-results";
+  container.tabIndex=0;
   container.hidden=true;
   local.append(container);
   let current:"matches"|"all"|undefined;
   let back:HTMLButtonElement|undefined;
+  let review:readonly (readonly [string,()=>unknown])[]|undefined;
+  let requested:Counts|undefined;
   let last:Snapshot|undefined;
   let position=0;
   let pageOffset=0;
@@ -235,7 +287,7 @@ export function showConversationResults(local:HTMLElement) {
     close();
   });
   function close() {
-    current=undefined;
+    current=undefined;review=undefined;requested=undefined;
     container.replaceChildren();container.hidden=true;
     if(back?.isConnected && back.checkVisibility()) back.focus({preventScroll:true});
     else element("#chat-message").focus({preventScroll:true});
@@ -259,6 +311,15 @@ export function showConversationResults(local:HTMLElement) {
     dismiss.textContent="Back to conversation";dismiss.onclick=close;
     container.replaceChildren(title,dismiss);
     const say=(text:string)=>{const row=document.createElement("p");row.textContent=text;container.append(row);};
+    if(current==="matches" && requested===latest.summary) for(const [label,action] of review ?? []) {
+      const start=document.createElement("button");start.type="button";start.textContent=label;
+      start.onclick=()=>{if(start.isConnected && requested===latest?.summary){close();action();}};
+      container.append(start);
+    }
+    const count=latest.rows.filter(row=>(current==="all" || row.matched) && row.valid()).length+
+      latest.restored.filter(row=>row.valid()).length;
+    if (count) say(count+" "+(count===1?"entry":"entries")+" below. Scroll inside this panel or use the arrow keys to see the full list.");
+    for(const line of obstacles()) say(line);
     for (const [site,line] of latest.bySite) {
       say(line);
       if(!latest.owner.publicScope(site)) say("Reconnect "+names[site]+" to review protected details. Your last counts are shown above.");
@@ -277,9 +338,10 @@ export function showConversationResults(local:HTMLElement) {
     container.hidden=false;
     container.scrollTop=position;
   }
-  return {show(kind:"matches"|"all",origin:HTMLButtonElement){
+  return {show(kind:"matches"|"all",origin:HTMLButtonElement,actions?:readonly (readonly [string,()=>unknown])[]){
     if (!latest || !resultReady() || (kind==="matches" && !canReviewMatches())) return;
     if (!current) pageOffset=window.scrollY;
+    review=actions;requested=latest.summary;
     current=kind;back=origin;position=0;last=undefined;draw();container.querySelector("button")?.focus();
   },open:()=>!!current,
   refresh(step:string|undefined, live:boolean) {

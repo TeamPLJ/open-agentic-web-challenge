@@ -98,7 +98,8 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     label.append(input);
     const limits = document.createElement("p");
     const requirements = "Up to 10 MiB per image, 40 MiB total. Only for this search. " +
-      "The desk may download public models. Your files stay in this tab.";
+      (face ? "First use may download about 286 MiB and take several minutes. Verified files can be reused in this browser. " :
+        "The desk may download public models. ") + "Your files stay in this tab.";
     limits.textContent = requirements;
     const register = control(face ? "I consent to face comparison on connected sites" : "Allow copy comparison");
     register.className = "confirm-photos";
@@ -291,6 +292,12 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         const label = { MODELS: "Preparing models", DOWNLOAD: "Downloading a public model", REGISTER: "Registering photos",
           TILES: "Checking image sections", COMPARE: "Checking a permitted post and comparing its image",
           RECHECK: "Rechecking a face", READY: "Ready" }[step];
+        if ((step==="MODELS" || step==="DOWNLOAD") && total && done!==undefined) {
+          const amount=Math.floor(done/1048576)+" of "+Math.ceil(total/1048576)+" MiB verified";
+          detail.textContent=status.textContent=done===total ? "Preparing the verified model…" :
+            (step==="DOWNLOAD" ? "Downloading missing model parts" : "Preparing on-device models")+" · "+amount+"…";
+          return;
+        }
         detail.textContent = label + (total ? " (" + done + " of " + total + ")" : "");
         if (box.dataset.phase === "ready") return;
         if (step === "READY") {

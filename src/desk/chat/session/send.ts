@@ -141,6 +141,23 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
       return refuse(store,{state:"PLANNER_FAILED"});
     // Bind a chat answer to the still-current prompt before showing success.
     if (request?.accept && !request.accept(proposedName === undefined ? result : {...result, proposedName})) return refuse(store,{state:"PLANNER_FAILED"});
+    if ("reviewSites" in result) {
+      const sites=result.reviewSites;
+      if (!request?.offerReview || !Array.isArray(sites) ||
+          new Set(sites).size!==sites.length || !sites.every(site=>site==="Weave" || site==="Frame") ||
+          Object.keys(result).some(key=>key!=="reply" && key!=="reviewSites"))
+        return refuse(store,{state:"PLANNER_FAILED"});
+      let open=true;
+      request.offerReview(Object.freeze([...sites]),()=>{
+        if (!open || dropped() || !request.current() || previous!==store.reviewRequest) return false;
+        open=false;
+        if (selection) store.reviewRequest=selection.length ? selection : undefined;
+        delete store.view.goal;
+        return true;
+      });
+      store.view.replies.push(shown.display);
+      return true;
+    }
     if ("draftOffer" in result) {
       const code = editFrom({reply,edit:result.draftOffer},request?.options);
       if (!request?.offerDraft || procedure!=="matches" || !code?.startsWith("draft:") ||
@@ -157,7 +174,14 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
       store.view.replies.push(shown.display);
       return true;
     }
-    store.view.replies.push(shown.display);
+    // The proposal still needs confirmation. A legacy answer's accompanying
+    // prose may claim success or ask a future question prematurely.
+    const proposed = request?.accept && !combined && "answer" in result && result.answer!=="verbatim";
+    if (proposed) {
+      const info=handleChat({public:true,reply:result.consultation});
+      store.view.replies.push("display" in info && typeof info.display==="string"
+        ? info.display : "Please confirm or change the proposed answer below.");
+    } else store.view.replies.push(shown.display);
     // A refocus proposal must survive the existing visitor confirmation.
     const commit = () => {
       if (dropped() || store.reviewRequest !== previous || !selection) return false;

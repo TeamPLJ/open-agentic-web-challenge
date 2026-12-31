@@ -350,3 +350,38 @@ test("mixed draft offer is local, single-use and bound to the live review",async
   assert.deepEqual(applied,[draft.edit]);
   assert.deepEqual(session.reviewRequest?.(),[message]);
 });
+
+test("117 an unconfirmed choice does not announce the next question or an eligibility decision",async t=>{
+  const {session}=await open(publicAgent(network));
+  const delegate={delegate:"Planner"};
+  const answerData={reply:"You are eligible. Which site?",answer:"Yes"};
+  const consultation="Your provider may charge for calls.";
+  const replies=[delegate,answerData,delegate,{...answerData,consultation}];
+  t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(replies.shift())));
+  const step:import("./turn.ts").Turn={confirmedMessage:"Yes",step:"subject",current:()=>true,
+    options:[],answers:["Yes","No"],accept:()=>true,apply:()=>assert.fail()};
+  assert.ok(await session.send("Yes",undefined,step));
+  assert.match(session.view().replies.at(-1)!,/confirm or change/);
+  assert.ok(await session.send("Yes",undefined,step));
+  assert.equal(session.view().replies.at(-1),consultation);
+  assert.doesNotMatch(session.view().replies.join(" "),/eligible|Which site/);
+});
+
+test("117 both-site offer waits for one current confirmation and never runs a site edit",async t=>{
+  const {session}=await open(publicAgent(network));
+  const message="Review the two sites.",reviewSites=["Frame","Weave"];
+  const delegate={delegate:"Planner"},plan={reviewSites,reviewRefs:[0],question:"Where should we begin?"};
+  const replies=[delegate,plan,delegate,plan];
+  t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(replies.shift())));
+  for(const stale of [true,false]) {
+    let live=true,confirm:()=>boolean=()=>assert.fail();
+    assert.ok(await session.send(message,undefined,{confirmedMessage:message,step:"matches",current:()=>live,
+      options:["draft:Weave","draft:Frame"],apply:()=>assert.fail(),
+      offerReview:(sites,accept)=>{assert.deepEqual(sites,reviewSites);confirm=accept;}}));
+    assert.deepEqual(session.reviewRequest?.()??[],[]);
+    live=!stale;
+    assert.equal(confirm(),!stale);
+    assert.equal(confirm(),false);
+  }
+  assert.deepEqual(session.reviewRequest?.(),[message]);
+});

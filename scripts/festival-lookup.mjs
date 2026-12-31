@@ -79,7 +79,9 @@ async function checkBudget(browser, sites, expire, constrained) {
           }
         } else events.push(call.params?.name ?? call.method);
       } else if(req.method()==="POST" && url.pathname.startsWith("/compare/")){
-        events.push(url.pathname);
+        const closing = url.origin === sites.SOCIAL.origin && url.pathname === "/compare/renew" &&
+          req.postData() === JSON.stringify({close:true});
+        events.push(closing ? "close-photo-renewal" : url.pathname);
         if(url.pathname==="/compare/ticket")tickets.push(identity(url, req.postDataJSON()));
       }
       return route.continue();
@@ -196,11 +198,12 @@ async function checkBudget(browser, sites, expire, constrained) {
       for (const path of ["/PROFILE/17","/PHOTO/17"]) assert.ok(verified.includes(sites.SOCIAL.origin + path));
       assert.equal((await settled(page)).coverage[0].unchecked, 0);
     }
+    assert.ok(!events.includes("close-photo-renewal"));
     const beforeWithdraw = events.length;
     await click("Withdraw copy permission");
     await button("Withdraw copy permission").waitFor({state:"hidden"});
     await quiet(330);
-    assert.equal(events.length,beforeWithdraw);
+    assert.deepEqual(events.slice(beforeWithdraw), ["close-photo-renewal"]);
     assert.equal(await page.evaluate(() => globalThis.comparisons), stages.at(-1).judged);
     assert.equal(await page.inputValue("#copy-photo"), "");
     await click("Withdraw Weave permission");
@@ -208,7 +211,7 @@ async function checkBudget(browser, sites, expire, constrained) {
     assert.equal(await board.count(), 0);
     assert.equal(await more.count(), 0);
     await quiet(280);
-    assert.equal(events.length, beforeWithdraw);
+    assert.deepEqual(events.slice(beforeWithdraw), ["close-photo-renewal"]);
     assert.equal(await button("Approve and send demo report").count(),0);
     assert.deepEqual(offsite,[]);
     assert.deepEqual(errors,[]);

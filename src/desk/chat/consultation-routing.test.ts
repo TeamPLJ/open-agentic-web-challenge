@@ -176,3 +176,37 @@ test("117 format recovery uses only offered choices and verified controls",async
  const {result}=await exercise(intake,{status:true},{procedure:"delivery",receiptConfirmed:false});
  assert.match((result as {reply:string}).reply,/cannot verify a receipt/);
 });
+
+test("117 site reasons and mixed preparation offers remain separate from execution",async()=>{
+  const result={checked:12,held:2,possible:2,representativeOnly:true,revision:"DEVICE_ONLY",
+    sites:[{site:"Weave" as const,checked:7,possible:1,held:0,photo:"expired" as const,unchecked:11,
+      reasons:["PHOTO_EXPIRED","DEVICE_ONLY"],token:"DEVICE_ONLY"},
+      {site:"Frame" as const,checked:5,held:2,possible:1}]};
+  const ask=async(plan:object)=>{
+    const turn=await exercise({delegate:"Planner"},plan,{procedure:"matches",result,
+      options:["renewPhoto:Weave","restartList:Frame","draft:Weave","draft:Frame"]});
+    for(const {system} of turn.turns) {
+      assert.doesNotMatch(system,/DEVICE_ONLY/);
+      assert.match(system,/"unchecked":11/);
+    }
+    return turn.result;
+  };
+  assert.equal((await ask({fields:[],edit:"restartList:Frame"}) as {edit:string}).edit,"restartList:Frame");
+  assert.deepEqual(await ask({fields:[],edit:"restartList:Weave"}),{state:"STOP",calls:0});
+  for(const kind of ["discussion",undefined]) for(const fields of [["held"],undefined]) {
+    const answer=await ask({kind,reply:"You can check the remaining access.",fields,reasons:["PHOTO_EXPIRED"]});
+    assert.match((answer as {reply:string}).reply,/You can check.*[\s\S]*Weave — Photo access expired/);
+  }
+  const status=await ask({fields:["held"],status:true,reasons:["PHOTO_EXPIRED"]}) as {reply:string};
+  assert.match(status.reply,/Weave — 11 unchecked, photo access expired/);
+  assert.doesNotMatch(status.reply,/Drafter/);
+  const question="Which service should we start with?";
+  assert.deepEqual(await ask({kind:"verified",edit:"draft:Weave",fields:["checked"],question,status:true}),
+    {reviewSites:[],reply:question});
+  const reviewSites=["Frame","Weave"];
+  assert.deepEqual(await ask({reviewSites,question,reviewRefs:[0]}),{reviewSites,reply:question});
+  for(const plan of [{reviewSites:["Weave","Weave"]},{reviewSites:["unknown"]},{reviewSites,edit:"resume"},
+    {fields:["held"],status:"resumed",actions:["draft:Weave","draft:Frame"]},{fields:[],edit:"renewPhoto:Frame"}])
+    assert.deepEqual(await ask(plan),{state:"STOP",calls:0});
+  assert.equal((await ask({fields:[],edit:"renewPhoto:Weave"}) as {edit:string}).edit,"renewPhoto:Weave");
+});

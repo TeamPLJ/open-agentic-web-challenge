@@ -156,6 +156,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   refreshLookup?: () => void, progress?: ReturnType<typeof caseProgress>, onReview?:(restart?:boolean)=>void,
   advisor?: {ready:()=>boolean; canReviewBio?:()=>boolean; bio?:(profile:string,signal:AbortSignal)=>Promise<boolean>; relate:ReturnType<typeof import("../case-model.ts").caseModel>["relate"]}) {
   const area = element("#drafts");
+  function refocusReview() {
+    if(!closed && !running && !checking.size) draw(false);
+  }
+  area.addEventListener?.("review-focus",refocusReview);
   const review = reviewQueue();
   let closed = false;
   let running = false;
@@ -329,6 +333,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       summary?.refresh();
       const line = node("article");
       line.dataset.request = requestId;
+      line.dataset.receiptSite = site;
       line.append(node("strong", names[site] + " · " + target + " · Demo report"), node("p", "Original request number · " + requestId));
       if (!row.result) line.append(node("p", "Sending…"));
       else if (!delivery) line.append(node("p", "Inconsistent report record. Check on the site."));
@@ -580,7 +585,12 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     for (const [site, choice] of choices) choice.checked = book.allowed(site);
     area.replaceChildren();
     const snapshot = visibleReview();
-    const { list, questions, coverage, materialGroups } = snapshot;
+    const { list, coverage, materialGroups } = snapshot;
+    // A review selection only narrows the active questions. Keep all approvals
+    // and receipts visible, and leave the original grouped evidence intact.
+    const focus = area.dataset.focusSite;
+    const questions=focus ? snapshot.questions.filter(q=>q.refs.some(ref=>
+      list.some(item=>item.ref===ref && item.site===focus))) : snapshot.questions;
     rendered = "";
     offered = undefined;
     if (summary) {
@@ -728,6 +738,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const sources = new Map(posts.map(item => [item.ref, desk.formSource(item.ref)]));
     for (const item of posts) {
       const source = sources.get(item.ref);
+      if (focus && item.site!==focus) continue;
       if (!open.has(item.ref) || !source?.canDescribe || !book.allowed(item.site) || source.target !== item.target ||
           source.row.version !== item.version || item.reasonCode !== "INSUFFICIENT_EVIDENCE") continue;
       candidates.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post, matchedCopy: source.matchedCopy });
@@ -755,6 +766,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       if (!book.allowed(site) || reports.occupied(target)) continue;
       const box = node("article");
       box.dataset.target = target;
+      box.dataset.site = site;
       box.dataset.outcome = item.outcome;
       if (item.reasonCode==="DRAFT_MODEL_HELD") {
         const retry=button("Retry this draft",()=>{
@@ -917,7 +929,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       event.preventDefault();
       if (closed || !form.isConnected || running || checking.size) return;
       save.forEach(apply => apply());
-      for (const site of new Set(list.map(item => item.site))) void prepare(site);
+      for (const site of new Set(list.filter(item=>!focus || item.site===focus).map(item => item.site))) void prepare(site);
     });
     area.append(form);
   }
@@ -949,6 +961,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     book.withdraw("SOCIAL");
     book.withdraw("VIDEO");
   }, close() {
+    area.removeEventListener?.("review-focus",refocusReview);
     closed = true;
     relationJob?.abort();
     for(const reviewLife of reviews.values()) reviewLife.abort();

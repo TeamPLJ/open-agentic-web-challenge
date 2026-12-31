@@ -125,7 +125,7 @@ test("reconnect rejects an old window, reused greeting, wrong reply, expired tok
   assert.equal(links.state("VIDEO"), "blocked");
 });
 
-function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, network: Site = "SOCIAL", viewLifetime = 10000, paired=false) {
+function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, network: Site = "SOCIAL", viewLifetime = 10000, paired=false, renewable=false) {
   const { host, links, target, next } = setup(t);
   const calls: string[] = [];
   const reserve: number[] = [];
@@ -162,12 +162,23 @@ function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, netw
     calls.push(url);
     if (url.startsWith("https://")) {
       assert.equal(init.credentials,"omit");
+      if (renewable && url.endsWith("/compare/renew")) {
+        assert.equal(new Headers(init.headers).get("x-photo-renewal"),"renew_"+"e".repeat(43));
+        const body = JSON.parse(String(init.body));
+        if (!body.close) {
+          assert.deepEqual(body, {consented:true, previousExpiry:Date.now()});
+          return Object.defineProperty(Response.json({scope:"cmp_"+"f".repeat(43),expiresAt:Date.now()+10000},{headers:{"Cache-Control":"no-store"}}),"url",{value:url});
+        }
+      }
       return Response.json(true);
     }
     assert.equal(init.credentials, "same-origin");
     assert.equal(init.redirect, "error");
     assert.equal(init.cache, "no-store");
-    const headers = { ...(paired && {"X-Case-Link":"case_"+"c".repeat(43)}), "X-Local-Space": "39", "X-Local-Session": "group.7", "X-Local-Account": "U1" };
+    if (renewable && url.endsWith("/compare-scope"))
+      assert.equal(new Headers(init.headers).get("x-photo-view"),view);
+    const headers = { ...(renewable && url.endsWith("/compare-scope") && {"X-Photo-Renewal":"renew_"+"e".repeat(43)}),
+      ...(paired && {"X-Case-Link":"case_"+"c".repeat(43)}), "X-Local-Space": "39", "X-Local-Session": "group.7", "X-Local-Account": "U1" };
     if (purpose === "login") {
       assert.equal(init.body, undefined);
       return Response.json(current, { headers });
@@ -404,7 +415,7 @@ for(const mode of ["late-focus","late-visible","revoked","no-focus","superseded"
     }
     const first=b.site.returnToDesk();
     assert.equal(b.site.returnToDesk(),first);
-    await sleep(270);
+    await sleep(mode==="late-visible" ? 850 : 270);
     assert.equal(closes,0);
     if(mode==="revoked")b.links.disconnect(network);
     if(mode==="superseded")b.links.open(network,"lookup");
@@ -503,4 +514,103 @@ test("113 popup-free preview, number and submission use the original grant and f
   assert.equal(await readPreview(access,where,signal.signal,signal.signal),undefined);
   assert.equal(access(),null);
   assert.deepEqual(ops,["preview","number","ready","send","preview","close"]);
+});
+
+test("ticket rejection before the local deadline drops only the photo scope",async t=>{
+  const b=bridge(t,"lookup",true,"SOCIAL",60000,true,true);
+  b.start();
+  await b.accepted;
+  b.links.bindPhoto("SOCIAL","original",new AbortController().signal);
+  const original=b.links.photoScope("SOCIAL")!;
+  const report=b.links.reportPeer("SOCIAL");
+  const changes:Site[]=[];
+  b.links.onPhotoChange(site=>changes.push(site));
+  b.links.rejectPhoto("VIDEO");
+  assert.equal(b.links.photoState("SOCIAL"),"active");
+  b.links.rejectPhoto("SOCIAL");
+  assert.deepEqual(changes,["SOCIAL"]);
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.equal(b.links.photoState("SOCIAL"),"expired");
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),true);
+  assert.equal(b.links.demoView("SOCIAL")!.view,view);
+  assert.equal(b.links.reportPeer("SOCIAL"),report);
+  assert.equal(b.calls.some(url=>url.endsWith("/compare/renew")),false);
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    if(body.close) return Response.json(true);
+    assert.equal(body.previousExpiry,original.expiresAt);
+    return Object.defineProperty(Response.json({scope:"cmp_"+"f".repeat(43),expiresAt:original.expiresAt+10000},
+      {headers:{"Cache-Control":"no-store"}}),"url",{value:url});
+  });
+  assert.equal(await b.links.renewPhoto("SOCIAL"),true);
+  assert.equal(b.links.photoState("SOCIAL"),"active");
+});
+
+test("renewal tolerates a slow clock and keeps a transient failure retryable only by explicit request",async t=>{
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const b=bridge(t,"lookup",true,"SOCIAL",3600000,true,true);
+  b.start();
+  await b.accepted;
+  b.links.bindPhoto("SOCIAL","original",new AbortController().signal);
+  now=b.links.photoScope("SOCIAL")!.expiresAt;
+  const original=now, serverExpiry=now+905000;
+  const requests:number[]=[];
+  t.mock.method(globalThis,"fetch",async (url:string,init:RequestInit)=>{
+    const body=JSON.parse(String(init.body));
+    if(body.close) return Response.json(true);
+    requests.push(body.previousExpiry);
+    if(requests.length===1) throw new TypeError("offline");
+    if(requests.length===3) return new Response(null,{status:409});
+    if(requests.length===4) return new Response(null,{status:403});
+    return Object.defineProperty(Response.json({scope:"cmp_"+"f".repeat(43),expiresAt:serverExpiry},
+      {headers:{"Cache-Control":"no-store"}}),"url",{value:url});
+  });
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),true);
+  assert.deepEqual(requests,[original]);
+  assert.equal(await b.links.renewPhoto("SOCIAL"),true);
+  assert.equal(b.links.photoScope("SOCIAL")?.expiresAt,original+900000);
+  now+=900000;
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.deepEqual(requests,[original,original,serverExpiry]);
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),true);
+  now=serverExpiry;
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.deepEqual(requests,[original,original,serverExpiry,serverExpiry]);
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),false);
+});
+
+test("photo-only renewal preserves the original view and report channel and ignores late or duplicate work",async t=>{
+  let now = Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const b=bridge(t,"lookup",true,"SOCIAL",60000,true,true);
+  b.start();
+  await b.accepted;
+  const life = new AbortController();
+  b.links.bindPhoto("SOCIAL","original",life.signal);
+  const report = b.links.reportPeer("SOCIAL"), viewer = b.links.sessions.get("SOCIAL");
+  assert.ok(report && viewer);
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),false);
+  now = b.links.photoScope("SOCIAL")!.expiresAt;
+  assert.equal(b.links.photoState("SOCIAL"),"expired");
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),true);
+  assert.equal(b.links.canRenewPhoto("VIDEO"),false);
+  const first = b.links.renewPhoto("SOCIAL");
+  assert.equal(b.links.photoState("SOCIAL"),"renewing");
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.equal(await first,true);
+  assert.equal(b.links.photoScope("SOCIAL")?.grant,"original");
+  assert.equal(b.links.photoScope("SOCIAL")?.scope,"cmp_"+"f".repeat(43));
+  now = b.links.photoScope("SOCIAL")!.expiresAt;
+  const stale = b.links.renewPhoto("SOCIAL");
+  life.abort();
+  assert.equal(await stale,false);
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.equal(b.links.canRenewPhoto("SOCIAL"),false);
+  assert.equal(b.links.reportPeer("SOCIAL"),report);
+  assert.equal(b.links.sessions.get("SOCIAL"),viewer);
+  assert.equal(b.links.demoView("SOCIAL")?.view,view);
 });

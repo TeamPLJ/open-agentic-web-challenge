@@ -53,8 +53,8 @@ export function clearCookies(headers: Headers, both: boolean) {
 
 // Compact routing proof. The address alone grants nothing. The DO also
 // checks the digest against grants of the current login and role epoch.
-export type Purpose = 'compare' | 'view' | 'report'
-const prefix = { compare: 'cmp_', view: 'view_', report: 'case_' }
+export type Purpose = 'compare' | 'view' | 'report' | 'renew'
+const prefix = { compare: 'cmp_', view: 'view_', report: 'case_', renew: 'renew_' }
 export const reportPath = /^\/case-report\/(preview|number|ready|send|status|close)$/
 export type Grant = { purpose: Purpose; hash: string; expires: number }
 export function issueScope(env: Env, id: string, expires: number, purpose: Purpose) {
@@ -72,8 +72,8 @@ export function address(request: Request, env: Env, path: string): Access | numb
   if (Date.now() >= endAt(env)) return 410
   const headers = request.headers
   if (path === '/mcp' || path.startsWith('/compare/') || reportPath.test(path)) {
-    const purpose = path === '/mcp' ? 'view' : reportPath.test(path) ? 'report' : 'compare'
-    const fields = { view: 'x-demo-view', report: 'x-case-link', compare: 'x-compare-scope' }
+    const purpose = path === '/compare/renew' ? 'renew' : path === '/mcp' ? 'view' : reportPath.test(path) ? 'report' : 'compare'
+    const fields = { renew: 'x-photo-renewal', view: 'x-demo-view', report: 'x-case-link', compare: 'x-compare-scope' }
     const token = headers.get(fields[purpose]) ?? ''
     if (request.method !== 'POST' || headers.get('origin') !== env.DESK_ORIGIN ||
         headers.has('cookie') || headers.has('authorization') ||

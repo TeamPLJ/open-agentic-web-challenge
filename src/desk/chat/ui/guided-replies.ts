@@ -65,7 +65,10 @@ export function guidedReplies(directQuestions: () => boolean) {
   let offered: Set<string> | undefined;
   let displayed = "";
   let planKey = "";
-  let lastPlan: { key:string; reply:string; actions:string[] } | undefined;
+  let lastPlan: { fallback?:boolean; key:string; reply:string; actions:string[] } | undefined;
+  // Leaving the results to review permission is not a request to pay again.
+  // The key includes the device's result revision, scope and current choices.
+  let summaryAttempt: { key:string; plan?:NonNullable<typeof lastPlan>; failure?:string } | undefined;
   function invalidate() {
     planRequest?.abort();
     planRequest = undefined;
@@ -86,6 +89,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     confirming = undefined;
     notice.replaceChildren();
     choices.hidden = false;
+    question.hidden = false;
   }
   function isCurrent(task: Task, generation: number) {
     if (generation !== occurrence || !active || main.dataset.thread !== "true") return false;
@@ -142,6 +146,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     lastStage = undefined;
     deferPlanning = false;
     facts.reset();
+    summaryAttempt = undefined;
     invalidate();
     results.reset();
     accountOptions = false;
@@ -487,7 +492,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     // Resuming and ending require a fresh visitor action even after a proposal.
     for (const [name,run,key] of task.choices ?? []) {
       if (key) edits[key] = () => {
-        if (key === "resume" || key === "end" || key==="hold") {
+        if (key === "resume" || key === "end" || key==="hold" || key.startsWith("restartList:")) {
           notice.textContent = "Confirm with “"+name+"” to change the investigation.";
           return;
         }
@@ -499,7 +504,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     }
     return edits;
   }
-  type History = { entry: HTMLElement; labels: Map<number, HTMLElement>; generation: number };
+  type History = { entry: HTMLElement; labels: Map<number, HTMLElement>; generation: number; resultRevision?: string | number };
   let history: History | undefined;
   // Reserve the question’s original position even when another turn intervenes.
   // History contains only text. Never clone live controls, data or callbacks.
@@ -523,7 +528,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     }
     entry.append(title, group);
     log.append(entry);
-    history = {entry, labels, generation};
+    history = {entry, labels, generation, resultRevision: active?.id==="matches" ? currentSummary()?.revision : undefined};
   }
   function archive(previous: History | undefined = history) {
     if (!previous) return;
@@ -563,6 +568,7 @@ export function guidedReplies(directQuestions: () => boolean) {
       return;
     }
     const updating = next?.id==="progress" && active?.id==="progress";
+    const updatingResult=next?.id==="matches" && active?.id==="matches" && history?.resultRevision!==undefined && history.resultRevision===currentSummary()?.revision;
     const refocusPause = updating && choices.contains(document.activeElement) && !!next.choices?.some(([, ,key])=>key==="pause");
     const replaced = next?.owner !== previousOwner;
     if (replaced || (active && active.id !== next?.id)) clearProposal();
@@ -579,7 +585,8 @@ export function guidedReplies(directQuestions: () => boolean) {
     privateHandle.textContent = next?.localHandle ? "Only on this device · " + next.localHandle : "";
     main.dataset.guided = String(!!next);
     if (main.dataset.task !== (next?.id ?? "")) main.dataset.task = next?.id ?? "";
-    choices.hidden = confirming !== undefined;
+    choices.hidden = confirming !== undefined || !!draftOffer;
+    if (!clearBreakdown || confirming !== undefined) question.hidden = confirming !== undefined;
     // Keep the original panels and alerts accessible. Only suppress controls
     // that are also presented in the current question.
     const mirrored = new Set(next?.choices?.map(([label]) => label));
@@ -590,6 +597,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     results.refresh(next?.id, live);
     updateConversationMeter(local,next?.id);
     local.hidden = !privateMode;
+    local.toggleAttribute("data-await-answer",!!next && !["paused","progress","limit","waiting"].includes(procedureFor(next.id)));
     edit.hidden = !live || !next;
     edit.textContent = "Edit on device";
     attach.hidden = !privateMode || !next?.file;
@@ -603,7 +611,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     if (byline) byline.hidden = !planText && !next.sites;
     if (localContext.textContent !== planText) localContext.textContent = planText;
     const limitation=element("#photo-checks").querySelector('fieldset[data-phase="ready"][data-notice="limited"] [role="status"]')?.textContent;
-    const taskTag = JSON.stringify([next.id,next.text,next.notice,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
+    const taskTag = JSON.stringify([next.id,next.id==="matches" ? currentSummary()?.revision : undefined,next.text,next.notice,next.sites,next.available,next.identityStep,limitation,next.choices?.map(([label])=>label),
       scopeState.selected.map(s=>s.name),scopeState.face.checked,scopeState.copy.checked]);
     const sourceTag = JSON.stringify(scopeSource);
     const tag = JSON.stringify([taskTag,sourceTag]);
@@ -614,7 +622,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     clearBreakdown?.();
     clearBreakdown=undefined;
     if (confirming !== undefined || draftOffer) clearProposal();
-    if (updating && history && history.entry.hidden) {
+    if ((updating || updatingResult) && history?.entry.hidden) {
       history.entry.remove();
       history = undefined;
     }
@@ -626,6 +634,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     local.dataset.question = String(generation);
     revision++;
     version = tag;
+    delete question.dataset.failedStage;
     missingQuestion = false;
     requestAnimationFrame(() => {
       const focus = document.activeElement;
@@ -672,6 +681,7 @@ export function guidedReplies(directQuestions: () => boolean) {
         ...(step==="matches" ? { result:currentSummary() } : {scopeSource})};
       const key=JSON.stringify(context);
       if (key!==planKey) { invalidate(); planKey=key; }
+      if (step==="matches" && summaryAttempt?.key===key) lastPlan=summaryAttempt.plan;
       let attempted=false;
       if (proposedPrompt !== undefined) {
         const proposed=readPlan(JSON.stringify(proposedPrompt),context);
@@ -680,8 +690,34 @@ export function guidedReplies(directQuestions: () => boolean) {
         attempted=!next.available && !!proposedPrompt && typeof proposedPrompt==="object" &&
           "question" in proposedPrompt && proposedPrompt.question===step;
       }
+      const showRetry=(cause:string)=>{
+        const fallback=[limitation,next.text,next.notice].filter(Boolean).join(" ");
+        question.dataset.failedStage="true";
+        question.textContent=cause+" Your answers are unchanged. Retrying may incur AI charges.\n"+fallback;
+        const retry=document.createElement("button");
+        retry.type="button";
+        retry.dataset.stageRetry="true";
+        retry.textContent=step==="matches" ? "Retry AI summary" : "Retry question";
+        retry.onclick=()=>{
+          if(!retry.isConnected || planKey!==key) return;
+          if(step==="matches") summaryAttempt=undefined;
+          version="";
+          refresh();
+        };
+        choices.replaceChildren(retry);
+        missingQuestion=!!next.notice && next.id==="identity";
+        renderChoices(next,missingQuestion ? new Set(["Not now"]) : undefined);
+      }
       if (!lastPlan) {
-        question.textContent = "Planning the next step…";
+        question.textContent = step==="matches" ? next.text : "Planning the next step…";
+        if(step==="matches") {
+          if (!planRequest && summaryAttempt?.key===key) {
+            showRetry(summaryAttempt.failure ?? "The AI summary was interrupted.");
+            return;
+          }
+          summaryAttempt={key};
+          renderChoices(next);
+        }
         if (planRequest) return;
         const owner=planRequest=new AbortController();
         const deadline=AbortSignal.timeout(25000);
@@ -694,21 +730,15 @@ export function guidedReplies(directQuestions: () => boolean) {
               main.dataset.thread!=="true" || current()?.id!==next.id) return;
           planRequest=undefined;
           if (!answer) {
-            const fallback=[limitation,next.notice ?? next.text].filter(Boolean).join(" ");
             const failure=planner.session.view().modelFailure;
             const cause=deadline.aborted ? "Planner · The AI timed out after 25 seconds while preparing the next question." :
               failure && failure!==priorFailure ? "Planner · "+modelHints[failure.kind] :
               "Planner · The AI question or its choices didn’t match this step.";
-            question.textContent=cause+" Your answers are unchanged. Retrying may incur AI charges.\n"+fallback;
-            const retry=document.createElement("button");
-            retry.type="button";
-            retry.textContent="Retry this step";
-            retry.onclick=()=>{if(retry.isConnected && planKey===key){version="";refresh();}};
-            choices.replaceChildren(retry);
-            // Keep the local controls available. The failed model request
-            // supplies neither the question nor an action.
-            missingQuestion=!!next.notice && next.id==="identity";
-            renderChoices(next,missingQuestion ? new Set(["Not now"]) : undefined);
+            if (step==="matches") {
+              summaryAttempt={key,failure:cause};
+              version="";
+              refresh();
+            } else showRetry(cause);
             return;
           }
           if (next.available) {
@@ -725,6 +755,7 @@ export function guidedReplies(directQuestions: () => boolean) {
             planKey=JSON.stringify(context);
           }
           lastPlan={key:planKey,...answer};
+          if(step==="matches") summaryAttempt={key,plan:lastPlan};
           version="";
           refresh();
         });
@@ -735,13 +766,14 @@ export function guidedReplies(directQuestions: () => boolean) {
       if (step==="matches") displayed = resultHeadline(lastPlan.reply);
       if (step==="connect") displayed += offeredNames.includes("Exclude images") ? " Image comparison included." : offeredNames.includes("Include images") ? " Image comparison off." : "";
       if (step==="photos") displayed += " " + next.text;
+      if(lastPlan.fallback) { displayed=next.text; offered=undefined; }
     } else {
       invalidate();
       displayed=next.text;
     }
     if(next.notice) displayed+=" "+next.notice;
     question.textContent = limitation ? limitation+" "+displayed : displayed;
-    if (step==="matches" && wantsPlan && !deferPlanning) clearBreakdown=showBreakdown(question,log);
+    if (step==="matches" && wantsPlan && !manualPlan && !lastPlan?.fallback) clearBreakdown=showBreakdown(question,log);
     renderChoices(next, offered);
     if (refocusPause) choices.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
     function renderChoices(next:Task, visibleActions?:Set<string>) {
@@ -802,7 +834,12 @@ export function guidedReplies(directQuestions: () => boolean) {
           revision++;
           lastAnswer = undefined;
           if (active.id === "matches" && (name==="Review possible matches" || name==="View investigation")) {
-            results.show(name==="Review possible matches"?"matches":"all",button);
+            const review: [string,()=>void][] = investigation.reviewChoices().map(([label,run])=>[label,()=>{
+              if(send.disabled || !isCurrent(next,generation) || run()===false) return;
+              revision++;
+              finish();
+            }]);
+            results.show(name==="Review possible matches"?"matches":"all",button,review);
             return;
           }
           const previous = history;
@@ -858,6 +895,9 @@ export function guidedReplies(directQuestions: () => boolean) {
     const message = retries.get(event)?.message ?? input.value;
     const raw = message.trim();
     const task = active;
+    if (planRequest && task?.id==="matches" && raw && !send.disabled && !composing) {
+      invalidate();
+    }
     if (planRequest) notice.textContent="Planning the next step. Your message is still here. Send it when planning finishes.";
     if (!element("#device-edit").hidden || planRequest || composing || !raw || !publicComposer() || form.hidden || form.inert || send.disabled ||
         (task && (current()?.id !== task.id || main.dataset.thread !== "true"))) {
@@ -914,11 +954,42 @@ export function guidedReplies(directQuestions: () => boolean) {
         choices.querySelector("button")?.focus({preventScroll:true});
       };
       confirming = generation;
+      question.hidden = true;
       choices.hidden = true;
       notice.replaceChildren(confirm, cancel);
     };
     questionsForAI.set(event, {confirmedMessage:message,step,answers,options,
       result:snapshot,receiptConfirmed:confirmed,current:live,
+      ...(resultStep(step) && step!=="change" && {offerReview(sites:readonly ("Weave"|"Frame")[],accept:()=>boolean) {
+        const buttons=investigation.reviewChoices(sites,accept).map(([label,run])=>{
+          const button=document.createElement("button");
+          button.type="button";
+          button.textContent=label;
+          button.onclick=()=>{
+            if(!button.isConnected || send.disabled || !live()) return;
+            if(run()===false) {clearProposal(); return;}
+            revision++;
+            finish();
+          };
+          return button;
+        });
+        const cancel=document.createElement("button");
+        cancel.type="button";
+        cancel.textContent="Not now";
+        cancel.onclick=()=>{if(cancel.isConnected) clearProposal();};
+        draftOffer=cancel;
+        choices.hidden=true;
+        const unavailable=sites.flatMap(label=>{
+          const site=label==="Weave" ? "SOCIAL" : "VIDEO";
+          if (investigation.canRequest(site)) return [];
+          const allowed=element("#site-access").querySelector<HTMLInputElement>('[data-prepare-site="'+site+'"]')?.checked;
+          return [allowed ? label+" already has preparation permission. Return to its review to continue." :
+            label+" is unavailable. Check site access and current matches."];
+        });
+        const instructions=buttons.length ? "Choose a review order. Nothing will be sent." :
+          unavailable.length ? "" : "Preparation is unavailable. Check site access and the current matches.";
+        notice.replaceChildren([instructions,...unavailable].filter(Boolean).join(" "), ...buttons,cancel);
+      }}),
       ...(step==="matches" && {offerDraft(code:Edit, apply:()=>boolean) {
         const [,site,reason]=code.split(":");
         const concern=reason==="SYNTHETIC" ? " for possible alterations" :
@@ -935,11 +1006,17 @@ export function guidedReplies(directQuestions: () => boolean) {
           if (!apply()) notice.textContent="This preparation is no longer available. Check your results.";
         };
         keep.onclick=()=>{ if (valid()) clearProposal(); };
+        choices.hidden=true;
         notice.replaceChildren("Check the proposed scope. No preparation or submission has started. ",review,keep);
       }}),
       accept(result) {
         if (!live()) return false;
         deferPlanning = false;
+        if(question.dataset.failedStage) {
+          delete question.dataset.failedStage;
+          question.textContent=[task.text,task.notice].filter(Boolean).join(" ");
+          choices.querySelector("[data-stage-retry]")?.remove();
+        }
         if (step === "identity" && result && typeof result === "object" && "proposedName" in result) {
           const name = result.proposedName;
           if (typeof name !== "string" || (name && !message.includes(name))) return false;
@@ -1045,6 +1122,6 @@ export function guidedReplies(directQuestions: () => boolean) {
       return selectSites(target);
     },
     procedure(event: Event) { return questionsForAI.get(event); },
-    clearDrafts() { device.close(false); element("#device-handle").replaceChildren(); archive(); deferPlanning = true; clearProposal(); occurrence++; initialPrompt=undefined; invalidate(); results.reset(); revision++; version=""; input.value = notice.textContent = ""; },
+    clearDrafts() { device.close(false); element("#device-handle").replaceChildren(); archive(); deferPlanning = true; clearProposal(); occurrence++; initialPrompt=undefined; summaryAttempt=undefined; invalidate(); results.reset(); revision++; version=""; input.value = notice.textContent = ""; },
   };
 }

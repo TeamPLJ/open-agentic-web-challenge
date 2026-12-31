@@ -65,6 +65,8 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     epoch = state.epoch
     alias = state.alias
     timer = setTimeout(end, 60000)
+    // Older Desks ignore this advertisement and keep their original message shape.
+    opener.postMessage({ type: 'demo-renewable', site, nonce, epoch }, deskOrigin)
     opener.postMessage({ type: 'demo-ready', site, nonce, epoch }, deskOrigin)
   }
   async function connect(event) {
@@ -86,7 +88,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     const group = stream()
     sessionGroup = group
     const session = group + '.' + epoch
-    let space, reportLink
+    let space, reportLink, renewal, photoView
     const valid = () => matches(current()) && account && group && group === stream()
     async function read(path) {
       if (!valid()) throw Error()
@@ -94,6 +96,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
         cache: 'no-store', credentials: 'same-origin', redirect: 'error',
         signal: AbortSignal.any([control.signal, AbortSignal.timeout(5000)]),
         ...(path !== '/work/status-context' && { method: 'POST', headers: { 'Content-Type': 'application/json',
+            ...(path === '/compare-scope' && photoView && { 'X-Photo-View': photoView }),
             ...(path === '/demo-view' && { 'X-Case-Connect': '1' }) },
           body: JSON.stringify({ epoch, consented: true }) }),
       })
@@ -107,6 +110,10 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
       if (path === '/demo-view') {
         reportLink = response.headers.get('X-Case-Link')
         if (reportLink !== null && !/^case_[A-Za-z0-9_-]{43}$/.test(reportLink)) throw Error()
+      }
+      if (path === '/compare-scope' && photoView) {
+        renewal = response.headers.get('X-Photo-Renewal')
+        if (renewal !== null && !/^renew_[A-Za-z0-9_-]{43}$/.test(renewal)) throw Error()
       }
       space = Number(label)
       return value
@@ -125,8 +132,10 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
             control.signal.addEventListener('abort', () => reject(Error()), { once: true })
             port.onmessage = ({data, ports}) => {
               port.onmessage = end
-              if (ports.length || data?.type !== 'demo-photo' || data.id !== x.id || Object.keys(data).length !== 2)
+              if (ports.length || data?.type !== 'demo-photo' || data.id !== x.id ||
+                  Object.keys(data).length !== (data.renew === true ? 3 : 2))
                 return end()
+              if (data.renew === true) photoView = view.view
               resolve()
             }
             port.postMessage({ type: 'demo-photo-ready', id: x.id, account, session, space })
@@ -155,7 +164,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
         onChange()
       }
       port.postMessage({ type: 'demo-connected', id: x.id, site, nonce, epoch, purpose: x.purpose,
-        account, session, space, view, photo, ...(reportLink && {reportLink}) })
+        account, session, space, view, photo, ...(renewal && {renewal}), ...(reportLink && {reportLink}) })
     } catch { end() }
   }
   if (dedicated) {
@@ -172,7 +181,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     // A successful focus() call tells us nothing about the selected tab.
     // Only the original case can attest that it is visible and focused.
     returning = new Promise(resolve => {
-      const timeout = setTimeout(failed, 750)
+      const timeout = setTimeout(failed, 1500)
       // A tab switch may finish after the first message reaches Desk.
       const retry = setTimeout(checkFocus, 150)
       function finish(verified) {

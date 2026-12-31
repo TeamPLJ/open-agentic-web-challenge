@@ -79,39 +79,61 @@ export async function preparePublicModels(permit: Permit, load: Load) {
   };
   check();
   if (!wanted.length) return; // PDQ is code. It never requires a face model.
+  let verified=0;
+  let downloading=false;
+  const total=wanted.reduce((sum,name)=>sum+models[name].size,0);
   const dir = await modelDirectory();
   for (const name of wanted) {
     check();
     const { size, id, parts } = models[name];
     const all = new Uint8Array(size);
     try {
-      for (const [i, digest] of parts.entries()) {
-        const key = id + "-" + i;
-        const length = Math.min(size - i * partSize, partSize);
-        check();
-        let bytes = dir && await cached(dir, key, length, digest);
-        if (!bytes) {
-          const url = new URL("/" + publicPart(name, i), location.origin);
-          check();
-          permit.progress?.("DOWNLOAD");
-          try {
-            const response = await fetch(url, { signal, credentials: "omit", redirect: "error", cache: "no-store",
-              referrerPolicy: "no-referrer" });
-            if (response.url !== url.href || response.redirected || response.status !== 200) {
-              await response.body?.cancel();
-              throw Error("Missing model part");
+      const abort = new AbortController();
+      const batch = AbortSignal.any([signal,abort.signal]);
+      let next = 0;
+      async function worker() {
+        try {
+          while (next < parts.length) {
+            batch.throwIfAborted();
+            check();
+            const i = next++;
+            const digest = parts[i];
+            const key = id + "-" + i;
+            const length = Math.min(size - i * partSize, partSize);
+            let bytes = dir && await cached(dir,key,length,digest);
+            if (!bytes) {
+              const url = new URL("/" + publicPart(name,i), location.origin);
+              batch.throwIfAborted();
+              check();
+              downloading=true;
+              permit.progress?.("DOWNLOAD",verified,total);
+              batch.throwIfAborted();
+              check();
+              const response = await fetch(url,{signal:batch,credentials:"omit",redirect:"error",
+                cache:"no-store",referrerPolicy:"no-referrer"});
+              if (response.url !== url.href || response.redirected || response.status !== 200) {
+                await response.body?.cancel();
+                throw Error("Missing model part");
+              }
+              bytes = await readModelPart(response,length);
+              if (bytes.byteLength!==length || await hash(bytes)!==digest) throw Error("Damaged model part");
+              batch.throwIfAborted();
+              check();
+              if (dir) await remember(dir,key,bytes);
             }
-            bytes = await readModelPart(response, length);
-          } finally {
-            if (permit.progress && !signal.aborted && permit.current()) permit.progress("MODELS");
+            batch.throwIfAborted();
+            check();
+            all.set(new Uint8Array(bytes), i * partSize);
+            verified+=length;
+            permit.progress?.(downloading && verified<total ? "DOWNLOAD" : "MODELS",verified,total);
           }
-          if (bytes.byteLength !== length || await hash(bytes) !== digest) throw Error("Damaged model part");
-          check();
-          if (dir) await remember(dir, key, bytes);
+        } catch (error) {
+          abort.abort(error);
         }
-        check();
-        all.set(new Uint8Array(bytes), i * partSize);
       }
+      // Drain all readers before releasing the model buffer, even on failure.
+      await Promise.all(Array.from({length:Math.min(3,parts.length)},worker));
+      batch.throwIfAborted();
       if (await hash(all.buffer) !== id) throw Error("Wrong model");
       check();
       await load(name, all.buffer);

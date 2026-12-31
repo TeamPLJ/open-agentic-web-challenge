@@ -239,7 +239,7 @@ export async function checkConsultation(context, sites) {
     await page.getByText(/usage limit \(429\)/).waitFor();
     assert.equal(attempts.length,8);
     assert.equal(await page.inputValue("[data-failed] textarea"),retry);
-    await page.getByRole("button",{name:"Retry",exact:true}).click();
+    await page.getByRole("button",{name:"Retry message",exact:true}).click();
     await settle(page);
     assert.equal(attempts.length,9);
     assert.deepEqual(attempts.slice(-2),[retry,retry]);

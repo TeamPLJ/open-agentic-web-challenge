@@ -152,7 +152,7 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
       const retry = document.createElement("button");
       edit.type = retry.type = "button";
       edit.textContent = "Edit";
-      retry.textContent = "Retry";
+      retry.textContent = "Retry message";
       const editor = document.createElement("textarea");
       editor.setAttribute("aria-label","Edit this message");
       editor.autocomplete = "off";

@@ -219,7 +219,7 @@ export class PlatformSpace {
         // Reconcile on activation. A warm read of state or a video range
         // has no side effects. Work contexts, however, can issue new tags.
         if (this.#visitor === v && (cold || (req.method === 'POST' && !access.grant) ||
-            access.grant?.purpose === 'report' || path.startsWith('/private/work/')))
+            access.grant?.purpose === 'report' || access.grant?.purpose === 'renew' || path.startsWith('/private/work/')))
           await this.#save(v, registrations)
         return output
       })
@@ -236,6 +236,37 @@ export class PlatformSpace {
     const { grant } = access
     if (grant) {
       if (!this.#authorized(v, grant)) return res.deny()
+      if (grant.purpose === 'renew') {
+        const data = await body(req)
+        const grants = v.login?.grants
+        const binding = grants?.find(g => g.purpose === 'renew' && g.hash === grant.hash)?.renewal
+        if (!grants || !binding || !this.#authorized(v, grant)) return res.deny()
+        if (exact(data, ['close']) && data.close === true) {
+          v.login!.grants = grants.filter(g => g.hash !== grant.hash && g.hash !== binding.photoHash)
+          json(res, 200, true)
+          return res.response()
+        }
+        // The previous deadline is a one-use condition within this serialized space.
+        // No replay can extend an active grant, even after eviction or a lost reply.
+        const now = Date.now()
+        if (!exact(data, ['consented', 'previousExpiry']) || data.consented !== true ||
+            data.previousExpiry !== binding.after ||
+            !grants.some(g => g.purpose === 'view' && g.hash === binding.viewHash && this.#authorized(v,g)))
+          return res.deny()
+        // This valid binding may be used again with fresh consent after expiry.
+        if (now < binding.after) return res.deny(409)
+        if (grants.filter(g => g.purpose === 'compare' && g.expires > now).length >= 128) return res.deny(429)
+        const expiresAt = Math.floor(Math.min(grant.expires, endAt(this.#env), now + photoLifetime) / 1000) * 1000
+        if (expiresAt <= now) return res.deny()
+        const scope = issueScope(this.#env, access.id, expiresAt, 'compare')
+        const hash = digest(scope)
+        if (grants.some(g => g.hash === hash)) return res.deny(429)
+        grants.push({ purpose:'compare', hash, expires:expiresAt, generation:v.generation, epoch:v.session.epoch })
+        binding.photoHash = hash
+        binding.after = expiresAt
+        json(res, 200, { scope, expiresAt })
+        return res.response()
+      }
       if (grant.purpose === 'report') {
         const data = await body(req)
         if (!this.#authorized(v, grant) || !v.login) return res.deny()
@@ -348,6 +379,21 @@ export class PlatformSpace {
           grants.push({ purpose: 'report', hash: proof, expires: expiresAt, generation: v.generation, epoch: session.epoch })
           res.setHeader('X-Case-Link', link)
         }
+        const view = request.headers.get('x-photo-view')
+        if (purpose === 'compare' && view !== null) {
+          const viewHash = digest(view)
+          const parent = grants.find(g => g.purpose === 'view' && g.hash === viewHash)
+          if (!parent || !this.#authorized(v,parent) || grants.some(g => g.renewal?.viewHash === viewHash))
+            return res.deny()
+          if (parent.expires > expiresAt) {
+            const renewal = issueScope(this.#env, access.id, parent.expires, 'renew')
+            const proof = digest(renewal)
+            if (grants.some(g => g.hash === proof)) return res.deny(429)
+            grants.push({ purpose:'renew', hash:proof, expires:parent.expires, generation:v.generation, epoch:session.epoch,
+              renewal:{ viewHash, photoHash:hash, after:expiresAt } })
+            res.setHeader('X-Photo-Renewal', renewal)
+          }
+        }
         grants.push({ purpose, hash, expires: expiresAt, generation: v.generation, epoch: session.epoch })
         json(res, 200, purpose === 'view' ? { view: token, expiresAt } : { scope: token, expiresAt })
       } else {
@@ -373,7 +419,7 @@ export class PlatformSpace {
       if (!this.#authorized(v, grant)) return
       // Reattach a verified scope after eviction. Duplicate authorization
       // leaves the existing scope and its one-use tickets untouched.
-      v.auth.authorize(v.session, scope)
+      v.auth.authorize(v.session, scope, grant.expires)
       // Consumption and charging happen synchronously before the image load.
       const result = v.auth.request(action, scope, data)
       await this.#save(v)

@@ -38,6 +38,26 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
     const get = req.method === 'GET'
     if (secure && route !== req.url) return fail(res, 404)
     if (req.headers['x-compare-scope'] !== undefined && !route.startsWith('/compare/')) return fail(res, 403)
+    const renewal = req.headers['x-photo-renewal']
+    if (req.headers['x-photo-view'] !== undefined && (route !== scope + '/compare-scope' || req.method !== 'POST')) return fail(res,403)
+    if (renewal !== undefined || route === '/compare/renew') {
+      const h = req.headers
+      if (!desk || h.origin !== desk || h.cookie !== undefined || h.authorization !== undefined ||
+          h['x-demo-view'] !== undefined || h['x-compare-scope'] !== undefined || h['x-case-link'] !== undefined ||
+          route !== '/compare/renew' || route !== req.url) return fail(res,403)
+      res.setHeader('Access-Control-Allow-Origin',desk)
+      res.setHeader('Vary','Origin')
+      if (req.method === 'OPTIONS') {
+        const fields = String(h['access-control-request-headers'] ?? '').toLowerCase().split(',').map(v=>v.trim()).sort()
+        if (h['access-control-request-method'] !== 'POST' || fields.join(',') !== 'content-type,x-photo-renewal') return fail(res,403)
+        res.writeHead(204,{'Access-Control-Allow-Headers':'Content-Type, X-Photo-Renewal','Access-Control-Allow-Methods':'POST'})
+        return res.end()
+      }
+      if (req.method !== 'POST' || typeof renewal !== 'string') return fail(res,403)
+      const result = pool.renewPhoto(renewal, await body(req))
+      if (result === false) return fail(res,409)
+      return result === undefined ? fail(res,403) : json(res,200,result)
+    }
     const caseLink = req.headers['x-case-link']
     if (caseLink !== undefined || route.startsWith('/case-report/')) {
       const op = route.slice('/case-report/'.length)
@@ -242,8 +262,15 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
         return fail(res, 403)
       res.setHeader('X-Local-Session', space.stream + '.' + session.epoch)
       res.setHeader('X-Local-Account', accounts[session.identity].account)
-      const reply = path === '/demo-view' ? pool.issueView(space) : pool.authorize(space)
+      const viewToken = req.headers['x-photo-view']
+      const until = typeof viewToken === 'string' ? pool.pairedExpiry(space,viewToken) : undefined
+      if (viewToken !== undefined && !until) return fail(res,403)
+      const reply = path === '/demo-view' ? pool.issueView(space) : pool.authorize(space,until)
       if (!reply) return fail(res, 429)
+      if ('scope' in reply && typeof viewToken === 'string') {
+        const renewal = pool.pairPhoto(space,viewToken,reply)
+        if (renewal) res.setHeader('X-Photo-Renewal',renewal)
+      }
       if (path === '/demo-view' && req.headers['x-case-connect'] === '1' && space.route) {
         const token = pool.issueReportLink(space)
         if (!token) return fail(res,403)

@@ -94,11 +94,12 @@ export async function withLookupCase(browser, sites, run, main, personId) {
       if (step === "matches") {
         const fields = ["checked","possible","held"];
         expect(rule+"Keys: question, actions, fields. Omit reply and all edits. Count keys: "+JSON.stringify(fields),
-          {step,choices,sites,method,result:{checked:1,possible:0,held:0,representativeOnly:false}});
+          {step,choices,sites,method,result:{checked:1,possible:0,held:0,representativeOnly:false,
+            sites:[{site:"Weave",checked:1,possible:0,held:0,unchecked:0}]}});
         return {question:step,actions:choices,fields};
       }
-      expect(rule+"Keys: question, actions, reply.", {step,choices,sites,method,scopeSource});
-      return {question:step,actions:choices,reply:"Which option would you like?"};
+      expect(rule+'Write only {"reply":"one short question for the visitor"}. Desk already owns the step and controls.', {step,choices,sites,method,scopeSource});
+      return {reply:"Which option would you like?"};
     }
     if (data.choices) {
       const { clueRef } = data.choices[0];

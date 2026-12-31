@@ -19,6 +19,7 @@ export type Snapshot = {
   session: Session
   login: { hash: string; stream: string; expires: number; grants?: (Grant & {
     generation: number; epoch: number; reports?: CaseState
+    renewal?: { viewHash: string; photoHash: string; after: number }
   })[] } | null
   library: unknown
   inbox: unknown

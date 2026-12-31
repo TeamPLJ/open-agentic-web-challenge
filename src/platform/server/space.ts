@@ -1,7 +1,7 @@
 import { caseReports } from './case-reports.ts'
 import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
-import { type Site, positive } from '../common.ts'
+import { type Site, positive, exact } from '../common.ts'
 import { digest } from '../compare/manifest.ts'
 import { Library, type Session, type LocalFeed } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
@@ -33,7 +33,8 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
   if (!positive(end)) throw Error('Invalid demo end')
   const sql = options && new DatabaseSync(options.file ?? '')
   const live = new Map<string, Space>()
-  const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' | 'report'; reports?: ReturnType<typeof caseReports> }>()
+  const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' | 'report' | 'renew';
+    renewal?: { viewHash: string; photoHash: string; after: number }; reports?: ReturnType<typeof caseReports> }>()
   let timer: NodeJS.Timeout | undefined
   let stopped = false
   sql?.exec(`
@@ -200,12 +201,49 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     const g = grants.get(digest(raw))
     if (g?.purpose === 'view' && g.expires > now() && g.epoch === g.space.session.epoch && valid(g.space)) return g.space
   }
-  function authorize(s: Space) {
+  function authorize(s: Space, until=Infinity) {
     if (!valid(s)) return
     prune()
-    const reply = s.comparison.authorize(s.session)
+    const reply = s.comparison.authorize(s.session,undefined,until)
     if (reply) grants.set(digest(reply.scope), { space: s, epoch: s.session.epoch, expires: reply.expiresAt, purpose: 'photo' })
     return reply
+  }
+  function pairedExpiry(s: Space, view: string) {
+    const hash = digest(view)
+    if (lookup(view) === s && ![...grants.values()].some(g=>g.renewal?.viewHash===hash))
+      return grants.get(hash)?.expires
+  }
+  function pairPhoto(s: Space, view: string, photo: {scope:string; expiresAt:number}) {
+    const viewHash = digest(view)
+    const expires = grants.get(viewHash)?.expires
+    const candidate = grants.get(digest(photo.scope))
+    if (candidate?.space !== s || candidate.purpose !== 'photo' || candidate.epoch !== s.session.epoch ||
+        candidate.expires !== photo.expiresAt || !expires || lookup(view) !== s || expires <= photo.expiresAt ||
+        [...grants.values()].some(g => g.renewal?.viewHash === viewHash)) return
+    const raw = 'renew_' + randomBytes(32).toString('base64url')
+    grants.set(digest(raw), {space:s, epoch:s.session.epoch, expires, purpose:'renew',
+      renewal:{viewHash, photoHash:digest(photo.scope), after:photo.expiresAt}})
+    return raw
+  }
+  function renewPhoto(raw: string, input: unknown) {
+    const key = digest(raw)
+    const g = grants.get(key)
+    if (g?.purpose !== 'renew' || !g.renewal || g.expires <= now() || !valid(g.space) ||
+        g.space.session.epoch !== g.epoch) return
+    const pair = g.renewal
+    if (exact(input,['close']) && input.close === true) {
+      grants.delete(pair.photoHash)
+      return grants.delete(key)
+    }
+    if (!exact(input,['consented','previousExpiry']) || input.consented !== true || input.previousExpiry !== pair.after ||
+        grants.get(pair.viewHash)?.space !== g.space) return
+    // The viewer and binding are valid but the device clock may be ahead.
+    if (now() < pair.after) return false
+    const photo = authorize(g.space,g.expires)
+    if (!photo) return
+    pair.after = photo.expiresAt
+    pair.photoHash = digest(photo.scope)
+    return photo
   }
   function comparison(raw: string) {
     const g = grants.get(digest(raw))
@@ -252,6 +290,6 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     sql?.close()
   }
   runDue()
-  return { create, valid, find, reset, logout, signIn, save, issueReportLink, reportLink, issueView, lookup, comparison, authorize, runDue, close, end,
+  return { create, valid, find, reset, logout, signIn, save, issueReportLink, reportLink, issueView, lookup, comparison, authorize, pairedExpiry, pairPhoto, renewPhoto, runDue, close, end,
     ended: () => now() >= end, sockets: () => { for (const s of live.values()) disconnect(s) } }
 }

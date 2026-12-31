@@ -41,13 +41,14 @@ try {
     }
     return route.continue();
   });
-  for (scenario of ["pdq", "expired", "missing", "damaged", "memory", "cold", "warm", "recover"]) {
+  for (scenario of ["pdq", "expired", "missing", "damaged", "cancel", "failed", "memory", "cold", "warm", "recover"]) {
     await page.goto(origin);
     parts = 0;
     const result = await page.evaluate(async mode => {
       const { preparePublicModels } = await import("/desk/investigation/public-models.js");
       const { models } = await import("/desk/investigation/model-versions.js");
-      if (mode === "memory") Object.defineProperty(navigator.storage, "getDirectory",
+      const parallel = ["memory", "cancel", "failed"].includes(mode);
+      if (parallel) Object.defineProperty(navigator.storage, "getDirectory",
         { value: async () => { throw new Error("storage denied"); } });
       if (mode === "recover") {
         const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle("public-models");
@@ -59,19 +60,63 @@ try {
       const start = performance.now();
       const seen = [];
       const load = async (name, data) => seen.push([name, data.byteLength]);
+      const controller = new AbortController();
+      const progress = [];
       const approval = { current: () => mode !== "expired", ready: true, installed: "test", modelVersion: "test",
-        signal: new AbortController().signal };
+        signal: controller.signal, progress: (phase, done, total) => progress.push([phase,done,total]) };
+      const requests = [], released = [];
+      let peak = 0, active = 0;
+      if (parallel) {
+        const send = window.fetch.bind(window);
+        const gates = [Promise.withResolvers(), Promise.withResolvers()];
+        window.fetch = async (url, init) => {
+          const index = Number(url.pathname.split("/").pop().split(".")[0]);
+          requests.push(index);
+          peak = Math.max(peak, ++active);
+          try {
+            if (index < 2) {
+              init.signal.addEventListener("abort", () => gates[index].reject(init.signal.reason), {once:true});
+              await gates[index].promise;
+            }
+            if (mode === "cancel") {
+              controller.abort();
+              init.signal.throwIfAborted();
+            }
+            if (mode === "failed") throw Error("part failed");
+            // Only verified parts release workers. Keep 0 and 1 waiting until
+            // 2 and then 1 finish, so the assembly order must be index based.
+            if (index === 3) {
+              gates[1].resolve();
+              await gates[0].promise;
+            }
+            if (index === 4) gates[0].resolve();
+            released.push(index);
+            return await send(url, init);
+          } finally { active--; }
+        };
+      }
       let error = false;
+      const timer = parallel ? setTimeout(() => controller.abort(), 15000) : undefined;
       try {
-        if (!["pdq", "memory"].includes(mode)) await preparePublicModels({ ...approval, purpose: "FACE_PAST" }, load);
+        if (mode !== "pdq" && !parallel) await preparePublicModels({ ...approval, purpose: "FACE_PAST" }, load);
         await preparePublicModels({ ...approval, purpose: "COPY", needSSCD: mode !== "pdq" }, load);
       } catch { error = true; }
-      return { seen, error, ms: Math.round(performance.now() - start) };
+      finally { clearTimeout(timer); }
+      return { seen, error, ms: Math.round(performance.now() - start),
+        ...(parallel && {requests,released,peak,active,progress,cancelled:controller.signal.aborted}) };
     }, scenario);
-    const expected = { pdq: 0, expired: 0, missing: 1, damaged: 1, memory: 5, cold: 21, warm: 0, recover: 1 };
+    const expected = { pdq: 0, expired: 0, missing: 1, damaged: 1, cancel: 0, failed: 0, memory: 5, cold: 21, warm: 0, recover: 1 };
     console.log(scenario, parts, result);
     assert.equal(parts, expected[scenario]);
-    assert.equal(result.error, ["expired", "missing", "damaged"].includes(scenario));
+    assert.equal(result.error, ["expired", "missing", "damaged", "cancel", "failed"].includes(scenario));
+    if (result.requests) {
+      assert.equal(result.peak, 3);
+      assert.equal(result.active, 0);
+      assert.equal(result.cancelled, scenario === "cancel");
+      assert.deepEqual(result.requests, scenario === "memory" ? [0,1,2,3,4] : [0,1,2]);
+      assert.deepEqual(result.released.filter(i=>i<3), scenario === "memory" ? [2,1,0] : []);
+      assert.ok(result.progress.every(([phase,done,total]) => phase === (done<total ? "DOWNLOAD" : "MODELS")));
+    }
     assert.deepEqual(result.seen.map(x => x[0]), ["cold", "warm", "recover"].includes(scenario)
       ? ["det", "auraface", "sface", "sscd"] : scenario === "memory" ? ["sscd"] : []);
     if (scenario === "cold") assert.equal(result.seen.reduce((sum, x) => sum + x[1], 0), 397775835);

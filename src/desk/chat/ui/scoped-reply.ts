@@ -1,4 +1,4 @@
-import { clearResults, canReviewMatches, matchSite, resultReady, summaryText } from "./conversation-results.ts";
+import { clearResults, canReviewMatches, matchVersion, matchSite, resultReady, summaryText } from "./conversation-results.ts";
 import type { Site } from "../../../platform/common.ts";
 import { element } from "./panel.ts";
 import { faceRisk } from "./permission-guide.ts";
@@ -90,8 +90,42 @@ function connectionPrompt(area: HTMLElement): Prompt | undefined {
 // accepts data. The conversation layer binds typed answers and model proposals.
 export function investigationTurns(options?:{guided:boolean}) {
   const guided = options?.guided;
-  type Request = {site:Site; signal:AbortSignal; concern?:"SYNTHETIC"|"NCII"; allowed:boolean};
+  type Request = {site:Site; version:string; signal:AbortSignal; concern?:"SYNTHETIC"|"NCII"; allowed:boolean};
   let requestState:Request|undefined;
+  const queue = new Map<Site,Request>();
+  const label = (site:Site) => site==="SOCIAL" ? "Weave" : "Frame";
+  const sites = ["SOCIAL","VIDEO"] as const;
+  function activate(item:Request|undefined) {
+    requestState=item;
+    if(item) drafts.dataset.focusSite=item.site;
+    else delete drafts.dataset.focusSite;
+  }
+  function samePermission(item:Request) {
+    return !item.signal.aborted && signalFor(item.site)===item.signal &&
+      preparation(item.site)?.checked===item.allowed;
+  }
+  function valid(item:Request) {
+    return samePermission(item) && matchVersion(item.site)===item.version;
+  }
+  function reviewChoices(order:readonly ("Weave"|"Frame")[]=[], accept=()=>true):Option[] {
+    const possible=sites.filter(canRequest);
+    const first=order[0]==="Frame" ? "VIDEO" : "SOCIAL";
+    const start=(sequence:readonly Site[]):Option[1]=>{
+      const entries=sequence.map(site=>({site,signal:signalFor(site)!,version:matchVersion(site),allowed:false}));
+      return ()=>{
+        if (!entries.every(entry=>canRequest(entry.site) && valid(entry)) || !accept()) return false;
+        for(const [site,entry] of queue) if(!entry.allowed) queue.delete(site);
+        for (const entry of entries) queue.set(entry.site,entry);
+        activate(entries[0]);
+        return true;
+      };
+    };
+    const choices:Option[]=[];
+    if(possible.length===2) for(const site of [first,first==="SOCIAL"?"VIDEO":"SOCIAL"] as const)
+      choices.push(["Review both · "+label(site)+" first",start([site,site==="SOCIAL"?"VIDEO":"SOCIAL"])]);
+    for(const site of possible) choices.push(["Review "+label(site)+" only",start([site])]);
+    return choices;
+  }
   const signalFor=(site:Site)=>withdrawal(access,site==="SOCIAL"?"Weave":"Frame")?.signal;
   const preparation=(site:Site)=>Array.from(access.querySelectorAll<HTMLInputElement>("[data-prepare-site]"))
     .find(control=>control.dataset.prepareSite===site && control.isConnected && !control.disabled && !control.hidden);
@@ -103,12 +137,13 @@ export function investigationTurns(options?:{guided:boolean}) {
   function request(site:Site, concern?:"SYNTHETIC"|"NCII") {
     const signal=signalFor(site);
     if (!signal || !canRequest(site)) return false;
-    requestState={site,signal,concern,allowed:false};
+    const item={site,signal,concern,allowed:false,version:matchVersion(site)};
+    activate(item);
+    queue.set(site,item);
     return true;
   }
   function live(state:Request) {
-    return requestState===state && !state.signal.aborted && signalFor(state.site)===state.signal &&
-      !!resultReady() && preparation(state.site)?.checked===state.allowed;
+    return requestState===state && valid(state) && !!resultReady();
   }
   function applyConcern(state:Request,button:HTMLButtonElement) {
     if (!state.allowed || !live(state) || !matchSite(state.site) || !button.dataset.concern ||
@@ -133,19 +168,31 @@ export function investigationTurns(options?:{guided:boolean}) {
   const deferred = new Set<string>();
   const keyFor = (field: HTMLElement) => JSON.stringify([field.getAttribute("name"), field.dataset.scope,
     field.closest("label")?.firstChild?.textContent]);
-  const reset = () => { requestState=undefined; clearResults(); reviewedReceipt = ""; skipped.clear(); deferred.clear(); };
+  const reset = () => { queue.clear(); activate(undefined); clearResults(); reviewedReceipt = ""; skipped.clear(); deferred.clear(); };
   element("#intake").addEventListener("reset", reset);
   element("#intake").addEventListener("eligibility-reopened", reset);
   element("#edit-intake").addEventListener("click", reset);
   function prompt(): Prompt {
-    if (requestState && !live(requestState)) requestState=undefined;
+    if (requestState && !live(requestState)) activate(undefined);
     const stateAtPrompt=requestState;
     const requested=stateAtPrompt?.site;
-    const cancel=()=>{if(stateAtPrompt===requestState) requestState=undefined;};
+    const cancel=()=>{
+      if(stateAtPrompt!==requestState) return;
+      if(stateAtPrompt) stateAtPrompt.concern=undefined;
+      activate(undefined);
+    };
     const progress = access.querySelector(".working");
     const error = element("#lookup-error").textContent;
     const guidance = element("#case-guidance").textContent;
     const state = (text: string) => ({ id: "progress", text });
+    const renewal=access.querySelector<HTMLElement>(".photo-renewal-confirm");
+    if (renewal) {
+      const choices=Array.from(renewal.querySelectorAll<HTMLButtonElement>("button:enabled"),option);
+      return {id:"photo-renewal",owner:renewal,text:renewal.querySelector("p")?.textContent ?? "Review photo access.",
+        choices,buttonOnly:choices.map(([name])=>name)};
+    }
+    const busy=access.querySelector(".photo-renewal-busy");
+    if(busy) return state(busy.textContent ?? "Requesting photo access…");
     if (progress) {
       const pause = access.querySelector<HTMLButtonElement>(".pause-investigation");
       return {...state(progress.textContent!), owner:progress, choices:pause && binding(pause)?.key === "pause" ? [option(pause)] : []};
@@ -185,12 +232,13 @@ export function investigationTurns(options?:{guided:boolean}) {
     if (resume && binding(resume)?.paused) {
       const end = controls.find(button => binding(button)?.key === "end");
       const choices: Option[] = [option(resume)];
+      for(const button of controls) if(binding(button)?.key.startsWith("renewPhoto:")) choices.push(option(button));
       if (end) choices.push(option(end));
       return {id:"paused", owner:resume, text:["The investigation is paused. Requests already sent may still incur charges.",guided ? summaryText() : "",
         "Resume uses your remaining allowance and permissions."].filter(Boolean).join("\n"),choices};
     }
     const scans = Array.from(access.querySelectorAll<HTMLButtonElement>(".restart-list:enabled"));
-    if (scans.length) {
+    if (scans.length && !(guided && resultReady())) {
       const choices = scans.map(option);
       return {id:"restart-list", owner:scans[0], text:scans.map(b=>b.previousElementSibling?.textContent).join(" "),
         choices, buttonOnly:choices.map(([label])=>label)};
@@ -260,6 +308,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         text:[face ? "Attach at least two different face photos using + below. Use photos of yourself, one person per photo. + replaces your selection. Drop photos here to add more." :
           "Attach one shared copy using + below or drop it here. A new selection replaces it.", box.dataset.targets,
           "Up to 10 MiB each and 40 MiB total. Files stay on this device for this search. Desk may download public models.",
+          face ? "The first download is about 286 MiB and may take several minutes. This browser can reuse verified files when storage is available." : "",
           face ? faceRisk : "On-device comparison can miss copies or find similar images. A match cannot prove harm or authorize a report.",
           notice?.includes(files) ? "" : files, apply && !apply.disabled && count === 1 ? apply.closest("label")!.textContent!.trim() + (apply.checked ? " Selected." : " Not selected.") : "", notice && notice !== "Waiting for reference material." ? notice : ""].filter(Boolean).join(" ")};
     }
@@ -273,8 +322,11 @@ export function investigationTurns(options?:{guided:boolean}) {
       const choices:Option[]=[];
       if (canReviewMatches()) choices.push(["Review possible matches",()=>false]);
       choices.push(["View investigation",()=>false]);
-      return {id:"matches",text:summaryText(),choices,...(error && {notice:error})};
+      for(const scan of scans) choices.push(option(scan));
+      const notice=[error,...scans.map(b=>b.previousElementSibling?.textContent)].filter(Boolean).join(" ");
+      return {id:"matches",text:summaryText(),choices,buttonOnly:scans.map(b=>b.textContent!),...(notice && {notice})};
     }
+    const reviewCard=requested && drafts.querySelector('article[data-target][data-site="'+requested+'"]');
     if (guided && requested && stateAtPrompt?.allowed) {
       const review = Array.from(access.querySelectorAll<HTMLButtonElement>("button")).filter(b=>
         !!b.dataset.concern);
@@ -283,7 +335,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         queueMicrotask(()=>applyPending(stateAtPrompt));
         return state("Checking the selected concern…");
       }
-      if (review.length && matchSite(requested) && !drafts.querySelector("article[data-target]")) {
+      if (review.length && matchSite(requested) && !reviewCard) {
         return {id:"concern",text:"Which concern should I review on "+(requested==="SOCIAL"?"Weave":"Frame")+"? A resemblance alone does not establish harm.",
           choices:review.map(b=>[b.textContent!,()=>applyConcern(stateAtPrompt,b)])};
       }
@@ -325,13 +377,17 @@ export function investigationTurns(options?:{guided:boolean}) {
           return true;
         }};
       }
-      const row = drafts.querySelector<HTMLElement>("article[data-target]:has([name=postChange])");
-      const requests = Array.from(drafts.querySelectorAll<HTMLElement>("[data-request]"), item => item.dataset.request);
+      const row = drafts.querySelector<HTMLElement>(requested ? 'article[data-site="'+requested+'"]:has([name=postChange])' : "article[data-target]:has([name=postChange])");
+      // A previous receipt is not the task for another site's active review.
+      const requests = Array.from(drafts.querySelectorAll<HTMLElement>("[data-request]"))
+        .filter(item=>!requested || item.dataset.receiptSite===requested)
+        .map(item=>[item.dataset.receiptSite,item.dataset.request]);
       const delivery = requests.length ? JSON.stringify(requests) : "";
       const receipt = "Check the original request below. Do not send it again.";
-      const approval = drafts.querySelector(".approve-report");
-      if (delivery && ((!row && !approval) || reviewedReceipt !== delivery)) {
-        if (row || approval) extras.unshift(["Continue review", () => { reviewedReceipt = delivery; }]);
+      const approval = drafts.querySelector(requested ? 'article[data-site="'+requested+'"] .approve-report' : ".approve-report");
+      const hasReview = row || approval || reviewCard;
+      if (delivery && (!hasReview || reviewedReceipt !== delivery)) {
+        if (hasReview) extras.unshift(["Continue review", () => { reviewedReceipt = delivery; }]);
         return {id:"delivery",text:guidance || receipt,choices:extras};
       }
       if (delivery) extras.unshift(["View delivery status", () => { reviewedReceipt = ""; }]);
@@ -369,6 +425,7 @@ export function investigationTurns(options?:{guided:boolean}) {
       const reviewModel = access.querySelector<HTMLButtonElement>(".group-model:enabled");
       if (reviewModel) return {id:"plan",text:reviewModel.previousElementSibling?.textContent ?? "",
         choices:[option(reviewModel), ...extras]};
+      if (reviewCard && requested) return {id:"progress",text:"Review the remaining posts on "+label(requested)+" below.",choices:extras};
       if (extras.length) return {id:"progress",text:guidance || "You can return to a held step.",choices:extras};
     }
     if (resume) return {id:"resume",text:error || guidance || "Continue with the permissions already granted?",
@@ -395,6 +452,43 @@ export function investigationTurns(options?:{guided:boolean}) {
           append(option(button));
       }
     }
+    if(guided && step.file) {
+      for(const button of Array.from(access.querySelectorAll("button")))
+        if(binding(button)?.key.startsWith("renewPhoto:")) append(option(button));
+    }
+    if(guided && resultReady()) {
+      if(step.id==="matches") {
+        for(const button of Array.from(access.querySelectorAll("button"))) {
+          const code=binding(button)?.key;
+          if(code==="resume" || code?.startsWith("renewPhoto:")) append(option(button));
+        }
+        for(const choice of reviewChoices()) append(choice);
+      }
+      if (["matches","concern","delivery","approval","progress","answers"].includes(step.id) ||
+          /^(change|answer|prepare)-/.test(step.id)) {
+        for (const [site,previous] of queue) {
+          if(!samePermission(previous)) {queue.delete(site);continue;}
+          const version=matchVersion(site);
+          let entry=previous;
+          if(version!==previous.version) {
+            if(!previous.allowed) {queue.delete(site);continue;}
+            // The site grant survives a rescan. Replace the navigation handle,
+            // never the earlier concern, confirmation or post selection.
+            entry={site,signal:previous.signal,allowed:true,version};
+            queue.set(site,entry);
+          }
+          if(entry.allowed && !matchSite(site) && !drafts.querySelector('article[data-site="'+site+'"]')) continue;
+          if(requestState===entry) continue;
+          append(["Continue review on "+label(site),()=>{
+            if(queue.get(site)!==entry || !valid(entry) || !resultReady()) return false;
+            activate(entry);
+            if(entry.allowed) drafts.dispatchEvent?.(new Event("review-focus"));
+            return true;
+          }]);
+        }
+        if(requestState && step.id!=="matches") append(["Back to investigation results",()=>{if(requestState) requestState.concern=undefined;activate(undefined);}]);
+      }
+    }
     step.reply = (raw,confirmed) => {
       const value = raw.trim();
       const actual = prompt();
@@ -408,5 +502,5 @@ export function investigationTurns(options?:{guided:boolean}) {
     };
     return step;
   };
-  return Object.assign(get, {canRequest, request});
+  return Object.assign(get, {canRequest, request, reviewChoices});
 }

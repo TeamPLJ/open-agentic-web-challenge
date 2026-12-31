@@ -525,16 +525,16 @@ test("19 follow-up within identical public features stays on the chosen version 
   }
 });
 
-function pendingPreparation(t:TestContext) {
+function pendingPreparation(t:TestContext,both=false) {
   const {access,doc}=setup(t);
   t.after(clearResults);
   const life=new AbortController();
   const owner={
     access:()=>({signal:life.signal}),
-    candidateVersions:()=>[{site:"SOCIAL",ref:"r",target:"PHOTO/17",version:1}],
+    candidateVersions:()=>[{site:"SOCIAL",ref:"r",target:"PHOTO/17",version:1},...(both?[{site:"VIDEO",ref:"v",target:"VIDEO/4",version:1}]:[])],
     candidate:()=>({version:1}),
   };
-  const report={coverage:[],performed:[{candidateRef:"r",result:"MATCH"}],unchecked:[],skipped:[],investigated:1};
+  const report={coverage:[],performed:[{candidateRef:"r",result:"MATCH"},...(both?[{candidateRef:"v",result:"MATCH"}]:[])],unchecked:[],skipped:[],investigated:both?2:1};
   publishResults(owner as unknown as Parameters<typeof publishResults>[0],
     report as unknown as Parameters<typeof publishResults>[1],false,true);
   const control=access.set("[data-prepare-site]",new Node());
@@ -549,8 +549,17 @@ function pendingPreparation(t:TestContext) {
   for(const b of [alteration,privatePost])
     b.click=()=>{assert.ok(control.checked);seen.push(access.dataset.reviewSite+"/"+b.dataset.concern);};
   access.set("button",revoke,alteration,privatePost);
+  const frame=new Node();
+  if(both) {
+    frame.dataset.prepareSite="VIDEO";
+    frame.click=()=>{frame.clicks++;frame.checked=true;};
+    const revokeFrame=new Node("Withdraw Frame permission");
+    bindWithdrawal(revokeFrame as unknown as HTMLButtonElement,"Frame",life.signal);
+    access.set("button",revoke,revokeFrame,alteration,privatePost);
+    access.set("[data-prepare-site]",control,frame);
+  }
   const turns=investigationTurns({guided:true});
-  return {access,control,revoke,alteration,privatePost,turns,life,seen,doc};
+  return {frame,access,control,revoke,alteration,privatePost,turns,life,seen,doc,owner,report};
 }
 
 test("117 site lookup failure stays visible alongside verified results",t=>{
@@ -630,4 +639,89 @@ test("existing receipt keeps another fresh approval accessible without submittin
  assert.equal(reply("View delivery status"),true);
  assert.equal(turn().id,"delivery");
  assert.equal(untouched.clicks,0);
+});
+
+test("partial results keep a separate scan, photo renewal and two independent preparation choices", t=>{
+  const {access,turns,control,frame,life}=pendingPreparation(t,true);
+  const renew=new Node("Renew photo access on Weave");
+  command(renew as unknown as HTMLButtonElement,"renewPhoto:Weave");
+  access.set("button",...access.querySelectorAll("button"),renew);
+  const restart=access.set(".restart-list:enabled",new Node("Check list again"));
+  command(restart as unknown as HTMLButtonElement,"restartList:Weave");
+  assert.equal(turns().reply!("Check list again"),false);
+  assert.equal(restart.clicks,0);
+  assert.ok(turns().choices!.some(([, ,key])=>key==="restartList:Weave"));
+  const act=(label:string)=>turns().choices!.find(([name])=>name===label)![1]();
+  assert.equal(turns().id,"matches");
+  assert.ok(turns().choices!.some(([, ,key])=>key==="renewPhoto:Weave"));
+  assert.ok(turns().choices!.some(([label])=>label==="Check list again"));
+  act("Review both · Frame first");
+  assert.equal(turns().id,"prepare-VIDEO");
+  act("Not now");
+  act("Continue review on Weave");
+  assert.equal(turns().id,"prepare-SOCIAL");
+  assert.deepEqual([frame.clicks,control.clicks,renew.clicks],[0,0,0]);
+  act("Allow drafts");
+  assert.equal(control.clicks,1);
+  act("Continue review on Frame");
+  assert.equal(frame.clicks,0);
+  act("Allow drafts");
+  assert.equal(frame.clicks,1);
+  const stale=turns().choices!.find(([label])=>label==="Continue review on Weave")!;
+  life.abort();
+  assert.equal(stale[1](),false);
+});
+
+test("117 a changed match list replaces navigation, not the site grant or any post decision",t=>{
+  const {turns,control,owner,report,seen}=pendingPreparation(t,true);
+  const choice=(label:string)=>turns().choices!.find(([name])=>name===label)?.[1];
+  choice("Review Weave only")!();
+  choice("Allow drafts")!();
+  const oldConcern=choice("Review alterations")!;
+  choice("Back to investigation results")!();
+  const stale=choice("Continue review on Weave")!;
+  const originals=owner.candidateVersions();
+  const refresh=()=>publishResults(owner as unknown as Parameters<typeof publishResults>[0],
+    report as unknown as Parameters<typeof publishResults>[1],false,true);
+  owner.candidateVersions=()=>originals.filter(row=>row.site==="VIDEO");
+  refresh();
+  assert.equal(choice("Continue review on Weave"),undefined);
+  owner.candidateVersions=()=>[...originals,{site:"SOCIAL",ref:"new",target:"PHOTO/18",version:1}];
+  report.performed.push({candidateRef:"new",result:"MATCH"});
+  refresh();
+  const resume=choice("Continue review on Weave")!;
+  assert.equal(stale(),false);
+  assert.equal(resume(),true);
+  assert.equal(turns().id,"concern");
+  assert.equal(oldConcern(),false);
+  assert.deepEqual(seen,[]);
+  assert.equal(control.clicks,1);
+});
+
+test("117 receipts do not mask another site's review or strand held cards on the same site",t=>{
+  const {turns,doc,frame,control}=pendingPreparation(t,true);
+  const drafts=doc.querySelector("#drafts")!;
+  const act=(label:string)=>turns().choices!.find(([name])=>name===label)![1]();
+  act("Review both · Weave first");
+  act("Allow drafts");
+  const receipt=drafts.set("[data-request]",new Node());
+  receipt.dataset={request:"first",receiptSite:"SOCIAL"};
+  act("Continue review on Frame");
+  act("Allow drafts");
+  const card=drafts.set('article[data-target][data-site="VIDEO"]',new Node());
+  card.dataset={site:"VIDEO",target:"VIDEO/4",outcome:"HELD"};
+  assert.equal(turns().id,"progress");
+  assert.match(turns().text,/Frame/);
+  const approve=drafts.set('article[data-site="VIDEO"] .approve-report',new Node());
+  assert.equal(turns().id,"approval");
+  drafts.set('article[data-site="VIDEO"] .approve-report');
+  const second=new Node();
+  second.dataset={request:"second",receiptSite:"VIDEO"};
+  drafts.set("[data-request]",receipt,second);
+  assert.equal(turns().id,"delivery");
+  act("Continue review");
+  assert.equal(turns().id,"progress");
+  act("View delivery status");
+  assert.equal(turns().id,"delivery");
+  assert.deepEqual([control.clicks,frame.clicks,approve.clicks,receipt.clicks,second.clicks],[1,1,0,0,0]);
 });
