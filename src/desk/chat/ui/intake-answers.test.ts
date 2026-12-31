@@ -7,7 +7,9 @@ import type { DeskNetwork } from "../../executor/desk-network.ts";
 
 const source = JSON.parse(readFileSync(new URL("../../../runtime/public/site/desk/desk.network.json", import.meta.url), "utf8"));
 const plannerInstructions = source.tools.find((tool: { name:string }) => tool.name==="Planner").instructions;
-const network = { plannerInstructions, start:"Intake", delegate:()=>true } as unknown as DeskNetwork;
+const network = { plannerInstructions, start:"Intake", delegate:()=>true,
+  operationInstructions:(role:string, operation:string)=>source.metadata.operations[role][operation],
+} as unknown as DeskNetwork;
 
 test("only the current model proposal determines an edit, never the user's words or reply prose", async () => {
   const options = allowed(["sites:both","sites:none","sites:Frame"]);
