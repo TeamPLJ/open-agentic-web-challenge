@@ -316,6 +316,9 @@ for (const kind of ["FACE_PAST", "COPY"] as const) for (const mode of ["cache", 
       assert.equal(loaded, "");
       assert.match(late, /permission ended/);
       assert.equal(slot.status.textContent, late);
+    } else if (kind === "FACE_PAST" && mode === "fetch") {
+      // Only the one-byte detector is verified. Two face models are still outstanding.
+      assert.match(loaded, /Downloading missing model parts · 0 of [1-9]\d* MiB verified/);
     } else assert.match(loaded, /Preparing/);
   });
 }
