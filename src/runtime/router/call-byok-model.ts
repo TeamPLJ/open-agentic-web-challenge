@@ -28,6 +28,9 @@ function completionText(content: unknown) {
 
 export type ByokRoute = Extract<RouterResult, { route: "BYOK" }>;
 
+/** Caller-selected operation. Never infer a model setting from message text. */
+export type ModelOperation = typeof deskOptions.name | "Planner.initial";
+
 export type ModelMessage = { readonly role: string; readonly content: string;
   readonly tool_call_id?: string; readonly tool_calls?: readonly {
     id: string; type: "function"; function: { name: typeof deskOptions.name; arguments: string };
@@ -107,7 +110,7 @@ export async function callByokModel(
   /** Aborts when nothing more may be sent for this message (D17). */
   signal?: AbortSignal,
   onFailure?: (failure: ModelFailure) => void,
-  guide?: typeof deskOptions.name,
+  operation?: ModelOperation,
 ): Promise<ModelCallResult> {
   const fail = (state: "SETUP" | "STOP", kind: ModelFailure["kind"], attempted = false, retryAt?: number) => {
     if (!signal?.aborted) onFailure?.({ kind, attempted, ...(retryAt && { retryAt }) });
@@ -132,7 +135,7 @@ export async function callByokModel(
   const probe = probeOnly(destination, model);
   if (isOtari(destination)) {
     if (probe) {
-      if (address?.otari || guide || messages.length !== 1 || messages[0]?.role !== "user" ||
+      if (address?.otari || operation || messages.length !== 1 || messages[0]?.role !== "user" ||
           messages[0].content !== "Reply with OK.") return fail("SETUP", "SETTINGS");
     } else {
       const consent = address?.otari;
@@ -146,11 +149,12 @@ export async function callByokModel(
   if (!(await mayReceiveKey(address, destination))) return fail("STOP", "SETTINGS");
   let body: string;
   try {
-    const tools = guide === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
+    const tools = operation === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
+    const effort = tools ? "none" : operation === "Planner.initial" ? "low" : undefined;
     body = JSON.stringify({ model, messages: probe ? [{ role: "user", content: "Reply with OK." }] : messages, tools,
       ...(destination === router ? { provider: { only: [recipient], allow_fallbacks: false } } : {}),
-      ...(tools && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
-        ? { reasoning_effort: "none" } : {}),
+      ...(effort && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
+        ? { reasoning_effort: effort } : {}),
     });
   } catch {
     return fail("STOP", "SETTINGS");
@@ -199,7 +203,7 @@ export async function callByokModel(
     if (calls != null && !(Array.isArray(calls) && !calls.length)) {
       const one = Array.isArray(calls) && calls.length === 1 && calls[0];
       if ((choice.finish_reason !== undefined && choice.finish_reason !== "tool_calls") ||
-          guide !== deskOptions.name || one?.type !== "function" ||
+          operation !== deskOptions.name || one?.type !== "function" ||
           typeof one.id !== "string" || !/^[A-Za-z0-9_.:-]{1,128}$/.test(one.id) || (key && one.id.includes(key)) ||
           one.function?.name !== deskOptions.name || typeof one.function.arguments !== "string" ||
           (one.function.arguments !== "" && !/^\s*\{\s*\}\s*$/.test(one.function.arguments)))

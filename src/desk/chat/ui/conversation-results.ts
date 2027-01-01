@@ -2,6 +2,7 @@ import type { Desk } from "../../executor/bound-read.ts";
 import type { Site } from "../../../platform/common.ts";
 import { postTitle } from "./case-progress.ts";
 import { element } from "./panel.ts";
+import { countScope } from "../review-turn.ts";
 
 type Report = ReturnType<Desk["finish"]>;
 type Counts = NonNullable<import("../conversation-plan.ts").StepContext["result"]>;
@@ -169,17 +170,19 @@ function obstacles() {
   return latest?.summary.sites?.flatMap(row=>{
     const lines:string[]=[];
     if(row.photo) lines.push(row.site+" photo access "+(row.photo==="expired"?"expired.":"is unavailable."));
-    if(row.reasons?.includes("LIST_REJECTED")) lines.push(row.site+" could not continue the public list.");
-    if(row.unchecked) lines.push(row.site+" still has "+row.unchecked+" unchecked "+(row.unchecked===1?"post.":"posts."));
+    if(row.reasons?.includes("LIST_REJECTED")) lines.push(row.site+" results from this list are set aside until rechecked.");
+    if(row.unchecked) lines.push(row.site+" still has "+(row.moreUnknown?"at least ":"")+row.unchecked+
+      " unchecked "+(row.unchecked===1?"post.":"posts."));
     return lines;
   }) ?? [];
 }
 export function resultHeadline(headline?:string) {
   const s=latest?.summary;
   if (!s) return "";
-  return [headline ?? "Checked: "+s.checked+" · Possible matches: "+s.possible+" · On hold: "+s.held+".",
-    s.representativeOnly?"Frame covers representative images only, not the full video.":"",
-    ...obstacles(),previousStatus(),s.possible?"A possible match does not establish harm.":""].filter(Boolean).join("\n");
+  return [countScope(s)+(headline ?? "Checked: "+s.checked+" · Possible matches: "+s.possible+" · On hold: "+s.held+"."),
+    s.representativeOnly?"Frame covers representative images only. Video footage remains unchecked.":"",
+    ...obstacles(),previousStatus(),s.possible?"A possible match does not establish harm.":"",
+    s.held && canReviewMatches()?"You can review possible matches while unresolved checks stay on hold.":""].filter(Boolean).join("\n");
 }
 export function summaryText(headline?:string) {
   return [resultHeadline(headline),resultBreakdown()].filter(Boolean).join("\n");
@@ -192,7 +195,8 @@ function resultBreakdown() {
   const noFace=report.performed.filter(x=>x.result==="NO_FACE").length;
   const noMatch=report.performed.filter(x=>x.result==="NO_MATCH").length;
   const unknown=report.skipped.filter(x=>!["PENDING","RUNNING"].includes(x.reason)).length;
-  const missing=report.unchecked.filter(x=>x.reason!=="LIST_ONLY").map(x=>names[x.site]+" · "+x.reason.replaceAll("_"," ").toLowerCase());
+  const missing=report.unchecked.filter(x=>x.reason!=="LIST_ONLY" && x.reason!=="LIST_REJECTED")
+    .map(x=>names[x.site]+" · "+x.reason.replaceAll("_"," ").toLowerCase());
   return [...lines,report.performed.length ? report.performed.length+" local checks · "+noFace+" with no face detected · "+noMatch+" with no match.":"",
     locations ? locations+(locations===1?" location":" locations")+" without verified post details.":"",
     unknown ? unknown+(unknown===1?" local check":" local checks")+" unresolved. Counts may overlap.":"",
@@ -211,14 +215,16 @@ export function showBreakdown(question:HTMLElement,log:HTMLElement) {
   details.append(label,body);
   question.after(details);
   const heading=question.textContent!.split("\n");
-  const keys=(s:string)=>s.replace(/\.$/,"").split(" · ").sort().join("|");
+  const keys=(s:string)=>{
+    const fields=s.split(" — ");
+    const counts=fields.pop()!.replace(/\.$/,"").split(" · ").sort();
+    return [...fields,...counts].join("|");
+  };
   function sync(){
     const last=log.lastElementChild?.querySelector(":scope > p:last-child:not(.visitor)");
     const reply=last?.textContent?.split("\n") ?? [];
     const same=!!reply.length && keys(heading[0])===keys(reply[0]) &&
-      heading.slice(1).every(line=>reply.includes(line) ||
-        (line==="Frame covers representative images only, not the full video." &&
-          reply.includes("Frame covers representative images only.")));
+      heading.slice(1).every(line=>reply.includes(line));
     question.hidden=same;
   }
   const observer=new MutationObserver(sync);

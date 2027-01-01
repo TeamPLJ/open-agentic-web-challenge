@@ -1,5 +1,5 @@
 import type { ConsultationLedger, ConsultationTurn } from "./session/consultation.ts";
-import type { ModelCallResult, ModelFailure, ModelMessage, ProviderAddress } from "../../runtime/router/call-byok-model.ts";
+import type { ModelCallResult, ModelFailure, ModelMessage, ModelOperation, ProviderAddress } from "../../runtime/router/call-byok-model.ts";
 /** Names shared by the chat contract, the session and the screen (D17). */
 
 import type { Report, Settings } from "./rules/contract.ts";
@@ -47,7 +47,8 @@ export type RunAgent = (
     checkStep?: (step: "Planner" | "get_desk_options") => ReturnType<ConsultationTurn["check"]>;
     activeReview?: ReviewRequest;
     onNameProposal?: (name: string) => void;
-    onReviewSelection?: (selected: ReviewRequest) => void;
+    onReviewSelection?: (selected: ReviewRequest, criteriaOnly?: boolean) => void;
+    onProgressExplanation?: (result: {reply:string}) => void;
     onDelegationDenied?: () => void;
     canConfirmDraft?: boolean;
     onStage?: (stage: "Intake" | "Planner") => void;
@@ -55,7 +56,7 @@ export type RunAgent = (
 ) => Promise<unknown>;
 
 /** The one way to ask the model for a message. It holds the route and the key itself. */
-export type CallModel = (messages: readonly ModelMessage[], guide?: "get_desk_options") => Promise<ModelCallResult>;
+export type CallModel = (messages: readonly ModelMessage[], operation?: ModelOperation) => Promise<ModelCallResult>;
 
 export type ModelRoute = { route: string; ready: boolean; state?: string; provider?: string; model?: string };
 
@@ -101,8 +102,10 @@ export type ChatView = {
   recipient?: string;
 };
 
-/** Verbatim visitor messages, kept in order without the intervening chat. */
-export type ReviewRequest = readonly string[];
+export type ReviewLimit = "PHOTO" | "VIDEO" | "PAID" | "UNMARKED";
+/** Verbatim messages in order, without intervening chat. Restrictions belong
+ * to the same immutable selection. Only the text array goes to review agents. */
+export type ReviewRequest = readonly string[] & {readonly only?:readonly ReviewLimit[]};
 
 /** What the session actions share. */
 export type ChatStore = {

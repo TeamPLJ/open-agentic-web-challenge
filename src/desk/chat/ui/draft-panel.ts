@@ -1,4 +1,5 @@
 import { decidingWithdrawal } from "../../decision.ts";
+import { reviewStatus } from "../review-request.ts";
 import { changeField, changeHint, unconfirmed } from "./change-help.ts";
 import { showAllowance } from "./allowance-controls.ts";
 import { materialOptions } from "../material-review.ts";
@@ -63,6 +64,8 @@ const explain: Record<string, string> = {
   NO_SUPPORTED_FORM: "This service has no supported form for this reason.",
   CHECK_EXCEPTIONS: "Your earlier exceptions were cleared. Confirm the current list before preparing reports.",
   EXCEPTION: "Excluded under your account or publication permissions.",
+  REVIEW_EXCLUDED: "Outside your current review criteria. No draft will be prepared for this post.",
+  REVIEW_UNKNOWN: "The site label needed for your review criteria is missing. This post is on hold.",
   INSUFFICIENT_EVIDENCE: "There is insufficient evidence for this post.",
   CHOOSE_REASON: "Choose a category below to prepare one report for this post.",
   DRAFT_MODEL_HELD: "This post has no verified draft. Review its facts and form, then retry this post or withdraw preparation. AI charges may apply.",
@@ -161,6 +164,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
   area.addEventListener?.("review-focus",refocusReview);
   const review = reviewQueue();
+  let activeRequest=runtime?.reviewRequest?.();
   let closed = false;
   let running = false;
   const checking = new Map<Site, Promise<void>>();
@@ -191,7 +195,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       return channel.number(view, signal, () => ledger.purposes.prepare(action, "number"), ms);
     }),
     issue: runtime?.issue, suggest: (where,reasons) =>
-      review.suggest(where.service+"/"+where.postId,where.version,reasons) ?? runtime?.suggest?.(where,reasons),
+      runtime?.suggest?.(where,reasons) ?? review.suggest(where.service+"/"+where.postId,where.version,reasons),
+    reviewStatus: post=>reviewStatus(runtime?.reviewRequest?.()?.only,post),
     preview: async (where, signal) => {
       if (!runtime || !runtime.siteWindow(where.site)) return;
       return reads.reportContext(where.site, signal, (stop, life) => readPreview(runtime.siteWindow, where, stop, life));
@@ -221,7 +226,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         if (decidingWithdrawal() || closed || signal.aborted || checking.get(site) !== job || !book.allowed(site)) break;
         // A later search on the other site must not retry a failed preview.
         // A new version, an explicit correction or a manual recheck can run.
-        if (!retry && item.reasonCode==="DRAFT_MODEL_HELD") continue;
+        if (item.reasonCode==="REVIEW_EXCLUDED" || item.reasonCode==="REVIEW_UNKNOWN" ||
+            (!retry && item.reasonCode==="DRAFT_MODEL_HELD")) continue;
         const key = JSON.stringify([item.ref, item.version]);
         const offer=bioOffer(item.ref);
         if (automatic && ((!offer && item.reasonCode !== "DRAFT_NOT_READY") || seen.has(key))) continue;
@@ -303,7 +309,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     label.className = "preparation-choice";
     label.append(choice, " Also prepare reports on " + names[site] +
       " after the search. This allows previews, forms and temporary request numbers. You approve each report before sending." +
-      (runtime.draft ? " In AI chat, your provider receives the service, eligible report categories, form IDs, category preference and the kinds of evidence you confirmed for this post. Your original statement, name and photos stay out of the draft request. For model-assisted review it may use public post excerpts, which may include names, to choose and write questions. With your investigation permission, it may also review a public bio with the claimed name masked. Charges may apply." : ""));
+      (runtime.draft ? " In AI chat, your provider receives the service, eligible report categories, form IDs and the kinds of evidence you confirmed for this post. It also receives your category choice or, if you have not chosen one, an available AI suggestion. The draft must respect your choice. Your original statement, name and photos stay out of the draft request. For model-assisted review it may use public post excerpts, which may include names, to choose and write questions. With your investigation permission, it may also review a public bio with the claimed name masked. Charges may apply." : ""));
     return label;
   }
 
@@ -455,6 +461,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       refocus(confirmReview) {
         if (!onReview || !current() || input.value || offered!==task.proposal || !grouping()?.live()) return false;
         if (!confirmReview()) return false;
+        draw(false);
         onReview(true);
         return true;
       }} });
@@ -581,13 +588,18 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
 
   function draw(busy: boolean) {
     if (closed) return;
+    const request=runtime?.reviewRequest?.();
+    if (activeRequest!==request) {
+      activeRequest=request;
+      review.refocus();
+    }
     running = busy;
     for (const [site, choice] of choices) choice.checked = book.allowed(site);
     area.replaceChildren();
     const snapshot = visibleReview();
     const { list, coverage, materialGroups } = snapshot;
-    // A review selection only narrows the active questions. Keep all approvals
-    // and receipts visible, and leave the original grouped evidence intact.
+    // Site navigation narrows the active questions. Explicit review limits
+    // are applied to every draft in the book, including ready ones.
     const focus = area.dataset.focusSite;
     const questions=focus ? snapshot.questions.filter(q=>q.refs.some(ref=>
       list.some(item=>item.ref===ref && item.site===focus))) : snapshot.questions;
@@ -611,9 +623,14 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     const checks = extra.length || coverage.some(row=>row.state==="QUESTION") ? outstanding() : undefined;
     const followUp = checks?.follow ?? new Set<string>();
     const comparison=comparisonStatus(checks?.performed ?? [],checks?.skipped ?? []);
+    function questionState(item: Display) {
+      if (review.deferred(item.ref,item.version)) return "DEFERRED" as const;
+      const action=review.disposition(item.ref,item.version);
+      return action==="GOAL" || action==="CONTEXT" ? action : "FACT" as const;
+    }
     const cards: Parameters<typeof paintDrafts>[0] = posts.map(item => ({
       pending: states.get(item.ref)==="QUESTION" && item.reasonCode==="INSUFFICIENT_EVIDENCE" ?
-        review.deferred(item.ref,item.version) ? "DEFERRED" : "FACT" : undefined,
+        questionState(item) : undefined,
       site: item.site, target: item.target, allowed: book.allowed(item.site), checking: checking.has(item.site),
       outcome: item.outcome === "READY" && !item.draft ? "HELD" : item.outcome,
       reasonCode: item.outcome === "READY" && !item.draft ? "DRAFT_NOT_READY" : item.reasonCode,
@@ -749,7 +766,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const rows=evidenceRows(snapshot,followUp);
       rendered=JSON.stringify(rows);
       const pending=new Set(candidates.filter(item=>!review.deferred(item.ref,item.version)).map(item=>item.ref));
-      decisionFor=reviewDecision(rows,pending,task.proposal.facts,()=>runtime?.reviewRequest?.());
+      decisionFor=reviewDecision(rows,pending,task.proposal.facts,()=>{
+        const request=runtime?.reviewRequest?.();
+        return [request,request?.only];
+      });
       if (onReview && !running && !checking.size) queueMicrotask(onReview);
     }
     if (task.reopen) {
@@ -811,7 +831,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       }
       if (proposed) box.append(node("p", ({
         ASK: task.selected?.ref===ref ? "Your model recommends asking about this post now." : "Your model recommends a separate question for this post.",
-        GOAL: "Your model left this open because its relevance to your goal is unclear.",
+        GOAL: "Your model held this post because it may be outside your review criteria.",
         CONTEXT: "Your model left this open because there is too little public context.",
         FACT: "Your model left this open pending a personal confirmation.",
       })[proposed]));
@@ -828,14 +848,16 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         box.append(node("p", "No report was submitted automatically."), link);
       }
       if (item.reasons.length > 1 || item.reasons.some(type => type !== item.reason)) {
+        const selected = item.draft?.category ?? item.reason;
+        const proposed = !item.draft && !item.prioritized && !!runtime?.draft;
         const choices=item.reasons.map(type=>item.options?.[type] ?
           type+" → form "+item.options[type]+", category "+type : type+" → no supported form");
         box.append(node("p",choices.join(" · ")+". "+
-          (item.reason && item.options?.[item.reason] ?
-            (item.prioritized?"Proposed category: ":"Current draft category: ")+item.reason+". " : "")+
+          (item.draft ? "This draft uses "+item.draft.category+". " :
+            selected && item.options?.[selected] ? (proposed ? "The proposed category is " : "The selected category is ")+selected+". " : "")+
           "Only one reason is sent for this post. Switching replaces the draft and requires separate approval."));
         for (const type of item.reasons) {
-          if (item.options?.[type] && type !== item.reason) {
+          if (item.options?.[type] && (type !== selected || proposed)) {
             box.append(button("Use " + type, () => { if (book.choose(ref, type)) void prepare(site); }));
           }
         }

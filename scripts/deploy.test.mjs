@@ -4,15 +4,16 @@ import assert from "node:assert/strict";
 import { tmpdir } from "node:os";
 import { existsSync, linkSync, renameSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { digest, files, mediaFor } from "../src/platform/compare/manifest.ts";
-import { assembleParts, splitModels } from "./build-models.ts";
+import { assembleParts, splitModels, shufflePacket, packetOptions } from "./build-models.ts";
 import { rehearsalModels } from "./deploy-rehearsal.mjs";
 import { verifyWasm } from "./check-worker.mjs";
 import { spawnSync } from "node:child_process";
 import { localModels } from "../src/site-config.ts";
-import { models, partSize } from "../src/desk/investigation/model-versions.ts";
+import { models, partSize, publicPart, wirePart, wireSize, wireVersion } from "../src/desk/investigation/model-versions.ts";
 import { installNotices, checkNoticeVersions, verifyNotices } from "./deploy-notices.mjs";
-import { configuration, headers, inspectSite, verifyConfig, verifyMediaEdition, verifyModelFiles, deskPolicy, platformPolicy } from "./deploy-files.mjs";
+import { configuration, headers, inspectSite, inventoryRelease, verifyConfig, verifyMediaEdition, verifyModelFiles, deskPolicy, platformPolicy } from "./deploy-files.mjs";
 import { authorize, parseEnd, checkRecord, checkRecovery, options, order, publication, publishEnvironment, readRecord, rehearseRecovery, requireAbsent, rollout, verifySource } from "./deploy-guard.mjs";
 
 test("the offline OCR build serves the worker's referenced license and third-party terms", t => {
@@ -93,6 +94,34 @@ function temporary(t, prefix = "deployment-test-") {
   return dir;
 }
 
+function modelFiles(versions) {
+  return Object.values(versions).flatMap(model => model.wire.flatMap((packets,index) => [
+    ...packets.map((packet,i) => ({path:"public/models/" + model.id + "/" + wireVersion + "/" + index + "/" + i + ".bin", ...packet})),
+    {path:"public/models/" + model.id + "/" + index + ".bin",
+      bytes:Math.min(partSize,model.size-index*partSize),sha256:model.parts[index]},
+  ]));
+}
+
+test("open #216 tabs retain all 21 model URLs with the same lengths and hashes", () => {
+  const legacy = Object.entries(models).flatMap(([name,model]) => model.parts.map((sha256,i) => ({
+    path:publicPart(name,i), bytes:Math.min(partSize,model.size-i*partSize), sha256,
+  })));
+  assert.equal(legacy.length,21);
+  // Fingerprint of the path, byte length and SHA-256 entries from release 07e6e2e.
+  assert.equal(digest(JSON.stringify(legacy)),"b7940bbb37b53013e3bcf81e6e5cacca3eb1333ae49e581b5afe0db4f941214a");
+});
+
+test("model transfer addresses preserve the original parts and reject phantom packets", () => {
+  assert.equal(wireSize * 4,partSize);
+  assert.equal(publicPart("auraface",0),"models/" + models.auraface.id + "/0.bin");
+  assert.equal(wirePart("auraface",0,3),"models/" + models.auraface.id + "/v2/0/3.bin");
+  assert.equal(wirePart("auraface",12,1),"models/" + models.auraface.id + "/v2/12/1.bin");
+  for (const [index,packet] of [[0,4],[0,-1],[0,0.5],[12,2],[13,0],[0.5,0],[-1,0],[0,NaN],[0,Infinity]])
+    assert.throws(() => wirePart("auraface",index,packet),/Invalid/);
+  assert.throws(() => wirePart("det",0,1),/Invalid/);
+  assert.deepEqual(shufflePacket(Buffer.from("abcdefghijk")),Buffer.from("aeibfjcgkdh"));
+});
+
 test("only the isolated rehearsal tree can receive substitute inputs; the release catalog rejects it", t => {
   const root = temporary(t,"rehearsal-");
   const bad = temporary(t,"release-");
@@ -101,9 +130,20 @@ test("only the isolated rehearsal tree can receive substitute inputs; the releas
   const source = resolve(root,"desk/public/models");
   for (const key of Object.keys(models)) assert.notEqual(versions[key].id,models[key].id);
   assert.equal(versions.auraface.parts.length,2);
-  assert.equal(readFileSync(join(source,versions.auraface.id,"0.bin")).length,20*1024*1024);
-  assert.equal(readFileSync(join(source,versions.auraface.id,"1.bin")).length,258);
-  assembleParts(versions,source);
+  const packets = join(source,versions.auraface.id,wireVersion);
+  for (const {id,parts,size} of Object.values(versions)) {
+    for (const [i,hash] of parts.entries()) {
+      const part = readFileSync(join(source,id,i+".bin"));
+      assert.equal(part.length,Math.min(partSize,size-i*partSize));
+      assert.equal(digest(part),hash);
+    }
+  }
+  for(let i=0;i<4;i++) assert.equal(gunzipSync(readFileSync(join(packets,"0/"+i+".bin"))).length,wireSize);
+  assert.ok(!existsSync(join(packets,"0/4.bin")));
+  assert.equal(gunzipSync(readFileSync(join(packets,"1/0.bin"))).length,258);
+  assert.ok(!existsSync(join(packets,"1/1.bin")));
+  verifyModelFiles(modelFiles(versions),versions,resolve(root,"desk"));
+  assert.throws(() => inventoryRelease(root,{versions,rehearsal:false}),/MODEL_VERSION_DRIFT/);
   assert.throws(() => assembleParts(models,source,join(bad,"models")),/UNEXPECTED/);
   assert.ok(!existsSync(join(bad,"models")));
   const mixed = resolve(bad,"mixed");
@@ -114,6 +154,58 @@ test("only the isolated rehearsal tree can receive substitute inputs; the releas
   rmSync(join(mixed,"unexpected.bin"));
   writeFileSync(join(mixed,models.det.id,"0.bin"),Buffer.alloc(models.det.size));
   assert.throws(() => assembleParts(models,mixed),/MODEL_PART_MISMATCH/);
+});
+
+test("compressed inventory binds bytes, decompressed size, original parts and the whole model", t => {
+  const root = resolve(temporary(t));
+  const original = Buffer.from("one two three!");
+  const id = digest(original);
+  const versions = { one:{id, size:original.length, parts:[id]} };
+  const input = join(root,"input");
+  writeFileSync(input,original);
+  const source = join(root,"raw");
+  splitModels(versions,[input],source);
+  mkdirSync(join(root,"public"));
+  const packed = assembleParts(versions,source,join(root,"public/models"));
+  const [file,legacy] = modelFiles(packed);
+  const check = (files=[file,legacy],catalog=packed) => verifyModelFiles(files,catalog,root);
+  check();
+  assert.throws(() => check([file]),/INCOMPLETE/);
+  assert.throws(() => check([legacy]),/INCOMPLETE/);
+  assert.throws(() => check([file,file,legacy]),/MISMATCH/);
+  assert.throws(() => check([file,legacy,legacy]),/MISMATCH/);
+  assert.throws(() => check([file,legacy,{...legacy,path:"public/models/"+id+"/1.bin"}]),/MISMATCH/);
+  assert.throws(() => check([{...file,bytes:file.bytes-1},legacy]),/MISMATCH/);
+  assert.throws(() => check([{...file,sha256:digest("different wire")},legacy]),/MISMATCH/);
+  assert.throws(() => check([file,{...legacy,bytes:legacy.bytes-1}]),/MISMATCH/);
+  assert.throws(() => check([file,{...legacy,sha256:digest("different original")}]),/MISMATCH/);
+  assert.throws(() => check([file,legacy],versions),/INCOMPLETE/);
+  const oldPath = join(root,legacy.path);
+  for (const changed of [original.subarray(1),Buffer.alloc(original.length)]) {
+    writeFileSync(oldPath,changed);
+    assert.throws(() => check(),/MISMATCH/);
+  }
+  writeFileSync(oldPath,original);
+  const path = join(root,file.path);
+  const changedHeader = readFileSync(path);
+  changedHeader[4] ^= 1;
+  writeFileSync(path,changedHeader);
+  assert.throws(() => check(),/PACKET_MISMATCH/);
+  function replace(data) {
+    const bytes = gzipSync(shufflePacket(data),packetOptions);
+    writeFileSync(path,bytes);
+    const entry = {bytes:bytes.length,sha256:digest(bytes)};
+    Object.assign(file,entry);
+    packed.one.wire[0][0] = entry;
+  }
+  replace(original.subarray(1));
+  assert.throws(() => check(),/PACKET_SIZE/);
+  replace(Buffer.alloc(original.length+1));
+  assert.throws(() => check(),{code:"ERR_BUFFER_TOO_LARGE"});
+  replace(Buffer.alloc(original.length));
+  assert.throws(() => check(),/PART_MISMATCH/);
+  packed.one.parts = [digest(Buffer.alloc(original.length))];
+  assert.throws(() => check(),/MODEL_MISMATCH/);
 });
 
 test("splitter checks input size, part manifest, total digest and exact count", t => {
@@ -337,10 +429,6 @@ test("inventory covers config, bundled worker, route rules, media and scripts; r
   rmSync(join(folder,"copy.mjs"));
   put("public/other.bin","extra");
   assert.throws(inspect,/MODEL_INVENTORY/);
-  const file = {path:"public/models/" + models.det.id + "/0.bin",bytes:models.det.size,sha256:models.det.id};
-  verifyModelFiles([file],{det:models.det});
-  assert.throws(() => verifyModelFiles([file],models),/INCOMPLETE/);
-  assert.throws(() => verifyModelFiles([{...file,bytes:file.bytes-1}],{det:models.det}),/MISMATCH/);
 });
 
 test("CSP allows DESK's import map and embedded WASM while retaining the two-site opener", async () => {

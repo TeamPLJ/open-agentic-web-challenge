@@ -6,7 +6,7 @@ import { spawn } from "node:child_process";
 import { chromium } from "playwright-core";
 
 import { assembleParts } from "./build-models.ts";
-import { models } from "../src/desk/investigation/model-versions.ts";
+import { models, wireSize } from "../src/desk/investigation/model-versions.ts";
 import { fileURLToPath } from "node:url";
 
 // A broken fixture must not masquerade as a browser cache or network regression.
@@ -46,7 +46,7 @@ try {
     parts = 0;
     const result = await page.evaluate(async mode => {
       const { preparePublicModels } = await import("/desk/investigation/public-models.js");
-      const { models } = await import("/desk/investigation/model-versions.js");
+      const { models, partSize, wireSize } = await import("/desk/investigation/model-versions.js");
       const parallel = ["memory", "cancel", "failed"].includes(mode);
       if (parallel) Object.defineProperty(navigator.storage, "getDirectory",
         { value: async () => { throw new Error("storage denied"); } });
@@ -62,19 +62,24 @@ try {
       const load = async (name, data) => seen.push([name, data.byteLength]);
       const controller = new AbortController();
       const progress = [];
+      let bytes=0, faceBytes=0;
       const approval = { current: () => mode !== "expired", ready: true, installed: "test", modelVersion: "test",
-        signal: controller.signal, progress: (phase, done, total) => progress.push([phase,done,total]) };
+        signal: controller.signal, progress: (phase, done, total, transfer) => {
+          if (transfer) bytes=transfer.received;
+          if (progress.at(-1)?.[1]!==done || progress.at(-1)?.[0]!==phase) progress.push([phase,done,total]);
+        } };
       const requests = [], released = [];
       let peak = 0, active = 0;
       if (parallel) {
         const send = window.fetch.bind(window);
-        const gates = [Promise.withResolvers(), Promise.withResolvers()];
+        const gates = Array.from({length:5},()=>Promise.withResolvers());
         window.fetch = async (url, init) => {
-          const index = Number(url.pathname.split("/").pop().split(".")[0]);
+          const path=url.pathname.split("/");
+          const index=partSize/wireSize*Number(path.at(-2))+Number(path.at(-1).split(".")[0]);
           requests.push(index);
           peak = Math.max(peak, ++active);
           try {
-            if (index < 2) {
+            if (index < gates.length) {
               init.signal.addEventListener("abort", () => gates[index].reject(init.signal.reason), {once:true});
               await gates[index].promise;
             }
@@ -83,13 +88,12 @@ try {
               init.signal.throwIfAborted();
             }
             if (mode === "failed") throw Error("part failed");
-            // Only verified parts release workers. Keep 0 and 1 waiting until
-            // 2 and then 1 finish, so the assembly order must be index based.
-            if (index === 3) {
-              gates[1].resolve();
+            // Each replacement worker releases one earlier request, forcing
+            // the first six packets to arrive in reverse order across parts.
+            if (index > gates.length && index <= 2*gates.length) {
+              gates[2*gates.length-index].resolve();
               await gates[0].promise;
             }
-            if (index === 4) gates[0].resolve();
             released.push(index);
             return await send(url, init);
           } finally { active--; }
@@ -99,27 +103,36 @@ try {
       const timer = parallel ? setTimeout(() => controller.abort(), 15000) : undefined;
       try {
         if (mode !== "pdq" && !parallel) await preparePublicModels({ ...approval, purpose: "FACE_PAST" }, load);
+        faceBytes=bytes;
+        bytes=0;
         await preparePublicModels({ ...approval, purpose: "COPY", needSSCD: mode !== "pdq" }, load);
       } catch { error = true; }
       finally { clearTimeout(timer); }
-      return { seen, error, ms: Math.round(performance.now() - start),
+      return { seen, error, faceBytes, copyBytes:bytes, ms: Math.round(performance.now() - start),
         ...(parallel && {requests,released,peak,active,progress,cancelled:controller.signal.aborted}) };
     }, scenario);
-    const expected = { pdq: 0, expired: 0, missing: 1, damaged: 1, cancel: 0, failed: 0, memory: 5, cold: 21, warm: 0, recover: 1 };
+    const packets = model=>Math.ceil(model.size/wireSize);
+    const expected = { pdq: 0, expired: 0, missing: 1, damaged: 1, cancel: 0, failed: 0,
+      memory: packets(models.sscd), cold: Object.values(models).reduce((n,m)=>n+packets(m),0), warm: 0, recover: 1 };
     console.log(scenario, parts, result);
     assert.equal(parts, expected[scenario]);
     assert.equal(result.error, ["expired", "missing", "damaged", "cancel", "failed"].includes(scenario));
     if (result.requests) {
-      assert.equal(result.peak, 3);
+      assert.equal(result.peak, 6);
       assert.equal(result.active, 0);
       assert.equal(result.cancelled, scenario === "cancel");
-      assert.deepEqual(result.requests, scenario === "memory" ? [0,1,2,3,4] : [0,1,2]);
-      assert.deepEqual(result.released.filter(i=>i<3), scenario === "memory" ? [2,1,0] : []);
+      assert.deepEqual(result.requests, Array.from({length:scenario==="memory" ? expected.memory : 6},(_,i)=>i));
+      assert.deepEqual(result.released.filter(i=>i<6), scenario === "memory" ? [5,4,3,2,1,0] : []);
       assert.ok(result.progress.every(([phase,done,total]) => phase === (done<total ? "DOWNLOAD" : "MODELS")));
     }
     assert.deepEqual(result.seen.map(x => x[0]), ["cold", "warm", "recover"].includes(scenario)
       ? ["det", "auraface", "sface", "sscd"] : scenario === "memory" ? ["sscd"] : []);
-    if (scenario === "cold") assert.equal(result.seen.reduce((sum, x) => sum + x[1], 0), 397775835);
+    if (scenario === "cold") {
+      assert.equal(result.seen.reduce((sum, x) => sum + x[1], 0), 397775835);
+      assert.ok(result.faceBytes>0 && result.faceBytes<299623093 * .90);
+      assert.ok(result.copyBytes>0 && result.copyBytes<98152742);
+    }
+    if (scenario === "warm") assert.equal(result.faceBytes+result.copyBytes,0);
   }
   assert.deepEqual(external, []);
 } finally {

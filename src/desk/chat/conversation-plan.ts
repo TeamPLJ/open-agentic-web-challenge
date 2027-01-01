@@ -53,9 +53,20 @@ export { safeReply };
 
 // The callback that owns this exact question rechecks its case and version
 // before binding any of these names. No function or URL comes from the model.
-export function readPlan(raw: string, context: StepContext): Plan | undefined {
+export function readPlan(raw: string | undefined, context: StepContext): Plan | undefined {
+  if (typeof raw !== "string") return;
   let parsed: unknown;
-  try { parsed = proposal(raw); } catch { return; }
+  try { parsed = proposal(raw); } catch {
+    // Some providers return the question as text. Only a fixed, local step
+    // can continue without a structured proposal. Never display the prose:
+    // even a plausible question may offer a choice the screen cannot honor.
+    const line = raw.trim();
+    if (context.available || !["subject","region","intimate","issue","sites","method","scope","connect","photos"].includes(context.step) ||
+        !context.choices.length || knownChoices(context.choices).length !== context.choices.length ||
+        new Set(context.choices).size !== context.choices.length ||
+        line.length > 400 || !/^[A-Za-z][^?{}\[\]`"<>\r\n]*\?$/u.test(line) || !safeReply(line)) return;
+    return {question:context.step, reply:"", actions:[...context.choices], fallback:true};
+  }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const data = optionalFields(parsed as Record<string,unknown>, ["fields"], ["fields"]);
   const offered=context.available ? Object.keys(context.available) : [context.step];

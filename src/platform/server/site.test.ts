@@ -3,6 +3,42 @@ import { once } from 'node:events'
 import { request } from 'node:http'
 import test from 'node:test'
 import { createSite } from './site.ts'
+import { videoMcp } from '../video-mcp/server.ts'
+import { Reply } from '../worker/transport.ts'
+
+test('HTTPS Desk read preflights permit no-store only on the three investigation routes', async t => {
+  const desk = 'https://desk.test'
+  const { server } = createSite('VIDEO', 443, desk, videoMcp, undefined, { origin: 'https://frame.test', tls: {} })
+  t.after(() => { server.close() })
+  // Exercise the HTTPS request listener without binding a port or creating a session.
+  function preflight(url: string, names: string, origin = desk) {
+    return new Promise<Reply>(resolve => {
+      const res = new Reply()
+      res.end = () => resolve(res)
+      server.emit('request', { method: 'OPTIONS', url, headers: { host: 'frame.test', origin,
+        'access-control-request-method': 'POST', 'access-control-request-headers': names } }, res)
+    })
+  }
+  for (const path of ['/mcp', '/compare/ticket', '/compare/image']) {
+    const header = path === '/mcp' ? 'x-demo-view, mcp-protocol-version' : 'x-compare-scope'
+    const fields = 'Content-Type, cache-control, ' + header
+    const allowed = await preflight(path, fields)
+    assert.equal(allowed.status, 204)
+    assert.equal(allowed.headers.get('access-control-allow-origin'), desk)
+    assert.equal(allowed.headers.get('access-control-max-age'), '60')
+    assert.equal(allowed.headers.get('cache-control'), 'no-store')
+    assert.match(allowed.headers.get('access-control-allow-headers')!, /Cache-Control/)
+    for (const denied of [await preflight(path, fields, 'https://other.test'), await preflight(path, fields + ', x-extra')]) {
+      assert.equal(denied.status, 403)
+      assert(!denied.headers.has('access-control-max-age'))
+    }
+  }
+  for (const [path, header] of [['/compare/renew', 'x-photo-renewal'], ['/case-report/send', 'x-case-link']]) {
+    const fields = 'content-type, ' + header
+    assert.equal((await preflight(path, fields)).status, 204)
+    assert.equal((await preflight(path, fields + ', cache-control')).status, 403)
+  }
+})
 
 test('default HTTP port keeps its session path and distinguishes account, post and permission errors', async t => {
   // Use browser-style default-port headers without requiring permission to bind port 80.

@@ -38,6 +38,62 @@ test("Intake uses only current context and Planner combines just the applicable 
   }
 });
 const general={reply:"Comparison happens on your device."};
+test("open site and method questions do not silently apply suggested search codes",async()=>{
+  const plan={kind:"consultation",goal:"investigate",questions:["subject","sites","method"],
+    reply:"I can help you check.",prompt:{question:"subject",reply:"Are you 18 or older and acting for yourself?",actions:["Yes","No"]}};
+  const ask=async(search:unknown,questions=plan.questions)=>(await exercise({delegate:"Planner"},{...plan,questions,search})).result;
+  const pair=["sites:both","method:face"];
+  const {kind,...expected}=plan;
+  assert.deepEqual(await ask(pair),expected);
+  assert.deepEqual(await ask("scope:both:face"),expected);
+  assert.deepEqual(await ask("sites:both"),expected);
+  assert.deepEqual(await ask("method:face"),expected);
+  for (const [questions,search] of [[["subject","method"],"sites:both"],[["subject","sites"],"method:face"],
+      [["subject"],"scope:both:face"]] as [string[],string][])
+    assert.deepEqual(await ask(pair.toReversed(),questions),{...expected,questions,search});
+  for (const bad of ["sites:unknown","method:grant",["sites:Frame","sites:both"],["method:copy","method:face"],["sites:Weave","grant:Weave"],
+      ["sites:both","method:face","draft:Weave"]])
+    assert.deepEqual(await ask(bad),{state:"STOP",calls:0});
+});
+
+test("site questions render only live counters from the named site and explain coverage once",async()=>{
+  const frame={site:"Frame" as const,checked:18,possible:2,held:3,reasons:["UNRESOLVED"]};
+  const weave={site:"Weave" as const,checked:22,possible:1,held:2,reasons:["PHOTO_EXPIRED"]};
+  const result={checked:40,possible:3,held:5,representativeOnly:true,sites:[weave,frame]};
+  const ask=async(choice:object,sites:typeof result.sites=result.sites)=>
+    (await exercise({delegate:"Planner",intent:"Look at both sites."},choice,{
+      procedure:"matches",result:{...result,sites},receiptConfirmed:true,options:["exclude:Frame"]})).result;
+  const fields=["checked","possible","held"], facts={site:"Frame",fields,status:true};
+  const answer=await ask(facts) as {reply:string};
+  assert.match(answer.reply,/Frame — Checked: 18 · Possible matches: 2 · On hold: 3/);
+  assert.match(answer.reply,/representative images only.*Video footage remains unchecked/);
+  assert.doesNotMatch(answer.reply,/Weave|40|expired|receipt|3 on hold/);
+  for (const reply of ["Check all 984 posts.","Only representative images."])
+    assert.deepEqual(await ask({...facts,kind:"discussion",reply}),answer);
+  const legacy=await ask({kind:"discussion",reply:"I see 984 results.",fields}) as {reply:string};
+  assert.match(legacy.reply,/Weave — Checked: 22[\s\S]+Frame — Checked: 18/);
+  assert.doesNotMatch(legacy.reply,/984|Checked: 40/);
+  for (const bad of [{site:"Elsewhere"},{site:null},{reasons:["PHOTO_EXPIRED"]},{edit:"exclude:Frame"},{checked:77}])
+    assert.deepEqual(await ask({...facts,...bad}),{state:"STOP",calls:0});
+  for (const sites of [[weave],[frame,frame],[{...frame,earlier:true}]])
+    assert.deepEqual(await ask(facts,sites),{state:"STOP",calls:0});
+  const why=await ask({kind:"discussion",reply:"A check can be UNRESOLVED."}) as {reply:string};
+  assert.match(why.reply,/inconclusive local check/);
+  const edit={fields:[],edit:"exclude:Frame"};
+  assert.deepEqual(await ask({...edit,kind:"discussion"}), await ask(edit));
+  for(const mix of [{reply:"Please remove it."},{edit:"withdraw:Frame"},{edit:"draft:Frame"},{fields:["possible"]}])
+    assert.deepEqual(await ask({...edit,kind:"discussion",...mix}),{state:"STOP",calls:0});
+});
+
+test("a receipt does not prove delivery of every report, removal or invite a repeat",async()=>{
+  const result={checked:9,possible:3,held:5,representativeOnly:true,sites:[
+    {site:"Frame" as const,checked:9,possible:3,held:5}]};
+  const value=await exercise({delegate:"Planner"},{kind:"discussion",reply:"All posts are down.",status:true},{
+    procedure:"delivery",receiptConfirmed:true,result});
+  const {reply}=value.result as {reply:string};
+  assert.match(reply,/receipt is confirmed.*does not establish delivery of every report or removal/);
+  assert.doesNotMatch(reply,/on hold|Frame|posts are down/);
+});
 test("113 connected consultation passes even an Intake-only explanation to Planner",async()=>{
  const {result,turns,checks}=await exercise({reply:"Legacy explanation."},general);
  assert.equal(turns.length,2);
@@ -139,6 +195,26 @@ test("113 active review is context only for a per-post statement",async()=>{
  assert.deepEqual(seen,[[message]]);
 });
 
+test("a review mode is a cross-check, never a filter, an edit or a grant",async()=>{
+  const plan={reply:"I can check those.",goal:"investigate",questions:["subject"],reviewRefs:[0]};
+  const limited={...plan,reviewOnly:["PAID"]};
+  const intake={delegate:"Planner",intent:"Review marked posts first."};
+  for (const [reviewMode,choice] of [["ORDER",limited],["LIMIT",plan]] as const) {
+    const {result,turns}=await exercise({...intake,reviewMode},choice,{onReviewSelection:()=>assert.fail()});
+    assert.equal(JSON.parse(turns[1].input).reviewMode,reviewMode);
+    assert.deepEqual(result,{state:"STOP",calls:0});
+  }
+  const bad=await exercise({...intake,reviewMode:"Unrecognized concern"},plan);
+  assert.doesNotMatch(bad.turns[1].input,/Unrecognized|reviewMode/);
+  assert.deepEqual(bad.result,{reply:plan.reply,goal:plan.goal,questions:plan.questions});
+  assert.equal((await exercise({...intake,reviewMode:{edit:"exclude:Weave"}},plan)).turns.length,1);
+  const seen:(readonly string[])[]=[];
+  const ok=await exercise({...intake,reviewMode:"LIMIT"},limited,{onReviewSelection:r=>seen.push(r)});
+  assert.deepEqual(ok.result,bad.result);
+  assert.ok(Object.isFrozen(seen[0]));
+  assert.equal(seen[0][0],message);
+});
+
 test("initial consultation marker preserves a complete plan without staging other actions", async () => {
   const plan = {reply:"Let’s check the details.", questions:["region","subject"],
     prompt:{question:"region",reply:"Do you live in the United States?",actions:["No","Yes"]}};
@@ -209,4 +285,64 @@ test("117 site reasons and mixed preparation offers remain separate from executi
     {fields:["held"],status:"resumed",actions:["draft:Weave","draft:Frame"]},{fields:[],edit:"renewPhoto:Frame"}])
     assert.deepEqual(await ask(plan),{state:"STOP",calls:0});
   assert.equal((await ask({fields:[],edit:"renewPhoto:Weave"}) as {edit:string}).edit,"renewPhoto:Weave");
+});
+
+test("a site review proposal keeps the order and discards accompanying commentary",async()=>{
+  const result={checked:6,possible:2,held:0,representativeOnly:true,sites:[
+    {site:"Frame" as const,checked:3,possible:1,held:0},
+    {site:"Weave" as const,checked:3,possible:1,held:0}]};
+  const ask=async(plan:object,context:Partial<Parameters<RunAgent>[1]>={})=>
+    (await exercise({delegate:"Planner"},plan,{procedure:"matches",result,...context})).result;
+  for(const reviewSites of [["Weave","Frame"],["Frame","Weave"]]) {
+    const proposal={reviewSites,reviewRefs:[0]};
+    const canonical=await ask(proposal);
+    const mixed={...proposal,kind:"discussion",reply:"There are 400 items to consider."};
+    assert.deepEqual(await ask(mixed),canonical);
+    assert.deepEqual(await ask({...proposal,reply:mixed.reply}),canonical);
+    assert.deepEqual((canonical as {reviewSites:string[]}).reviewSites,reviewSites);
+    assert.doesNotMatch((canonical as {reply:string}).reply,/400/);
+    const stop={state:"STOP",calls:0};
+    for(const extra of [{kind:"statement"},{kind:"explanation"},{kind:"priority"},{reply:"I sent a report."},
+        {reply:"https://example.org/"},{reply:null},{edit:"draft:Weave"},{actions:["Review"]},{answer:"Yes"},
+        {status:true},{fields:["held"]},{grant:true},{reviewRefs:[1]},{reviewRefs:[0,0]},
+        {reviewSites:["Weave","Weave"]},{reviewSites:["Frame","Elsewhere"]}])
+      assert.deepEqual(await ask({...mixed,...extra}),stop);
+    assert.deepEqual(await ask(mixed,{procedure:"change"}),stop);
+    for(const unavailable of [{earlier:true},{possible:0}])
+      assert.deepEqual(await ask(mixed,{result:{...result,sites:[result.sites[0],{...result.sites[1],...unavailable}]}}),stop);
+  }
+});
+
+test("matches can carry verified count keys with a current review proposal, never extra decisions",async()=>{
+  const result={checked:9,possible:3,held:1,representativeOnly:true,sites:[
+    {site:"Weave" as const,checked:4,possible:1,held:1,reasons:["LIST_ONLY"]},
+    {site:"Frame" as const,checked:5,possible:2,held:0}]};
+  const ask=async(plan:object,context:Partial<Parameters<RunAgent>[1]>={})=>
+    (await exercise({delegate:"Planner"},plan,{procedure:"matches",result,...context})).result;
+  const proposal={reviewSites:["Frame","Weave"],reviewRefs:[0]};
+  const mixed={...proposal,kind:"discussion",reply:"There are 900 posts.",
+    fields:["possible","held"],reasons:["LIST_ONLY"]};
+  const canonical=await ask(proposal);
+  assert.deepEqual((canonical as {reviewSites:string[]}).reviewSites,proposal.reviewSites);
+  const selected:string[][]=[];
+  assert.deepEqual(await ask(mixed,{onReviewSelection:rows=>selected.push([...rows])}),canonical);
+  assert.deepEqual(selected,[[message]]);
+  assert.deepEqual(await ask({...mixed,reasons:undefined,fields:["possible"]}),canonical);
+  assert.deepEqual(await ask({...mixed,reviewSites:["Frame"]}),await ask({...proposal,reviewSites:["Frame"]}));
+  assert.doesNotMatch((canonical as {reply:string}).reply,/900/);
+  const stop={state:"STOP",calls:0};
+  for(const extra of [{question:"Which post?"},{edit:"draft:Frame"},{answer:"Yes"},{status:true},
+      {actions:[]},{grant:true},{kind:"statement"},{reply:"I sent a report."},{reply:"https://example.org/"},
+      {fields:["held"]},{fields:["possible","possible"]},{fields:["possible","other"]},
+      {reasons:["UNRESOLVED"]},{reasons:["LIST_ONLY","LIST_ONLY"]},{reasons:null},
+      {reviewRefs:[]},{reviewRefs:undefined},{reviewRefs:[1]},{reviewRefs:[0,1]},
+      {reviewSites:[]},{reviewSites:["Frame","Frame"]},{reviewSites:["Elsewhere"]}])
+    assert.deepEqual(await ask({...mixed,...extra},{activeReview:["old"]}),stop);
+  for(const unavailable of [{earlier:true},{possible:0},{photo:"withdrawn" as const}])
+    assert.deepEqual(await ask(mixed,{options:["draft:Weave"],result:{...result,
+      sites:[{...result.sites[0],...unavailable},result.sites[1]]}}),stop);
+  const expired={...result,sites:[{...result.sites[0],photo:"expired" as const},result.sites[1]]};
+  assert.deepEqual(await ask(mixed,{result:expired,options:["renewPhoto:Weave","draft:Frame"]}),stop);
+  assert.deepEqual(await ask(mixed,{result:expired,options:["draft:Weave"]}),canonical);
+  for(const procedure of ["change","progress"] as const) assert.deepEqual(await ask(mixed,{procedure}),stop);
 });

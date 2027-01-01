@@ -443,7 +443,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
       if (page && code === "PAGE_REJECTED") {
         if (desk.rejectCursor(site, page)) {
           channel.locations = undefined;
-          channel.message = "The page expired or the catalog changed. Checking again from the first page requires fresh permission.";
+          channel.message = "The site rejected the next page. A new scan needs your permission.";
         } else {
           desk.receivePage(site, page, undefined);
           channel.message = "The site declined the first page. Its posts remain unchecked.";

@@ -7,7 +7,7 @@ export const modelHints = {
   TIMEOUT: "The AI reply timed out after 60 seconds. The provider may still charge for the request.",
   SETTINGS: "Check the destination, model and key. Keep the key out of messages.",
   REFUSED: "Your provider refused access. Check model permissions and enter your key again.",
-  DIRECT: "The browser couldn’t reach your AI provider. Check your connection and whether the provider allows browser access.",
+  DIRECT: "The browser couldn’t read a response from your AI provider. Check that your key is still valid, your connection is working and your provider allows browser access. The request may have reached the provider.",
   LIMIT: "Your provider reached a usage limit (429). Wait for the limit to reset, then try again with the same settings.",
   PROVIDER: "Your provider couldn’t complete this request. Try again later with the same settings.",
   TOOL: "Your AI requested an unavailable action. That action was blocked.",

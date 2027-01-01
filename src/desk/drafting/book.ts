@@ -31,6 +31,9 @@ export type Ports = {
   issue?: (where: Location, signal: AbortSignal) => string;
   number?: (preview: Preview, signal: AbortSignal) => Promise<Ticket | undefined>;
   suggest?: (where: Location, reasons: HarmType[]) => HarmType | undefined;
+  // An active visitor restriction can only reduce this queue. It cannot
+  // authorize a read, a draft or an approval.
+  reviewStatus?: (post:Source["post"]) => "REVIEW_EXCLUDED" | "REVIEW_UNKNOWN" | undefined;
   occupied?: (target: string) => boolean;
   changed?: () => void;
 };
@@ -250,17 +253,22 @@ export function draftBook(desk: Desk, ports: Ports) {
     return r;
   }
 
-  function inspect(s: Source, r: RecordState) {
+  function inspect(s: Source, r: RecordState): Stage & { suggested?: HarmType } {
+    // Once a composition exists, its actual category governs questions,
+    // preview, approval and delivery. A ranking is only a starting point.
     const category = r.preferred ?? r.composition?.category;
     const stage = assess(desk, s, r.edits, category);
     if (!category && !stage.questions.length && !stage.guide && stage.reasons.length > 1 && ports.suggest) {
       const where = location(s);
       let suggested: HarmType | undefined;
       try { suggested = where && ports.suggest(where, [...stage.reasons]); } catch { /* Keep all supported reasons. */ }
-      if (suggested && stage.reasons.includes(suggested) && formOptions(s,stage)[suggested]) {
-        // A ranking can guide review. Only an explicit choice binds the Drafter.
+      const options = formOptions(s, stage);
+      if (suggested && stage.reasons.includes(suggested) && options[suggested]) {
+        // Preserve the local-only workflow. Do not turn live advice into a
+        // permanent visitor choice when Drafter is connected.
         if (!permissions.get(r.site)?.draft) r.preferred = suggested;
-        return assess(desk, s, r.edits, suggested);
+        return { ...assess(desk, s, r.edits, suggested),
+          suggested: Object.keys(options).length > 1 ? suggested : undefined };
       }
     }
     // The reason used to collect facts is not a choice between qualified forms.
@@ -421,7 +429,7 @@ export function draftBook(desk: Desk, ports: Ports) {
   }
 
   // Run the same group and form checks on both sides of the asynchronous number request.
-  async function number(r: RecordState, preview: Preview, pending: AbortController) {
+  async function number(r: RecordState, preview: Preview, pending: AbortController, stillCurrent: () => boolean) {
     const ref = r.ref;
     let before: { item: Omit<Report, "requestId">; version: number } | undefined;
     evaluate({ ref, checked(item, version) {
@@ -430,7 +438,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     } }, pending);
     if (!before || !ports.number || pending.signal.aborted || r.preview !== preview) return;
     const ticket = await ports.number(preview, pending.signal);
-    if (!ticket || pending.signal.aborted || preview !== r.preview || !current(r) ||
+    if (!ticket || preview !== r.preview || !stillCurrent() ||
         !/^RQ_[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(ticket.requestId) ||
         !Number.isSafeInteger(ticket.expiresAt) || Date.now() >= ticket.expiresAt) return;
     const { item, version } = before;
@@ -444,22 +452,35 @@ export function draftBook(desk: Desk, ports: Ports) {
     const first = desk.formSource(ref);
     const where = first && location(first);
     if (!first || ports.occupied?.(first.target) || !where || !permissions.has(where.site) || recheckExceptions.has(where.site)) return;
+    if (ports.reviewStatus?.(first.post)) return;
     const r = register(first, where.site);
     if (!current(r) || r.pending) return;
     if (validPreview(first, r, r.preview)) {
       if (!retry || (r.ready && r.ready.expiresAt > Date.now())) return;
       invalidate(r);
     }
-    let stage = inspect(first, r);
     const draft=permissions.get(where.site)?.draft;
+    const stage = inspect(first, r);
+    const preferred = r.preferred;
+    let composition: Composition | undefined;
     if (stage.questions.length || stage.guide || (stage.hold && !(draft && stage.hold==="CHOOSE_REASON"))) return;
     const pending = new AbortController();
     r.pending = pending;
+    // Recheck authority and the visitor's selection across every await.
+    // A changed model ranking alone cannot invalidate an eligible result.
+    const stillCurrent = () => {
+      if (pending.signal.aborted || r.pending !== pending) return false;
+      const source = current(r)?.source;
+      if (source && source.target===first.target && source.revision===first.revision &&
+          source.correctionRevision===first.correctionRevision && permissions.get(where.site)?.draft===draft &&
+          r.preferred===preferred && !ports.occupied?.(source.target) && !ports.reviewStatus?.(source.post)) return true;
+      invalidate(r);
+      return false;
+    };
     try {
       if (draft) {
         const options=formOptions(first,stage);
-        if (!Object.keys(options).length) return;
-        const preferred=r.preferred && options[r.preferred] ? r.preferred : undefined;
+        if (!Object.keys(options).length || (preferred && !options[preferred])) return;
         r.draftHeld="unavailable";
         // D09 has already bound the statement to this publication. Keep private
         // evidence scoped to the forms that use it. An original-only permission
@@ -472,48 +493,46 @@ export function draftBook(desk: Desk, ports: Ports) {
           const denied="denied" in stage.facts ? stage.facts.denied : first.denied;
           if (denied===true) confirmedEvidence.push("SHARING_DENIED");
         }
-        // A ledger slot may become available only after an edit or withdrawal.
-        const stillCurrent=()=>{
-          const source=current(r)?.source;
-          return !pending.signal.aborted && r.pending===pending && !!source &&
-            source.target===first.target && source.revision===first.revision &&
-            source.correctionRevision===first.correctionRevision && permissions.get(where.site)?.draft===draft;
-        };
         if (!stillCurrent()) return;
-        const result=await draft({service:where.service,options,preferred,confirmedEvidence},pending.signal,stillCurrent,
+        const result=await draft({service:where.service,options,preferred,suggested:stage.suggested,confirmedEvidence},pending.signal,stillCurrent,
           reason=>{ if (stillCurrent()) r.draftHeld=reason; });
         const fresh=current(r)?.source;
-        if (pending.signal.aborted || r.pending!==pending || !fresh || fresh.revision!==first.revision ||
-            fresh.correctionRevision!==first.correctionRevision || !result ||
+        if (!fresh || !stillCurrent() || !result ||
             (preferred && preferred!==result.category) || options[result.category]!==result.formId) return;
-        stage=assess(desk,fresh,r.edits,result.category);
-        if (stage.hold || stage.guide || stage.type!==result.category ||
-            formOptions(fresh,stage)[result.category]!==result.formId) return;
+        const selected=assess(desk,fresh,r.edits,result.category);
+        if (selected.hold || selected.guide || selected.type!==result.category ||
+            formOptions(fresh,selected)[result.category]!==result.formId) return;
         if (r.answerCategory && r.answerCategory!==result.category) {
           delete r.edits.description;
           r.shared.delete("description");
         }
         r.answerCategory=undefined;
-        r.composition=result;
+        composition=result;
         delete r.draftHeld;
-        if (stage.questions.length) return;
+        if (selected.questions.length) {
+          r.composition=result;
+          return;
+        }
       }
       if (where.service === "VIDEO" && !positive(first.post.duration)) {
         if (!await ports.refresh(ref, pending.signal)) return;
         if (pending.signal.aborted || !positive(current(r)?.source.post.duration)) return;
       }
-      if (pending.signal.aborted || !current(r)) return;
+      if (!stillCurrent()) return;
       const v = await ports.preview(where, pending.signal);
-      if (pending.signal.aborted || !validPreview(first, r, v)) return;
+      if (!stillCurrent() || !validPreview(first, r, v)) return;
+      // A failed preview must not pin a new attempt to the previous answer.
+      r.composition = composition;
       r.preview = v;
       r.observed = pending;
       v.signal.addEventListener("abort", () => {
         invalidate(r);
         ports.changed?.();
       }, { once: true, signal: r.observed.signal });
-      await number(r, v, pending);
+      await number(r, v, pending, stillCurrent);
     } catch { /* No current preview means D10 holds just this item. */ }
     finally {
+      if (r.pending === pending && r.composition && !r.ready) stillCurrent();
       if (r.pending === pending) r.pending = undefined;
       if (r.observed !== pending) pending.abort();
     }
@@ -642,6 +661,13 @@ export function draftBook(desk: Desk, ports: Ports) {
       const r = register(s, where.site);
       const active = current(r);
       if (!active) continue;
+      const restriction=ports.reviewStatus?.(s.post);
+      if (restriction) {
+        if (r.pending || r.ready || r.preview || r.composition || r.draftHeld) invalidate(r);
+        out.reasonCode=restriction;
+        if (restriction==="REVIEW_EXCLUDED") out.outcome="EXCLUDED";
+        continue;
+      }
       const stage = inspect(s, r);
       out.reasons = stage.reasons;
       out.reason = stage.hold === "CHOOSE_REASON" ? undefined : stage.type;
@@ -865,6 +891,7 @@ export function draftBook(desk: Desk, ports: Ports) {
           individual:!!active?.ownPermission,permission});
       }
       if (source.excluded || item?.outcome === "EXCLUDED") return {...row,state:"EXCLUDED" as const};
+      if (item?.reasonCode==="REVIEW_UNKNOWN") return {...row,state:"HELD" as const};
       if (!item || item.version !== row.version || item.target !== row.target)
         return {...row,state:"HELD" as const};
       if (source.materialBasis && source.material && source.applicable && active &&

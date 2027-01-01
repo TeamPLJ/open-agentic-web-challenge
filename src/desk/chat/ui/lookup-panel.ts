@@ -3,6 +3,7 @@ import { modelHints, shownInChat } from "./error-panel.ts";
 import { publishResults, clearResults, type Recovery } from "./conversation-results.ts";
 import { reportWindow } from "./report-window.ts";
 import { bindPlan, bindWithdrawal, command } from "./lookup-command.ts";
+import { bindProgress, type ProgressCheck } from "./scoped-reply.ts";
 import { siteResume } from "./allowance-controls.ts";
 import { clearBoard, paintSites, siteActivity } from "./case-board.ts";
 import { caseProgress, comparisonMilestone, guideCase } from "./case-progress.ts";
@@ -212,6 +213,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let message = "";
   let viewing = false;
   let running = false;
+  let progressCheck: ProgressCheck | undefined;
   let comparing: Site | undefined;
   let rerun = false;
   const waiting = new Set<Site>();
@@ -446,8 +448,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   function connectionStatus(site: Site) {
     if (ended || !permissions.has(site)) return;
     const access = reviewAccess(site);
+    const photo = access && links?.photoScope(site);
     return { active: !!access, expiresAt: access?.expiresAt, reason: losses.get(site),
-      imagesSelected: imageSelection.has(site), imagesAllowed: !!access && !!links?.photoScope(site),
+      imagesSelected: imageSelection.has(site), imagesAllowed: !!photo,
+      photoExpiresAt: photo && access ? Math.min(photo.expiresAt,access.expiresAt) : undefined,
       needsPhotos: needsPhotos.has(site), previous: reads.previousChecks(site) };
   }
 
@@ -719,7 +723,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           (focus ?? document.querySelector<HTMLElement>("#case-board"))?.focus();
         });
         useOne.className = "use-one";
-        single.append("Only "+names[site]+" will be checked. The other site will be left out for now. ",useOne);
+        single.append("You can connect the other site or continue with "+names[site]+" only. ",useOne);
       }
       area.append(single);
     }
@@ -831,6 +835,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (running) {
       const activity = document.createElement("p");
       activity.className = "working";
+      if (progressCheck && !onHold && !consentPending) bindProgress(activity,progressCheck);
       const milestone = comparisonMilestone(report.performed);
       const activeSites = connected.map(({site})=>names[site]).join(" and ");
       activity.textContent = onHold ? "Pausing. No new investigation requests will start. A request already sent may finish and incur a charge." :
@@ -911,6 +916,21 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }
     const valid = () => !decidingWithdrawal() && active === revision && !ended && !viewing && canResume() && !reads.paused() &&
       (!runtime.useProvider || !!runtime.ready?.());
+    // Capture grants only on a visitor turn, never per post. A new run,
+    // pause, changed target or renewed grant cannot inherit the old reply.
+    const capture: ProgressCheck = () => {
+      const plan = scopeRevision;
+      const grants = Array.from(permissions, ([site, consent]) => {
+        const images = imageSelection.has(site);
+        const access = reviewAccess(site,images ? "photo" : "post");
+        return () => permissions.get(site) === consent && images === imageSelection.has(site) && !!access?.current();
+      });
+      const same = () => progressCheck === capture && running && valid() && !paused() &&
+        !desk.closed.aborted && plan === scopeRevision && grants.length > 0 &&
+        grants.length === permissions.size && grants.every(current => current());
+      return same() ? same : undefined;
+    };
+    progressCheck = capture;
     try {
       // Preparation and discovery share a read ledger. If a second site
       // connects during a preview, do not mistake that call for a stalled plan.
@@ -963,6 +983,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
     } finally {
+      if (progressCheck === capture) progressCheck = undefined;
       if (active === revision) { running = false; comparing = undefined; }
       if (active === revision && !ended) draw();
       if (rerun && valid()) {

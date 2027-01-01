@@ -86,8 +86,9 @@ export function lookupControls(area: HTMLElement, reads: Reads, report: Report, 
       note(area, names[site] + " cannot restart within the available permissions and limits.");
       continue;
     }
-    note(area, "Checking " + names[site] + " again starts at the first public page. " +
-      "Unchanged posts keep their completed checks. Existing call limits still apply. Further AI calls may cost extra.");
+    note(area, "A new scan starts at the first public page on " + names[site] + ". " +
+      "Earlier checks count again once the site confirms those posts are unchanged. " +
+      "Existing call limits still apply. Further AI calls may cost extra.");
     const restart = button(area, "Allow a new public list scan on " + names[site], () => {
       if (canResume() && reads.restartList(item, { lookup: true, scope: "LIST", explore: true })) advance();
       else draw();

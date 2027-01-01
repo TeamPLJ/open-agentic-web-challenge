@@ -38,6 +38,12 @@ const reasonLabels = {
   CHANGED:"Public information changed", LOOKUP_FAILED:"Lookup failed", UNKNOWN:"Reason unknown",
   PENDING:"Pending lookup", EMPTY:"No public results", UNSUPPORTED:"Unsupported lookup"
 };
+export function countScope(data?:Counts) {
+  const sites=data?.sites;
+  if (!sites?.length) return "";
+  if (sites.some(row=>row.earlier)) return "Case total including earlier checks — ";
+  return sites.length===1 ? sites[0].site+" — " : "Both sites — ";
+}
 export function resultContext(data?:Counts) {
   if (!data) return;
   const valid=(n:unknown):n is number=>typeof n==="number" && Number.isSafeInteger(n) && n>=0;
@@ -63,11 +69,24 @@ export function resultContext(data?:Counts) {
   return {...base,representativeOnly:data.representativeOnly===true,...(sites?.length && {sites}),...(reasons.length && {reasons})};
 }
 
-function siteStatus(data?:Counts) {
+// Render only labels from the same public evidence. Never use words in a
+// message to select an action, infer a reason or determine a site.
+export function displayDiscussion(reply:string,data?:Counts) {
+  const known=resultContext(data)?.reasons;
+  return reply.replace(/\b[A-Z][A-Z_]+\b/g,key=>{
+    if (!Object.hasOwn(reasonLabels,key) || !key.includes("_") && key!=="UNRESOLVED") return key;
+    if (!known?.includes(key)) return "an unverified reason";
+    if (key==="LIST_ONLY") return "“location known, details unverified”";
+    if (key==="UNRESOLVED") return "“inconclusive local check”";
+    return reasonLabels[key as keyof typeof reasonLabels].toLowerCase();
+  });
+}
+
+function siteStatus(data?:Counts,heldShown=false) {
   return resultContext(data)?.sites?.flatMap(row=>{
     const details:string[]=[];
     if (row.unchecked) details.push(row.unchecked+" unchecked");
-    if (row.held) details.push(row.held+" on hold");
+    if (row.held && !heldShown) details.push(row.held+" on hold");
     if (row.photo && row.photo!=="active") details.push("photo access "+row.photo);
     if (row.moreUnknown) details.push("the total is still unknown");
     return details.length ? [row.site+(row.earlier?" (previous checks)":"")+" — "+details.join(", ")+"."] : [];
@@ -75,8 +94,24 @@ function siteStatus(data?:Counts) {
 }
 
 // The user owns the statement. Only the active version can accept it.
-export function reviewTurn(step:"change"|"matches", choice:unknown, options?:readonly Edit[], data?:Counts, status?:{rule:string;delivery:boolean;receiptConfirmed?:boolean}) {
-  if (!record(choice)) return;
+export function reviewTurn(step:"change"|"matches", input:unknown, options?:readonly Edit[], data?:Counts, status?:{rule:string;delivery:boolean;receiptConfirmed?:boolean}) {
+  if (!record(input)) return;
+  let choice=input;
+  // A model may select a site's public counters, never supply the values.
+  // Project before resolving both counts and reasons. A missing, stale or
+  // ambiguous row must not silently substitute the totals for both sites.
+  const scoped="site" in input;
+  if (scoped) {
+    const {site,...request}=choice;
+    if (step!=="matches" || (site!=="Weave" && site!=="Frame") ||
+        Object.keys(request).some(k=>!["fields","status","reasons"].includes(k))) return;
+    const rows=resultContext(data)?.sites?.filter(r=>r.site===site);
+    if (rows?.length!==1 || rows[0].earlier) return;
+    const row=rows[0];
+    data={...row,representativeOnly:!!row.representativeOnly || (site==="Frame" && !!data?.representativeOnly),
+      sites:[row]};
+    choice=request;
+  }
   if (step==="matches" || "fields" in choice) {
     const planEdit="edit" in choice && typeof choice.edit==="string" &&
       (choice.edit.startsWith("exclude:") || choice.edit.startsWith("include:")) ? choice.edit : undefined;
@@ -97,15 +132,21 @@ export function reviewTurn(step:"change"|"matches", choice:unknown, options?:rea
     const title=choice.fields.length ? renderCounts(choice.fields,data) : "";
     if (title===undefined) return;
     const notes:string[]=[];
-    if (title) notes.push(title);
-    if (planEdit) notes.push(planEdit.startsWith("exclude:") ?
-      "Removing a site from this search leaves its existing connection permission in place." :
-      "Adding a site to the plan requires a separate connection before checking it.");
-    if (choice.fields.includes("held") && data?.held && !data.reasons?.includes("UNRESOLVED"))
+    const sites=resultContext(data)?.sites;
+    const label=countScope(data);
+    if (title) notes.push(label+title);
+    if (planEdit) {
+      const site=planEdit.split(":")[1];
+      notes.push(planEdit.startsWith("exclude:") ?
+        site+" is out of this search. Its existing connection permission stays in place." :
+        site+" is back in the plan. Connect it before checking it.");
+    }
+    if (choice.fields.includes("held") && data?.held && !resultContext(data)?.reasons?.includes("UNRESOLVED"))
       notes.push("The summary has no verified reason for the holds.");
     if (choice.fields.includes("possible") && data?.possible)
       notes.push("A possible match does not establish harm.");
-    if (data?.representativeOnly && title) notes.push("Frame covers representative images only.");
+    if (data?.representativeOnly && title) notes.push("Frame covers representative images only."+
+      (sites?.length ? " Video footage remains unchecked." : ""));
     for (const key of selected) {
       const affected=resultContext(data)?.sites?.filter(site=>site.reasons?.includes(key)).map(site=>site.site);
       const label=affected?.length ? affected.join(" and ")+" — " : key==="UNRESOLVED" ? "Local checks: " : "Unchecked: ";
@@ -118,14 +159,14 @@ export function reviewTurn(step:"change"|"matches", choice:unknown, options?:rea
       notes.push("Withdrawal requires your confirmation.");
     if ("status" in choice) {
       if (!status || choice.status!==true) return;
-      if (step==="matches") {
-        notes.push(...siteStatus(data));
-        if (!notes.length) notes.push(data ? renderCounts(counts,data) || "Check the current investigation details." :
+      if (step==="matches" && (!status.delivery || scoped)) {
+        notes.push(...siteStatus(data,scoped && choice.fields.includes("held")));
+        if (!notes.length) notes.push(data ? label+(renderCounts(counts,data) || "Check the current investigation details.") :
           "Investigation results are unavailable.");
-      } else notes.push(status.rule);
-      if (status.receiptConfirmed ?? data?.receiptConfirmed)
-        notes.push("A receipt is confirmed for a report in this case. Check its original number below.");
-      else if (status.delivery || status.receiptConfirmed===false)
+      } else if (!status.delivery) notes.push(status.rule);
+      if (!scoped && (status.receiptConfirmed ?? data?.receiptConfirmed))
+        notes.push("A receipt is confirmed for a report in this case. It does not establish delivery of every report or removal of any post. Check its original number below.");
+      else if (!scoped && (status.delivery || status.receiptConfirmed===false))
         notes.push("I cannot verify a receipt from this information. Check the original request before sending again.");
     }
     // The visitor can request a control without also asking for a count
@@ -161,21 +202,57 @@ export function reviewTurn(step:"change"|"matches", choice:unknown, options?:rea
   return {reply,...(edit && {edit})};
 }
 
+function hasDraftOption(site:string,options?:readonly Edit[]) {
+  return !!options?.some(code=>code==="draft:"+site || code.startsWith("draft:"+site+":"));
+}
+
+// A matches reply may echo the count keys that informed its proposed order.
+// Only a reference to this turn is unambiguous. Validate every extra field
+// against the snapshot, then let the normal offer and confirmation path run.
+export function currentReviewOrder(value:unknown, options?:readonly Edit[], data?:Counts) {
+  if (!record(value) || value.kind!=="discussion" || !data?.possible) return;
+  const keys=["kind","reply","reviewSites","reviewRefs","fields"];
+  if ("reasons" in value) keys.push("reasons");
+  if (!exact(value,keys) || !safeReply(value.reply)) return;
+  const {reviewRefs,reviewSites,fields}=value;
+  if (!Array.isArray(reviewRefs) || reviewRefs.length!==1 || reviewRefs[0]!==0 ||
+      !Array.isArray(fields) || !fields.includes("possible") ||
+      !Array.isArray(reviewSites) || !reviewSites.length || new Set(reviewSites).size!==reviewSites.length) return;
+  const sites=resultContext(data)?.sites;
+  // A photo renewal is for further image reads. Existing post matches may
+  // still have an active review control in the current site session.
+  if (!reviewSites.every(site=>sites?.some(row=>row.site===site && row.possible>0 &&
+      !row.earlier && (!row.photo || row.photo==="active" ||
+        (row.photo==="expired" && hasDraftOption(row.site,options)))))) return;
+  const evidence="reasons" in value ? {fields,reasons:value.reasons} : {fields};
+  if (!reviewTurn("matches",evidence,undefined,data)) return;
+  // Discard all generated prose. reviewOffer still checks membership and
+  // uniqueness, owns the displayed text, and does not start a draft.
+  return {reviewSites,reviewRefs};
+}
+
 // A review offer cannot run an edit. In legacy mixed output the question
 // takes precedence over the proposed first site. Let the visitor choose.
 export function reviewOffer(choice:Record<string,unknown>,options?:readonly Edit[],data?:Counts) {
+  // A conversational acknowledgement can accompany an ordered proposal.
+  // Discard only that exact envelope. Desk owns the text and all controls.
+  if (safeReply(choice.reply) && (choice.kind==="discussion"
+    ? exact(choice,["reviewSites","kind","reply"]) : exact(choice,["reviewSites","reply"]))) {
+    choice={reviewSites:choice.reviewSites};
+  }
   const {reviewSites,question,kind,fields,status,edit}=choice;
   if (Object.keys(choice).some(k=>!["kind","fields","status","edit","question","reviewSites"].includes(k)) ||
       (kind!==undefined && kind!=="verified") || (status!==undefined && status!==true) ||
       (question!==undefined && (!safeReply(question) || procedureRule(question.trim().toLowerCase() as Procedure))) ||
       (fields!==undefined && !(Array.isArray(fields) && (!fields.length || renderCounts(fields,data))))) return;
   const available=(site:unknown):site is "Weave"|"Frame"=>
-    (site==="Weave" || site==="Frame") && (!!options?.some(code=>code==="draft:"+site || code.startsWith("draft:"+site+":")) ||
+    (site==="Weave" || site==="Frame") && (hasDraftOption(site,options) ||
       !!data?.sites?.some(row=>row.site===site && !row.earlier && row.possible>0));
   if (reviewSites!==undefined) {
     if (edit!==undefined || !Array.isArray(reviewSites) || !reviewSites.length ||
         new Set(reviewSites).size!==reviewSites.length || !reviewSites.every(available)) return;
-    return {reviewSites,reply:question ?? "Review the proposed sites. Preparation needs separate permission."};
+    return {reviewSites,reply:question ??
+      `I suggest reviewing ${reviewSites.join(" first, then ")}. Each site needs separate permission to prepare drafts.`};
   }
   if (!question || typeof edit!=="string" || !/^draft:(Weave|Frame)(:(SYNTHETIC|NCII))?$/.test(edit) ||
       !available(edit.split(":")[1])) return;

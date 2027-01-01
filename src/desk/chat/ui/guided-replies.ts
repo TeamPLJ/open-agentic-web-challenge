@@ -42,8 +42,10 @@ export function scopeEdits(sites: readonly Pick<HTMLInputElement,"name"|"disable
   return edits;
 }
 
+export type GuidedTurn = Turn & { waiting?(active: boolean): void };
+
 export function guidedReplies(directQuestions: () => boolean) {
-  const questionsForAI = new WeakMap<Event, Turn>();
+  const questionsForAI = new WeakMap<Event, GuidedTurn>();
   const main = element("main");
   const intake = element<HTMLFormElement>("#intake");
   const local = element("#local-reply");
@@ -65,7 +67,7 @@ export function guidedReplies(directQuestions: () => boolean) {
   let offered: Set<string> | undefined;
   let displayed = "";
   let planKey = "";
-  let lastPlan: { fallback?:boolean; key:string; reply:string; actions:string[] } | undefined;
+  let lastPlan: { fallback?:boolean; key:string; reply:string; actions:string[]; question:string } | undefined;
   // Leaving the results to review permission is not a request to pay again.
   // The key includes the device's result revision, scope and current choices.
   let summaryAttempt: { key:string; plan?:NonNullable<typeof lastPlan>; failure?:string } | undefined;
@@ -80,11 +82,13 @@ export function guidedReplies(directQuestions: () => boolean) {
   const facts = caseFacts(() => linksIn(element<HTMLTextAreaElement>('[name="addresses"]').value).length > 0);
   let revision = 0;
   let occurrence = 0;
+  let progressTurn: { revision:number; check: NonNullable<Task["progressCheck"]> } | undefined;
   let previousOwner: Element | undefined;
   let draftOffer: HTMLButtonElement | undefined;
   let confirming: number | undefined;
   let deferPlanning = false;
   function clearProposal() {
+    if (confirming !== undefined) showPendingQuestion(confirming,false);
     draftOffer = undefined;
     confirming = undefined;
     notice.replaceChildren();
@@ -292,10 +296,10 @@ export function guidedReplies(directQuestions: () => boolean) {
     const edits: Task["edits"] = eligible ? {accounts:()=>accounts.add.click()} : {};
     if (next === "sites") {
       return {id:"sites",
-        text:(hasLink ? "I can check the linked posts without a photo." : "I can look through public posts using photos on this device.") +
+        text:(hasLink ? "I can check the linked posts without a photo." : "I can check public posts. Photo comparisons run on this device.") +
         " Where should I look? " + sites.map(s => s.closest("label")!.textContent!.trim()).join(". ") +
         ". Nothing opens yet. For protection alone, skip public search." +
-        (eligible ? " Enter an @handle or attach an account screenshot." : " Eligibility is checked before connecting."),
+        (eligible ? " You can add an account under Account options before connecting." : " Eligibility is checked before connecting."),
         choices:[["Weave",()=>selectSites("SOCIAL")],["Frame",()=>selectSites("VIDEO")],["Both sites",()=>selectSites("both")],
           ["No public search",()=>selectSites("none")]],
         edits};
@@ -326,16 +330,14 @@ export function guidedReplies(directQuestions: () => boolean) {
       };
     }
     const sitesText = selected.map(s=>s.name === "SOCIAL" ? "Weave" : "Frame").join(" and ");
-    const kinds = [face.checked && "face",copy.checked && "copy"].filter(Boolean).join(" and ");
     return {id:"scope", text:sitesText
-      ? "Once you connect " + sitesText + ", I can check public posts" + (kinds ? " using " + kinds + " comparison on this device" : "") + ". May I continue?"
+      ? "Review the plan for " + sitesText + ". You can change it before connecting."
       : "No public search is selected. You can still choose protection.",
       choices:[["Review investigation",review],["Change sites",change], ...more,
         ...(eligible ? [["Account options",()=>{accountOptions=true;}] as Option] : [])],
       edits};
   }
-  // The model can phrase the question. This receipt of the current selections
-  // comes only from the controls the shared investigation form will submit.
+  // Describe exactly the controls the shared investigation form will submit.
   function describePlan({selected,face,copy}:ReturnType<typeof scopeControls>) {
     if (!selected.length) return "No public search selected. No site has been authorized.";
     const rows = selected.map(box => {
@@ -352,7 +354,9 @@ export function guidedReplies(directQuestions: () => boolean) {
       const summary = exceptions.length ? [excluded && excluded+" excluded from reports",held && held+" on hold for impersonation only"].filter(Boolean).join(", ") : "none";
       return site+" · "+source+"\n"+images+". Account exceptions: "+summary+".";
     });
-    return rows.join("\n\n")+"\n\nReview only. Connect each site separately to allow access.";
+    const suggested = [scopeSource.sites==="proposed" && "sites",scopeSource.method==="proposed" && "comparison method"].filter(Boolean);
+    return (suggested.length ? "AI suggestion · "+suggested.join(" and ")+". You can change this plan.\n\n" : "")+
+      rows.join("\n\n")+"\n\nReview only. Connect each site separately to allow access.";
   }
 
   function current(): Task | undefined {
@@ -504,7 +508,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     }
     return edits;
   }
-  type History = { entry: HTMLElement; labels: Map<number, HTMLElement>; generation: number; resultRevision?: string | number };
+  type History = { entry: HTMLElement; group: HTMLElement; labels: Map<number, HTMLElement>; generation: number; resultRevision?: string | number };
   let history: History | undefined;
   // Reserve the question’s original position even when another turn intervenes.
   // History contains only text. Never clone live controls, data or callbacks.
@@ -515,7 +519,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     entry.className = "local-history";
     entry.hidden = true;
     const title = document.createElement("p");
-    title.textContent = question.textContent;
+    title.textContent = active && (question.dataset.failedStage || active.progressText) ? active.text : question.textContent;
     const group = document.createElement("div");
     group.className = "past-choices";
     const labels = new Map<number, HTMLElement>();
@@ -528,10 +532,16 @@ export function guidedReplies(directQuestions: () => boolean) {
     }
     entry.append(title, group);
     log.append(entry);
-    history = {entry, labels, generation, resultRevision: active?.id==="matches" ? currentSummary()?.revision : undefined};
+    history = {entry, group, labels, generation, resultRevision: active?.id==="matches" ? currentSummary()?.revision : undefined};
+  }
+  function showPendingQuestion(generation:number, pending:boolean) {
+    if (history?.generation!==generation) return;
+    history.entry.hidden=!pending;
+    history.group.hidden=pending;
   }
   function archive(previous: History | undefined = history) {
     if (!previous) return;
+    previous.group.hidden = false;
     previous.entry.hidden = false;
     if (history === previous) history = undefined;
   }
@@ -568,8 +578,11 @@ export function guidedReplies(directQuestions: () => boolean) {
       return;
     }
     const updating = next?.id==="progress" && active?.id==="progress";
+    if (!updating || next.progressCheck !== progressTurn?.check) progressTurn = undefined;
     const updatingResult=next?.id==="matches" && active?.id==="matches" && history?.resultRevision!==undefined && history.resultRevision===currentSummary()?.revision;
-    const refocusPause = updating && choices.contains(document.activeElement) && !!next.choices?.some(([, ,key])=>key==="pause");
+    const focused = document.activeElement;
+    const progressAction = updating && focused instanceof HTMLButtonElement && choices.contains(focused)
+      ? focused.textContent : undefined;
     const replaced = next?.owner !== previousOwner;
     if (replaced || (active && active.id !== next?.id)) clearProposal();
     previousOwner = next?.owner;
@@ -608,6 +621,8 @@ export function guidedReplies(directQuestions: () => boolean) {
     const scopeState=scopeControls();
     const planText = next.id === "scope" ? describePlan(scopeState) : "";
     const localContext = element("#local-context");
+    localContext.dataset.sitesSource=scopeSource.sites;
+    localContext.dataset.methodSource=scopeSource.method;
     if (byline) byline.hidden = !planText && !next.sites;
     if (localContext.textContent !== planText) localContext.textContent = planText;
     const limitation=element("#photo-checks").querySelector('fieldset[data-phase="ready"][data-notice="limited"] [role="status"]')?.textContent;
@@ -615,7 +630,12 @@ export function guidedReplies(directQuestions: () => boolean) {
       scopeState.selected.map(s=>s.name),scopeState.face.checked,scopeState.copy.checked]);
     const sourceTag = JSON.stringify(scopeSource);
     const tag = JSON.stringify([taskTag,sourceTag]);
-    if (tag === version && !replaced) return;
+    if (tag === version && !replaced) {
+      // The same registration can receive thousands of progress updates.
+      // Keep the turn, focus and outstanding conversation intact.
+      if (next.progressText && question.textContent!==next.progressText) question.textContent=next.progressText;
+      return;
+    }
     const sourceOnly = !replaced && lastStage?.task === taskTag && lastStage.source !== sourceTag;
     lastStage = {task:taskTag,source:sourceTag};
     if (sourceOnly) invalidate();
@@ -632,6 +652,9 @@ export function guidedReplies(directQuestions: () => boolean) {
     } else archive();
     const generation = ++occurrence;
     local.dataset.question = String(generation);
+    // Only a redraw within this same lookup advances the display-only
+    // ticket. Explicit edits and resets increment revision independently.
+    if (progressTurn?.revision === revision) progressTurn.revision++;
     revision++;
     version = tag;
     delete question.dataset.failedStage;
@@ -639,7 +662,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     requestAnimationFrame(() => {
       const focus = document.activeElement;
       const reading = focus && focus !== document.body && !form.contains(focus) && !local.contains(focus);
-      if (!reading && version === tag && !local.hidden && !document.querySelector("dialog[open]") && !results.open())
+      if (!updating && !reading && version === tag && !local.hidden && !document.querySelector("dialog[open]") && !results.open())
         local.scrollIntoView({block:"nearest"});
     });
     choices.replaceChildren();
@@ -652,11 +675,20 @@ export function guidedReplies(directQuestions: () => boolean) {
     const proposedPrompt = stalePrompt ? undefined : initialPrompt?.prompt;
     const manualPlan = deferPlanning || sourceOnly || stalePrompt;
     initialPrompt=undefined;
-    const wantsPlan = planner && !confirmingAnswer && (next.available || (
-      (next.notice || ["issue","subject","region","intimate","sites","method","scope","matches"].includes(step) ||
-       (step === "connect" && next.connection==="new") ||
-       (step === "photos" && offeredNames.includes("Attach photos"))) &&
-      offeredNames.length > 0));
+    // Planner has already ranked the questions or there is only one left.
+    // Never bill another request just to reword a known control or consent.
+    // Keep a validated prompt supplied with the initial or dynamic plan.
+    const fixed = ["subject","region","intimate","sites","method","scope","connect","photos"].includes(step);
+    const {selected,face,copy}=scopeState;
+    const context:StepContext = {step,choices:offeredNames, available:next.available,identityStep:next.identityStep,
+      sites:selected.map(s=>s.name==="SOCIAL"?"Weave":"Frame"),
+      method:face.checked ? (copy.checked ? "both" : "face") : copy.checked ? "copy" : "none",
+      ...(step==="matches" ? { result:currentSummary() } : {scopeSource})};
+    const key=JSON.stringify(context);
+    const proposed=proposedPrompt===undefined || next.available ? undefined : readPlan(JSON.stringify(proposedPrompt),context);
+    const wantsPlan = planner && !confirmingAnswer && (next.available ||
+      (offeredNames.length > 0 && (fixed ? proposed || lastPlan?.key===key :
+        next.notice || step==="issue" || step==="matches")));
     if (wantsPlan && manualPlan && next.available) {
       question.textContent = deferPlanning ?
         "Your AI connection changed. Ask the new model for the next question when you’re ready. Charges may apply." :
@@ -674,18 +706,11 @@ export function guidedReplies(directQuestions: () => boolean) {
       return;
     }
     if (wantsPlan && !manualPlan) {
-      const {selected,face,copy}=scopeState;
-      const context:StepContext = {step,choices:offeredNames, available:next.available,identityStep:next.identityStep,
-        sites:selected.map(s=>s.name==="SOCIAL"?"Weave":"Frame"),
-        method:face.checked ? (copy.checked ? "both" : "face") : copy.checked ? "copy" : "none",
-        ...(step==="matches" ? { result:currentSummary() } : {scopeSource})};
-      const key=JSON.stringify(context);
       if (key!==planKey) { invalidate(); planKey=key; }
       if (step==="matches" && summaryAttempt?.key===key) lastPlan=summaryAttempt.plan;
       let attempted=false;
       if (proposedPrompt !== undefined) {
-        const proposed=readPlan(JSON.stringify(proposedPrompt),context);
-        if (proposed && !next.available) lastPlan={key,...proposed};
+        if (proposed) lastPlan={key,...proposed};
         // Do not automatically pay for another try at the same question.
         attempted=!next.available && !!proposedPrompt && typeof proposedPrompt==="object" &&
           "question" in proposedPrompt && proposedPrompt.question===step;
@@ -733,7 +758,8 @@ export function guidedReplies(directQuestions: () => boolean) {
             const failure=planner.session.view().modelFailure;
             const cause=deadline.aborted ? "Planner · The AI timed out after 25 seconds while preparing the next question." :
               failure && failure!==priorFailure ? "Planner · "+modelHints[failure.kind] :
-              "Planner · The AI question or its choices didn’t match this step.";
+              step==="matches" ? "Planner · The AI summary couldn’t be verified. The counts below come from this device." :
+              "Planner · The AI response didn’t match the format or choices for this step.";
             if (step==="matches") {
               summaryAttempt={key,failure:cause};
               version="";
@@ -764,18 +790,21 @@ export function guidedReplies(directQuestions: () => boolean) {
       offered=new Set(lastPlan.actions);
       displayed=lastPlan.reply;
       if (step==="matches") displayed = resultHeadline(lastPlan.reply);
-      if (step==="connect") displayed += offeredNames.includes("Exclude images") ? " Image comparison included." : offeredNames.includes("Include images") ? " Image comparison off." : "";
-      if (step==="photos") displayed += " " + next.text;
       if(lastPlan.fallback) { displayed=next.text; offered=undefined; }
+      // A paraphrase can reverse the meaning of Yes or narrow a grant.
+      if (step==="subject" || step==="region" || step==="intimate" ||
+          step==="scope" || step==="photos" || step==="connect") displayed=next.text;
     } else {
       invalidate();
-      displayed=next.text;
+      displayed=next.progressText || next.text;
     }
     if(next.notice) displayed+=" "+next.notice;
     question.textContent = limitation ? limitation+" "+displayed : displayed;
     if (step==="matches" && wantsPlan && !manualPlan && !lastPlan?.fallback) clearBreakdown=showBreakdown(question,log);
     renderChoices(next, offered);
-    if (refocusPause) choices.querySelector<HTMLButtonElement>("button")?.focus({preventScroll:true});
+    if (progressAction) {
+      Array.from(choices.querySelectorAll("button")).find(b=>b.textContent===progressAction)?.focus({preventScroll:true});
+    }
     function renderChoices(next:Task, visibleActions?:Set<string>) {
       const buttons = Array.from((next.choices ?? []).entries());
       const destinations = new Map<number, HTMLElement>();
@@ -822,7 +851,7 @@ export function guidedReplies(directQuestions: () => boolean) {
           step==="intimate" && name==="No" ? "No · No private intimate material is involved" : name;
         button.onclick = () => {
           if (!button.isConnected || version !== tag || !active || confirming !== undefined || !local.checkVisibility() || !isCurrent(next, generation)) return;
-          const action = next.choices?.[i];
+          const action = (next.progressText ? active : next).choices?.[i];
           if (!action) return;
           if (next.id === "identity" && !next.notice && i === 1) {
             const original = history;
@@ -905,7 +934,10 @@ export function guidedReplies(directQuestions: () => boolean) {
       event.stopImmediatePropagation();
       return;
     }
-    if (draftOffer) clearProposal();
+    // A follow-up can retract an unconfirmed answer without changing the
+    // question. Retire that turn's callbacks and offer the original choices.
+    if (confirming !== undefined) revision++;
+    if (confirming !== undefined || draftOffer) clearProposal();
     outgoing.set(event, {message,remaining:""});
     if (!task) return;
     let turn=revision;
@@ -921,7 +953,12 @@ export function guidedReplies(directQuestions: () => boolean) {
       return records.length ? Array.from(records).some(row=>row.getAttribute("data-confirmed")==="true") : undefined;
     };
     const confirmed=resultStep(step) ? receipt() : undefined;
-    const live=()=>revision===turn && isCurrent(task,generation) &&
+    const check = step==="progress" && snapshot ? task.progressCheck : undefined;
+    const grants = check?.();
+    const ticket = check && grants ? {revision,check} : undefined;
+    progressTurn = ticket;
+    const scope = ticket && scopeKey();
+    const live=()=>revision===turn && isCurrent(task,generation) && (!grants || grants()) &&
       (!resultStep(step) || (currentSummary()===snapshot && receipt()===confirmed));
     const answers = step==="issue" && task.choices?.some(([name])=>name===unsure) ? [unsure] :
       ["subject","region","intimate","self","sites","method","private","ageAtCreation","consent","medium","operator","unauthorized","captureOther"].includes(step)
@@ -954,13 +991,25 @@ export function guidedReplies(directQuestions: () => boolean) {
         choices.querySelector("button")?.focus({preventScroll:true});
       };
       confirming = generation;
+      showPendingQuestion(generation,true);
       question.hidden = true;
       choices.hidden = true;
       notice.replaceChildren(confirm, cancel);
     };
     questionsForAI.set(event, {confirmedMessage:message,step,answers,options,
+      // Keep the original question above the typed answer while the live
+      // controls are unavailable. The history contains text only.
+      waiting(pending) {
+        if (answers.length && confirming!==generation) showPendingQuestion(generation,pending);
+      },
       result:snapshot,receiptConfirmed:confirmed,current:live,
-      ...(resultStep(step) && step!=="change" && {offerReview(sites:readonly ("Weave"|"Frame")[],accept:()=>boolean) {
+      ...(ticket && grants && {explanationCurrent() {
+        if (ticket !== progressTurn || ticket.revision !== revision || main.dataset.thread !== "true" ||
+            !currentSummary() || receipt() !== confirmed || scopeKey() !== scope || !grants()) return false;
+        const now=current();
+        return now?.id==="progress" && now.progressCheck===ticket.check && !!now.owner?.isConnected;
+      }}),
+      ...(resultStep(step) && step!=="change" && {offerReview(sites:readonly ("Weave"|"Frame")[],accept:()=>boolean,canSaveCriteria=false) {
         const buttons=investigation.reviewChoices(sites,accept).map(([label,run])=>{
           const button=document.createElement("button");
           button.type="button";
@@ -973,6 +1022,19 @@ export function guidedReplies(directQuestions: () => boolean) {
           };
           return button;
         });
+        if (canSaveCriteria) {
+          const save=document.createElement("button");
+          save.type="button";
+          save.textContent="Save review criteria only";
+          save.onclick=()=>{
+            if (!save.isConnected || send.disabled || !live()) return;
+            if (!accept()) {clearProposal(); return;}
+            revision++;
+            element("#drafts").dispatchEvent?.(new Event("review-focus"));
+            finish();
+          };
+          buttons.unshift(save);
+        }
         const cancel=document.createElement("button");
         cancel.type="button";
         cancel.textContent="Not now";
@@ -986,7 +1048,8 @@ export function guidedReplies(directQuestions: () => boolean) {
           return [allowed ? label+" already has preparation permission. Return to its review to continue." :
             label+" is unavailable. Check site access and current matches."];
         });
-        const instructions=buttons.length ? "Choose a review order. Nothing will be sent." :
+        const instructions=buttons.length ? (sites.length ? "Review this proposal. Nothing will be sent." :
+          "Choose a review order. Nothing will be sent.") :
           unavailable.length ? "" : "Preparation is unavailable. Check site access and the current matches.";
         notice.replaceChildren([instructions,...unavailable].filter(Boolean).join(" "), ...buttons,cancel);
       }}),

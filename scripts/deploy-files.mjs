@@ -6,7 +6,8 @@ import { digest, files as classic, mediaFor } from "../src/platform/compare/mani
 import { festival, scheduled, festivalEdition } from "../src/platform/fixtures/festival.ts";
 import { platformPolicy } from "../src/platform/worker/transport.ts";
 import { localModels } from "../src/site-config.ts";
-import { partSize } from "../src/desk/investigation/model-versions.ts";
+import { models, partSize, wireSize, wireVersion } from "../src/desk/investigation/model-versions.ts";
+import { verifyWireParts } from "./build-models.ts";
 import { verifyNotices } from "./deploy-notices.mjs";
 import { names, publicFiles, workers } from "./sites.ts";
 
@@ -95,20 +96,35 @@ function inventory(dir) {
   return entries;
 }
 
-export function verifyModelFiles(files, versions) {
-  const expected = new Map();
-  for (const model of Object.values(versions)) {
-    for (const [i, sha256] of model.parts.entries())
-      expected.set("public/models/" + model.id + "/" + i + ".bin",
-        {sha256, bytes:Math.min(partSize, model.size - i * partSize)});
-  }
-  for (const {path,bytes,sha256} of files) {
+export function verifyModelFiles(files, versions, dir) {
+  const entries = new Map();
+  for (const file of files) {
+    const {path} = file;
     if (!path.startsWith("public/models/") && !/\.(bin|onnx)$/i.test(path)) continue;
-    const entry = expected.get(path);
-    if (!entry || bytes !== entry.bytes || sha256 !== entry.sha256) throw Error("MODEL_INVENTORY_MISMATCH");
-    expected.delete(path);
+    if (entries.has(path)) throw Error("MODEL_INVENTORY_MISMATCH");
+    entries.set(path, file);
   }
-  if (expected.size) throw Error("INCOMPLETE_MODEL_INVENTORY");
+  function readModelFile(name,{bytes,sha256}) {
+    const path = "public/models/" + name;
+    const entry = entries.get(path);
+    if (!entry) throw Error("INCOMPLETE_MODEL_INVENTORY");
+    if (bytes !== entry.bytes || sha256 !== entry.sha256) throw Error("MODEL_INVENTORY_MISMATCH");
+    entries.delete(path);
+    return readFileSync(join(dir,path));
+  }
+  if (versions) {
+    verifyWireParts(versions, readModelFile);
+    // Existing tabs use the original URLs. Accept only the same parts
+    // that the verified v2 packets reconstruct.
+    for (const {id,parts,size} of Object.values(versions)) {
+      for (const [i,sha256] of parts.entries()) {
+        const bytes = Math.min(partSize,size-i*partSize);
+        const original = readModelFile(id+"/"+i+".bin",{bytes,sha256});
+        if (original.length !== bytes || digest(original) !== sha256) throw Error("MODEL_PART_MISMATCH");
+      }
+    }
+  }
+  if (entries.size) throw Error("MODEL_INVENTORY_MISMATCH");
 }
 
 export function inspectSite(dir, name, sites, end, versions, visible, edition = "classic", notices = true) {
@@ -119,7 +135,7 @@ export function inspectSite(dir, name, sites, end, versions, visible, edition = 
   if (!isDeepStrictEqual(top, desk ? ["wrangler.json"] : ["worker.mjs","wrangler.json"]))
     throw Error("UNEXPECTED_UPLOAD_INPUT");
   verifyConfig(JSON.parse(text(join(dir,"wrangler.json"))), name, sites, end, visible, edition);
-  verifyModelFiles(files, desk ? versions : {});
+  verifyModelFiles(files, desk ? versions : undefined, dir);
   const html = desk && text(join(folder,"index.html"));
   if (desk && notices) verifyNotices(files,html);
   if (desk && html.includes('data-feed="expanded"') !== (edition === "festival"))
@@ -174,12 +190,16 @@ export function verifyMediaEdition(inventories, edition = "classic") {
 }
 
 export function inventoryRelease(root, {commit, clean, sites, end, versions, rehearsal, visible, edition, notices}) {
+  // Adding transfer metadata must not turn the transport into a source
+  // of truth for a different model or a missing original part.
+  const originals = Object.fromEntries(Object.entries(versions).map(([name,{wire,...model}]) => [name,model]));
+  if (!rehearsal && !isDeepStrictEqual(originals,models)) throw Error("MODEL_VERSION_DRIFT");
   const tools = {node:process.version};
   for (const pkg of ["typescript","sharp","wrangler","esbuild","workerd"])
     tools[pkg] = JSON.parse(text("node_modules/" + pkg + "/package.json")).version;
   const build = {
     commit, clean, edition, mode:rehearsal ? "rehearsal" : "release", end, tools,
-    lockfile:sha("package-lock.json"), models:versions, partSize, sites:{},
+    lockfile:sha("package-lock.json"), models:versions, partSize, wireSize, wireVersion, sites:{},
   };
   for (const name of names)
     build.sites[name] = inspectSite(join(root,name.toLowerCase()), name, sites, end, versions, visible[name], edition, !rehearsal || notices);

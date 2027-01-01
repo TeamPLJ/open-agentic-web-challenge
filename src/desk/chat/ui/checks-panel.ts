@@ -20,6 +20,7 @@ const reasons = {
   LOOKUP_FAILED: "lookup failed",
   WITHDRAWN: "site permission withdrawn", SESSION_LOST: "site session ended or changed",
   LIST_PENDING: "public list not checked", NO_SESSION: "no verified site session",
+  LIST_REJECTED: "the next page could not be verified. A new scan needs permission",
   LIST_ONLY: "only the location is known, post details not checked",
 };
 

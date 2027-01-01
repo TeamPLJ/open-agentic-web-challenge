@@ -1,23 +1,52 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import { readFileSync } from "node:fs";
+import { connectFixture, panelFixture, openPanel, reviewPanel } from "./fixture-connect.mjs";
+import { consultationTurn, initialPlan, modelStep, choose } from "./consultation-browser.mjs";
+import { observeFlow } from "./flow-observe.mjs";
+import { localLimits } from "../src/desk/executor/read-ledger.ts";
+import { models, wireSize } from "../src/desk/investigation/model-versions.ts";
 
-// Only the external conversation is simulated. The face-only search has no URL,
-// account clue, copy input, canned match, or preselected post.
+// test:core uses the guided conversation with a fixture provider. The other
+// modes isolate the controls. No URL, account clue or match is preselected.
 export async function checkFaceSearch(browser, sites, combined = false) {
   const scan = process.argv.includes("--scan");
-  const copy = scan ? process.argv.includes("--both") || !process.argv.includes("--faces") : combined;
+  const guided = combined && !scan;
+  const sample = process.argv.find(arg=>arg.startsWith("--sample="))?.slice(9);
+  if (sample && (!guided || !process.env.PLJ_SAMPLES_DIR || !["Riley","Casey","Jordan"].includes(sample)))
+    throw Error("Select a verified kit for test:core with PLJ_SAMPLES_DIR");
+  const kit = sample ? join(process.env.PLJ_SAMPLES_DIR,sample) : process.env.PLJ_LOCAL_RILEY;
+  const reviewKit = process.argv.includes("--review-kit");
+  if (reviewKit && sample !== "Casey") throw Error("The draft rehearsal uses --sample=Casey");
+  const story = reviewKit ? "My face was added without permission. Review only marked paid partnerships. Let me approve drafts." :
+    "My face was pasted into a fake ad. I have no link.";
+  const copy = scan ? process.argv.includes("--both") || !process.argv.includes("--faces") : combined && !process.argv.includes("--faces");
   const face = !scan || process.argv.includes("--faces") || process.argv.includes("--both");
   combined = copy && face;
   let extensions = 0;
   const context = await browser.newContext({serviceWorkers:"block"});
   const origins = Object.values(sites).map(row => row.origin);
-  const endpoint = "https://api.openai.com/v1/chat/completions";
+  const endpoint = "https://model.example/v1/chat/completions";
+  const parts = new Set(), roles = [];
+  const limits = localLimits();
+  const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
   const tickets = [], errors = [], sends = [], photos = [], messages = [];
+  let approved = false;
   context.on("page", page => page.on("pageerror", error => errors.push(error.name)));
   await context.route("**/*", route => {
     const req = route.request(), url = new URL(req.url());
     if (origins.includes(url.origin)) {
-      if (req.method() === "POST" && /work\/(report|hash|protect)$/.test(url.pathname)) sends.push(url.pathname);
+      if (panel && url.origin===sites.DESK.origin && url.pathname==="/desk/chat/ui/main.js")
+        return route.fulfill({contentType:"application/javascript",body:panel});
+      if (url.pathname.startsWith("/models/")) parts.add(url.pathname);
+      if (req.method() === "POST" && (url.pathname==="/case-report/send" || /work\/(report|hash|protect)$/.test(url.pathname))) {
+        sends.push(url.pathname);
+        if (!approved || sends.length !== 1 || req.url() !== sites.SOCIAL.origin+"/case-report/send" ||
+            req.postDataJSON().postId !== "1080") {
+          errors.push("Unexpected submission");
+          return route.abort();
+        }
+      }
       if (url.pathname === "/compare/ticket" && req.method() === "POST") {
         const {service, postId, quality} = req.postDataJSON();
         tickets.push({site:url.origin,id:service + "/" + postId,quality});
@@ -26,13 +55,17 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       if (url.pathname === "/compare/image" && req.method() === "POST") photos.push(url.origin);
       return route.continue();
     }
-    if (req.url() === endpoint) {
+    if (guided && req.url() === endpoint) {
       const headers = {"access-control-allow-origin":sites.DESK.origin,
         "access-control-allow-headers":"authorization,content-type"};
       if (req.method() === "OPTIONS") return route.fulfill({status:204,headers});
       if (req.headers().authorization === "Bearer fixture-only") {
         messages.push(req.postDataJSON().messages);
-        const content = JSON.stringify({reply:"Check both sites with your own photos.",suggestions:["SYNTHETIC"]});
+        const {role,data}=consultationTurn(messages.at(-1));
+        roles.push(role==="stage" ? data.step : role);
+        const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data) :
+          role==="Intake" ? {delegate:"Planner"} :
+          role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
         return route.fulfill({headers,json:{choices:[{message:{role:"assistant",content}}]}});
       }
     }
@@ -41,35 +74,34 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
-  const click = name => page.getByRole("button",{name,exact:true}).click();
+  const click = name => guided ? choose(page,name) : page.getByRole("button",{name,exact:true}).click();
   const row = page.locator('article[data-target="PHOTO/1080"]');
   try {
+    await observeFlow(page,sites.DESK.origin);
     await page.goto(sites.DESK.origin);
-    await click("New case");
-    if (scan) {
-      await page.click("#private-entry");
-      await page.check("[value=SYNTHETIC]");
+    await connectFixture(page);
+    if (guided) {
+      await page.fill("#chat-message",story);
+      await page.press("#chat-message","Enter");
+      await page.waitForSelector("#local-choices button");
+      for(const answer of ["Yes","Yes","No","Both sites",copy ? "Face and copy" : "Face photos"]) await click(answer);
+      await click("Review investigation");
     } else {
-      await page.selectOption("#provider-choice",{label:"OpenAI · GPT-6 Luna"});
-      await page.fill("#model-key","fixture-only");
-      await page.click('[data-agent-check="key-save"]');
-      await page.fill("#chat-message","My face was pasted into a fake ad. I have no link.");
-      await page.click('[data-agent-check="send"]');
-      await page.waitForSelector("#suggested");
+      await openPanel(page);
+      await page.check('[name=reason][value=SYNTHETIC]');
+      for (const [field,value] of Object.entries({subject:"SELF_ADULT",region:"US",intimate:"no"}))
+        await page.selectOption("[name="+field+"]",value);
+      for (const field of ["SOCIAL","VIDEO"]) await page.check("#lookup-options [name="+field+"]");
+      if (face) await page.check("[name=face]");
+      if (copy) await page.check("[name=copy]");
+      await reviewPanel(page);
     }
-    for (const [field,value] of Object.entries({subject:"SELF_ADULT",region:"US",intimate:"no"}))
-      await page.selectOption("[name="+field+"]",value);
     assert.equal(await page.inputValue("[name=addresses]"),"");
-    for (const field of ["SOCIAL","VIDEO"]) await page.check("[name="+field+"]");
-    assert.equal(await page.isChecked("[name=copy]"), false);
-    if (face) await page.check("[name=face]");
-    if (copy) await page.check("[name=copy]");
-    await click("Review investigation");
     for (const site of ["Weave","Frame"]) {
       await click("Connect " + site);
-      await page.getByText("Withdraw "+site+" permission",{exact:true}).waitFor();
+      if (!guided) await page.getByText("Withdraw "+site+" permission",{exact:true}).waitFor();
     }
-    if (!scan) await page.check('[data-prepare-site="SOCIAL"]');
+    assert.equal(parts.size,0);
     assert.equal(photos.length,0);
     async function finish(kind) {
       for (;;) {
@@ -81,25 +113,26 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           if (!match || Number(match[1]) < (kind === "copy" ? 137 : kind === "both" ? 200 : 100)) return false;
           return kind === "copy" || (text.match(/Unchecked: 0[.]/g) ?? []).length === 2;
         },kind,{timeout:220000});
-        const more = page.locator("#checks").getByRole("button",{name:"Continue",exact:true});
+        const more = guided ? page.locator("#local-choices").getByRole("button",{name:"Allow extra investigation and continue",exact:true}) :
+          page.locator("#checks").getByRole("button",{name:"Continue",exact:true});
         if (!await more.count()) return;
         assert.ok(process.argv.includes("--allow-extension"), "Default allowance exhausted. No automatic extension.");
         assert.ok(extensions < 2);
-        assert.match(await page.textContent("#checks"), /Continue allows up to 60 more seconds of execution/);
+        assert.match(await page.textContent("#checks"), new RegExp("Continuing allows up to "+limits.add.seconds+" more seconds of execution"));
         await more.click();
         extensions++;
         console.log("Approved time extension",extensions);
       }
     }
     if (copy) {
-      await page.setInputFiles("#copy-photo",join(process.env.PLJ_LOCAL_RILEY,"original.jpg"));
+      await page.setInputFiles("#copy-photo",join(kit,"original.jpg"));
       await click("Allow copy comparison");
       await finish("copy");
       assert.equal(new Set(tickets.filter(t=>t.quality==="SMALL").map(t=>t.id)).size,137);
       assert.equal(sends.length,0);
     }
     if (face) {
-      await page.setInputFiles("#face-photos",[1,2,3].map(i => join(process.env.PLJ_LOCAL_RILEY,"face-"+i+".jpg")));
+      await page.setInputFiles("#face-photos",[1,2,3].map(i => join(kit,"face-"+i+".jpg")));
       await click("I consent to face comparison on connected sites");
       await finish(combined ? "both" : "face");
     }
@@ -131,25 +164,66 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       assert.ok(detail.every(t => primary.some(item => item.id === t.id)));
       console.log(site,count,"posts,",detail.length,"detail checks");
     }
-    if (combined || scan) {
+    const expected = [...(face ? ["det","auraface","sface"] : []), ...(copy ? ["sscd"] : [])];
+    assert.equal(parts.size,expected.reduce((total,key)=>total+Math.ceil(models[key].size/wireSize),0));
+    if (guided || scan) {
       assert.equal(sends.length,0);
-      assert.equal(messages.length,scan ? 0 : 1);
+      if (scan) assert.equal(messages.length,0);
+      else {
+        await page.waitForFunction(()=>document.querySelector("main").dataset.task==="matches");
+        await page.locator("#local-reply .result-breakdown").waitFor();
+        assert.deepEqual(roles,["Intake","Planner","matches"]);
+      }
       assert.doesNotMatch(JSON.stringify(messages),/1080|product endorsement|data:image/);
-      const usage = Number((await page.textContent("#case-report")).match(/Investigation calls: (\d+)/)?.[1]);
+      const usage = await page.evaluate(()=>globalThis.flowChecks.used);
+      console.log("Verified downloads",parts.size,"provider stages",roles);
+      if (sample) {
+        await click("Review possible matches");
+        const results = page.locator("#conversation-results");
+        const entries = await results.locator("p").allTextContents();
+        console.log(sample,"possible matches",entries.filter(line=>line.includes("Possible match")).map(line=>line.slice(0,32)));
+        if (reviewKit) {
+          assert.ok(entries.some(line=>line.includes("Weave photo 1083 ")));
+          await results.getByRole("button",{name:"Review Weave only",exact:true}).click();
+          await click("Allow drafts");
+          if (await page.locator("#site-access .allow-model").count()) await click("Allow model for this investigation");
+          await page.locator('main[data-task="change-PHOTO/1083"]').waitFor({timeout:30000});
+          await confirmKitDraft(page,messages,story);
+          assert.equal(sends.length,0);
+        }
+      }
       assert.ok(usage >= photos.length * 2 && usage <= 1000);
       assert.deepEqual(errors,[]);
       console.log("Scan passed", {face,copy,extensions},usage, "calls", photos.length, "images, no reports.");
       return;
     }
     assert.match(coverage,/Possible matches: 6[.]/);
-    await row.locator("[name=postChange]").waitFor({timeout:30000});
+    assert.equal(sends.length,0);
+    const opt=page.locator('#site-access [data-prepare-site="SOCIAL"]');
+    assert.equal(await opt.isChecked(),false);
+    await opt.check();
+    assert.equal(await opt.isChecked(),true);
+    await page.locator("#drafts").getByRole("button",{name:"Recheck Weave",exact:true}).waitFor();
+    // Only the test visitor can confirm the statement on the known synthetic ad.
+    // Other matches do not inherit it or receive an approval.
+    const held = new Set();
+    while (!await row.locator("[name=postChange]").count()) {
+      const current = page.locator("#drafts article[data-target]:has(textarea[name=postChange])");
+      assert.equal(await current.count(),1);
+      const id = await current.getAttribute("data-target");
+      assert.ok(id && !held.has(id));
+      held.add(id);
+      await current.locator("[data-hold-post]").click();
+      assert.equal(await page.locator(".approve-report").count(),0);
+    }
     assert.equal(await page.locator(".approve-report").count(),0);
     await row.locator("[name=postChange]").fill("My face was added to a product endorsement without my permission.");
-    await row.getByRole("button",{name:"Check this post"}).click();
+    await row.getByRole("button",{name:"I confirm someone else made this change to this post without my permission",exact:true}).click();
     const approve = row.getByRole("button",{name:"Approve and send demo report",exact:true});
     await approve.waitFor();
     assert.equal(await page.locator(".approve-report").count(),1);
     assert.equal(sends.length,0);
+    approved = true;
     await approve.click();
     await page.locator("#case-report").filter({hasText:"Reports: 1 sent, 1 confirmed"}).waitFor();
     const report = await page.textContent("#case-report");
@@ -158,16 +232,56 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     assert.ok(usage >= photos.length * 2 && usage <= 1000);
     console.log("Investigation calls",usage);
     if (Number(counts[2])) assert.ok(report.includes("Outstanding local checks: " + counts[2] + "."));
-    assert.equal(sends.length,1);
-    assert.equal(messages.length,1);
+    assert.deepEqual(sends,["/case-report/send"]);
+    assert.equal(messages.length,0);
     assert.doesNotMatch(JSON.stringify(messages),/1080|product endorsement|data:image/);
     assert.deepEqual(errors,[]);
-    console.log("Face-only search passed: 137 posts, one statement, one approval and one simulated receipt. Conversation simulated.");
+    console.log("Face-only panel passed: 137 posts, one statement, one approval and one simulated receipt. No provider calls.");
   } catch (error) {
+    console.log("Stopped at",await page.getAttribute("main","data-task"),await page.textContent("#local-choices"),"parts",parts.size,"model",roles);
     for (const id of ["photo-checks","checks","lookup-error","drafts"]) console.log(id,(await page.innerText("#"+id)).slice(0,420));
     console.log("Requests",photos.length,sends.length,messages.length,errors);
     console.log("Detail by site",origins.map(site => tickets.filter(t => t.site === site && t.quality === "DETAIL").length));
     if (await row.count()) console.log((await row.innerText()).slice(0,400));
     throw error;
   } finally { await context.close(); }
+}
+
+// The provider fixture gets only the browser payload. No expected IDs.
+function kitDecision(messages,role,data) {
+  const raw=messages.at(-1).content;
+  const input=raw.startsWith("{") && JSON.parse(raw);
+  if (input.reviewTargets) return {plan:input.reviewTargets.map(({choice})=>({choice,group:choice,action:"ASK"}))};
+  if (input.questionOptions) return {choice:input.questionOptions[0].choice,question:"What, if anything, looks different in this photo?"};
+  if (input.confirmedEvidence) return {category:"SYNTHETIC",formId:input.options.SYNTHETIC,request:"Please review the unauthorized alteration to my photo."};
+  if (role==="Intake") return {delegate:"Planner",intent:"Review paid partnerships only.",reviewMode:"LIMIT"};
+  if (role==="Planner") return {...initialPlan(["SYNTHETIC"]),reviewRefs:[0],reviewOnly:["PAID"]};
+  return modelStep(data);
+}
+
+async function confirmKitDraft(page,messages,story) {
+  const statement="A different face was replaced with mine on the compact ad.";
+  const question=await page.innerText("#local-question");
+  assert.match(question,/paid partnership/i);
+  assert.match(question,/What, if anything, looks different/);
+  assert.equal(await page.locator(".approve-report").count(),0);
+  await page.click("#show-answers");
+  await page.selectOption("#device-field","current");
+  await page.fill("#device-value",statement);
+  await page.click("#apply-device");
+  assert.match(await page.innerText("#apply-device"),/confirm.*without my permission/);
+  await page.click("#apply-device");
+  await page.locator('main[data-task="approval"]').waitFor({timeout:30000});
+  assert.equal(await page.locator(".approve-report").count(),1);
+  const article=page.locator("article:has(.approve-report)");
+  assert.equal(await article.getAttribute("data-target"),"PHOTO/1083");
+  assert.match(await article.textContent(),/unauthorized alteration to my photo/);
+  const turns=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v));
+  const review=turns.find(t=>t.reviewTargets);
+  assert.deepEqual(review.goal,[story]);
+  assert.deepEqual(review.reviewTargets.map(t=>[t.service,t.advertised]),[["PHOTO",true]]);
+  assert.deepEqual(turns.filter(t=>t.confirmedEvidence).map(t=>t.confirmedEvidence),[["ALTERATION"]]);
+  assert.ok(!JSON.stringify(messages).includes(statement));
+  assert.doesNotMatch(JSON.stringify(messages),/data:image|PHOTO\/1083|windowseat/);
+  console.log("Only Casey's marked photo reached approval. No submission.");
 }

@@ -1305,12 +1305,55 @@ test("112 Drafter selects between verified reasons and only local identifiers co
   }
 });
 
+test("a review restriction also holds eligible posts before generation and after a draft was issued", async()=>{
+  let blocked:"REVIEW_EXCLUDED"|"REVIEW_UNKNOWN"|undefined="REVIEW_EXCLUDED";
+  const id="PHOTO/91";
+  const {book,item,ref,issued,prepare}=open([id],facts,{reviewStatus:()=>blocked});
+  await prepare();
+  assert.equal(item(id).outcome,"EXCLUDED");
+  assert.deepEqual(issued,[]);
+  blocked="REVIEW_UNKNOWN";
+  await prepare();
+  assert.equal(item(id).reasonCode,"REVIEW_UNKNOWN");
+  assert.deepEqual(issued,[]);
+  blocked=undefined;
+  await prepare();
+  const ready=item(id);
+  assert.ok(ready.draft);
+  blocked="REVIEW_EXCLUDED";
+  assert.equal(book.approve(ref(id),ready.draft,ready.answerVersion!),undefined);
+  assert.equal(item(id).draft,undefined);
+  blocked=undefined;
+  assert.equal(item(id).draft,undefined);
+});
+
+test("a change while the model is writing prevents even a single eligible category from reaching preview", async()=>{
+  let hold=false, calls=0;
+  const id="PHOTO/92";
+  const {book,item,issued,prepare}=open([id],facts,{
+    reviewStatus:()=>hold ? "REVIEW_EXCLUDED" : undefined,
+    async preview(){calls++;return undefined},
+  });
+  book.withdraw("SOCIAL");
+  assert.ok(book.allow("SOCIAL",async () => {
+    hold=true;
+    return {category:"NCII",formId:"I1",request:"Please review this photo."};
+  }));
+  await prepare();
+  assert.equal(item(id).outcome,"EXCLUDED");
+  assert.equal(calls,0);
+  assert.deepEqual(issued,[]);
+});
+
 test("112 Drafter invalid, stale and declined responses cannot cause number issuance", async()=>{
   for (const reply of [{hold:true},{category:"NCII",formId:"I1",request:"wrong form"},
       {category:"SYNTHETIC",formId:"F1",request:"unqualified"},
       {category:"NCII",formId:"F1",request:"changed target",postId:"7"},
       {category:"NCII",formId:"F1",request:"Visit https://wrong.example"},
       {category:"NCII",formId:"F1",request:"<b>Review</b>"},
+      {category:"NCII",formId:"F1",request:"The site has already approved your report and taken down the image."},
+      {category:"NCII",formId:"F1",request:"a".repeat(401)},
+      {category:"NCII",formId:"F1",request:"Contact me at person@example.org."},
       {category:"NCII",formId:"F1",request:"late"}]) {
     const {book,prepare,issued,item}=open(["PROFILE/83"],facts);
     book.withdraw("SOCIAL");
@@ -1396,13 +1439,15 @@ test("112 Drafter refuses a non-code in the evidence list before the provider ca
 });
 
 for (const mode of ["single","multiple","user","suggestion"] as const) {
-  test("112 D4 correction keeps only an explicit category preference: "+mode,async()=>{
+  test("D4 correction keeps an explicit choice and re-evaluates live advice: "+mode,async()=>{
     const id="PHOTO/17";
-    const {book,ref,prepare,item,issued}=open([id],{...facts,change:"The original was altered."},mode==="suggestion"?{suggest:()=>"SYNTHETIC"}:{},
+    let advice:HarmType="SYNTHETIC";
+    const {book,ref,prepare,item,issued}=open([id],{...facts,change:"The original was altered."},
+      mode==="suggestion" ? {suggest:()=>advice} : mode==="user" ? {suggest:()=>"NCII"} : {},
       mode==="single"?["SYNTHETIC"]:["SYNTHETIC","NCII"]);
     book.withdraw("SOCIAL");
     if(mode==="suggestion") book.review();
-    const inputs:{preferred?:HarmType;options:Record<string,string>}[]=[];
+    const inputs:{preferred?:HarmType;suggested?:HarmType;options:Record<string,string>}[]=[];
     const draft=drafter(draftNetwork,{askForLookup:async messages=>{
       inputs.push(JSON.parse(messages[1].content));
       const category=inputs.length===2 && (mode==="multiple" || mode==="suggestion")?"NCII":"SYNTHETIC";
@@ -1415,16 +1460,154 @@ for (const mode of ["single","multiple","user","suggestion"] as const) {
     const first=item(id);
     assert.equal(first.draft?.category,"SYNTHETIC");
     const approval=book.approve(ref(id),first.draft!,first.answerVersion!)!;
+    advice="NCII";
     book.edit(ref(id),"change","The original was altered by another person.",false);
     assert.equal(approval.signal.aborted,true);
     await prepare();
     assert.equal(inputs.length,2);
     assert.deepEqual(inputs[0].options,inputs[1].options);
     assert.deepEqual(inputs.map(i=>i.preferred),mode==="user"?["SYNTHETIC","SYNTHETIC"]:[undefined,undefined]);
+    assert.deepEqual(inputs.map(i=>i.suggested),mode==="suggestion"?["SYNTHETIC","NCII"]:[undefined,undefined]);
     assert.equal(item(id).draft?.category,(mode==="multiple" || mode==="suggestion")?"NCII":"SYNTHETIC");
     assert.equal(issued.length,2);
   });
 }
+
+test("the same I1 form permits an eligible alternative to advice but never overrides a visitor choice",async()=>{
+  const id="PHOTO/17";
+  const {book,ref,item,issued,prepare}=open([id],{...facts,change:"Private wording."},
+    {suggest:()=>"SYNTHETIC"},["NCII","SYNTHETIC"]);
+  book.withdraw("SOCIAL");
+  const inputs:unknown[]=[];
+  const draft=drafter(draftNetwork,{askForLookup:async messages=>{
+    inputs.push(JSON.parse(messages[1].content));
+    return {reply:JSON.stringify({category:"NCII",formId:"I1",request:"Please review this post."}),calls:1};
+  }},()=>true);
+  assert.ok(book.allow("SOCIAL",draft));
+  assert.equal(item(id).reason,"SYNTHETIC");
+  await prepare();
+  const factsOnly={service:"PHOTO",options:{NCII:"I1",SYNTHETIC:"I1"},
+    confirmedEvidence:["ALTERATION","PRIVATE_MATERIAL","SHARING_DENIED"]};
+  assert.deepEqual(inputs,[{...factsOnly,suggested:"SYNTHETIC"}]);
+  const row=item(id);
+  assert.equal(row.reason,"NCII");
+  assert.equal(row.prioritized,false);
+  assert.deepEqual(row.draft,{postId:"17",formId:"I1",category:"NCII",requestId:"Q1"});
+  assert.equal(book.approve(ref(id),{...row.draft!,category:"SYNTHETIC"},row.answerVersion!),undefined);
+  const approval=book.approve(ref(id),row.draft!,row.answerVersion!)!;
+  assert.equal(approval.binding.reason,"NCII");
+  assert.deepEqual(approval.body,row.draft);
+  assert.ok(book.choose(ref(id),"SYNTHETIC"));
+  assert.equal(approval.signal.aborted,true);
+  await prepare();
+  assert.deepEqual(inputs[1],{...factsOnly,preferred:"SYNTHETIC"});
+  assert.equal(item(id).reasonCode,"DRAFT_MODEL_HELD");
+  assert.equal(item(id).draftFailure,"response");
+  assert.deepEqual(issued,["17"]);
+});
+
+test("an alternative category must use its own verified form even when a drafting adapter ignores the hint",async()=>{
+  const id="PHOTO/1";
+  const {book,ref,item,prepare,issued}=open([id],{...facts,identity:"Alex",unauthorized:true,
+    accounts:[{site:"SOCIAL",alias:"acct1",own:false,allowed:false,takenOver:false}]},
+    {suggest:()=>"NCII"},["NCII","IMPERSONATION"]);
+  book.withdraw("SOCIAL");
+  let wrongForm=true;
+  assert.ok(book.allow("SOCIAL",async()=>({category:"IMPERSONATION",formId:wrongForm?"I1":"I2",request:"Please review this account."})));
+  await prepare();
+  assert.equal(item(id).reasonCode,"DRAFT_MODEL_HELD");
+  assert.deepEqual(issued,[]);
+  wrongForm=false;
+  await book.prepare(ref(id),true);
+  const ready=item(id);
+  assert.equal(ready.reason,"IMPERSONATION");
+  assert.deepEqual(ready.draft,{postId:"1",formId:"I2",category:"IMPERSONATION",requestId:"Q1"});
+  assert.equal(book.approve(ref(id),ready.draft!,ready.answerVersion!)?.binding.reason,"IMPERSONATION");
+  assert.ok(book.choose(ref(id),"NCII"));
+  await prepare();
+  assert.equal(item(id).reasonCode,"DRAFT_MODEL_HELD");
+  assert.deepEqual(issued,["1"]);
+});
+
+for (const phase of ["queue","response","preview","number","failed number"] as const) {
+  test("a direct category choice invalidates pending "+phase+" even after model advice",async()=>{
+    const id="PHOTO/17";
+    let previews=0,numbers=0;
+    const {book,ref,item,prepare}=open([id],{...facts,change:"An alteration."},{
+      suggest:()=>"SYNTHETIC",
+      async preview(where) {
+        previews++;
+        if(phase==="preview") book.choose(ref(id),"NCII");
+        return {...where,previewRef:"/preview/PHOTO/17/1",account:"U1",space:1,session:"S",signal:new AbortController().signal};
+      },
+      async number() {
+        numbers++;
+        if(phase==="number" || phase==="failed number") book.choose(ref(id),"NCII");
+        if(phase==="failed number") throw new Error("Site unavailable");
+        return {requestId:"RQ_"+crypto.randomUUID(),expiresAt:Date.now()+30000};
+      },
+    },["NCII","SYNTHETIC"]);
+    book.withdraw("SOCIAL");
+    const checks:boolean[]=[];
+    const preferences:(HarmType|undefined)[]=[];
+    assert.ok(book.allow("SOCIAL",async(input,signal,current)=>{
+      preferences.push(input.suggested);
+      if (phase==="queue" || phase==="response") book.choose(ref(id),"NCII");
+      if (phase==="queue") { checks.push(current()); return; }
+      return {category:"SYNTHETIC",formId:"I1",request:"Please review this post."};
+    }));
+    await prepare();
+    const after=item(id);
+    assert.deepEqual(preferences,["SYNTHETIC"]);
+    assert.deepEqual(checks,phase==="queue"?[false]:[]);
+    assert.equal(after.reason,"NCII");
+    assert.equal(after.draft,undefined);
+    assert.equal(after.request,undefined);
+    assert.equal(previews,phase==="queue" || phase==="response"?0:1);
+    assert.equal(numbers,phase==="number" || phase==="failed number"?1:0);
+    book.withdraw("SOCIAL");
+  });
+}
+
+test("changed or unavailable advice alone cannot invalidate an eligible draft",async()=>{
+  const id="PHOTO/17";
+  let advice:HarmType|undefined="SYNTHETIC";
+  const {book,ref,item,issued}=open([id],{...facts,change:"An alteration."},
+    {suggest:()=>advice},["NCII","SYNTHETIC"]);
+  book.withdraw("SOCIAL");
+  const preferences:(HarmType|undefined)[]=[];
+  assert.ok(book.allow("SOCIAL",async input=>{
+    preferences.push(input.suggested);
+    advice=undefined;
+    return {category:"NCII",formId:"I1",request:"Please review this post."};
+  }));
+  await book.prepare(ref(id));
+  assert.equal(item(id).draft?.category,"NCII");
+  book.discardNumber(ref(id),item(id).draft!.requestId);
+  advice="IMPERSONATION"; // no eligible form for this reason
+  await book.prepare(ref(id),true);
+  assert.deepEqual(preferences,["SYNTHETIC",undefined]);
+  assert.equal(item(id).draft?.category,"NCII");
+  assert.deepEqual(issued,["17","17"]);
+});
+
+test("a failed preview does not hide new advice before the next request",async()=>{
+  const id="PHOTO/17";
+  let advice:HarmType="SYNTHETIC";
+  const {book,item,prepare}=open([id],{...facts,change:"An alteration."},
+    {suggest:()=>advice,preview:async()=>undefined},["NCII","SYNTHETIC"]);
+  book.withdraw("SOCIAL");
+  const preferences:(HarmType|undefined)[]=[];
+  assert.ok(book.allow("SOCIAL",async input=>{
+    preferences.push(input.suggested);
+    return {category:input.suggested!,formId:"I1",request:"Please review this post."};
+  }));
+  await prepare();
+  advice="NCII";
+  assert.equal(item(id).reason,"NCII");
+  await prepare();
+  assert.deepEqual(preferences,["SYNTHETIC","NCII"]);
+});
 
 test("112 D4 correction keeps video answers scoped to the category without pinning the next choice", async()=>{
   const id="VIDEO/51";

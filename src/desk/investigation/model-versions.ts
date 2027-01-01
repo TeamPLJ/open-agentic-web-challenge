@@ -1,5 +1,8 @@
 /** Content identities of the four approved test inputs. These hashes are not K05 approval. */
 export const partSize = 20 * 1024 * 1024;
+// The transfer format is independent of the existing, verified OPFS parts.
+export const wireSize = 5 * 1024 * 1024;
+export const wireVersion = "v2";
 export const models = {
   "det": {
     "size": 232589,
@@ -53,4 +56,13 @@ export function publicPart(name: ModelName, index: number) {
   const { id, parts } = models[name];
   if (!Number.isInteger(index) || index < 0 || index >= parts.length) throw Error("Invalid part");
   return "models/" + id + "/" + index + ".bin";
+}
+
+export function wirePart(name: ModelName, index: number, packet: number) {
+  const { id, size, parts } = models[name];
+  if (!Number.isInteger(index) || index < 0 || index >= parts.length ||
+      !Number.isInteger(packet) || packet < 0 || packet * wireSize >= partSize ||
+      index * partSize + packet * wireSize >= size)
+    throw Error("Invalid model transfer");
+  return "models/" + id + "/" + wireVersion + "/" + index + "/" + packet + ".bin";
 }

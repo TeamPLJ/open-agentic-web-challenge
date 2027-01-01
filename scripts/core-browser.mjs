@@ -2,7 +2,8 @@ import { observeFlow, settled, ordinaryView } from "./flow-observe.mjs";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { models } from "../src/desk/investigation/model-versions.ts";
+import { models, wireSize } from "../src/desk/investigation/model-versions.ts";
+const transfers = model => Math.ceil(model.size / wireSize);
 
 const provider = "https://model.example/v1";
 const secret = "PrivateCanary812";
@@ -140,12 +141,12 @@ async function runCase(browser, sites, scenario) {
       await page.getByText("Reference registered. Shared image ready on this device.").waitFor({ timeout:120000 });
       assert.equal(await page.isVisible("#copy-photo"), false);
       assert.equal(failedParts, Number(partial));
-      assert.equal(parts.size, partial ? 0 : models.sscd.parts.length);
+      assert.equal(parts.size, partial ? 0 : transfers(models.sscd));
       console.log(scenario, "copy ready", Math.round(performance.now() - start), "ms elapsed");
     }
     if (!partial) {
       await page.setInputFiles("#face-photos", faces);
-      assert.equal(parts.size, combined ? models.sscd.parts.length : 0);
+      assert.equal(parts.size, combined ? transfers(models.sscd) : 0);
       assert.equal(failedParts + modelCalls, 0);
       assert.ok(!requests.some(path => path.startsWith("/compare/")));
       if (combined) {
@@ -160,8 +161,8 @@ async function runCase(browser, sites, scenario) {
       await click(allowFace);
       await page.getByText("Reference registered. Face photos ready on this device.").waitFor({ timeout:90000 });
       assert.equal(await page.isVisible("#face-photos"), false);
-      assert.equal(parts.size, models.det.parts.length + models.sface.parts.length + models.auraface.parts.length +
-        (combined ? models.sscd.parts.length : 0));
+      assert.equal(parts.size, transfers(models.det) + transfers(models.sface) + transfers(models.auraface) +
+        (combined ? transfers(models.sscd) : 0));
       console.log(scenario, "face registered", Math.round(performance.now() - start), "ms elapsed");
     }
     assert.equal(modelCalls, 0);

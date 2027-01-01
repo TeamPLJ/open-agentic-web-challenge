@@ -22,7 +22,7 @@ export function modelCaller(store: ChatStore, call: AbortController, turn?: Cons
   const readKey = () => over() ? undefined : store.key;
   // After one stop, nothing else is tried for this message.
   let stopped: ModelCallResult | undefined;
-  return async (messages, guide) => {
+  return async (messages, operation) => {
     if (over()) return halt("STOP");
     if (stopped) return { ...stopped };
     const { provider, model } = route ?? {};
@@ -40,7 +40,7 @@ export function modelCaller(store: ChatStore, call: AbortController, turn?: Cons
         return globalThis.fetch(url, init);
       }, address, call.signal, failure => {
         if (!over() && !turn?.blocked()) onModelFailure?.(failure);
-      }, guide);
+      }, operation);
     };
     const result = await (turn ? turn.run(request) : request());
     if (over() || turn?.blocked()) return halt("STOP");

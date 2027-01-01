@@ -343,6 +343,52 @@ test("stage JSON accepts one complete fence and rejects duplicate members before
   for(const bad of ['{"quest\\u0069on":"region",'+raw({}).slice(1),raw({})+raw({}),"Plan "+raw({}),raw({}).slice(0,-1)])
     assert.equal(readPlan(bad,subject),undefined);
 });
+
+test("a bare question can only fall back to the device's existing question and controls",()=>{
+  const fixed:StepContext={step:"scope",choices:["Review investigation","Change sites"],sites:["Frame"]};
+  const line="Should I search all the sites, even ones you have not selected?";
+  assert.deepEqual(readPlan(line,fixed),{question:"scope",actions:fixed.choices,reply:"",fallback:true});
+  for (const ctx of [
+    {...fixed,choices:[]}, {...fixed,choices:["Send"]}, {...fixed,choices:["Weave","Weave"]},
+    {...fixed,step:"plan",available:{region:["Yes","No"],subject:["Yes","No"]}},
+    {...fixed,step:"matches"}, {...fixed,step:"approval"}, {...fixed,step:"identity"},
+  ] as StepContext[]) assert.equal(readPlan(line,ctx),undefined);
+  for(const invalid of ["Where? Or here?", "I have sent a report. Continue?", "Try https://other.test?",
+    '{"reply":"Ready?', 'Use {"edit":"resume"}?', 'Would you like to\ncontinue?', "Just a statement."])
+    assert.equal(readPlan(invalid,fixed),undefined);
+});
+
+test("only the repeated question is removed from the introduction",async()=>{
+  const {withoutRepeatedQuestion:trim}=await import("./ui/chat-panel.ts");
+  assert.equal(trim("I can help. First, are you an adult? No upload yet.","Are you an adult?"),
+    "I can help. No upload yet.");
+  assert.equal(trim("Do you live in the US?","Do you live in the US?"),"");
+  assert.equal(trim("If you live elsewhere, are you an adult?","Are you an adult?"),
+    "If you live elsewhere, are you an adult?");
+  assert.equal(trim("Did you see a copy? I can help.","Where was it?"),"Did you see a copy? I can help.");
+});
+
+test("blocked browser responses do not assert a network outage or a rejected key",async()=>{
+  const {modelHints}=await import("./ui/error-panel.ts");
+  assert.match(modelHints.DIRECT,/key is still valid/);
+  assert.match(modelHints.DIRECT,/may have reached/);
+  assert.doesNotMatch(modelHints.DIRECT,/401|refused access/);
+  assert.match(modelHints.REFUSED,/refused access/);
+});
+
+test("a rejected listing is an unknown total, not proof that the posts changed",()=>{
+  const owner={access:()=>undefined,candidateVersions:()=>[],closed:new AbortController().signal} as unknown as Parameters<typeof publishResults>[0];
+  const report={coverage:[{site:"SOCIAL",known:4,checked:0,held:0,unchecked:4,moreUnknown:true,cursorRejected:true}],
+    investigated:0,performed:[],skipped:[],unchecked:[{site:"SOCIAL",reason:"LIST_REJECTED"}],representativeOnly:false
+  } as unknown as Parameters<typeof publishResults>[1];
+  try {
+    publishResults(owner,report,false,true);
+    assert.match(summaryText(),/set aside until rechecked/);
+    assert.match(summaryText(),/at least 4 unchecked/);
+    assert.doesNotMatch(summaryText(),/changed/i);
+    assert.deepEqual(currentSummary()?.reasons,["LIST_REJECTED","LIST_PENDING"]);
+  } finally {clearResults();}
+});
 test("matches stage discards incidental prose but rejects edits",()=>{
   const ctx:StepContext={step:"matches",sites:[],choices:["View investigation"],
     result:{checked:12,possible:3,held:1,representativeOnly:false}};

@@ -7,6 +7,7 @@ import { Library, accounts, type Session } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
 import { body, json, type Req } from '../server/json.ts'
 import { caseReports } from '../server/case-reports.ts'
+import type { PageBook } from '../server/public-pages.ts'
 import { change, mediaKey, contextHeaders } from '../server/private.ts'
 import { byteRange } from '../server/range.ts'
 import { asset, incoming, Reply, type Env } from './transport.ts'
@@ -28,7 +29,10 @@ function visitor(site: Site, resolve: Resolve, owner: string, saved?: Snapshot, 
     inbox.restore(saved.inbox, session)
     auth.restore(saved.usage)
   }
-  return { owner, generation, db, session, login: saved?.login ?? null, inbox, auth }
+  // Mark individual recovered entries. An earlier read may have woken this
+  // object, and a fresh cursor can also be issued during that same activation.
+  const restoredPages = new WeakSet(saved?.login?.pages?.map(([, page]) => page))
+  return { owner, generation, db, session, login: saved?.login ?? null, inbox, auth, restoredPages }
 }
 type Visitor = ReturnType<typeof visitor>
 type Output = Response | (() => Promise<Response>)
@@ -293,9 +297,20 @@ export class PlatformSpace {
       if (grant.purpose === 'view') return async () => {
         const read = await publicRead(this.#env)
         return this.#serial(async () => {
+          if (!this.#authorized(v, grant) || !v.login) return res.deny()
+          // The same login can have several independent Desk connections.
+          // Store only grant-bound digests, never the caller's raw cursor.
+          const pages: PageBook = {
+            entries: v.login.pages, key: token => digest(grant.hash + token), restored: v.restoredPages,
+          }
+          const result = await read(req, res, db, pages)
+          if (pages.entries !== v.login.pages) {
+            v.login.pages = pages.entries
+            await this.#save(v)
+          }
           if (!this.#authorized(v, grant)) return res.deny()
-          const result = await read(req, res, db)
-          return this.#authorized(v, grant) ? result : res.deny()
+          if (pages.outcome) result.headers.set('X-PLJ-Page', pages.outcome)
+          return result
         })
       }
       const data = await body(req)

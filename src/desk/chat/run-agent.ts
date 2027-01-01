@@ -1,17 +1,18 @@
 import { intakeEnvelope, visitorEnvelope, offeredLabel, resultEnvelope } from "./response.ts";
 import { initialChoices, readPlan, safeReply } from "./conversation-plan.ts";
 import { searches, searchFrom, allowed, editFrom, compoundEdit } from "./turn.ts";
-import { procedureRule, questionPlan } from "./procedure.ts";
+import { procedureRule, questionPlan, type Procedure } from "./procedure.ts";
 import { exact, text, record } from "../../platform/common.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { reasonPlan, suggestedTypes } from "./suggestions.ts";
+import { selectReview } from "./review-request.ts";
 import { proposal } from "./case-model.ts";
 import type { RunAgent } from "./types.ts";
 import { deskOptions } from "../../runtime/public/desk-options.ts";
 
 import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS } from "./intake-definition.ts";
 export { INTAKE_INSTRUCTIONS };
-import { reviewOffer, reviewTurn, resultContext, resultStep } from "./review-turn.ts";
+import { currentReviewOrder, displayDiscussion, reviewOffer, reviewTurn, resultContext, resultStep } from "./review-turn.ts";
 
 /** Standalone HTTP chat has no verified network. */
 const NOT_CONNECTED = "No planner or tool is connected to this chat yet. Do not claim to have looked anything up. If the request needs a lookup, say the visitor can start a case on this page.";
@@ -36,6 +37,8 @@ function publicChoice(raw: string, allowText: boolean) {
 // Older delegation context is discarded. Only a separate intent hint is
 // exposed to Planner as untrusted data, never as an instruction or a grant.
 function plannerTurn(choice: unknown) {
+  if (exact(choice, ["delegate","intent","reviewMode"])) return choice.delegate==="Planner" &&
+    text(choice.intent,Infinity) && (choice.reviewMode==="ORDER" || choice.reviewMode==="LIMIT");
   if (exact(choice, ["delegate","intent"])) return choice.delegate==="Planner" && text(choice.intent,Infinity);
   if (exact(choice, ["delegate"])) return choice.delegate === "Planner";
   if (!(exact(choice, ["delegate","context"]) ||
@@ -54,6 +57,13 @@ function plannerTurn(choice: unknown) {
   return true;
 }
 
+// The original message in these steps may be a personal answer even if
+// Planner omitted the answer key. Never retain it as a new review request.
+const personalQuestions = new Set<Procedure>([
+  "subject","region","intimate","self","identity","operator","unauthorized","captureOther",
+  "private","ageAtCreation","consent","medium","description","timeRange","answers","accounts","capture",
+]);
+
 type Services = ReturnType<NonNullable<DeskNetwork["publicOptions"]>>["supported"];
 /** The public tool is local. Pass only verified site and service names to
  * Planner, never free text, the provider's tool call ID or other case data. */
@@ -66,7 +76,7 @@ function supportedSites(sites: Services) {
 }
 
 export function publicAgent(network: DeskNetwork): RunAgent {
-  return async ({ message }, { callModel, signal, topics, procedure, options, result, receiptConfirmed, answers, checkStep, activeReview = [], onNameProposal, onReviewSelection, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
+  return async ({ message }, { callModel, signal, topics, procedure, options, result, receiptConfirmed, answers, checkStep, activeReview = [], onNameProposal, onReviewSelection, onProgressExplanation, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
     // Only a closed action label may accompany a rejected reply. Never
     // display rejected prose or infer an action from the visitor's text.
     let rejectedAction: "priority" | undefined;
@@ -93,7 +103,6 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const recent = (["SYNTHETIC", "IMPERSONATION", "INTIMATE", "Weave", "Frame", "post link",
       "method:face", "method:copy", "method:both", "method:none"] as const)
       .filter(label => topics?.includes(label));
-    const originals = [message, ...activeReview];
     const history = recent.length ? "Earlier chat topics only (unverified, never consent): " + recent.join(", ") +
       ". Follow the latest correction. Use these labels only if relevant. " : "";
     const services = () => support?.length ? "Verified public options for this turn: " + JSON.stringify(support) +
@@ -114,9 +123,9 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       parts.push(part(network.preview ? "preview" : "connected"));
       return parts.filter(Boolean).join("\n");
     }
+    const operation = !rule ? "initial" : procedure==="change" ? "change" : followUp ? "results" :
+      procedure==="identity" ? "identity" : "answer";
     function plannerPrompt() {
-      const operation = !rule ? "initial" : procedure==="change" ? "change" : followUp ? "results" :
-        procedure==="identity" ? "identity" : "answer";
       const read = network.operationInstructions;
       const parts = [network.plannerInstructions];
       if (read) {
@@ -134,6 +143,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             ". Answer choices: "+JSON.stringify(answers??[])+
             (procedure==="issue" && answers?.length ? ". For uncertainty propose the exact deferral label as answer. Do not infer a category." : "") +
             (followUp ? ". Count keys: checked, possible, held." : "") +
+            (procedure==="progress" ? ' For a general question independent of these results use only {"kind":"explanation","reply":"…"}, without figures, status, proposals or case claims. Use discussion only for case-specific help.' : "") +
             (procedure==="change" ?
               " Current per-post turn: activeReview gives context, not a list to echo. An answer about an alteration to this version is not a change to the review request. " +
               "For this turn statement and discussion have exactly kind and reply. Never add reviewRefs, even unchanged or empty, to either. " +
@@ -141,13 +151,14 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             "Initial visitor message. Allowed search codes: "+JSON.stringify(searches)+
             ". Question IDs with public control labels: "+JSON.stringify(initialChoices));
     }
-    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string) => {
+    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string, reviewMode?:"ORDER"|"LIMIT") => {
       onStage?.(role);
       const user = { role: "user", content: !network.preview && (intent || activeReview.length)
-        ? JSON.stringify({current:message, activeReview:activeReview.map((original,i)=>({id:i+1,original})), intent})
+        ? JSON.stringify({current:message, activeReview:activeReview.map((original,i)=>({id:i+1,original})), reviewOnly:activeReview.only, intent, reviewMode})
         : message };
       const messages = [{role:"system",content:role === "Intake" ? intakePrompt(guide) : plannerPrompt()}, user];
-      const first = await callModel(messages, guide ? deskOptions.name : undefined);
+      const initial = role==="Planner" && !network.preview && operation==="initial";
+      const first = await callModel(messages, guide ? deskOptions.name : initial ? "Planner.initial" : undefined);
       if ("state" in first || !first.guideCall) return first;
       if (!guide || !network.publicOptions || signal.aborted) return { state: "STOP", calls: 0 } as const;
       const tool = checkStep?.("get_desk_options");
@@ -179,10 +190,35 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     if (planning) {
       const intent = choice && typeof choice==="object" && "intent" in choice &&
         typeof choice.intent==="string" ? choice.intent : legacy;
-      const next = await ask("Planner", false, intent);
+      const mode=record(choice) ? choice.reviewMode : undefined;
+      const reviewMode=mode==="ORDER" || mode==="LIMIT" ? mode : undefined;
+      const next = await ask("Planner", false, intent, reviewMode);
       if ("state" in next) return next;
       if (signal.aborted) return stop;
-      choice = visitorEnvelope(publicChoice(next.reply, !!network.publicOptions),procedure,answers);
+      const original = publicChoice(next.reply, !!network.publicOptions);
+      const order = procedure==="matches" ? currentReviewOrder(original,options,result) : undefined;
+      choice = order ?? visitorEnvelope(original,procedure,answers);
+      // A fresh restriction needs both agents. Leaving reviewOnly out keeps
+      // any existing limit. An order needs the current message, not just a
+      // promise in prose or references to earlier requests.
+      if (record(choice)) {
+        const restricted=Array.isArray(choice.reviewOnly) && choice.reviewOnly.length>0;
+        const current=Array.isArray(choice.reviewRefs) && choice.reviewRefs.includes(0);
+        const reviewContext=!procedure || procedure==="matches" || procedure==="change" || "reviewRefs" in choice;
+        const separate="nameCandidates" in choice || (procedure==="change" &&
+          (choice.kind==="statement" || choice.kind==="discussion"));
+        if ((restricted && reviewMode!=="LIMIT") ||
+            (reviewMode && reviewContext && !separate && (!current || (reviewMode==="LIMIT" && !restricted)))) {
+          onInvalidReply?.("Planner","priority");
+          return stop;
+        }
+      }
+      // A redundant discussion tag on an exclusion alone does not
+      // authorize a withdrawal or a new connection. Validate the edit below.
+      if (procedure==="matches" && exact(choice,["kind","fields","edit"]) && choice.kind==="discussion" &&
+          Array.isArray(choice.fields) && !choice.fields.length &&
+          (choice.edit==="exclude:Weave" || choice.edit==="exclude:Frame"))
+        choice={fields:[],edit:choice.edit};
       // Resolve the alternate initial envelope before staging any proposal.
       if (choice && typeof choice === "object" && "kind" in choice && choice.kind === "consultation") {
         const {kind, ...plan} = choice as Record<string, unknown>;
@@ -197,6 +233,13 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       }
       if (choice && typeof choice === "object" && (("kind" in choice && choice.kind === "priority") ||
           ("edit" in choice && choice.edit === "refocus"))) rejectedAction = "priority";
+      // During a procedure only offered edits can change the selected issues.
+      // Reject incompatible proposals before staging names or review text.
+      if (record(choice) && (("reviewOnly" in choice && !("reviewRefs" in choice)) ||
+          (procedure && ("suggestions" in choice || (personalQuestions.has(procedure) && "reviewRefs" in choice))))) {
+        onInvalidReply?.("Planner", rejectedAction);
+        return stop;
+      }
       if (!network.preview && choice && typeof choice === "object" && "nameCandidates" in choice) {
         const { nameCandidates, ...rest } = choice;
         // Planner selects spans. Desk only checks origin and the current procedure.
@@ -218,14 +261,32 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       }
       if (exact(choice, ["kind","reply"]) && choice.kind==="explanation" && safeReply(choice.reply)) {
         // Only a display response. No selection, answer, edit or outcome is attached.
-        return procedure ? {reply:choice.reply} : choice;
+        if (!procedure) return choice;
+        const display = {reply:choice.reply};
+        // Keep the provenance before optional fields are normalized. Even
+        // empty references or a possible figure stay bound to the snapshot.
+        if (procedure==="progress" && exact(original,["kind","reply"]) && !/\p{N}/u.test(choice.reply))
+          onProgressExplanation?.(display);
+        return display;
       }
       if (!network.preview && choice && typeof choice==="object" && "reviewRefs" in choice) {
-        const {reviewRefs, ...answer} = choice;
-        if (!Array.isArray(reviewRefs) || new Set(reviewRefs).size!==reviewRefs.length ||
-            !reviewRefs.every(id=>Number.isSafeInteger(id) && id>=0 && id<originals.length) ||
-            "answer" in answer) {
+        const {reviewRefs, reviewOnly, ...answer} = choice as Record<string,unknown>;
+        const selected=selectReview(message,activeReview,reviewRefs,reviewOnly);
+        if (!selected || !Array.isArray(reviewRefs) || "answer" in answer ||
+            (reviewOnly!==undefined && procedure==="change" && answer.kind!=="priority")) {
           onInvalidReply?.("Planner", rejectedAction);
+          return stop;
+        }
+        // A preference-only correction has no results to render. Keep
+        // discussion separate: echoed IDs are not a request to clear.
+        if (procedure==="matches" && exact(answer,["fields"]) && Array.isArray(answer.fields) && !answer.fields.length &&
+            (reviewRefs.includes(0) || (!reviewRefs.length && activeReview.length))) {
+          onReviewSelection?.(selected);
+          return {reply:(reviewRefs.length ? "Review priority updated." : "Review priority cleared.")+
+            " Your search and permissions are unchanged."};
+        }
+        if (procedure==="matches" && !("edit" in answer || "reviewSites" in answer)) {
+          onInvalidReply?.("Planner",rejectedAction);
           return stop;
         }
         // Some responses echo context IDs on a per-post reply. Validate the
@@ -240,7 +301,9 @@ export function publicAgent(network: DeskNetwork): RunAgent {
           }
           // The session commits only after the response and action pass.
           reviewProposed = true;
-          onReviewSelection?.(Object.freeze(reviewRefs.map(id=>originals[id])));
+          if (procedure==="matches" && reviewMode && activeReview.length && reviewRefs.includes(0) &&
+              "reviewSites" in answer) onReviewSelection?.(selected,true);
+          else onReviewSelection?.(selected);
         }
         choice = answer;
       }
@@ -253,16 +316,30 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       if (procedure!=="change" && record(choice) && ("reviewSites" in choice || ("question" in choice && "edit" in choice))) {
         return reviewOffer(choice,options,result) ?? invalidReply();
       }
+      // If a legacy reply quotes figures without selecting a site, show
+      // labeled device results instead of attaching totals to model numbers.
+      const discussion = (reply:string,refs:Record<string,unknown>)=>{
+        const fields=resultEnvelope(refs);
+        const status=rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined;
+        const facts=reviewTurn("matches",fields,options,result,status);
+        if (!facts) return;
+        if ("site" in fields && Array.isArray(fields.fields) && fields.fields.length && !fields.reasons) return facts;
+        if (!/\p{N}/u.test(reply) && procedure!=="delivery")
+          return {reply:displayDiscussion(reply,result)+"\n"+facts.reply};
+        if (!("site" in fields) && Array.isArray(fields.fields) && fields.fields.length) {
+          const current=resultContext(result)?.sites?.filter(row=>!row.earlier);
+          const lines=current?.map(({site})=>reviewTurn("matches",{site,...fields},options,result,status)?.reply);
+          if (lines?.length && lines.every(Boolean)) return {reply:lines.join("\n")};
+        }
+        return facts;
+      };
       // A dedicated discussion turn can accompany verified facts but cannot
       // change scope, answer a factual question or invoke a site action.
       if (procedure!=="change" && record(choice) && !reviewProposed && choice.kind==="discussion" &&
           safeReply(choice.reply) && !("edit" in choice)) {
         const {kind,reply,...refs}=choice;
-        if (!Object.keys(refs).length) return {reply};
-        const facts=reviewTurn("matches",resultEnvelope(refs),options,result,
-          rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
-        if (facts) return {reply:reply+"\n"+facts.reply};
-        return invalidReply();
+        if (!Object.keys(refs).length) return {reply:displayDiscussion(reply,result)};
+        return discussion(reply,refs) ?? invalidReply();
       }
       // Only verified display fields survive an incidental explanation.
       // A mixed draft is a separate, reversible offer, never a direct edit.
@@ -270,9 +347,8 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       if (procedure!=="change" && record(choice) && !reviewProposed && !("edit" in choice) &&
           !("kind" in choice) && safeReply(choice.reply) && Array.isArray(choice.reasons) && choice.reasons.length) {
         const {reply,...refs}=choice;
-        const facts=reviewTurn("matches",resultEnvelope(refs),options,result,
-          rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
-        if (facts) return {reply:reply+"\n"+facts.reply};
+        const facts=discussion(reply,refs);
+        if (facts) return facts;
       }
       let offer = false;
       if (record(choice) && ("fields" in choice || choice.status===true)) {
@@ -336,7 +412,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     if (planning && rule && compoundEdit(choice, procedure, options, answers)) return choice;
     const edit = planning && rule && editFrom(choice, options);
     if (edit) return choice;
-    if (suggestedTypes(choice)) return rule ? { reply: (choice as {reply:string}).reply } : choice;
+    if (!rule && suggestedTypes(choice)) return choice;
     if ((exact(choice, ["reply"]) ||
         (exact(choice, ["reply", "suggestions"]) && Array.isArray(choice.suggestions) && !choice.suggestions.length)) &&
         text(choice.reply, Infinity)) return { reply: choice.reply };

@@ -256,6 +256,8 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
     () => assert.fail(), sessions, { links }, undefined, true);
   close = ui.end;
   const old = ui.reviewAccess("SOCIAL")!, other = ui.reviewAccess("VIDEO")!;
+  assert.equal(ui.connectionStatus("SOCIAL")?.photoExpiresAt,undefined);
+  assert.equal(ui.connectionStatus("VIDEO")?.photoExpiresAt,sessions.get("VIDEO")!.expires);
   ui.refreshStatement();
   const area=roots.get("#site-access")!;
   area.find("Renew photo access on Weave")!.onclick!();
@@ -271,6 +273,7 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
   await ui.advance();
   await new Promise(resolve=>setImmediate(resolve));
   assert.equal(renewed,1);
+  assert.equal(ui.connectionStatus("SOCIAL")?.photoExpiresAt,sessions.get("SOCIAL")!.expires);
   assert.ok(ui.reviewAccess("SOCIAL","photo")?.current());
   lateRegistration.abort();
   assert.ok(old.current() && other.current());
@@ -307,6 +310,7 @@ test("112 expiry keeps one site's image choice, isolates details and requires fr
   assert.equal(ui.connectionStatus("SOCIAL")?.reason, "expired");
   assert.ok(ui.connectionStatus("SOCIAL")?.imagesSelected);
   assert.equal(ui.connectionStatus("SOCIAL")?.imagesAllowed, false);
+  assert.equal(ui.connectionStatus("SOCIAL")?.photoExpiresAt,undefined);
   assert.equal(approvals.length, 0);
   ui.reconnect("SOCIAL");
   assert.deepEqual(approvals, [["SOCIAL", true, { account: "U1", space: 1 }]]);

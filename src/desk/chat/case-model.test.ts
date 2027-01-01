@@ -602,6 +602,28 @@ test("112 public review keeps full reference rows separate and Planner authors t
   }
 });
 
+test("a selected review request binds Planner to the first ASK, preserving choice and category rank",async()=>{
+  const groups=[false,true].map(advertised=>({ref:crypto.randomUUID(),service:"PHOTO" as const,
+    advertised,hasContext:true,publicText:advertised?"paid option":"OTHER_CAPTION"}));
+  const goal=["Review the paid posts first. Keep the rest."];
+  const question="What, if anything, looks different?";
+  for (const action of ["ASK","FACT","GOAL","CONTEXT"]) {
+    const plan=[{choice:2,group:1,action:"ASK"},{choice:1,group:2,action}];
+    const result=await model({plan,order:["SYNTHETIC"]}).prioritize(groups,goal,signal,[],true,true);
+    assert.ok(result && "plan" in result && result.plan && "ref" in result);
+    assert.deepEqual(result.order,["SYNTHETIC"]);
+    const writer=model({choice:2,question});
+    const got=await writer.postQuestion(groups,result.plan,goal,signal);
+    assert.equal(got?.ref,result.ref);
+    assert.doesNotMatch(writer.sent[0],/OTHER_CAPTION|PHOTO\//);
+    await assert.rejects(model({choice:1,question}).postQuestion(groups,result.plan,goal,signal));
+    await assert.rejects(model({hold:true}).postQuestion(groups,result.plan,goal,signal));
+  }
+  const facts=[{choice:2,action:"FACT" as const},{choice:1,action:"FACT" as const}];
+  assert.equal(await model({hold:true}).postQuestion(groups,facts,goal,signal),undefined);
+  await assert.rejects(model({choice:1,question}).postQuestion(groups,facts,goal,signal));
+});
+
 test("112 case context: the actual review request reaches both agents unchanged",async()=>{
  const groups=[{ref:crypto.randomUUID(),service:"PHOTO",advertised:true,hasContext:true,publicText:"caption"}] as const;
  for (const request of ["광고부터 확인해줘. 다른 사진도 봐줘.", "광고만 확인해줘.", "  Videos first.\nThen photos.  ",undefined]){
@@ -691,7 +713,7 @@ test("112 selected originals: Intake intent, correction, site preparation and pe
  assert.deepEqual(session.reviewRequest?.(),[corrected,siteOnly]);
  const targets=[{ref:crypto.randomUUID(),service:"PHOTO",advertised:false,hasContext:true,publicText:"public"}] as const;
  const plan=[{choice:1,group:1,action:"ASK" as const}];
- const verify=async(expected:string[])=>{
+ const verify=async(expected:string[]|undefined)=>{
    const normal=model({plan}),planner=model({choice:1,question:"What changed?"});
    await normal.prioritize(targets,session.reviewRequest?.(),signal,[],true,true);
    await planner.postQuestion(targets,plan,session.reviewRequest?.(),signal);
@@ -716,6 +738,16 @@ test("112 selected originals: Intake intent, correction, site preparation and pe
  }
  select("단순 준비",{fields:[],edit,reviewRefs:[2]});
  assert.ok(await next(siteOnly));
+ assert.deepEqual(session.reviewRequest?.(),[more]);
+ const replacement="최근 순서는 취소하고 편집된 사진을 우선 검토해줘.";
+ select("검토 기준만 교체",{fields:[],reviewRefs:[0]});
+ assert.ok(await next(replacement));
+ await verify([replacement]);
+ select("검토 기준만 지우기",{fields:[],reviewRefs:[]});
+ assert.ok(await next("우선순위만 전부 지워줘."));
+ await verify(undefined);
+ select("다시 기준 지정",{fields:[],reviewRefs:[0]});
+ assert.ok(await next(more));
  assert.deepEqual(session.reviewRequest?.(),[more]);
  await session.saveSettings({mode:"BYOK",provider:"https://other.example/v1",model:"fixture"});
  assert.equal(session.reviewRequest?.(),undefined);

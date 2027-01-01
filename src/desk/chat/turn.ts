@@ -42,7 +42,9 @@ export type Turn = {
   receiptConfirmed?:boolean;
   confirmedMessage: string;
   current(): boolean;
-  offerReview?(sites: readonly ("Weave"|"Frame")[], confirm: () => boolean): void;
+  /** Display-only exception for a general explanation during a live lookup. */
+  explanationCurrent?(): boolean;
+  offerReview?(sites: readonly ("Weave"|"Frame")[], confirm: () => boolean, canSaveCriteria?: boolean): void;
   offerDraft?(edit: Edit, confirm: () => boolean): void;
   accept?(result: unknown): boolean;
   apply(edit: Edit, confirmReview?: () => boolean): void | boolean;

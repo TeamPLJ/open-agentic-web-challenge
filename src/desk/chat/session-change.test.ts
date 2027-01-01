@@ -2,12 +2,93 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connectRouter } from "./connect-router.ts";
 import { createChatSession } from "./session.ts";
+import { proposedReason } from "./suggestions.ts";
+import type { Edit, Turn } from "./turn.ts";
 import type { ConfigureModel, ModelRoute } from "./types.ts";
 import { lifecycle } from "./ui/lifecycle.ts";
 
 const settings = { mode: "BYOK", provider: "https://first.example/v1", model: "demo" };
 const router = connectRouter({ defaultAvailable: false, direct: true });
 const report = { counts: {}, items: [], receipts: [{ site: "VIDEO", requestId: "QV1", code: "UNKNOWN_OUTCOME" }] };
+
+async function consultation() {
+  const first = "Review the altered images first.";
+  let output:object;
+  const session=createChatSession({configureModel:router,runAgent:async ({message},{onReviewSelection})=>{
+    if (message === first) {
+      onReviewSelection?.([message]);
+      return {reply:"Here are the choices.",goal:"prepare",suggestions:["IMPERSONATION","SYNTHETIC"],
+        preference:{PHOTO:["SYNTHETIC","IMPERSONATION"],PROFILE:["IMPERSONATION"],VIDEO:["SYNTHETIC"]}};
+    }
+    if (message==="new order") onReviewSelection?.([message]);
+    return output;
+  }});
+  await session.saveSettings(settings,"sk-test");
+  assert.ok(await session.send(first,()=>{}));
+  function propose(edit:Edit, reply:string, apply:Turn["apply"]) {
+    output={reply,edit};
+    const message=edit==="refocus" ? "new order" : "correct my issue";
+    return session.send(message,undefined,{confirmedMessage:message,step:edit==="refocus"?"change":"region",
+      options:[edit],current:()=>true,apply});
+  }
+  return {session,first,propose};
+}
+
+test("a declined edit never displays an unverified success or changes the saved plan",async()=>{
+  const {session,first,propose}=await consultation();
+  const before=session.view();
+  const labels=session.publicGoals?.();
+  const misleading="The selected issue is now private material.";
+  assert.ok(await propose("replace:SYNTHETIC:NCII",misleading,()=>false));
+  const view=session.view();
+  assert.equal(view.error,null);
+  assert.equal(view.replies.length,before.replies.length+1);
+  assert.ok(!view.replies.includes(misleading));
+  assert.match(view.replies.at(-1)!,/not applied/);
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  assert.deepEqual(session.publicGoals?.(),labels);
+  assert.deepEqual(view.priority,before.priority);
+  assert.equal(view.goal,before.goal);
+});
+
+test("an applied correction keeps the priority order and replaces service preferences without duplicates",async()=>{
+  const {session,propose}=await consultation();
+  assert.ok(await propose("replace:SYNTHETIC:NCII","Issue changed.",()=>true));
+  const plan=session.view().priority;
+  assert.deepEqual(plan,{order:["IMPERSONATION","NCII"],
+    byService:{PHOTO:["NCII","IMPERSONATION"],PROFILE:["IMPERSONATION"],VIDEO:["NCII"]}});
+  assert.equal(proposedReason(plan,"PHOTO",["IMPERSONATION","NCII"]),"NCII");
+  assert.equal(proposedReason(plan,"PHOTO",["SYNTHETIC"]),undefined);
+  assert.deepEqual(session.publicGoals?.(),["IMPERSONATION","INTIMATE"]);
+  assert.ok(await propose("replace:NCII:IMPERSONATION","Issue changed.",()=>{}));
+  const merged=session.view().priority;
+  assert.deepEqual(merged,{order:["IMPERSONATION"],
+    byService:{PHOTO:["IMPERSONATION"],PROFILE:["IMPERSONATION"],VIDEO:["IMPERSONATION"]}});
+  assert.equal(proposedReason(merged,"VIDEO",["IMPERSONATION","SYNTHETIC"]),undefined);
+});
+
+test("declined review callbacks cannot change the order, and a live review still needs confirmation",async()=>{
+  const {session,first,propose}=await consultation();
+  let confirm:(()=>boolean)|undefined;
+  const prompt="Change review order?";
+  assert.ok(await propose("refocus",prompt,(_,commit)=>{confirm=commit;return false;}));
+  assert.equal(confirm?.(),false);
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  assert.ok(await propose("refocus",prompt,(_,commit)=>{confirm=commit;}));
+  assert.equal(session.view().replies.at(-1),prompt);
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  assert.ok(confirm?.());
+  assert.deepEqual(session.reviewRequest?.(),["new order"]);
+});
+
+test("reset during an edit cannot restore a reply, topic or preference",async()=>{
+  const {session,propose}=await consultation();
+  assert.equal(await propose("replace:SYNTHETIC:NCII","Issue changed.",()=>session.clear()),false);
+  assert.deepEqual(session.view().replies,[]);
+  assert.deepEqual(session.publicGoals?.(),[]);
+  assert.equal(session.view().priority,undefined);
+  assert.equal(session.reviewRequest?.(),undefined);
+});
 
 for (const [kind, target, key] of [
   ["key", settings, "sk-next"],

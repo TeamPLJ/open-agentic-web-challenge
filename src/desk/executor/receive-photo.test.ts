@@ -102,16 +102,20 @@ async function scene(t: TestContext, options: Settings = {}) {
     const path = target.pathname;
     const peer = target.origin === origin ? local : target.origin === frameSession.origin ? frame : undefined;
     if (!peer || target.search || target.hash) { invalid.push("destination"); throw Error(); }
-    const picture = path.startsWith("/compare/");
-    if (init.credentials !== "omit" || init.cache !== "no-store" || init.referrerPolicy !== "no-referrer" ||
+    const picture = path === "/compare/ticket" || path === "/compare/image";
+    const post = picture || path === "/mcp";
+    if (init.method !== (post ? "POST" : "GET") || init.cache !== (post ? "default" : "no-store") ||
+        init.credentials !== "omit" || init.referrerPolicy !== "no-referrer" ||
         init.redirect !== (picture ? "error" : "manual")) invalid.push("policy");
     const headers = new Headers(init.headers);
-    if (headers.has("cookie") || headers.get("x-demo-view") !== (path === "/mcp" ? peer.view.view : null) ||
+    if (headers.get("Cache-Control") !== (post ? "no-store" : null) ||
+        headers.has("cookie") || headers.get("x-demo-view") !== (path === "/mcp" ? peer.view.view : null) ||
         headers.get("x-compare-scope") !== (picture ? peer.scope.scope : null)) invalid.push("header");
     headers.set("Origin", deskOrigin);
     const args = JSON.parse(String(init.body ?? "{}"));
     traffic.push({ path, args });
     const raw = await native(peer.origin + path, { ...init, headers });
+    if (post && raw.headers.get("Cache-Control") !== "no-store") invalid.push("response cache");
     let reply = raw;
     if (path.endsWith(".network.json")) {
       const data = await raw.json();

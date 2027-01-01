@@ -269,7 +269,13 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     return answer.selfClaim;
   }
   async function postQuestion(groups:readonly Group[], plan:ReviewPlan, goal:import("./types.ts").ReviewRequest|string|undefined, signal:AbortSignal) {
-    const options=plan.filter(row=>row.action==="ASK" || row.action==="FACT").map(({choice,group,action})=>{
+    // With a visitor request, only Normalizer ranks. Planner authors a
+    // question for that version. A missing fact is a fallback, never a way
+    // to override an ASK or bring a held post back into the queue.
+    const candidates=plan.filter(row=>row.action==="ASK" || row.action==="FACT");
+    const ranked=Array.isArray(goal) && goal.length>0;
+    const next=candidates.find(row=>row.action==="ASK") ?? candidates[0];
+    const options=(ranked && next ? [next] : candidates).map(({choice,group,action})=>{
       const {service,advertised,publicText,followUp}=groups[choice-1];
       return {choice,group,action,service,advertised,publicText,followUp};
     });

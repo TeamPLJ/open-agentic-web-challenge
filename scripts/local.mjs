@@ -179,6 +179,11 @@ try {
     "--host-resolver-rules=" + rows.map(r => "MAP " + r.host + " 127.0.0.1").join(", ")]});
   if (process.argv.includes("--review-recovery")) {
     await checkDiscoveredOperator(browser,sites);
+    const context=await browser.newContext({serviceWorkers:"block"});
+    try {
+      await context.route("**/*",r=>new URL(r.request().url()).origin===desk ? r.continue() : r.abort());
+      await checkLuna(context,sites);
+    } finally { await context.close(); }
   } else if (preview) {
     // An interactive preview must follow its real window and display scale. A
     // fixed viewport leaves space on the right and enlarges native menus.

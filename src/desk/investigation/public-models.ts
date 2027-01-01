@@ -1,5 +1,5 @@
 import type { Progress } from "./device.ts";
-import { models, partSize, publicPart, type ModelName } from "./model-versions.ts";
+import { models, partSize, wirePart, wireSize, type ModelName } from "./model-versions.ts";
 
 type Permit = {
   purpose: "FACE_PAST" | "COPY" | "PROTECT" | "HASH"; ready: boolean; modelVersion: string; installed: string;
@@ -14,7 +14,7 @@ async function hash(data: ArrayBuffer) {
 
 // HTTP/2 and HTTP/3 responses can omit Content-Length. Never allocate according
 // to the server's header, and stop on the first byte beyond the manifest size.
-export async function readModelPart(response: Response, expected: number) {
+export async function readModelPart(response: Response, expected: number, received?: (bytes: number) => void) {
   const declared = response.headers.get("content-length");
   if (!response.body || !Number.isSafeInteger(expected) || expected <= 0 || expected > partSize ||
       (declared !== null && declared !== String(expected))) {
@@ -34,10 +34,45 @@ export async function readModelPart(response: Response, expected: number) {
       }
       bytes.set(value, offset);
       offset += value.byteLength;
+      if (value.byteLength) received?.(value.byteLength);
     }
     if (offset !== expected) throw Error("Incomplete model part");
     return bytes.buffer;
   } finally { reader.releaseLock(); }
+}
+
+// The response is a gzip member of four consecutive byte lanes. Its
+// decoded length is fixed by the approved model, never by HTTP headers.
+// A short last block is not necessarily a multiple of four bytes.
+export async function unpackTransfer(response: Response, target: Uint8Array, signal: AbortSignal, received: (n:number)=>void) {
+  const header = response.headers.get("content-length");
+  const declared = header === null ? undefined : Number(header);
+  const limit = Math.min(wireSize, target.length + 64 * 1024);
+  if (!response.body || !target.length || target.length>wireSize ||
+      (declared!==undefined && (!Number.isSafeInteger(declared) || declared<=0 || declared>limit || String(declared)!==header))) {
+    await response.body?.cancel();
+    throw Error("Unexpected transfer length");
+  }
+  let read=0;
+  const meter = new TransformStream<Uint8Array<ArrayBuffer>,Uint8Array<ArrayBuffer>>({
+    transform(chunk, writer) {
+      signal.throwIfAborted();
+      read+=chunk.byteLength;
+      if (read>(declared ?? limit)) throw Error("Oversized transfer");
+      if (chunk.byteLength) received(chunk.byteLength);
+      writer.enqueue(chunk);
+    },
+    flush() {
+      if (!read || (declared!==undefined && read!==declared)) throw Error("Incomplete transfer");
+    }
+  });
+  const decoded=response.body.pipeThrough(meter,{signal}).pipeThrough(new DecompressionStream("gzip"));
+  const bytes=new Uint8Array(await readModelPart(new Response(decoded),target.length));
+  signal.throwIfAborted();
+  let src=0;
+  for(let lane=0;lane<4;lane++) {
+    for(let i=lane;i<target.length;i+=4) target[i]=bytes[src++];
+  }
 }
 
 async function modelDirectory() {
@@ -81,66 +116,102 @@ export async function preparePublicModels(permit: Permit, load: Load) {
   if (!wanted.length) return; // PDQ is code. It never requires a face model.
   let verified=0;
   let downloading=false;
+  let received=0, pending=0;
   const total=wanted.reduce((sum,name)=>sum+models[name].size,0);
+  // One aggregate across parallel readers and model files. Receiving a
+  // chunk never advances the verified count or makes its contents usable.
+  function report() {
+    if (downloading && verified<total) permit.progress?.("DOWNLOAD",verified,total,{received, pending:pending>0});
+    else permit.progress?.("MODELS",verified,total);
+  }
   const dir = await modelDirectory();
-  for (const name of wanted) {
+  // Keep the detector as the small fail-fast probe. Then share the six
+  // download slots across both encoders, including their short last parts.
+  // No model is installed until it passes the same checks as the raw build.
+  const groups: ModelName[][] = wanted[0]==="det" ? [["det"],wanted.slice(1)] : [wanted];
+  for (const group of groups) {
     check();
-    const { size, id, parts } = models[name];
-    const all = new Uint8Array(size);
+    const abort = new AbortController();
+    const batch = AbortSignal.any([signal,abort.signal]);
+    const validate = () => { batch.throwIfAborted(); check(); };
+    const buffers = new Map<ModelName,Uint8Array<ArrayBuffer>>();
+    const tasks: (()=>Promise<void>)[] = [];
     try {
-      const abort = new AbortController();
-      const batch = AbortSignal.any([signal,abort.signal]);
-      let next = 0;
+      for (const name of group) {
+        const { size, id, parts } = models[name];
+        const all = new Uint8Array(size);
+        buffers.set(name, all);
+        for (const [i,digest] of parts.entries()) {
+          const key = id + "-" + i;
+          const start = i * partSize;
+          const length = Math.min(size - start, partSize);
+          let remaining = Math.ceil(length / wireSize);
+          // All packets join one read of the existing verified cache entry.
+          // Only keep the boolean in the task queue, not a second model copy.
+          let hit:Promise<boolean>|undefined;
+          const reuse = async () => {
+            const bytes = dir && await cached(dir,key,length,digest);
+            if (!bytes) return false;
+            validate();
+            all.set(new Uint8Array(bytes), start);
+            verified+=length;
+            report();
+            return true;
+          };
+          for (let packet=0;packet*wireSize<length;packet++) tasks.push(async()=>{
+            validate();
+            if (await (hit ??= reuse())) return;
+            validate();
+            const url = new URL("/" + wirePart(name,i,packet), location.origin);
+            downloading=true;
+            pending++;
+            report();
+            validate();
+            const response = await fetch(url,{signal:batch,credentials:"omit",redirect:"error",
+              cache:"no-store",referrerPolicy:"no-referrer"});
+            if (response.url !== url.href || response.redirected || response.status !== 200) {
+              await response.body?.cancel();
+              throw Error("Missing model part");
+            }
+            const offset=start+packet*wireSize;
+            const target=all.subarray(offset,Math.min(offset+wireSize,start+length));
+            await unpackTransfer(response,target,batch,count=>{ received+=count; report(); });
+            validate();
+            pending--;
+            report();
+            if (--remaining) return;
+            const part=all.slice(start,start+length).buffer;
+            if (await hash(part)!==digest) throw Error("Damaged model part");
+            validate();
+            if (dir) await remember(dir,key,part);
+            validate();
+            verified+=length;
+            report();
+          });
+        }
+      }
+      let next=0;
       async function worker() {
         try {
-          while (next < parts.length) {
-            batch.throwIfAborted();
-            check();
-            const i = next++;
-            const digest = parts[i];
-            const key = id + "-" + i;
-            const length = Math.min(size - i * partSize, partSize);
-            let bytes = dir && await cached(dir,key,length,digest);
-            if (!bytes) {
-              const url = new URL("/" + publicPart(name,i), location.origin);
-              batch.throwIfAborted();
-              check();
-              downloading=true;
-              permit.progress?.("DOWNLOAD",verified,total);
-              batch.throwIfAborted();
-              check();
-              const response = await fetch(url,{signal:batch,credentials:"omit",redirect:"error",
-                cache:"no-store",referrerPolicy:"no-referrer"});
-              if (response.url !== url.href || response.redirected || response.status !== 200) {
-                await response.body?.cancel();
-                throw Error("Missing model part");
-              }
-              bytes = await readModelPart(response,length);
-              if (bytes.byteLength!==length || await hash(bytes)!==digest) throw Error("Damaged model part");
-              batch.throwIfAborted();
-              check();
-              if (dir) await remember(dir,key,bytes);
-            }
-            batch.throwIfAborted();
-            check();
-            all.set(new Uint8Array(bytes), i * partSize);
-            verified+=length;
-            permit.progress?.(downloading && verified<total ? "DOWNLOAD" : "MODELS",verified,total);
-          }
+          while (next < tasks.length) await tasks[next++]();
         } catch (error) {
           abort.abort(error);
         }
       }
       // Drain all readers before releasing the model buffer, even on failure.
-      await Promise.all(Array.from({length:Math.min(3,parts.length)},worker));
-      batch.throwIfAborted();
-      if (await hash(all.buffer) !== id) throw Error("Wrong model");
-      check();
-      await load(name, all.buffer);
-      check();
+      // At most 30 MiB of decoded packets in flight. Keep adjacent packets
+      // together so a completed 20 MiB cache part can survive a cancellation.
+      await Promise.all(Array.from({length:Math.min(6,tasks.length)},worker));
+      validate();
+      for (const [name,all] of buffers) {
+        if (await hash(all.buffer) !== models[name].id) throw Error("Wrong model");
+        validate();
+        await load(name, all.buffer);
+        validate();
+      }
     } finally {
       // The inference worker may have taken ownership via transfer.
-      if (all.byteLength) all.fill(0);
+      for(const all of buffers.values()) if (all.byteLength) all.fill(0);
     }
   }
 }

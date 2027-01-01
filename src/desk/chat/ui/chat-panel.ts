@@ -1,5 +1,5 @@
 import { explainInChat } from "./error-panel.ts";
-import { connectPlanner } from "./guided-replies.ts";
+import { connectPlanner, type GuidedTurn } from "./guided-replies.ts";
 import { retries, outgoing } from "./public-range.ts";
 import type { HarmType } from "../../eligibility/check-eligibility.ts";
 import { element, type Panel } from "./panel.ts";
@@ -8,7 +8,7 @@ import type { IntakeQuestion } from "../procedure.ts";
 import type { Search } from "../turn.ts";
 export type Suggest = (message: string, types: HarmType[], search?: Search, questions?: IntakeQuestion[], prompt?: unknown, proposedName?: string) => void;
 
-export function consultation(suggest?: Suggest, question?: (event: Event) => import("../turn.ts").Turn | undefined): Panel {
+export function consultation(suggest?: Suggest, question?: (event: Event) => GuidedTurn | undefined): Panel {
   return (session, redraw, network) => {
     const form = element<HTMLFormElement>("#chat-form");
     const input = element<HTMLTextAreaElement>('[data-testid="chat-input"]');
@@ -203,12 +203,14 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
       const retried = retries.get(event);
       const generation = connection;
       const step = question?.(event);
+      const previousReview=session.reviewRequest?.();
       let proposal: Parameters<Suggest> | undefined;
       let slot: { turn: HTMLElement; answer: HTMLElement } | undefined;
       const sent = session.send(message, (types, search, questions, prompt, proposedName) => {
         proposal = [message, types, search, questions, prompt, proposedName];
       }, step, () => {
         button.disabled = true;
+        step?.waiting?.(true);
         const turn = document.createElement("div");
         const line = document.createElement("p");
         line.className = "visitor";
@@ -230,7 +232,10 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
       const taken = await sent;
       if (generation !== connection) return;
       button.disabled = false;
+      step?.waiting?.(false);
       endWait();
+      if (taken && step?.step==="matches" && previousReview!==session.reviewRequest?.())
+        document.querySelector("#drafts")?.dispatchEvent?.(new Event("review-focus"));
       if (slot) {
         const {turn, answer} = slot;
         if (taken) {
@@ -245,15 +250,17 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
         }
       }
       redraw();
-      // Keep the stored reply intact. Only collapse an exact repetition
-      // when the current question was actually rendered beside this turn.
+      // Keep the original model reply in the session.
       if (taken && slot && proposal?.[4]) {
-        const prompt = proposal[4] as {reply?: unknown};
+        const prompt = proposal[4] as {question?: unknown; reply?: unknown};
         const body = slot.answer.textContent ?? "";
-        if (typeof prompt.reply === "string" && body.endsWith(prompt.reply) &&
-            document.querySelector("#local-question")?.textContent?.endsWith(prompt.reply)) {
-          const prefix = body.slice(0, -prompt.reply.length).trimEnd();
-          if (prefix) slot.answer.textContent = prefix;
+        const current = document.querySelector<HTMLElement>("#local-question");
+        if (typeof prompt.reply === "string" && current?.checkVisibility() && !current.dataset.failedStage &&
+            (current.textContent?.endsWith(prompt.reply) ||
+              (typeof prompt.question==="string" && ["subject","region","intimate"].includes(prompt.question) &&
+                document.querySelector("main")?.dataset.task===prompt.question))) {
+          const explanation = withoutRepeatedQuestion(body,prompt.reply);
+          if (explanation) slot.answer.textContent = explanation;
           else slot.answer.hidden = true;
         }
       }
@@ -274,3 +281,17 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => imp
 }
 
 export const chatPanel = consultation();
+
+// Remove only a whole copy of the question. A caveat or instruction after
+// it still belongs to the introductory reply.
+export function withoutRepeatedQuestion(body:string, question:string) {
+  const target=question.trim().toLowerCase();
+  if (!target) return body;
+  if (!target.endsWith("?")) return body.endsWith(question) ? body.slice(0,-question.length).trimEnd() : body;
+  const parts = body.split(/(?<=[.!?])\s+/u);
+  const kept = parts.filter(part => {
+    const line=part.trim().toLowerCase();
+    return line!==target && line.replace(/^first,\s+/u,"")!==target;
+  });
+  return kept.length===parts.length ? body : kept.join(" ");
+}

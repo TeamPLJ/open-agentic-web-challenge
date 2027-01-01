@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { encode } from 'jpeg-js'
 import { digest } from '../compare/manifest.ts'
+import { Library } from '../fixtures/catalog.ts'
+import { pageRejected, pageTool, type Page } from '../public-page.ts'
 import { DatabaseSync } from 'node:sqlite'
 import worker, { PlatformSpace } from './index.ts'
 import type { Storage } from './storage.ts'
@@ -136,15 +138,36 @@ test('credential-free DESK preflight never creates a space or reads an asset', a
     const permit = { origin: desk, 'access-control-request-method': 'POST',
       'access-control-request-headers': mcp ? 'content-type, X-Demo-View' : 'Content-Type, x-compare-scope' }
     assert.equal((await send(path, { origin: desk, 'access-control-request-method': 'POST' }, 'OPTIONS')).status, 204)
-    const response = await send(path, permit, 'OPTIONS')
+    assert.equal((await send(path, permit, 'OPTIONS')).status, 204) // already open Desk tabs
+    const response = await send(path, { ...permit,
+      'access-control-request-headers': 'cache-control, ' + permit['access-control-request-headers'] }, 'OPTIONS')
     assert.equal(response.status, 204)
+    assert.equal(response.headers.get('access-control-max-age'), '60')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert.deepEqual(response.headers.get('access-control-allow-headers')?.split(', '), mcp
+      ? ['Content-Type', 'MCP-Protocol-Version', 'Accept', 'X-Demo-View', 'Cache-Control']
+      : ['Content-Type', 'X-Compare-Scope', 'Cache-Control'])
     assert.equal(response.headers.get('access-control-allow-origin'), desk)
     assert.equal(response.headers.get('vary'), 'Origin')
     assert(!response.headers.has('access-control-allow-credentials'))
     assert(!response.headers.has('set-cookie'))
     for (const headers of [{ origin: 'https://other.test' }, { cookie: 'key=test' }, { authorization: 'test' },
-      { 'access-control-request-headers': mcp ? 'X-Compare-Scope' : 'X-Demo-View' }] as Record<string, string>[])
-      assert.equal((await send(path, { ...permit, ...headers }, 'OPTIONS')).status, 403)
+      { 'access-control-request-method': 'GET' }, { 'access-control-request-headers': 'cache-control, x-extra' },
+      { 'access-control-request-headers': mcp ? 'X-Compare-Scope' : 'X-Demo-View' }] as Record<string, string>[]) {
+      const denied = await send(path, { ...permit, ...headers }, 'OPTIONS')
+      assert.equal(denied.status, 403)
+      assert(!denied.headers.has('access-control-max-age'))
+    }
+  }
+  for (const [path, header] of [['/compare/renew', 'x-photo-renewal'], ['/case-report/send', 'x-case-link']]) {
+    const permit = { origin: desk, 'access-control-request-method': 'POST',
+      'access-control-request-headers': 'content-type, ' + header }
+    const response = await send(path, permit, 'OPTIONS')
+    assert.equal(response.status, 204)
+    assert(!response.headers.has('access-control-max-age'))
+    assert(!response.headers.get('access-control-allow-headers')?.toLowerCase().includes('cache-control'))
+    assert.equal((await send(path, { ...permit,
+      'access-control-request-headers': 'cache-control, content-type, ' + header }, 'OPTIONS')).status, 403)
   }
   assert.deepEqual([assets, calls], [[], []])
 })
@@ -153,8 +176,10 @@ test('anonymous read-only MCP shares the definition and does not open private se
   for (const site of ['SOCIAL', 'VIDEO'] as const) {
     const { post, calls } = platform(site)
     const list = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
-    const response = await post('/mcp', list, { origin: desk })
+    const response = await post('/mcp', list, { origin: desk, 'cache-control': 'no-store' })
     assert.equal(response.status, 200)
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert(!response.headers.has('access-control-max-age'))
     assert.equal(response.headers.get('access-control-allow-origin'), desk)
     const tools = (await response.json()).result.tools
     assert.deepEqual(tools.map((v: { name: string }) => v.name), ['lookup_profile', 'get_post_public', 'list_public_posts'])
@@ -235,7 +260,7 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   const { login, post, assets, objects } = platform()
   const user = await login()
   const grant = await post('/private/compare-scope', { epoch: 1, consented: true }, user)
-  const h = { origin: desk, 'x-compare-scope': (await grant.json()).scope }
+  const h = { origin: desk, 'cache-control': 'no-store', 'x-compare-scope': (await grant.json()).scope }
   const input = { ...video, purpose: 'COMPARE', quality: 'SMALL' }
   assert.equal((await post('/compare/ticket', input, { ...user, ...h })).status, 403)
   assert.equal((await post('/compare/ticket', input, { origin: desk })).status, 403)
@@ -245,11 +270,21 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   assert.equal(issued.status, 200)
   const ticket = { ticket: (await issued.json()).ticket }
   const image = await post('/compare/image', ticket, h)
+  for (const response of [issued, image]) {
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    assert(!response.headers.has('access-control-max-age'))
+  }
   assert.equal(image.headers.get('content-type'), 'image/jpeg')
   assert.equal(image.headers.get('access-control-allow-origin'), desk)
   assert.deepEqual(Buffer.from(await image.arrayBuffer()), jpeg)
   assert.equal((await post('/compare/image', ticket, h)).status, 403)
+  const unused = await post('/compare/ticket', input, h)
+  assert.equal(unused.status, 200)
+  const pending = { ticket: (await unused.json()).ticket }
   assert.equal((await post('/private/role', { identity: 'GUEST', epoch: 1 }, user)).status, 200)
+  const denied = await post('/compare/image', pending, h)
+  assert.equal(denied.status, 403)
+  assert.equal(denied.headers.get('cache-control'), 'no-store')
   assert.equal((await post('/compare/ticket', input, h)).status, 403)
 })
 
@@ -549,6 +584,145 @@ test('viewer consent yields separate, durable, credential-free grants bound to t
   const before = calls.length
   assert.equal((await post('/mcp', input, headers)).status, 403)
   assert.equal(calls.length, before)
+})
+
+const listPage = (cursor: string | null, limit = 10) => ({
+  jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: pageTool, arguments: { cursor, limit } },
+})
+
+for (const site of ['SOCIAL', 'VIDEO'] as const) test(site + ' resumes a connected public list across eviction without missing or duplicating posts', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { post, login, objects, databases, env } = platform(site)
+  env.FEED_EDITION = 'festival'
+  const user = await login()
+  const { view } = await (await post('/private/demo-view', consent, user)).json()
+  const headers = { origin: desk, 'x-demo-view': view }
+  const read = async (cursor: string | null, outcome: string) => {
+    const response = await post('/mcp', listPage(cursor), headers)
+    assert.equal(response.status, 200)
+    assert.equal(response.headers.get('X-PLJ-Page'), outcome)
+    return response.json()
+  }
+  const expected = new Library(site, true).rows().map(({ service, postId, version }) => ({ service, postId, version }))
+  const posts: Page['posts'] = []
+  let cursor: string | null = null
+  // The first activation uses an existing snapshot without pagination data.
+  for (let i = 0; i < expected.length; i += 10) {
+    objects.clear()
+    const result = await read(cursor, cursor ? 'restored' : 'first')
+    assert.equal(result.error, undefined)
+    const page: Page = result.result.structuredContent
+    assert.equal(page.site, site)
+    posts.push(...page.posts)
+    if (cursor) {
+      objects.clear()
+      assert.deepEqual((await read(cursor, 'unavailable')).error, pageRejected)
+    }
+    cursor = page.nextCursor
+    if (i + 10 < expected.length) {
+      assert.ok(cursor)
+      const { sql } = [...databases.values()][0]
+      const data = String(sql.prepare('SELECT data FROM space').get()!.data)
+      assert.ok(!data.includes(cursor) && !data.includes(view))
+    }
+    now += 38_500
+  }
+  assert.equal(cursor, null)
+  assert.deepEqual(posts, expected)
+})
+
+test('a stored page remains tied to one active view, limit, revision and original deadline', async t => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const { post, login, objects, env } = platform()
+  const owner = await login()
+  const connect = async (user: typeof owner) => ({
+    origin: desk, 'x-demo-view': (await (await post('/private/demo-view', consent, user)).json()).view,
+  })
+  const first = await connect(owner), second = await connect(owner), other = await connect(await login())
+  const read = async (cursor: string | null, headers = first, limit = 2) => {
+    const response = await post('/mcp', listPage(cursor, limit), headers)
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    if (body.error) assert.deepEqual(body, { jsonrpc: '2.0', id: 1, error: pageRejected })
+    return { ...body, outcome: response.headers.get('X-PLJ-Page') }
+  }
+  const cursor = (await read(null)).result.structuredContent.nextCursor
+  assert.ok(cursor)
+  objects.clear()
+  for (const headers of [second, other]) assert.equal((await read(cursor, headers)).outcome, 'unavailable')
+  assert.equal((await read(crypto.randomUUID())).outcome, 'unavailable')
+  assert.equal((await read('malformed')).outcome, 'invalid')
+  assert.equal((await read(cursor, first, 1)).outcome, 'limit')
+  now += 59_999
+  const parallel = await Promise.all([read(cursor), read(cursor)])
+  assert.equal(parallel.filter(r => r.result?.structuredContent.code === 'MATCH').length, 1)
+  assert.equal(parallel.find(r => r.error)?.outcome, 'unavailable')
+  const successful = parallel.find(r => r.result)
+  assert.equal(successful.outcome, 'restored')
+  assert.equal((await read(successful.result.structuredContent.nextCursor)).outcome, 'continued')
+  const deadline = (await read(null)).result.structuredContent.nextCursor
+  now += 60_000
+  objects.clear()
+  assert.equal((await read(deadline)).outcome, 'expired')
+  const stale = (await read(null)).result.structuredContent.nextCursor
+  env.FEED_EDITION = 'festival'
+  objects.clear()
+  assert.equal((await read(stale)).outcome, 'revised')
+  const revoked = (await read(null)).result.structuredContent.nextCursor
+  assert.equal((await post('/private/logout', { epoch: 1 }, owner)).status, 204)
+  objects.clear()
+  const denied = await post('/mcp', listPage(revoked, 2), first)
+  assert.equal(denied.status, 403)
+  assert.equal(denied.headers.has('X-PLJ-Page'), false)
+})
+
+test('page diagnostics stay on connected list calls and report a full book without exposing its contents', async () => {
+  const { post, login, objects, databases } = platform()
+  const { view } = await (await post('/private/demo-view', consent, await login())).json()
+  const headers = { origin: desk, 'x-demo-view': view }
+  const first = listPage(null, 2)
+  for (const response of [
+    await post('/mcp', first, { origin: desk }),
+    await post('/mcp', listPage('invalid'), { origin: desk }),
+    await post('/mcp', rpc('VIDEO', '51'), headers),
+  ]) assert.equal(response.headers.has('X-PLJ-Page'), false)
+  const issued = await post('/mcp', first, headers)
+  assert.equal(issued.headers.get('X-PLJ-Page'), 'first')
+  assert.equal(issued.headers.has('access-control-expose-headers'), false)
+  const { sql } = [...databases.values()][0]
+  const saved = JSON.parse(String(sql.prepare('SELECT data FROM space').get()!.data))
+  const [, page] = saved.login.pages[0]
+  saved.login.pages = Array.from({ length: 512 }, (_, i) => [digest(String(i)), page])
+  sql.prepare('UPDATE space SET data=?').run(JSON.stringify(saved))
+  objects.clear()
+  const full = await post('/mcp', first, headers)
+  assert.equal(full.headers.get('X-PLJ-Page'), 'capacity')
+  assert.deepEqual(await full.json(), { jsonrpc: '2.0', id: 1, error: pageRejected })
+})
+
+test('failed pagination commits expose no page and roll back consumption, ordinary reads stay read-only', async () => {
+  const { post, login, databases } = platform()
+  const { view } = await (await post('/private/demo-view', consent, await login())).json()
+  const headers = { origin: desk, 'x-demo-view': view }
+  const read = (cursor: string | null) => post('/mcp', listPage(cursor, 2), headers)
+  const cursor = (await (await read(null)).json()).result.structuredContent.nextCursor
+  assert.ok(cursor)
+  const { storage } = [...databases.values()][0]
+  const exec = storage.sql.exec
+  storage.sql.exec = (query, ...args) => {
+    if (query.startsWith('INSERT INTO jobs')) throw Error('Simulated failure after snapshot write')
+    return exec(query, ...args)
+  }
+  assert.equal((await post('/mcp', rpc('VIDEO', '51'), headers)).status, 200)
+  const failure = await read(cursor)
+  assert.equal(failure.status, 503)
+  assert.equal(failure.headers.has('X-PLJ-Page'), false)
+  assert.equal((await failure.json()).result, undefined)
+  storage.sql.exec = exec
+  assert.equal((await (await read(cursor)).json()).result.structuredContent.code, 'MATCH')
+  assert.deepEqual((await (await read(cursor)).json()).error, pageRejected)
 })
 
 test('private moderation is visible only to the same visitor with a new viewer grant after restart', async () => {

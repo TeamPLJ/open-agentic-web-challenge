@@ -103,8 +103,10 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       let response!: Promise<Response>;
       const sent = ledger.remote(path === "ticket" ? "photo permission" : "photo", site, peer.delegate, () => {
         if (path === "image") work.permission = undefined;
-        response = fetch(url, { method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
-          referrerPolicy: "no-referrer", signal: timeout, headers: { "Content-Type": "application/json",
+        // Fetch's no-store mode also bypasses Chrome's CORS preflight cache.
+        // Keep the one-use POST and its response no-store at the HTTP layer.
+        response = fetch(url, { method: "POST", credentials: "omit", redirect: "error", cache: "default",
+          referrerPolicy: "no-referrer", signal: timeout, headers: { "Content-Type": "application/json", "Cache-Control": "no-store",
             "X-Compare-Scope": token }, body });
         ledger.transfer(new TextEncoder().encode(body).length, 0);
       });
