@@ -42,6 +42,7 @@ export type RunAgent = (
   input: { agent: "Intake"; message: string },
   options: { signal: AbortSignal; modelRoute?: CallerRoute; callModel: CallModel; topics?: readonly ChatTopic[]; procedure?: import("./procedure.ts").Procedure; options?: readonly import("./turn.ts").Edit[];
   answers?: string[];
+  postQuestion?: string;
   result?: import("./review-turn.ts").Counts;
   receiptConfirmed?:boolean;
     checkStep?: (step: "Planner" | "get_desk_options") => ReturnType<ConsultationTurn["check"]>;

@@ -17,6 +17,7 @@ export type Option = [string, () => unknown, Command?];
 export type Prompt = {
   id: string;
   text: string;
+  postQuestion?: string;
   // A changing byte count is not a new question or permission.
   progressText?: string;
   progressCheck?: ProgressCheck;
@@ -422,7 +423,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         const proposal = question.proposal;
         const model = access.querySelector<HTMLButtonElement>(".group-model:enabled");
         if (model && proposal) extras.push(option(model));
-        return { id, owner:field, text:row.querySelector("strong")!.textContent + " · " + question.text +
+        return { id, owner:field, postQuestion:question.postQuestion, text:row.querySelector("strong")!.textContent + " · " + question.text +
             (model && proposal ? " " + model.previousElementSibling?.textContent : ""),
           links:Array.from(row.querySelectorAll("a")).slice(0,1),
           choices:[[hold.textContent!,()=>click(hold),"hold"], ...extras],

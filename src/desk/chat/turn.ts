@@ -36,6 +36,7 @@ export function compoundEdit(value: unknown, step: Procedure | undefined, option
 
 export type Turn = {
   step: Procedure;
+  postQuestion?: string;
   options: Edit[];
   answers?: string[];
   result?: import("./review-turn.ts").Counts;

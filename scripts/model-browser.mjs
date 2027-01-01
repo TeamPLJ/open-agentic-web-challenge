@@ -8,6 +8,7 @@ import { text, deskPolicy } from "./deploy-files.mjs";
 import { candidates, verifiedPresets } from "../src/desk/chat/provider-checks.ts";
 import { localModels } from "../src/site-config.ts";
 import { bases } from "../src/runtime/router/model-profiles.ts";
+import { models } from "../src/desk/investigation/model-versions.ts";
 const html = text("dist/desk/index.html");
 const policy = deskPolicy(html, true);
 assert.ok(!deskPolicy(html)["Content-Security-Policy"].includes("127.0.0.1"));
@@ -76,6 +77,36 @@ try {
     assert.equal(await page.inputValue("#provider-choice"),"");
   };
   await ready();
+  // This isolated Chrome profile contains one model part and one unrelated file.
+  const part = models.det.id + "-0";
+  await page.evaluate(async name => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("public-models", {create:true});
+    for (const key of [name,"keep-me"]) {
+      const handle = await dir.getFileHandle(key, {create:true});
+      const writer = await handle.createWritable();
+      await writer.write("sample");
+      await writer.close();
+    }
+  },part);
+  const files = () => page.evaluate(async () => {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle("public-models");
+    return (await Array.fromAsync(dir.keys())).sort();
+  });
+  await page.click("#data-link");
+  await page.waitForSelector("#remove-models");
+  assert.match(await page.innerText("#model-storage-status"), /1 MiB/);
+  page.once("dialog", d=>d.dismiss());
+  await page.click("#remove-models");
+  assert.deepEqual(await files(), [part,"keep-me"]);
+  page.once("dialog", d=>d.accept());
+  await page.click("#remove-models");
+  await page.getByText("Downloaded models removed.",{exact:false}).waitFor();
+  assert.deepEqual(await files(), ["keep-me"]);
+  assert.ok(await page.isHidden("#remove-models"));
+  await page.click("#return-data");
+  assert.equal(count(),0);
   assert.ok(await page.isHidden(save));
   await page.fill("#model-key","unassigned");
   assert.equal(await page.inputValue("#provider-choice"),"");

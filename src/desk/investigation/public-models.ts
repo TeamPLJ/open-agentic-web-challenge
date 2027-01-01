@@ -75,11 +75,43 @@ export async function unpackTransfer(response: Response, target: Uint8Array, sig
   }
 }
 
+const directoryName = "public-models";
 async function modelDirectory() {
   try {
     const root = await navigator.storage.getDirectory();
-    return await root.getDirectoryHandle("public-models", { create: true });
+    return await root.getDirectoryHandle(directoryName, { create: true });
   } catch { return undefined; }
+}
+
+// Inspect metadata only. A user can remove the listed parts of this build,
+// never an arbitrary path, another site's data or a whole directory.
+export async function savedModels() {
+  const root = await navigator.storage.getDirectory();
+  const missing = (e: unknown) => e instanceof DOMException && e.name === "NotFoundError";
+  let dir: FileSystemDirectoryHandle;
+  try { dir = await root.getDirectoryHandle(directoryName); }
+  catch (e) {
+    if (missing(e)) return { count: 0, bytes: 0 };
+    throw e;
+  }
+  const files: FileSystemFileHandle[] = [];
+  let bytes = 0;
+  for (const {id,parts} of Object.values(models)) {
+    for (const i of parts.keys()) {
+      try {
+        const handle = await dir.getFileHandle(id + "-" + i);
+        bytes += (await handle.getFile()).size;
+        files.push(handle);
+      } catch (e) { if (!missing(e)) throw e; }
+    }
+  }
+  return { count: files.length, bytes, async remove() {
+    for (const file of files) {
+      try {
+        if (await file.isSameEntry(await dir.getFileHandle(file.name))) await dir.removeEntry(file.name);
+      } catch (e) { if (!missing(e)) throw e; }
+    }
+  }};
 }
 
 async function cached(dir: FileSystemDirectoryHandle, key: string, size: number, expected: string) {

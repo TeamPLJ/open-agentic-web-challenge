@@ -457,7 +457,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const source = desk.formSource(ref);
       return !!source?.canDescribe && source.row.version === version && source.target === target;
     };
-    postQuestions.set(input, { text: task.text!, current, proposal: task.proposal && {...task.proposal,
+    postQuestions.set(input, { text: task.text!, postQuestion: task.postQuestion, current, proposal: task.proposal && {...task.proposal,
       refocus(confirmReview) {
         if (!onReview || !current() || input.value || offered!==task.proposal || !grouping()?.live()) return false;
         if (!confirmReview()) return false;

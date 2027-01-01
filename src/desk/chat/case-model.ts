@@ -281,7 +281,7 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     });
     if (!options.length || !network.delegate(network.start,"Planner")) throw invalid();
     const answer=questionEnvelope(await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",
-      {questionOptions:options,goal},signal));
+      {requestedFact:"change",questionOptions:options,goal},signal));
     if (options.every(row=>row.action==="FACT") && exact(answer,["hold"]) && answer.hold===true) return;
     if (!exact(answer,["choice","question"]) || !safeReply(answer.question)) throw invalid();
     const picked=options.find(row=>row.choice===answer.choice);

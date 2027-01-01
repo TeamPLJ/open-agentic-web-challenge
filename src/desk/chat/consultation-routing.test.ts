@@ -38,6 +38,66 @@ test("Intake uses only current context and Planner combines just the applicable 
   }
 });
 const general={reply:"Comparison happens on your device."};
+test("the current post question is untrusted data on this turn only, never a form value or permission", async () => {
+  const postQuestion="Which detail, if any, was altered in this version?";
+  const intake={delegate:"Planner",intent:"Clarify."};
+  const planner={kind:"discussion",reply:"You can leave this on hold."};
+  for (const procedure of ["change","region","matches",undefined] as const) {
+    const {turns}=await exercise(intake,planner,{procedure,postQuestion});
+    assert.equal(turns.length,2);
+    for(const turn of turns) {
+      assert.ok(!turn.system.includes(postQuestion));
+      if (procedure==="change") assert.equal(JSON.parse(turn.input).currentQuestion,postQuestion);
+      else assert.ok(!turn.input.includes(postQuestion));
+    }
+  }
+  const unsafe="https://example.test/hidden";
+  const {turns}=await exercise(intake,planner,{procedure:"change",postQuestion:unsafe});
+  assert.ok(!JSON.stringify(turns).includes(unsafe));
+});
+
+test("a bare acknowledgment cannot attest an alteration, and full corrections still reach Planner",async()=>{
+  const seen:string[]=[];
+  const ask=(message:string,procedure:"change"|"region")=>publicAgent(network)({agent:"Intake",message},{
+    procedure,answers:procedure==="region"?["Yes","No"]:[],signal:new AbortController().signal,
+    onReviewSelection:()=>assert.fail(),onNameProposal:()=>assert.fail(),
+    callModel:async messages=>{
+      seen.push(messages[1].content);
+      return {reply:JSON.stringify(seen.length%2?{delegate:"Planner"}:procedure==="region"
+        ? {reply:"Please check your choice.",answer:"Yes"} : {kind:"discussion",reply:"You can leave it on hold."})};
+    },
+  });
+  for(const word of ["Yes","yes.","NO","ok","네"," ㅇㅇ "]) {
+    const result=await ask(word,"change") as {reply:string};
+    assert.deepEqual(Object.keys(result),["reply"]);
+    assert.match(result.reply,/Nothing was confirmed/);
+  }
+  assert.equal(seen.length,0);
+  await ask("Yes, but I changed the lighting myself.","change");
+  assert.equal(seen.length,2);
+  const region=await ask("yes","region") as {answer:string};
+  assert.equal(region.answer,"Yes");
+  assert.equal(seen.length,4);
+});
+
+test("fixed Otari routes with known capabilities skip the duplicate service lookup",async()=>{
+  const {bases,otariFixedModel,otariAutoModel}=await import("../../runtime/router/model-profiles.ts");
+  for (const provider of [bases.otari,bases.eu]) for(const model of [otariFixedModel,otariAutoModel]) {
+    for(const empty of [true,false]) {
+      const ops:(string|undefined)[]=[];
+      const net=empty?{...network,publicOptions:()=>({supported:[],investigation:"Demo",status:"Demo"})}:network;
+      await publicAgent(net)({agent:"Intake",message},{
+        signal:new AbortController().signal,modelRoute:{route:"BYOK",ready:true,provider,model},
+        callModel:async (ms,op)=>{
+          ops.push(op);
+          if(!empty) assert.ok(ms[0].content.includes("Weave"));
+          return {reply:JSON.stringify(ops.length===1?{delegate:"Planner"}:{kind:"explanation",...general})};
+        },
+      });
+      assert.deepEqual(ops,[empty||model===otariAutoModel?"get_desk_options":"Intake.followup","Planner.initial"]);
+    }
+  }
+});
 test("open site and method questions do not silently apply suggested search codes",async()=>{
   const plan={kind:"consultation",goal:"investigate",questions:["subject","sites","method"],
     reply:"I can help you check.",prompt:{question:"subject",reply:"Are you 18 or older and acting for yourself?",actions:["Yes","No"]}};

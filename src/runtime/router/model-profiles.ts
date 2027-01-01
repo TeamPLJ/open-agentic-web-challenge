@@ -10,6 +10,8 @@ export const bases = {
 } as const;
 
 export const isLocal = (provider: string) => localModels.includes(provider);
+export const otariFixedModel = "deepinfra:deepseek-ai/DeepSeek-V4-Flash-0731";
+export const otariAutoModel = "alibaba/qwen3-32b";
 export function profile(destination: string) {
   return Object.entries(bases).find(([, base]) => destination === base + "/chat/completions")?.[0];
 }

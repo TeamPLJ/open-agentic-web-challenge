@@ -43,6 +43,7 @@ export type Proposal = {
 
 export const postQuestions = new WeakMap<HTMLTextAreaElement, {
   text: string;
+  postQuestion?: string;
   proposal?: Proposal;
   current: () => boolean;
 }>();
@@ -203,14 +204,17 @@ export function reviewQueue() {
     const group=questionGroup(selected);
     const similar = group===undefined ? 0 : pending.filter(row =>
       questionGroup(row)===group && (guided || row.item.matchedCopy===selected.item.matchedCopy)).length;
+    // Keep the model's question separate from the caption, identifiers,
+    // local notices and the visitor's own form entry.
+    const postQuestion = proposals.get(selected.key)?.question;
     const text = [
       similar > 1 ? (guided ? "Model review group · " : "Similar public features · ") + similar + " posts. Each needs its own confirmation." : "",
       selected.fact.advertised ? "The site marks this as a paid partnership." : "",
       selected.text && "Public post · " + selected.text,
-      proposals.get(selected.key)?.question ?? changeHint,
+      postQuestion ?? changeHint,
       "Only confirm facts about this version. Chat text goes to your AI provider. To keep an answer local, choose Edit on device. If unsure, leave it on hold.",
     ].filter(Boolean).join(" ");
-    return { selected: selected.item, text, hold, reopen, proposal };
+    return { selected: selected.item, text, postQuestion, hold, reopen, proposal };
   }
   return { next, reset, refocus, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
 }
