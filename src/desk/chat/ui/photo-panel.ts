@@ -130,7 +130,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     label.append(input);
     const limits = document.createElement("p");
     const requirements = "Up to 10 MiB per image, 40 MiB total. Only for this search. " +
-      (face ? "First use may download about 246 MiB (286 MiB unpacked) and take several minutes. Verified files can be reused in this browser. " :
+      (face ? "First use may download about 239 MiB (286 MiB unpacked) and take several minutes. This browser can reuse saved parts after an interruption. " :
         "The desk may download public models. ") + "Your files stay in this tab.";
     limits.textContent = requirements;
     const register = control(face ? "I consent to face comparison on connected sites" : "Allow copy comparison");
@@ -205,7 +205,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     // their identities. Reconnecting to the same named site changes its grant.
     const currentGrants = () => copySites.flatMap(site => {
       const state = access?.connectionStatus(site);
-      const grant = state?.imagesSelected && state.imagesAllowed && access?.reviewAccess(site)?.signal;
+      const grant = state?.imagesSelected && (state.imagesAllowed || state.photoDeferred) && access?.reviewAccess(site)?.signal;
       return grant && !grant.aborted ? [{site,grant}] : [];
     });
     let shown: ReturnType<typeof currentGrants> | undefined;
@@ -300,6 +300,8 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         const deadlines = grants.map(({site, grant}) => {
           const state = access?.connectionStatus(site);
           const expires = state?.photoExpiresAt;
+          if (state?.photoDeferred && !grant.aborted && grant===access?.reviewAccess(site)?.signal)
+            return siteName(site) + " starts at first comparison";
           if (!expires || expires <= Date.now() || grant.aborted || grant !== access?.reviewAccess(site)?.signal)
             return siteName(site) + " needs new access";
           return siteName(site) + " until " + new Date(expires).toLocaleTimeString("en-US");
@@ -333,7 +335,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         if (step === "COPY_LIMITED") { limited = true; return; }
         if (step === "MODEL_FAILED" || step === "PHOTO_REJECTED" || step === "REGISTRATION_FAILED" || step === "REGISTRATION_EXPIRED") {
           failure = {
-            MODEL_FAILED: "The comparison model could not be prepared. Please try again.",
+            MODEL_FAILED: "The comparison model could not be prepared. Try again to reuse any verified parts saved in this browser.",
             PHOTO_REJECTED: "Photo registration failed. Use different photos with one face in each.",
             REGISTRATION_FAILED: "Registration could not finish on this device. Check the image format and try again.",
             REGISTRATION_EXPIRED: "Registration expired. Select the photos and confirm comparison again."

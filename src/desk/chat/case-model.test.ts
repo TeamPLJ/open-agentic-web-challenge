@@ -4,6 +4,7 @@ import { nextAction } from "../../runtime/engine/next-action.ts";
 import { caseModel, proposal } from "./case-model.ts";
 import { publicAgent } from "./run-agent.ts";
 import { createChatSession } from "./session.ts";
+import { selectReview } from "./review-request.ts";
 import type { ChatSession } from "./types.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 
@@ -572,7 +573,7 @@ test("112 masked bio needs a delegated decision and rejects missing markers", as
   assert.doesNotMatch(sent[0], /Example Person/);
 });
 
-test("112 public review keeps full reference rows separate and Planner authors the bound question",async()=>{
+test("public review keeps full coverage counts separate and Planner authors the bound question",async()=>{
   const {reviewQueue}=await import("./ui/scoped-answers.ts");
   const rows=[1,2].map(i=>({ref:"private-"+i,target:"PHOTO/"+i,version:1,matchedCopy:false,
     post:{service:"PHOTO",caption:"Summer exhibit "+i}}));
@@ -584,7 +585,8 @@ test("112 public review keeps full reference rows separate and Planner authors t
     const normal=model({plan:[1,2].map(choice=>({choice,action:"ASK"}))});
     const result=await normal.prioritize(p.facts,"PHOTO",signal,coverage,true,true);
     const data=JSON.parse(JSON.parse(normal.sent[0])[1].content);
-    assert.deepEqual(data.referenceOnly,{allCandidates:coverage});
+    assert.deepEqual(data.referenceOnly,{counts:[{service:"PHOTO",state:"QUESTION",count:2},
+      {service:"PHOTO",state:"EXCLUDED",count:1},{service:"PHOTO",state:"HELD",count:1}]});
     assert.deepEqual(data.reviewTargets.map((r:any)=>r.choice),[1,2]);
     assert.equal(data.reviewTargets[0].publicText,"“Summer exhibit 1”");
     assert.doesNotMatch(normal.sent[0],/private-|PHOTO\/|matchedCopy/);
@@ -602,6 +604,104 @@ test("112 public review keeps full reference rows separate and Planner authors t
     assert.equal(draw().postQuestion,question);
     assert.ok(!draw().text!.includes("What, if anything, was altered in this post?"));
   }
+});
+
+test("unexplained holds on eligible versions go back to Planner without becoming findings or answers",async()=>{
+  const rows=Array.from({length:5},(_,i)=>({ref:crypto.randomUUID(),service:"PHOTO" as const,
+    advertised:i===4,hasContext:true,publicText:"Exhibit "+i}));
+  const coverage=Array.from({length:137},(_,i)=>i<5 ? {service:"PHOTO",state:"QUESTION"} :
+    {service:"VIDEO",state:"HELD",ref:"NEVER_SHARED"});
+  const plan=rows.map((_,i)=>({choice:i+1,action:i===2 ? "CONTEXT":"GOAL",group:i+1}));
+  const goal=["Check where my picture appears.","Help me prepare requests. Ask before sending."];
+  const normal=model({plan});
+  const result=await normal.prioritize(rows,goal,signal,coverage,true,true);
+  assert.ok(result && "plan" in result && result.plan && !("ref" in result));
+  assert.deepEqual(result.plan.map(item=>item.action),["FACT","FACT","CONTEXT","FACT","FACT"]);
+  const data=JSON.parse(JSON.parse(normal.sent[0])[1].content);
+  assert.deepEqual(data.referenceOnly,{counts:[{service:"PHOTO",state:"QUESTION",count:5},
+    {service:"VIDEO",state:"HELD",count:132}]});
+  assert.doesNotMatch(normal.sent[0],/NEVER_SHARED/);
+  assert.equal(data.reviewTargets.length,5);
+  const question="What, if anything, looks changed in this picture?";
+  const writer=model({choice:1,question});
+  assert.deepEqual(await writer.postQuestion(rows,result.plan,goal,signal),{ref:rows[0].ref,question});
+  assert.deepEqual(JSON.parse(JSON.parse(writer.sent[0])[1].content).goal,goal);
+  assert.equal(await model({hold:true}).postQuestion(rows,result.plan,goal,signal),undefined);
+  const mixed=await model({plan:plan.map((row,i)=>i===4 ? row : {...row,action:"ASK"})})
+    .prioritize(rows,goal,signal,coverage,true,true);
+  assert.ok(mixed && "plan" in mixed && mixed.plan && "ref" in mixed);
+  assert.equal(mixed.ref,rows[0].ref);
+  assert.equal(mixed.plan.at(-1)?.action,"FACT");
+  const button=await model({plan}).prioritize(rows,undefined,signal,coverage,true,true);
+  assert.ok(button && "plan" in button && button.plan);
+  assert.deepEqual(button.plan,result.plan);
+});
+
+test("review respects quoted exclusions and leaves incomplete checks, label-only and unshared posts on hold",async()=>{
+  const {reviewQueue}=await import("./ui/scoped-answers.ts");
+  const rows=[{caption:"Winter fair"},{caption:"Second exhibit"},{tag:"Paid partnership"},{}]
+    .map((post,i)=>({ref:"private-"+i,version:1,matchedCopy:false,followUp:i===1,post:{...post,service:"PHOTO"}}));
+  const {facts}=reviewQueue().next(rows,()=>{},true).proposal!;
+  const restriction="겨울 축제 게시물은 제외해 주세요";
+  const goal=["사진을 검토해 주세요. "+restriction+"."];
+  const plan=facts.map(({followUp,hasContext},i)=>followUp || !hasContext ?
+    {choice:i+1,action:"CONTEXT"} : {choice:i+1,action:"GOAL",restriction});
+  const result=await model({plan}).prioritize(facts,goal,signal,[],true,true);
+  assert.ok(result && "plan" in result && result.plan);
+  assert.deepEqual(result.plan.map(row=>row.action),plan.map(row=>row.action));
+  assert.equal(result.plan.filter(row=>row.action==="GOAL").length,1);
+  assert.doesNotMatch(JSON.stringify(result),/겨울|restriction/);
+  await assert.rejects(model({hold:true}).postQuestion(facts,result.plan,goal,signal));
+  for(const patch of [{restriction:"Winter fair"},{restriction:""},{restriction:"."},{action:"ASK"},{restriction:null},{site:"Frame"}]){
+    const bad=plan.map(row=>row.action==="GOAL" ? {...row,...patch}:row);
+    await assert.rejects(model({plan:bad}).prioritize(facts,goal,signal,[],true,true));
+  }
+  const legacy=model({plan:plan.map(({choice,action})=>({choice,action}))});
+  const withheld=await legacy.prioritize(facts,goal,signal,[],true,false);
+  assert.ok(withheld && "plan" in withheld && withheld.plan?.every(row=>row.action!=="FACT"));
+  assert.doesNotMatch(legacy.sent[0],/겨울|Winter fair|Second exhibit/);
+});
+
+test("a group preference keeps every eligible version and cannot transfer category advice to another one",async()=>{
+  const groups=([
+    {service:"PHOTO",advertised:false,unknownLabel:true},
+    {service:"PHOTO",advertised:true},
+    {service:"VIDEO",advertised:false},
+    {service:"VIDEO",advertised:true},
+  ] as const).map((post,i)=>({...post,ref:crypto.randomUUID(),hasContext:true,publicText:"Public detail "+i}));
+  const plan=groups.map((_,i)=>({choice:i+1,action:"ASK",group:i+1}));
+  for (const [first,expected] of [["PAID",[2,4,1,3]],["UNMARKED",[3,1,2,4]],
+    ["VIDEO",[3,4,1,2]],["PHOTO",[1,2,3,4]]] as const) {
+    const request=selectReview("Start with "+first+". Keep the others.",[],[0],undefined,first,"ORDER")!;
+    const normal=model({plan,order:["SYNTHETIC"]});
+    const result=await normal.prioritize(groups,request,signal,[],true,true);
+    assert.ok(result && "plan" in result && result.plan && "ref" in result);
+    assert.deepEqual(result.plan.map(row=>row.choice),expected);
+    assert.ok(result.plan.every(row=>row.action==="ASK"));
+    assert.equal(result.ref,groups[expected[0]-1].ref);
+    assert.deepEqual(result.order,first==="PHOTO" ? ["SYNTHETIC"] : undefined);
+    const writer=model({choice:expected[0],question:"How does this version look different, if at all?"});
+    assert.equal((await writer.postQuestion(groups,result.plan,request,signal))?.ref,result.ref);
+    for (const agent of [normal,writer]) {
+      const data=JSON.parse(JSON.parse(agent.sent[0])[1].content);
+      assert.equal(data.reviewFirst,first);
+      assert.equal(data.reviewOnly,undefined);
+      assert.deepEqual(data.goal,[...request]);
+    }
+  }
+  const request=selectReview("Marked partnerships first.",[],[0],undefined,"PAID","ORDER")!;
+  const held=plan.map(row=>groups[row.choice-1].advertised ? {...row,action:"GOAL"}:row);
+  const result=await model({plan:held}).prioritize(groups,request,signal,[],true,true);
+  assert.ok(result && "plan" in result && result.plan);
+  assert.deepEqual(result.plan.map(row=>row.choice),[2,4,1,3]);
+  assert.deepEqual(result.plan.map(row=>row.action),["FACT","FACT","ASK","ASK"]);
+  const question="Which details, if any, look different?";
+  const fallback=model({choice:1,question});
+  assert.equal((await fallback.postQuestion(groups,result.plan,request,signal))?.ref,groups[0].ref);
+  assert.deepEqual(JSON.parse(JSON.parse(fallback.sent[0])[1].content).questionOptions.map((row:{choice:number})=>row.choice),[2,1]);
+  await assert.rejects(model({choice:3,question}).postQuestion(groups,result.plan,request,signal));
+  assert.equal((await model({choice:2,question}).postQuestion(groups,result.plan,request,signal))?.ref,groups[1].ref);
+  await assert.rejects(model({hold:true}).postQuestion(groups,result.plan,request,signal));
 });
 
 test("a selected review request binds Planner to the first ASK, preserving choice and category rank",async()=>{

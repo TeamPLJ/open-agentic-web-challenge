@@ -11,6 +11,13 @@ export const longestSide = { SMALL: 480, DETAIL: 1024 } as const;
 export const detailUnavailable = 422;
 export const ticketLifetime = 60_000;
 export const photoLifetime = 900_000;
+
+// Zero is reserved for a paired view that has never had an image grant.
+// Starting it is distinct from renewing an expired, previously active grant.
+export function photoConsent(data:unknown, after:number) {
+  return after===0 ? exact(data,["consented","start"]) && data.consented===true && data.start===true :
+    exact(data,["consented","previousExpiry"]) && data.consented===true && data.previousExpiry===after;
+}
 export function validTicketRequest(site: Site, data: unknown): data is TicketRequest {
   return exact(data, ["service", "postId", "version", "purpose", "quality"]) && data.purpose === "COMPARE" &&
     (data.quality === "SMALL" || data.quality === "DETAIL") && versioned(data, site);

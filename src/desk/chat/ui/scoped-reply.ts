@@ -329,7 +329,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         text:[face ? "Attach at least two different face photos using + below. Use photos of yourself, one person per photo. + replaces your selection. Drop photos here to add more." :
           "Attach one shared copy using + below or drop it here. A new selection replaces it.", box.dataset.targets,
           "Up to 10 MiB each and 40 MiB total. Files stay on this device for this search. Desk may download public models.",
-          face ? "The first download is about 246 MiB (286 MiB unpacked) and may take several minutes. This browser can reuse verified files when storage is available." : "",
+          face ? "The first download is about 239 MiB (286 MiB unpacked) and may take several minutes. This browser can reuse saved parts after an interruption." : "",
           face ? faceRisk : "On-device comparison can miss copies or find similar images. A match cannot prove harm or authorize a report.",
           notice?.includes(files) ? "" : files, apply && !apply.disabled && count === 1 ? apply.closest("label")!.textContent!.trim() + (apply.checked ? " Selected." : " Not selected.") : "", notice && notice !== "Waiting for reference material." ? notice : ""].filter(Boolean).join(" ")};
     }

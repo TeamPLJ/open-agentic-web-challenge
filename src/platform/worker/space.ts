@@ -1,4 +1,4 @@
-import { photoLifetime } from "../compare/contracts.ts";
+import { photoConsent, photoLifetime } from "../compare/contracts.ts";
 import { randomInt } from 'node:crypto'
 import { exact, positive, serviceAt, validId, type Site } from '../common.ts'
 import { comparisonAuthority } from '../compare/authority.ts'
@@ -253,12 +253,12 @@ export class PlatformSpace {
         // The previous deadline is a one-use condition within this serialized space.
         // No replay can extend an active grant, even after eviction or a lost reply.
         const now = Date.now()
-        if (!exact(data, ['consented', 'previousExpiry']) || data.consented !== true ||
-            data.previousExpiry !== binding.after ||
+        const first=binding.photoHash==='' && binding.after===grant.expires
+        if (!photoConsent(data,first ? 0 : binding.after) ||
             !grants.some(g => g.purpose === 'view' && g.hash === binding.viewHash && this.#authorized(v,g)))
           return res.deny()
         // This valid binding may be used again with fresh consent after expiry.
-        if (now < binding.after) return res.deny(409)
+        if (!first && now < binding.after) return res.deny(409)
         if (grants.filter(g => g.purpose === 'compare' && g.expires > now).length >= 128) return res.deny(429)
         const expiresAt = Math.floor(Math.min(grant.expires, endAt(this.#env), now + photoLifetime) / 1000) * 1000
         if (expiresAt <= now) return res.deny()
@@ -374,7 +374,8 @@ export class PlatformSpace {
         return res.writeHead(204).response()
       }
       if (path === '/compare-scope' || path === '/demo-view') {
-        if (actor.role !== 'VIEWER' || !exact(data, ['epoch', 'consented']) ||
+        const deferred = path === '/compare-scope' && exact(data, ['epoch','consented','defer']) && data.defer === true
+        if (actor.role !== 'VIEWER' || (!deferred && !exact(data, ['epoch', 'consented'])) ||
             data.epoch !== session.epoch || data.consented !== true) return res.deny()
         const purpose = path === '/demo-view' ? 'view' : 'compare'
         const loginUntil = Math.min(endAt(this.#env), v.login.expires)
@@ -383,9 +384,35 @@ export class PlatformSpace {
         if (expiresAt <= Date.now()) return res.deny()
         const grants = v.login.grants ??= []
         if (grants.filter(g => g.purpose === purpose && g.expires > Date.now()).length >= 128) return res.deny(429)
-        const token = issueScope(this.#env, access.id, expiresAt, purpose)
-        const hash = digest(token)
-        if (grants.some(g => g.hash === hash)) return res.deny(429)
+        const token = deferred ? undefined : issueScope(this.#env, access.id, expiresAt, purpose)
+        const hash = token ? digest(token) : ''
+        if (token && grants.some(g => g.hash === hash)) return res.deny(429)
+        const view = request.headers.get('x-photo-view')
+        // A pending pair carries no compare scope. It cannot fetch a ticket
+        // and its lifetime is capped by the original view, even after eviction.
+        if (deferred && !view) return res.deny()
+        if (purpose === 'compare' && view !== null) {
+          const viewHash = digest(view)
+          const parent = grants.find(g => g.purpose === 'view' && g.hash === viewHash)
+          if (!parent || !this.#authorized(v,parent) || grants.some(g => g.renewal?.viewHash === viewHash))
+            return res.deny()
+          if (deferred || parent.expires > expiresAt) {
+            const renewal = issueScope(this.#env, access.id, parent.expires, 'renew')
+            const proof = digest(renewal)
+            if (hash === proof || grants.some(g => g.hash === proof)) return res.deny(429)
+            // Preserve the v1 shape. No hash can equal the empty string.
+            // A previous Worker cannot renew a pending pair before its
+            // parent expires, when the pair itself is also invalid.
+            grants.push({ purpose:'renew', hash:proof, expires:parent.expires, generation:v.generation, epoch:session.epoch,
+              renewal:{viewHash,photoHash:hash,after:deferred ? parent.expires : expiresAt} })
+            res.setHeader('X-Photo-Renewal', renewal)
+            if (deferred) {
+              json(res, 200, {deferred:true,expiresAt:parent.expires})
+              return res.response()
+            }
+          }
+        }
+        if (!token) return res.deny()
         if (purpose === 'view' && request.headers.get('x-case-connect') === '1') {
           if (grants.filter(g => g.purpose === 'report' && g.expires > Date.now()).length >= 128) return res.deny(429)
           const link = issueScope(this.#env, access.id, expiresAt, 'report')
@@ -393,21 +420,6 @@ export class PlatformSpace {
           if (grants.some(g => g.hash === proof)) return res.deny(429)
           grants.push({ purpose: 'report', hash: proof, expires: expiresAt, generation: v.generation, epoch: session.epoch })
           res.setHeader('X-Case-Link', link)
-        }
-        const view = request.headers.get('x-photo-view')
-        if (purpose === 'compare' && view !== null) {
-          const viewHash = digest(view)
-          const parent = grants.find(g => g.purpose === 'view' && g.hash === viewHash)
-          if (!parent || !this.#authorized(v,parent) || grants.some(g => g.renewal?.viewHash === viewHash))
-            return res.deny()
-          if (parent.expires > expiresAt) {
-            const renewal = issueScope(this.#env, access.id, parent.expires, 'renew')
-            const proof = digest(renewal)
-            if (grants.some(g => g.hash === proof)) return res.deny(429)
-            grants.push({ purpose:'renew', hash:proof, expires:parent.expires, generation:v.generation, epoch:session.epoch,
-              renewal:{ viewHash, photoHash:hash, after:expiresAt } })
-            res.setHeader('X-Photo-Renewal', renewal)
-          }
         }
         grants.push({ purpose, hash, expires: expiresAt, generation: v.generation, epoch: session.epoch })
         json(res, 200, purpose === 'view' ? { view: token, expiresAt } : { scope: token, expiresAt })

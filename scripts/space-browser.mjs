@@ -170,9 +170,11 @@ export async function checkViews(a, b, sites) {
     await one.waitForFunction(({first,site}) => !!first.demoView(site) && !first.siteWindow(site), {first,site});
     assert.equal(await query(one,first),"EMPTY");
     const again = await openSite(one,first,site,"lookup",true);
-    assert.ok(await one.evaluate(({first,site}) => {
+    assert.ok(await one.evaluate(async ({first,site}) => {
       const approval = new AbortController();
       first.bindPhoto(site,"grant",approval.signal);
+      if (first.photoScope(site) || first.photoState(site)!=="deferred") return false;
+      if (!await first.startPhoto(site,approval.signal)) return false;
       const active = first.photoScope(site)?.grant === "grant";
       approval.abort();
       return active && !first.photoScope(site);

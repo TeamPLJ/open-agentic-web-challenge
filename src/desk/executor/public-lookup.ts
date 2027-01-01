@@ -4,6 +4,7 @@ import { validPage, pageLimit, pageRequest, pageTool, type PageRequest } from ".
 import { checkBeforeSend } from "../../runtime/read/read-check.ts";
 import { filterPage, filterLookupRequest } from "../profile-filter/filter-lookup-request.ts";
 import { receivePhoto, type ScopeReader } from "./receive-photo.ts";
+import { discardWork } from "../investigation/photographs.ts";
 import { scopePattern } from "../../platform/compare/contracts.ts";
 import type { Selection } from "../../platform/public-tool.ts";
 import { nextAction, type LookupFailure } from "../../runtime/engine/next-action.ts";
@@ -42,6 +43,8 @@ type Options = {
   review?: (outcome: ReadOutcome, signal: AbortSignal, history: ReadHistory, overlap?: number[][]) => Promise<ReviewDecision | void>;
   propose: Propose; config?: Limits; ledger?: ReadLedger; privateMarkers?: readonly string[];
   photoScope?: ScopeReader;
+  initialPhoto?: (site: Site) => AbortSignal | undefined;
+  startPhoto?: (site: Site, signal: AbortSignal) => Promise<boolean>;
   canRenewPhoto?: (site:Site)=>boolean;
   renewPhoto?: (site:Site,signal:AbortSignal)=>Promise<boolean>;
   demoView?: DemoViewReader;
@@ -93,7 +96,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
   let reviewUnavailable = false;
   let tabId: string | undefined;
   const markers = [...(options.privateMarkers ?? [])];
-  let offer: { item: Offer; channel: Channel; job?: Job } | undefined;
+  let offer: { item: Offer; channel: Channel; job?: Job; startingPhotos:boolean } | undefined;
   let paused: Pause | undefined;
   let changing = false;
   let hardLimit = false;
@@ -876,10 +879,12 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const active = access && scope && scope.site === channel.site && scope.grant === channel.grant &&
       scope.origin === access.context.origin && scope.session === access.context.session &&
       scope.space === access.context.space && scope.expiresAt > Date.now() && scopePattern.test(scope.scope);
-    const warning = !active ? "Photo permission is unavailable." : ledger.obstacle(channel.peer.delegate, calls, 0)
+    const start = !scope && options.startPhoto ? options.initialPhoto?.(channel.site) : undefined;
+    const available = active || (start && !start.aborted);
+    const warning = !available ? "Photo permission is unavailable." : ledger.obstacle(channel.peer.delegate, calls + (start ? 1 : 0), 0)
       ? "The remaining budget cannot cover the image check." : undefined;
-    const reason = !active ? "PHOTO_UNAVAILABLE" as const : warning ? "BUDGET" as const : undefined;
-    return { channel, check, next: check.next, warning, reason };
+    const reason = !available ? "PHOTO_UNAVAILABLE" as const : warning ? "BUDGET" as const : undefined;
+    return { channel, check, next: check.next, warning, reason, start };
   }
 
   // Renewal is an independently metered user action. The site must still
@@ -888,27 +893,36 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const channel=channels.get(site);
     if (!channel || closed || !photoAllowed(channel) || !options.renewPhoto ||
         !options.canRenewPhoto?.(site) || ledger.budget().projected.parallel || channel.listing) return false;
-    return "allowed" in ledger.judge(ledger.project(channel.peer.delegate,true));
+    return ledger.tab.quota.remaining>=4 && "allowed" in ledger.judge(ledger.project(channel.peer.delegate,true));
   }
   async function renewPhoto(site:Site, consent:AbortSignal) {
     const channel=channels.get(site);
     if (consent.aborted || !channel || !canRenewPhoto(site)) return false;
+    return issuePhoto(channel,consent,false);
+  }
+  async function issuePhoto(channel:Channel, consent:AbortSignal, first:boolean) {
+    const {site}=channel;
+    const send=first ? options.startPhoto : options.renewPhoto;
+    if (!send || consent.aborted) return false;
     const signal=AbortSignal.any([channel.signal,consent]);
     try {
       const renewed=await ledger.run(signal,()=>bounded(signal,ledger,async request=>{
-        if (closed || !photoAllowed(channel) || !options.canRenewPhoto?.(site)) return false;
+        if (closed || signal.aborted || !photoAllowed(channel) || ledger.tab.quota.remaining<4 ||
+            (first ? paused || options.initialPhoto?.(site)!==consent : !options.canRenewPhoto?.(site))) return false;
         let response:Promise<boolean>|undefined;
         if (!ledger.remote("photo permission",site,channel.peer.delegate,()=>{
-          response=options.renewPhoto!(site,request);
+          response=send(site,request);
         })) return false;
         return !!await response;
       },false));
       const scope=options.photoScope?.(site);
       const access=live(channel);
-      return !!(renewed && !signal.aborted && !closed && access && scope &&
+      const valid=!!(renewed && !signal.aborted && !closed && access && scope &&
         scope.site===site && scope.origin===access.context.origin && scope.space===access.context.space &&
         scope.session===access.context.session && scope.grant===channel.grant && scope.expiresAt>Date.now() &&
         scopePattern.test(scope.scope));
+      if (valid && !first) desk.discardPausedPhotos(site);
+      return valid;
     } catch { return false; }
   }
 
@@ -930,13 +944,30 @@ export function createPublicLookup(desk: Desk, options: Options) {
     }
   }
 
+  // The renewal itself costs a remote call. If its budget and the photo
+  // scope both expire, offer time/calls first. Only the separate renewal
+  // control can grant access. A fresh check needs another three calls.
+  function renewalExtension(checks: readonly Check[]) {
+    if (!options.canRenewPhoto || !options.renewPhoto) return;
+    for (const check of checks) {
+      const status = photoStatus(check);
+      if (status?.reason !== "PHOTO_UNAVAILABLE") continue;
+      const { channel } = status;
+      if (!channel.listing && options.canRenewPhoto(channel.site) &&
+          (ledger.tab.quota.remaining<4 || !("allowed" in ledger.judge(ledger.project(channel.peer.delegate,true)))) &&
+          !ledger.obstacle(channel.peer.delegate,4,0)) return { channel, next:"photo permission" };
+    }
+  }
+
   function continuation(): Offer | undefined {
     if (closed || hardLimit || paused || unresolved() || ledger.budget().projected.parallel > 0) return;
     const { pending, clues, details } = unfinished();
     const outstanding = desk.progress(ledger.budget()).skipped.filter(check =>
       check.reason === "PENDING" || check.reason === "BUDGET");
     const checks = outstanding.filter(check => !check.next);
-    const picture = pendingPhoto();
+    const pendingPicture=pendingPhoto();
+    const picture = pendingPicture ?? renewalExtension(outstanding);
+    const startingPhotos=!!picture && (!pendingPicture || !!pendingPicture.start);
     const pages = pendingPages();
     const page = !picture && !pending.length && !clues.length && pages[0];
     const detail = !picture && !pending.length && !clues.length && !page ? details[0] : undefined;
@@ -950,35 +981,36 @@ export function createPublicLookup(desk: Desk, options: Options) {
     if (!channel) return;
     const next = picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
     const projection = localChoice ? ledger.project(undefined, false, localPlanner) : ledger.project(channel.peer.delegate, true);
+    if (startingPhotos) projection.projected.remote+=3;
     const decision = ledger.judge(projection);
     if (concluding && "allowed" in decision) return;
     const limit = "allowed" in decision ? job?.limit ??
       (job?.choice || page || picture || (localChoice && !localPlanner) ? undefined : "agent") : decision.limit;
     if (!job && !picture && local && !localChoice && limit === "remote" && checks.some(check => check.reason === "PENDING") &&
         "allowed" in ledger.judge(ledger.project(undefined, false, localPlanner))) return;
-    const change = ledger.extension(limit);
+    const change = ledger.extension(limit,startingPhotos);
     if (!change || !(localChoice ? live(channel) : picture ? photoAllowed(channel) : permitted(channel))) return;
     // Each pending photo includes its own post refresh. Do not count that
     // refresh twice if the same post also needs account details.
     const refreshing = new Set(outstanding.filter(c => c.next).map(c => c.candidateRef));
     const remainingWork = pending.length + clues.length + pages.length + outstanding.length +
       details.filter(d => !refreshing.has(d.answer.candidateRef)).length;
-    if (offer?.channel === channel && offer.job === job && offer.item.next === next &&
+    if (offer?.channel === channel && offer.job === job && offer.startingPhotos===startingPhotos && offer.item.next === next &&
         offer.item.change.cap === change.cap && offer.item.change.limit === change.limit &&
         offer.item.change.used === change.used && offer.item.remainingWork === remainingWork) return offer.item;
     const item = Object.freeze({ change: Object.freeze(change), site: channel.site, next,
       completed: channel.peer.completed(), remainingWork });
-    offer = { item, channel, job };
+    offer = { item, channel, job, startingPhotos };
     return item;
   }
 
   async function resume(item: Offer) {
     if (!item || item !== continuation() || !offer) return stop;
-    const { job, channel } = offer;
+    const { job, channel, startingPhotos } = offer;
     offer = undefined;
     if (!(item.next === "on-device check" ? live(channel) :
         ["photo", "verify post", "photo permission"].includes(item.next) ? photoAllowed(channel) : permitted(channel)) ||
-        (job && !current(job)) || !ledger.extend(item.change)) return stop;
+        (job && !current(job)) || !ledger.extend(item.change,startingPhotos)) return stop;
     for (const queued of jobs.values()) {
       if (queued.status !== "PAUSED" || queued.limit !== item.change.limit) continue;
       queued.limit = undefined;
@@ -1235,13 +1267,24 @@ export function createPublicLookup(desk: Desk, options: Options) {
   }
 
   async function match(proposal: unknown) {
-    if (closed || paused || hardLimit || !isPlainRecord(proposal) || typeof proposal.candidateRef !== "string") return;
+    if (closed || paused || hardLimit || !exact(proposal,["candidateRef","kind"]) ||
+        (proposal.kind!=="COPY" && proposal.kind!=="FACE_PAST") || typeof proposal.candidateRef !== "string") return;
     const target = desk.candidate(proposal.candidateRef);
     const owner = target && channels.get(target.key[1] as Site);
     if (!target || !owner || !live(owner)) return;
     const ref = proposal.candidateRef;
     const currentTarget = () => !!live(owner) && desk.candidate(ref)?.version === target.version;
     try {
+      // Only start an unused site grant for a pending, registered comparison.
+      // No view-only read, render or renewal enters this path.
+      if (options.startPhoto && !options.photoScope?.(owner.site)) {
+        const check=desk.progress(ledger.budget()).skipped.find(row=>row.candidateRef===ref && row.kind===proposal.kind);
+        if (check?.next) {
+          const status=photoStatus(check);
+          if (!status?.start || status.warning || status.channel!==owner ||
+              !(await issuePhoto(owner,status.start,true)) || status.start.aborted || paused || !currentTarget()) return;
+        }
+      }
       return await ledger.run(owner.signal, async () => {
         if (closed || paused || hardLimit || !currentTarget()) return;
         ledger.internal("local");
@@ -1255,6 +1298,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
           let photoRejected = false;
           try {
             return await receivePhoto({ site, desk, access, scope: options.photoScope, peer: channel.peer, ledger,
+              renewable: options.renewPhoto && options.canRenewPhoto,
               markers, rejected: source => {
                 if (channel.signal.aborted || channels.get(site)!==channel) return;
                 photoRejected = true;
@@ -1263,6 +1307,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
               permitted: () => photoAllowed(channel), paused: () => !!paused }, task);
           } catch (error) {
             if (photoRejected && live(channel) && !options.photoScope?.(site)) {
+              discardWork(task.work);
               return "PAUSED";
             }
             if (!modelChange(channel, error) && live(channel) && error instanceof PeerError) {

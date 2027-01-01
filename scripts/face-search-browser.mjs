@@ -16,9 +16,11 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   if (sample && (!guided || !process.env.PLJ_SAMPLES_DIR || !["Riley","Casey","Jordan"].includes(sample)))
     throw Error("Select a verified kit for test:core with PLJ_SAMPLES_DIR");
   const kit = sample ? join(process.env.PLJ_SAMPLES_DIR,sample) : process.env.PLJ_LOCAL_RILEY;
-  const reviewKit = process.argv.includes("--review-kit");
+  const orderKit = process.argv.includes("--order-kit");
+  const reviewKit = orderKit || process.argv.includes("--review-kit");
   if (reviewKit && sample !== "Casey") throw Error("The draft rehearsal uses --sample=Casey");
-  const story = reviewKit ? "My face was added without permission. Review only marked paid partnerships. Let me approve drafts." :
+  const story = orderKit ? "Check for edited pictures of me on both sites. Ask before sending." :
+    reviewKit ? "My face was added without permission. Review only marked paid partnerships. Let me approve drafts." :
     "My face was pasted into a fake ad. I have no link.";
   const copy = scan ? process.argv.includes("--both") || !process.argv.includes("--faces") : combined && !process.argv.includes("--faces");
   const face = !scan || process.argv.includes("--faces") || process.argv.includes("--both");
@@ -27,7 +29,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const context = await browser.newContext({serviceWorkers:"block"});
   const origins = Object.values(sites).map(row => row.origin);
   const endpoint = "https://model.example/v1/chat/completions";
-  const parts = new Set(), roles = [];
+  const parts = new Set(), roles = [], activations = [];
   const limits = localLimits();
   const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
   const tickets = [], errors = [], sends = [], photos = [], messages = [];
@@ -47,6 +49,8 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           return route.abort();
         }
       }
+      if (url.pathname === "/compare/renew" && req.method() === "POST" && req.postDataJSON().start === true)
+        activations.push({site:url.origin, parts:parts.size, priorTickets:tickets.filter(t=>t.site===url.origin).length});
       if (url.pathname === "/compare/ticket" && req.method() === "POST") {
         const {service, postId, quality} = req.postDataJSON();
         tickets.push({site:url.origin,id:service + "/" + postId,quality});
@@ -63,7 +67,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         messages.push(req.postDataJSON().messages);
         const {role,data}=consultationTurn(messages.at(-1));
         roles.push(role==="stage" ? data.step : role);
-        const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data) :
+        const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data,orderKit) :
           role==="Intake" ? {delegate:"Planner"} :
           role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
         return route.fulfill({headers,json:{choices:[{message:{role:"assistant",content}}]}});
@@ -103,6 +107,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     }
     assert.equal(parts.size,0);
     assert.equal(photos.length,0);
+    assert.equal(activations.length,0);
     async function finish(kind) {
       for (;;) {
         await page.waitForFunction(kind => {
@@ -166,6 +171,11 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     }
     const expected = [...(face ? ["det","auraface","sface"] : []), ...(copy ? ["sscd"] : [])];
     assert.equal(parts.size,expected.reduce((total,key)=>total+Math.ceil(models[key].size/wireSize),0));
+    if (reviewKit && !copy) {
+      assert.equal(activations.length,2);
+      for (const site of [sites.SOCIAL.origin,sites.VIDEO.origin])
+        assert.deepEqual(activations.filter(a=>a.site===site),[{site,parts:parts.size,priorTickets:0}]);
+    }
     if (guided || scan) {
       assert.equal(sends.length,0);
       if (scan) assert.equal(messages.length,0);
@@ -187,8 +197,20 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           await results.getByRole("button",{name:"Review Weave only",exact:true}).click();
           await click("Allow drafts");
           if (await page.locator("#site-access .allow-model").count()) await click("Allow model for this investigation");
+          if (orderKit) {
+            await page.locator('main[data-task^="change-PHOTO/"]').waitFor({timeout:30000});
+            const original=await page.getAttribute("main","data-task");
+            assert.notEqual(original,"change-PHOTO/1083");
+            await page.fill("#chat-message",reorder);
+            await page.press("#chat-message","Enter");
+            const confirm=page.getByRole("button",{name:"Use my request for this review",exact:true});
+            await confirm.waitFor();
+            assert.equal(await page.getAttribute("main","data-task"),original);
+            assert.equal(await page.locator(".approve-report").count(),0);
+            await confirm.click();
+          }
           await page.locator('main[data-task="change-PHOTO/1083"]').waitFor({timeout:30000});
-          await confirmKitDraft(page,messages,story);
+          await confirmKitDraft(page,messages,story,orderKit);
           assert.equal(sends.length,0);
         }
       }
@@ -248,22 +270,43 @@ export async function checkFaceSearch(browser, sites, combined = false) {
 }
 
 // The provider fixture gets only the browser payload. No expected IDs.
-function kitDecision(messages,role,data) {
+const reorder="Start with marked partnerships and keep the other posts for later.";
+function kitDecision(messages,role,data,orderKit) {
   const raw=messages.at(-1).content;
   const input=raw.startsWith("{") && JSON.parse(raw);
-  if (input.reviewTargets) return {plan:input.reviewTargets.map(({choice})=>({choice,group:choice,action:"ASK"}))};
+  if (input.reviewTargets) return {plan:input.reviewTargets.map(({choice,advertised})=>
+    ({choice,group:choice,action:orderKit && advertised ? "GOAL" : "ASK"}))};
   if (input.questionOptions) return {choice:input.questionOptions[0].choice,question:"What, if anything, looks different in this photo?"};
   if (input.confirmedEvidence) return {category:"SYNTHETIC",formId:input.options.SYNTHETIC,request:"Please review the unauthorized alteration to my photo."};
+  if (orderKit && role==="Intake") return input.current===reorder ?
+    {delegate:"Planner",intent:"Change review order.",reviewMode:"ORDER"} : {delegate:"Planner"};
+  if (orderKit && role==="Planner") return input.current===reorder ?
+    {kind:"priority",edit:"refocus",reply:"Review marked partnerships first?",reviewRefs:"APPEND",reviewFirst:"PAID"} :
+    {...initialPlan(["SYNTHETIC"]),reviewRefs:[0]};
   if (role==="Intake") return {delegate:"Planner",intent:"Review paid partnerships only.",reviewMode:"LIMIT"};
   if (role==="Planner") return {...initialPlan(["SYNTHETIC"]),reviewRefs:[0],reviewOnly:["PAID"]};
   return modelStep(data);
 }
 
-async function confirmKitDraft(page,messages,story) {
+async function confirmKitDraft(page,messages,story,orderKit) {
   const statement="A different face was replaced with mine on the compact ad.";
   const question=await page.innerText("#local-question");
   assert.match(question,/paid partnership/i);
   assert.match(question,/What, if anything, looks different/);
+  // A confirmed statement resolves that version and can trigger a fresh
+  // ranking of the remaining items. Compare the sets before that happens.
+  const reviews=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v)).filter(t=>t.reviewTargets);
+  const review=reviews[0];
+  assert.deepEqual(review.goal,[story]);
+  if (orderKit) {
+    const updated=reviews.at(-1);
+    assert.deepEqual(updated.goal,[story,reorder]);
+    assert.equal(updated.reviewFirst,"PAID");
+    assert.equal(updated.reviewOnly,undefined);
+    assert.ok(review.reviewTargets.some(t=>!t.advertised));
+    assert.deepEqual(updated.reviewTargets,review.reviewTargets);
+    console.log("Reordered after confirmation, preserving",updated.reviewTargets.length,"review targets.");
+  } else assert.deepEqual(review.reviewTargets.map(t=>[t.service,t.advertised]),[["PHOTO",true]]);
   assert.equal(await page.locator(".approve-report").count(),0);
   await page.click("#show-answers");
   await page.selectOption("#device-field","current");
@@ -277,9 +320,6 @@ async function confirmKitDraft(page,messages,story) {
   assert.equal(await article.getAttribute("data-target"),"PHOTO/1083");
   assert.match(await article.textContent(),/unauthorized alteration to my photo/);
   const turns=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v));
-  const review=turns.find(t=>t.reviewTargets);
-  assert.deepEqual(review.goal,[story]);
-  assert.deepEqual(review.reviewTargets.map(t=>[t.service,t.advertised]),[["PHOTO",true]]);
   assert.deepEqual(turns.filter(t=>t.confirmedEvidence).map(t=>t.confirmedEvidence),[["ALTERATION"]]);
   assert.ok(!JSON.stringify(messages).includes(statement));
   assert.doesNotMatch(JSON.stringify(messages),/data:image|PHOTO\/1083|windowseat/);

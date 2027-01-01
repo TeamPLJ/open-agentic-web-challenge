@@ -3,7 +3,7 @@ import test from "node:test";
 import { publicAgent } from "./run-agent.ts";
 import { selectReview, reviewStatus } from "./review-request.ts";
 import { createChatSession } from "./session.ts";
-import type { RunAgent } from "./types.ts";
+import type { ReviewRequest, RunAgent } from "./types.ts";
 
 const agent = publicAgent({
   start: "Intake", plannerInstructions: "Planner", delegate: () => true,
@@ -15,10 +15,11 @@ const prompt = {question:"subject", reply:"Are you at least eighteen and acting 
 const stop = {state:"STOP", calls:0};
 const limit = {delegate:"Planner", intent:"Restrict review.", reviewMode:"LIMIT"};
 const order = {delegate:"Planner", intent:"Change review order.", reviewMode:"ORDER"};
+const reset = {delegate:"Planner", intent:"Remove the earlier filter.", reviewMode:"RESET"};
 async function ask(plan: object, context: Partial<Parameters<RunAgent>[1]> = {}, current = message,
   intake:object={delegate:"Planner"}) {
   const outputs = [intake,plan];
-  const selections: (readonly string[])[] = [];
+  const selections: ReviewRequest[] = [];
   const invalid: string[] = [];
   const result = await agent({agent:"Intake", message:current}, {
     signal:new AbortController().signal,
@@ -127,7 +128,13 @@ test("a conflicting review plan asks for clarification without changing an exist
   assert.deepEqual(session.reviewRequest?.()?.only,["PHOTO"]);
   assert.ok(await change("Only videos.",limit,{...fields,reviewOnly:["VIDEO"]}));
   assert.deepEqual(session.reviewRequest?.()?.only,["VIDEO"]);
-  assert.ok(await change("All posts, photos first.",order,{...fields,reviewOnly:[]}));
+  for (const intake of [order,noMode]) {
+    assert.equal(await change("Photos first.",intake,{...fields,reviewOnly:[]}),false);
+    assert.equal(await change("Photos first.",intake,{fields:[],reviewRefs:[]}),false);
+    assert.deepEqual(session.reviewRequest?.()?.only,["VIDEO"]);
+  }
+  assert.ok(await change("All posts, photos first.",reset,{...fields,reviewOnly:[],reviewFirst:"PHOTO"}));
+  assert.equal(session.reviewRequest?.()?.first,"PHOTO");
   assert.equal(session.reviewRequest?.()?.only,undefined);
   assert.equal(session.reviewRequest?.()?.[0],"All posts, photos first.");
   assert.ok(await change("Clear the review criteria.",noMode,{fields:[],reviewRefs:[]}));
@@ -193,6 +200,142 @@ test("initial review selection and confirmed per-post changes remain separate fr
   const revision = "Review only paid posts.";
   const priority = await ask({kind:"priority",reply,edit:"refocus",reviewRefs:[0]},context,revision);
   assert.deepEqual(priority,{result:{reply,edit:"refocus"},selections:[[revision]],invalid:[]});
+});
+
+test("only a complete ordered echo during a live post question can offer the missing original for confirmation",async()=>{
+  const prior=["Please check both sites.","Photos only. Keep my submissions on hold."];
+  const current="  표시 없는 것부터 보고 나머지는 나중에 봐줘.  ";
+  const activeReview=selectReview(prior[1],[prior[0]],[1,0],["PHOTO"])!;
+  const post={procedure:"change" as const,activeReview,options:["refocus"] as const,
+    postQuestion:"What, if anything, looks different in this version?"};
+  const echo={kind:"priority",reply:"All filters have been applied.",edit:"refocus",reviewRefs:[1,2]};
+  const staged=await ask(echo,post,current,order);
+  assert.equal((staged.result as {edit:string}).edit,"refocus");
+  assert.doesNotMatch(JSON.stringify(staged.result),/All filters have been applied|표시/);
+  assert.match(JSON.stringify(staged.result),/Keep the other eligible posts for later/);
+  assert.equal(staged.selections.length,1);
+  assert.deepEqual([...staged.selections[0]],[...prior,current]);
+  assert.deepEqual(staged.selections[0].only,["PHOTO"]);
+  assert.equal(staged.selections[0].first,undefined);
+  const rejected={result:stop,selections:[],invalid:["Planner"]};
+  assert.deepEqual(await ask({...echo,reviewOnly:["PAID"]},post,current,limit),rejected);
+  assert.deepEqual(await ask(echo,post,current),rejected);
+  assert.deepEqual(await ask(echo,{...post,postQuestion:undefined},current,order),rejected);
+  assert.deepEqual(await ask(echo,{...post,options:[]},current,order),rejected);
+  for (const extra of [{reviewOnly:[]},{reviewFirst:"UNMARKED"},{grant:true},{suggestions:null},
+    {edit:"draft:Weave"},{answer:"verbatim"},{reviewSites:["Frame"]},
+    ...[[],[1],[2],[2,1],[1,1],[1,2,3],null].map(reviewRefs=>({reviewRefs}))])
+    assert.deepEqual(await ask({...echo,...extra},post,current,order),rejected);
+});
+
+test("explicit additions preserve prior limits and change order only after visitor confirmation",async()=>{
+  const queue:object[]=[];
+  const session=createChatSession({
+    configureModel:()=>({route:"BYOK",ready:true}),
+    runAgent:(input,context)=>agent(input,{...context,callModel:async()=>({reply:JSON.stringify(queue.shift())})}),
+  });
+  await session.saveSettings({mode:"BYOK",model:"fixture",provider:"https://fixture.example/v1"});
+  const first="Only review videos.";
+  queue.push(limit,{reply,reviewRefs:[0],reviewOnly:["VIDEO"]});
+  assert.ok(await session.send(first,()=>{}));
+  const previous=session.reviewRequest?.();
+  const change=async(current:string,fields:object,intake:object)=>{
+    let confirm:(()=>boolean)|undefined;
+    queue.push(intake,{kind:"priority",edit:"refocus",reply:"I already changed everything.",...fields});
+    const ok=await session.send(current,undefined,{step:"change",options:["refocus"],confirmedMessage:current,
+      postQuestion:"Which details look different, if any?",current:()=>true,apply:(edit,commit)=>{
+        assert.equal(edit,"refocus");
+        confirm=commit;
+      }});
+    assert.ok(ok && confirm);
+    assert.doesNotMatch(session.view().replies.at(-1)!,/already changed/);
+    return confirm;
+  };
+  const update="  Review unmarked posts first. Keep the others.  ";
+  const confirm=await change(update,{reviewRefs:"APPEND",reviewFirst:"UNMARKED"},order);
+  assert.equal(session.reviewRequest?.(),previous);
+  assert.match(session.view().replies.at(-1)!,/without a paid partnership label first/);
+  assert.match(session.view().replies.at(-1)!,/Limit review and drafts to videos/);
+  assert.equal(confirm(),true);
+  assert.equal(confirm(),false);
+  const selected=session.reviewRequest?.()!;
+  assert.deepEqual([...selected],[first,update]);
+  assert.deepEqual(selected.only,["VIDEO"]);
+  assert.equal(selected.first,"UNMARKED");
+  assert.ok(Object.isFrozen(selected));
+  const changed="Review just the marked videos.";
+  const limitChange=await change(changed,{reviewRefs:"APPEND",reviewOnly:["PAID"]},limit);
+  assert.equal(session.reviewRequest?.(),selected);
+  assert.match(session.view().replies.at(-1)!,/Limit review and drafts to videos marked as paid partnerships/);
+  assert.doesNotMatch(session.view().replies.at(-1)!,/first|for later/);
+  assert.equal(limitChange(),true);
+  const narrowed=session.reviewRequest?.()!;
+  assert.deepEqual(narrowed.only,["PAID","VIDEO"]);
+  assert.equal(narrowed.first,undefined);
+  const stale=await change("Start with shorter clips.",{reviewRefs:[1,2,3]},order);
+  assert.equal(session.reviewRequest?.(),narrowed);
+  session.clear();
+  assert.equal(stale(),false);
+  assert.equal(session.reviewRequest?.(),undefined);
+  assert.equal(queue.length,0);
+});
+
+test("a preferred group can never lift a limit, reinterpret a statement or start a site action",async()=>{
+  const activeReview=selectReview("Photos only.",[],[0],["PHOTO"])!;
+  const current="Start with paid partnerships.";
+  const post={procedure:"change" as const,activeReview,options:["refocus"] as const,
+    postQuestion:"What do you notice about this version?"};
+  const update={kind:"priority",reply,edit:"refocus",reviewRefs:"APPEND",reviewFirst:"PAID"};
+  const rejected={result:stop,selections:[],invalid:["Planner"]};
+  for (const extra of [{reviewOnly:[]},{reviewOnly:["PAID"]},{kind:"statement"},{kind:"discussion"},
+    {reviewOnly:[],reviewRefs:[1,0],reviewFirst:"VIDEO"},{reviewRefs:[0]},
+    {edit:"draft:Weave"},{reviewSites:["Weave"]},{reviewRefs:[]},{reviewRefs:[1]},
+    ...["VIDEO","private",["PAID"],false,null].map(reviewFirst=>({reviewFirst}))])
+    assert.deepEqual(await ask({...update,...extra},post,current,order),rejected);
+  assert.deepEqual(await ask(update,post,current),rejected);
+  assert.deepEqual(await ask(update,post,current,limit),rejected);
+  const narrowed=await ask({kind:"priority",reply,edit:"refocus",reviewRefs:[1,0],reviewOnly:["PAID"]},
+    post,"Also limit it to marked posts.",limit);
+  assert.deepEqual(narrowed.selections[0].only,["PAID","PHOTO"]);
+  const ordered=selectReview("Unmarked posts first.",[],[0],undefined,"UNMARKED","ORDER")!;
+  assert.equal(selectReview("Just videos.",ordered,[1,0],["VIDEO"],undefined,"LIMIT")?.first,"UNMARKED");
+  assert.deepEqual(await ask({kind:"priority",reply,edit:"refocus",reviewRefs:"APPEND",reviewOnly:["VIDEO"]},
+    post,current,limit),rejected);
+  const same=await ask({...update,reviewFirst:"PHOTO"},post,"Start with photos.",order);
+  assert.match(JSON.stringify(same.result),/already limits review and drafts to photos/);
+  assert.doesNotMatch(JSON.stringify(same.result),/for later/);
+  assert.deepEqual(await ask({fields:[],reviewRefs:"APPEND",reviewFirst:"PAID"},
+    {activeReview,procedure:"matches"},current,order),rejected);
+  const initial=await ask({reply,reviewRefs:[0],reviewFirst:"PAID"},{},current,order);
+  assert.deepEqual(initial.result,{reply});
+  assert.equal(initial.selections[0].first,"PAID");
+  const result=await ask({fields:[],reviewRefs:[1,0],reviewFirst:"UNMARKED"},
+    {activeReview:initial.selections[0],procedure:"matches"},"Reverse that order.",order);
+  assert.equal(result.selections[0].first,"UNMARKED");
+  assert.equal(result.selections[0].only,undefined);
+});
+
+test("saving criteria from a site offer shows the actual restriction before the visitor decides",async()=>{
+  const first="Review the two sites.";
+  const current="Focus on marked photos for this review.";
+  const queue=[{delegate:"Planner"},{reply,reviewRefs:[0]},limit,
+    {reviewSites:["Weave"],reviewRefs:[1,0],reviewOnly:["PAID","PHOTO"]}];
+  const session=createChatSession({
+    configureModel:()=>({route:"BYOK",ready:true}),
+    runAgent:(input,context)=>agent(input,{...context,callModel:async()=>({reply:JSON.stringify(queue.shift())})}),
+  });
+  await session.saveSettings({mode:"BYOK",model:"fixture",provider:"https://fixture.example/v1"});
+  assert.ok(await session.send(first,()=>{}));
+  let save:()=>boolean=()=>assert.fail();
+  assert.ok(await session.send(current,undefined,{step:"matches",confirmedMessage:current,current:()=>true,
+    options:["draft:Weave"],apply:()=>assert.fail(),offerDraft:()=>assert.fail(),
+    offerReview:(_sites,commit,criteriaOnly)=>{assert.equal(criteriaOnly,true);save=commit;}}));
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  const displayed=session.view().replies.at(-1)!;
+  assert.match(displayed,/Limit review and drafts to photos marked as paid partnerships/);
+  assert.doesNotMatch(displayed,/first|for later|Focus on marked/);
+  assert.ok(save());
+  assert.deepEqual(session.reviewRequest?.()?.only,["PAID","PHOTO"]);
 });
 
 test("ongoing corrections require offered edits, never display a dropped suggestion as success", async () => {

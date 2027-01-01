@@ -3,6 +3,7 @@ import { procedureRule, questionPlan, type IntakeQuestion } from "../procedure.t
 import { isHarmType, isPlainRecord, type HarmType } from "../../eligibility/check-eligibility.ts";
 import { exact } from "../../../platform/common.ts";
 import { safeReply } from "../reply-safety.ts";
+import { reviewSummary } from "../review-request.ts";
 import { chatLink, reasonPlan, suggestedTypes, type ReasonPlan } from "../suggestions.ts";
 import { handleChat } from "../handle-chat.ts";
 import type { ChatStore, ChatTopic } from "../types.ts";
@@ -192,8 +193,11 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
         delete store.view.goal;
         return true;
       },canSaveCriteria);
-      store.view.replies.push(canSaveCriteria ?
-        "You can save just the new review criteria or choose a site to review. Saving criteria starts no draft." : shown.display);
+      // Make a format/label filter visible before either confirmation.
+      const criteria=selection && reviewSummary(selection,previous);
+      const offer=canSaveCriteria ?
+        "You can save just the new review criteria or choose a site to review. Saving criteria starts no draft." : shown.display;
+      store.view.replies.push(criteria ? criteria+" "+offer : offer);
       return true;
     }
     if ("draftOffer" in result) {

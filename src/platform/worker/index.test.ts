@@ -1093,6 +1093,41 @@ test('SQLite switches between the expanded feed and a compatible rollback reader
   }
 })
 
+test('deferred photo permission starts once after a long preparation and ends with its view',async t=>{
+  let now=Math.floor(Date.now()/1000)*1000
+  t.mock.method(Date,'now',()=>now)
+  const {login,post,objects}=platform()
+  const user=await login()
+  const body={epoch:1,consented:true}
+  const parent=await (await post('/private/demo-view',body,user)).json()
+  const bind=()=>post('/private/compare-scope',{...body,defer:true},{...user,'x-photo-view':parent.view})
+  assert.equal((await post('/private/compare-scope',{...body,defer:true},user)).status,403)
+  const pending=await bind()
+  assert.deepEqual(await pending.json(),{deferred:true,expiresAt:parent.expiresAt})
+  assert.equal((await bind()).status,403)
+  const headers={origin:desk,'x-photo-renewal':pending.headers.get('x-photo-renewal')!}
+  const issue=(data:object)=>post('/compare/renew',data,headers)
+  assert.equal((await issue({consented:true,previousExpiry:0})).status,403)
+  assert.equal((await issue({consented:true,previousExpiry:parent.expiresAt})).status,403)
+  assert.equal((await issue({consented:false,start:true})).status,403)
+  now+=1100000
+  objects.clear()
+  const start={consented:true,start:true}
+  const pair=await Promise.all([issue(start),issue(start)])
+  assert.deepEqual(pair.map(r=>r.status).sort(),[200,403])
+  const photo=await pair.find(r=>r.ok)!.json()
+  assert.equal(photo.expiresAt,now+900000)
+  assert.match(photo.scope,/^cmp_/)
+  assert.equal((await issue({consented:true,previousExpiry:photo.expiresAt})).status,409)
+  now=parent.expiresAt-10000
+  objects.clear()
+  assert.equal((await issue(start)).status,403)
+  const last=await (await issue({consented:true,previousExpiry:photo.expiresAt})).json()
+  assert.equal(last.expiresAt,parent.expiresAt)
+  assert.equal((await issue({close:true})).status,200)
+  assert.equal((await issue(start)).status,403)
+})
+
 test('photo renewal needs the paired live viewer, fresh consent and an expired original deadline', async t => {
   let now = Date.now()
   t.mock.method(Date,'now',()=>now)

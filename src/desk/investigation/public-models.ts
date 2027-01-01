@@ -1,5 +1,5 @@
 import type { Progress } from "./device.ts";
-import { models, partSize, wirePart, wireSize, type ModelName } from "./model-versions.ts";
+import { models, packetDigests, partSize, wirePart, wireSize, type ModelName } from "./model-versions.ts";
 
 type Permit = {
   purpose: "FACE_PAST" | "COPY" | "PROTECT" | "HASH"; ready: boolean; modelVersion: string; installed: string;
@@ -96,13 +96,21 @@ export async function savedModels() {
   }
   const files: FileSystemFileHandle[] = [];
   let bytes = 0;
-  for (const {id,parts} of Object.values(models)) {
+  for (const {id,parts,size} of Object.values(models)) {
     for (const i of parts.keys()) {
-      try {
-        const handle = await dir.getFileHandle(id + "-" + i);
-        bytes += (await handle.getFile()).size;
-        files.push(handle);
-      } catch (e) { if (!missing(e)) throw e; }
+      const key=id+"-"+i;
+      const count=Math.ceil(Math.min(partSize,size-i*partSize)/wireSize);
+      // Older releases saved whole parts. Include both formats, even if
+      // a damaged old file and a partial replacement coexist.
+      const keys=[key];
+      if (count>1) for (let p=0;p<count;p++) keys.push(key+"-"+p);
+      for (const name of keys) {
+        try {
+          const handle = await dir.getFileHandle(name);
+          bytes += (await handle.getFile()).size;
+          files.push(handle);
+        } catch (e) { if (!missing(e)) throw e; }
+      }
     }
   }
   return { count: files.length, bytes, async remove() {
@@ -177,7 +185,8 @@ export async function preparePublicModels(permit: Permit, load: Load) {
           const key = id + "-" + i;
           const start = i * partSize;
           const length = Math.min(size - start, partSize);
-          let remaining = Math.ceil(length / wireSize);
+          const packets = Math.ceil(length / wireSize);
+          let remaining = packets;
           // All packets join one read of the existing verified cache entry.
           // Only keep the boolean in the task queue, not a second model copy.
           let hit:Promise<boolean>|undefined;
@@ -194,31 +203,39 @@ export async function preparePublicModels(permit: Permit, load: Load) {
             validate();
             if (await (hit ??= reuse())) return;
             validate();
-            const url = new URL("/" + wirePart(name,i,packet), location.origin);
-            downloading=true;
-            pending++;
-            report();
-            validate();
-            const response = await fetch(url,{signal:batch,credentials:"omit",redirect:"error",
-              cache:"no-store",referrerPolicy:"no-referrer"});
-            if (response.url !== url.href || response.redirected || response.status !== 200) {
-              await response.body?.cancel();
-              throw Error("Missing model part");
-            }
             const offset=start+packet*wireSize;
             const target=all.subarray(offset,Math.min(offset+wireSize,start+length));
-            await unpackTransfer(response,target,batch,count=>{ received+=count; report(); });
+            const expected=packets===1 ? digest : packetDigests[name]?.[offset/wireSize];
+            if (!expected) throw Error("Missing packet digest");
+            const entry=packets===1 ? key : key+"-"+packet;
+            const saved=dir && packets>1 && await cached(dir,entry,target.length,expected);
             validate();
-            pending--;
+            if (saved) target.set(new Uint8Array(saved));
+            else {
+              const url = new URL("/" + wirePart(name,i,packet), location.origin);
+              downloading=true;
+              pending++;
+              report();
+              validate();
+              const response = await fetch(url,{signal:batch,credentials:"omit",redirect:"error",
+                cache:"no-store",referrerPolicy:"no-referrer"});
+              if (response.url !== url.href || response.redirected || response.status !== 200) {
+                await response.body?.cancel();
+                throw Error("Missing model part");
+              }
+              await unpackTransfer(response,target,batch,count=>{ received+=count; report(); });
+              pending--;
+              validate();
+              const bytes=target.slice().buffer;
+              if (await hash(bytes)!==expected) throw Error("Damaged model part");
+              validate();
+              if (dir) await remember(dir,entry,bytes);
+            }
+            validate();
+            verified+=target.length;
             report();
-            if (--remaining) return;
-            const part=all.slice(start,start+length).buffer;
-            if (await hash(part)!==digest) throw Error("Damaged model part");
-            validate();
-            if (dir) await remember(dir,key,part);
-            validate();
-            verified+=length;
-            report();
+            if (!--remaining && packets>1 && await hash(all.slice(start,start+length).buffer)!==digest)
+              throw Error("Damaged model part");
           });
         }
       }
@@ -231,8 +248,8 @@ export async function preparePublicModels(permit: Permit, load: Load) {
         }
       }
       // Drain all readers before releasing the model buffer, even on failure.
-      // At most 30 MiB of decoded packets in flight. Keep adjacent packets
-      // together so a completed 20 MiB cache part can survive a cancellation.
+      // At most 30 MiB of decoded packets in flight. Each verified packet
+      // survives interruption independently of slower neighbours.
       await Promise.all(Array.from({length:Math.min(6,tasks.length)},worker));
       validate();
       for (const [name,all] of buffers) {

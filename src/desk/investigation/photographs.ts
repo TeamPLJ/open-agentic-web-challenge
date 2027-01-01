@@ -23,6 +23,7 @@ export type Verified = { finding: Finding; same: boolean };
 export type Ticket = { ticket: string; expiresAt: number };
 export type Work = {
   quality: Quality; pendingReview?: boolean; permission?: Ticket; completed?: Verified; expired?: boolean;
+  photoUntil?: number;
 };
 export type PhotoInput = {
   row: Row; receipt: Receipt; signal: AbortSignal; engine: PhotoModule; current: () => boolean; work: Work;
@@ -30,11 +31,15 @@ export type PhotoInput = {
 export type ReceivePhoto = (input: PhotoInput) => Promise<Verified | "PAUSED">;
 
 export function discardWork(work: Work) {
+  work.photoUntil = undefined;
+  work.quality = "SMALL";
+  work.expired = undefined;
   work.permission = undefined;
   work.completed = undefined;
   work.pendingReview = undefined;
 }
 export function nextPhoto(work: Work) {
+  if (work.photoUntil !== undefined && work.photoUntil <= Date.now()) discardWork(work);
   if (work.completed) return "verify post";
   return work.permission && work.permission.expiresAt > Date.now() ? "photo" : "photo permission";
 }

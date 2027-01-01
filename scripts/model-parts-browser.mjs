@@ -134,6 +134,58 @@ try {
     }
     if (scenario === "warm") assert.equal(result.faceBytes+result.copyBytes,0);
   }
+  // Break the transfer after three non-adjacent packets were durably
+  // verified. No complete part, let alone a model, was available to load.
+  scenario="interrupt";
+  const resume=await page.evaluate(async()=>{
+    const { preparePublicModels, savedModels }=await import("/desk/investigation/public-models.js");
+    const { models, wireSize }=await import("/desk/investigation/model-versions.js");
+    const dir=await (await navigator.storage.getDirectory()).getDirectoryHandle("public-models");
+    const write=async (name,bytes)=>{
+      const writer=await (await dir.getFileHandle(name,{create:true})).createWritable();
+      await writer.write(bytes);
+      await writer.close();
+    };
+    // Seed one legacy entry with its original bytes from the prior load.
+    const id=models.sscd.id, legacy=id+"-1";
+    const old=[];
+    for(let p=0;p<4;p++) old.push(await (await dir.getFileHandle(legacy+"-"+p)).getFile());
+    const original=await new Blob(old).arrayBuffer();
+    await (await savedModels()).remove();
+    const send=window.fetch.bind(window), stop=new AbortController();
+    const permit={purpose:"COPY",needSSCD:true,current:()=>true,ready:true,installed:"test",modelVersion:"test"};
+    const loaded=[], load=async name=>loaded.push(name);
+    let interrupted=false;
+    window.fetch=async (url,opts)=>{
+      if (/\/0\/[013]\.bin$/.test(url.pathname)) return send(url,opts);
+      return new Promise((_,reject)=>opts.signal.addEventListener("abort",()=>reject(opts.signal.reason),{once:true}));
+    };
+    const timer=setTimeout(()=>stop.abort(),15000);
+    try {
+      await preparePublicModels({...permit,signal:stop.signal,progress:(_,done)=>{
+        if (done===3*wireSize) stop.abort();
+      }},load);
+    } catch { interrupted=stop.signal.aborted && !loaded.length; }
+    finally { clearTimeout(timer); }
+    const {count,bytes}=await savedModels();
+    await write(legacy,original);
+    await write(id+"-0-1",new Uint8Array(wireSize));
+    const requests=[];
+    window.fetch=async (url,opts)=>{ requests.push(url.pathname.split("/").slice(-2).join("/")); return send(url,opts); };
+    await preparePublicModels({...permit,signal:new AbortController().signal},load);
+    const combined=await savedModels();
+    await combined.remove();
+    return {interrupted,count,bytes,requests,loaded,combined:combined.bytes,after:(await savedModels()).count};
+  });
+  assert.ok(resume.interrupted);
+  assert.equal(resume.count,3);
+  assert.equal(resume.bytes,3*wireSize);
+  assert.equal(resume.requests.length,Math.ceil(models.sscd.size/wireSize)-6);
+  assert.deepEqual(resume.requests.filter(path=>/^[01]\//.test(path)).sort(),["0/1.bin","0/2.bin"]);
+  assert.deepEqual(resume.loaded,["sscd"]);
+  assert.equal(resume.combined,models.sscd.size);
+  assert.equal(resume.after,0);
+  console.log("verified interrupted cache, damaged packet, legacy part, removal",resume);
   assert.deepEqual(external, []);
 } finally {
   await browser?.close();

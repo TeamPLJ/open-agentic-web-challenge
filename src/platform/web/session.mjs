@@ -66,6 +66,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     alias = state.alias
     timer = setTimeout(end, 60000)
     // Older Desks ignore this advertisement and keep their original message shape.
+    opener.postMessage({ type: 'demo-deferred-photo', site, nonce, epoch }, deskOrigin)
     opener.postMessage({ type: 'demo-renewable', site, nonce, epoch }, deskOrigin)
     opener.postMessage({ type: 'demo-ready', site, nonce, epoch }, deskOrigin)
   }
@@ -88,7 +89,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
     const group = stream()
     sessionGroup = group
     const session = group + '.' + epoch
-    let space, reportLink, renewal, photoView
+    let space, reportLink, renewal, photoView, deferred = false
     const valid = () => matches(current()) && account && group && group === stream()
     async function read(path) {
       if (!valid()) throw Error()
@@ -98,7 +99,7 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
         ...(path !== '/work/status-context' && { method: 'POST', headers: { 'Content-Type': 'application/json',
             ...(path === '/compare-scope' && photoView && { 'X-Photo-View': photoView }),
             ...(path === '/demo-view' && { 'X-Case-Connect': '1' }) },
-          body: JSON.stringify({ epoch, consented: true }) }),
+          body: JSON.stringify({ epoch, consented: true, ...(path === '/compare-scope' && deferred && {defer:true}) }) }),
       })
       const value = await response.json()
       const label = response.headers.get('X-Local-Space')
@@ -132,8 +133,9 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
             control.signal.addEventListener('abort', () => reject(Error()), { once: true })
             port.onmessage = ({data, ports}) => {
               port.onmessage = end
+              deferred = data?.renew === true && data.defer === true
               if (ports.length || data?.type !== 'demo-photo' || data.id !== x.id ||
-                  Object.keys(data).length !== (data.renew === true ? 3 : 2))
+                  Object.keys(data).length !== (deferred ? 4 : data.renew === true ? 3 : 2))
                 return end()
               if (data.renew === true) photoView = view.view
               resolve()
@@ -142,7 +144,10 @@ export function watchDesk(deskOrigin, site, current, stream, accounts, onChange 
           })
           if (view.expiresAt <= Date.now()) throw Error()
           photo = await read('/compare-scope')
-          if (!token(photo, /^cmp_[A-Za-z0-9_-]{43}$/, 'scope')) throw Error()
+          if (deferred) {
+            if (!renewal || Object.keys(photo).length !== 2 || photo.deferred !== true ||
+                photo.expiresAt !== view.expiresAt) throw Error()
+          } else if (!token(photo, /^cmp_[A-Za-z0-9_-]{43}$/, 'scope')) throw Error()
         }
       } else {
         const info = await read('/work/status-context')

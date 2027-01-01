@@ -768,7 +768,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       const pending=new Set(candidates.filter(item=>!review.deferred(item.ref,item.version)).map(item=>item.ref));
       decisionFor=reviewDecision(rows,pending,task.proposal.facts,()=>{
         const request=runtime?.reviewRequest?.();
-        return [request,request?.only];
+        return [request,request?.only,request?.first];
       });
       if (onReview && !running && !checking.size) queueMicrotask(onReview);
     }
@@ -833,7 +833,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         ASK: task.selected?.ref===ref ? "Your model recommends asking about this post now." : "Your model recommends a separate question for this post.",
         GOAL: "Your model held this post because it may be outside your review criteria.",
         CONTEXT: "Your model left this open because there is too little public context.",
-        FACT: "Your model left this open pending a personal confirmation.",
+        FACT: "This post remains open for review. A personal detail may need confirmation.",
       })[proposed]));
       if (task.open && candidates.some(c=>c.ref===ref && !review.deferred(c.ref,c.version)))
         box.append(button("Answer privately for this post",()=>task.open?.(ref)));
