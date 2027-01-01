@@ -9,25 +9,38 @@ import type { HarmType } from "../eligibility/check-eligibility.ts";
 const evidenceKinds = ["ALTERATION", "OTHER_OPERATOR", "PRIVATE_MATERIAL", "SHARING_DENIED"] as const;
 export type EvidenceKind = typeof evidenceKinds[number];
 export type DraftInput = {
-  service: Service; options: Partial<Record<HarmType, Form>>; preferred?: HarmType;
+  service: Service; options: Partial<Record<HarmType, Form>>;
+  // Only the visitor's own selection constrains the result.
+  preferred?: HarmType; suggested?: HarmType;
   confirmedEvidence: readonly EvidenceKind[];
 };
 export type Composition = { category: HarmType; formId: Form; request: string };
 export type DraftFailure = "hold" | "response" | "unavailable";
+// This is visitor-facing review text. The status of delivery and any
+// response from a site must come from the local receipt path alone.
+function reviewText(value:unknown):value is string {
+  if (!safeReply(value) || value.length>400 || /\S+@\S+|[\u0000-\u001F]/u.test(value)) return false;
+  // "I never approved that edit" can describe an unauthorized change.
+  // Look for claims about delivery, moderation or the site's decision.
+  return !/\b(?:receipt|request\s+id|(?:site|platform|weave|frame|report|request)\b[^.?!]{0,56}\b(?:submitted|approved|accepted|rejected|filed|delivered|removed|deleted|taken\s+down)|(?:approved|accepted|rejected|submitted|filed|delivered)\s+(?:(?:my|the|your|this)\s+)?(?:report|request)|(?:was|been|already)\s+(?:taken\s+down|removed|deleted))\b/iu.test(value);
+}
 export type Drafter = (input: DraftInput, signal: AbortSignal, current?:()=>boolean, failed?:(reason:DraftFailure)=>void) => Promise<Composition | undefined>;
 
 // Rebuild the list from known codes. Never serialize the original statement or answer values.
 // The four-field site report gets its identifiers only after local checks.
 export function drafter(network:DeskNetwork, session:Pick<ChatSession,"askForLookup">, ready:()=>boolean):Drafter {
-  return async ({service,options,preferred,confirmedEvidence},signal,current,failed) => {
+  return async ({service,options,preferred,suggested,confirmedEvidence},signal,current,failed) => {
     const instructions=network.roleInstructions?.("Drafter");
     if (!instructions || signal.aborted || !ready() || !network.delegate("Planner","Drafter")) return;
     if (!Array.isArray(confirmedEvidence)) return;
     const kinds=evidenceKinds.filter(kind=>confirmedEvidence.includes(kind));
     if (kinds.length!==confirmedEvidence.length) return;
+    if (preferred!==undefined && (!category(preferred) || !options[preferred])) return;
+    const hint=!preferred && category(suggested) && options[suggested] && Object.keys(options).length>1
+      ? suggested : undefined;
     const result=await session.askForLookup([
       {role:"system",content:instructions},
-      {role:"user",content:JSON.stringify({service,options,preferred,confirmedEvidence:kinds})}
+      {role:"user",content:JSON.stringify({service,options,preferred,suggested:hint,confirmedEvidence:kinds})}
     ],signal);
     if (signal.aborted || !ready() || (current && !current())) return;
     if (!("reply" in result)) { failed?.("unavailable"); return; }
@@ -42,7 +55,7 @@ export function drafter(network:DeskNetwork, session:Pick<ChatSession,"askForLoo
       if (draft.service===service) delete draft.service;
     }
     if (!exact(draft,["category","formId","request"]) || !category(draft.category) ||
-        (preferred && preferred!==draft.category) || !safeReply(draft.request)) { failed?.("response"); return; }
+        (preferred && preferred!==draft.category) || !reviewText(draft.request)) { failed?.("response"); return; }
     const formId=options[draft.category];
     if (formId && formId===draft.formId) return {category:draft.category,formId,request:draft.request};
     failed?.("response");

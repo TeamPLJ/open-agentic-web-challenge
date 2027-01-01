@@ -1,5 +1,5 @@
 import { pageTool, pageSchema, pageRejected } from '../public-page.ts'
-import { publicPage } from './public-pages.ts'
+import { publicPage, type PageBook } from './public-pages.ts'
 import { exact, record, type Row, type Site } from '../common.ts'
 import { body, fail, json, type Req, type Res } from './json.ts'
 import type { Context } from './site.ts'
@@ -15,7 +15,8 @@ export type McpOptions = {
   prepare: (name: unknown, args: unknown) => ((rows: Row[]) => Outcome) | undefined
 }
 
-export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Context, options: McpOptions, tools: unknown[]) {
+export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Context,
+  options: McpOptions, tools: unknown[], pages?: PageBook) {
   const source = req.headers.origin
   if (source !== undefined && source !== origin && (!desk || source !== desk)) return fail(res, 403)
   res.setHeader('Vary', current ? 'Origin, X-Demo-View' : 'Origin')
@@ -26,6 +27,12 @@ export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Con
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, MCP-Protocol-Version, Accept' + (origin.startsWith('https:') ? ', X-Demo-View' : ''))
   }
   if (req.method === 'OPTIONS') {
+    // The HTTPS site adapter checks the Desk origin, method and requested
+    // headers before forwarding this preflight. Legacy HTTP is unchanged.
+    if (desk && source === desk && origin.startsWith('https:')) {
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type, MCP-Protocol-Version, Accept, X-Demo-View, Cache-Control')
+      res.setHeader('Access-Control-Max-Age', '60')
+    }
     res.writeHead(204).end()
     return
   }
@@ -78,7 +85,7 @@ export async function mcp(req: Req, res: Res, { origin, desk, db, current }: Con
     if (tool) value = tool(db.rows(params.name === 'get_post_public' &&
       record(params._meta) && params._meta['teamplj/publicContext'] === true))
     else {
-      const page = publicPage(db, source ?? '', params.arguments)
+      const page = publicPage(db, source ?? '', params.arguments, pages)
       if (!page) return error(id, pageRejected.code, pageRejected.message)
       value = page
     }

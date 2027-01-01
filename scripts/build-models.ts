@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { models, partSize } from "../src/desk/investigation/model-versions.ts";
+import { constants, gzipSync, gunzipSync } from "node:zlib";
+import { models, partSize, wireSize, wireVersion } from "../src/desk/investigation/model-versions.ts";
 
 type Versions = Record<string, {size: number; id: string; parts: readonly string[]}>;
+type Packet = {bytes: number; sha256: string};
+type Packed = Record<string, Versions[string] & {wire: Packet[][]}>;
 const project = realpathSync(fileURLToPath(new URL("../", import.meta.url)));
 const hash = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex");
 const isHash = (id: string) => /^[0-9a-f]{64}$/.test(id);
@@ -29,6 +32,51 @@ function exactFiles(path: string, expected: string[]) {
   const actual = readdirSync(path);
   if (actual.some(file => !expected.includes(file))) throw Error("UNEXPECTED_MODEL_FILE");
   if (actual.length !== expected.length) throw Error("MISSING_MODEL_FILE");
+}
+
+// v2 is an opaque .bin, not HTTP Content-Encoding. Group byte positions
+// within each independent packet, including any final partial word.
+export function shufflePacket(bytes: Uint8Array) {
+  if (!bytes.length || bytes.length > wireSize) throw Error("INVALID_PACKET_SIZE");
+  const shuffled = Buffer.alloc(bytes.length);
+  let next = 0;
+  for (let j = 0; j < 4; j++)
+    for (let t = j; t < bytes.length; t += 4) shuffled[next++] = bytes[t];
+  return shuffled;
+}
+// Shuffled weights benefit from the byte distribution within each lane.
+export const packetOptions = { level: 1, strategy: constants.Z_HUFFMAN_ONLY, maxOutputLength: wireSize } as const;
+
+// Reopen each emitted packet. The transport digest is bound at assembly,
+// then the reconstructed bytes must also match both original manifest levels.
+export function verifyWireParts(versions: Packed, read: (path: string, packet: Packet) => Buffer) {
+  validate(versions);
+  for (const { id, parts, size, wire } of Object.values(versions)) {
+    if (wire?.length !== parts.length) throw Error("INCOMPLETE_MODEL_INVENTORY");
+    const combined = createHash("sha256");
+    for (const [i, digest] of parts.entries()) {
+      const part = createHash("sha256");
+      const length = Math.min(partSize, size - i * partSize);
+      if (wire[i]?.length !== Math.ceil(length / wireSize)) throw Error("INCOMPLETE_MODEL_INVENTORY");
+      for (const [index, packet] of wire[i].entries()) {
+        const expected = Math.min(wireSize, length - index * wireSize);
+        if (!Number.isSafeInteger(packet?.bytes) || packet.bytes <= 0 || packet.bytes > wireSize ||
+            !isHash(packet.sha256)) throw Error("INVALID_PACKET");
+        const packed = read(id + "/" + wireVersion + "/" + i + "/" + index + ".bin", packet);
+        if (packed.length !== packet.bytes || hash(packed) !== packet.sha256) throw Error("MODEL_PACKET_MISMATCH");
+        const shuffled = gunzipSync(packed, {maxOutputLength:expected});
+        if (shuffled.length !== expected) throw Error("MODEL_PACKET_SIZE");
+        const bytes = Buffer.alloc(expected);
+        let next = 0;
+        for (let j = 0; j < 4; j++)
+          for (let t = j; t < expected; t += 4) bytes[t] = shuffled[next++];
+        part.update(bytes);
+        combined.update(bytes);
+      }
+      if (part.digest("hex") !== digest) throw Error("MODEL_PART_MISMATCH");
+    }
+    if (combined.digest("hex") !== id) throw Error("MODEL_MISMATCH");
+  }
 }
 
 // Both the rehearsal and release use the same splitter and assembler. The
@@ -56,11 +104,13 @@ export function splitModels(versions: Versions, inputs: string[], root: string) 
 export function assembleParts(versions: Versions, source: string, target?: string) {
   validate(versions);
   exactFiles(source, Object.values(versions).map(model => model.id));
+  const packed: Packed = {};
   if (target) mkdirSync(target);
   for (const [name, model] of Object.entries(versions)) {
     const dir = join(source, model.id);
     exactFiles(dir, model.parts.map((_, i) => i + ".bin"));
-    if (target) mkdirSync(join(target, model.id));
+    const wire: Packet[][] = [];
+    if (target) mkdirSync(join(target, model.id, wireVersion), {recursive:true});
     const combined = createHash("sha256");
     let total = 0;
     for (const [i, digest] of model.parts.entries()) {
@@ -73,16 +123,30 @@ export function assembleParts(versions: Versions, source: string, target?: strin
       if (bytes.length !== expected || hash(bytes) !== digest) throw Error("MODEL_PART_MISMATCH " + name);
       combined.update(bytes);
       total += bytes.length;
-      if (target) writeFileSync(join(target, model.id, file), bytes, {flag:"wx"});
+      if (target) {
+        // Tabs opened before v2 can still request a missing original part.
+        writeFileSync(join(target,model.id,file), bytes, {flag:"wx"});
+        const folder = join(target,model.id,wireVersion,String(i));
+        mkdirSync(folder);
+        const packets: Packet[] = [];
+        for (let offset = 0; offset < bytes.length; offset += wireSize) {
+          const blob = gzipSync(shufflePacket(bytes.subarray(offset, offset + wireSize)), packetOptions);
+          writeFileSync(join(folder, packets.length + ".bin"), blob, {flag:"wx"});
+          packets.push({bytes:blob.length, sha256:hash(blob)});
+        }
+        wire.push(packets);
+      }
     }
     if (total !== model.size || combined.digest("hex") !== model.id) throw Error("MODEL_MISMATCH " + name);
+    if (target) packed[name] = { ...model, wire };
   }
+  return packed;
 }
 
 const desk = join(project, "dist/desk");
 const source = join(desk, "models");
 export function assembleReleaseModels(folder: string) {
-  assembleParts(models, source, join(folder, "models"));
+  return assembleParts(models, source, join(folder, "models"));
 }
 
 function build(inputs: string[]) {

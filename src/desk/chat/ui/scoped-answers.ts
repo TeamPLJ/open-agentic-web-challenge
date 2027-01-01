@@ -85,12 +85,16 @@ export function reviewQueue() {
   let preferred = "";
   let preferenceGrant:AbortSignal|undefined;
   let generation = 0;
-  function reset() {
+  function refocus() {
     generation++;
-    held.clear();
     ranked.clear();
     proposals.clear();
+    preferenceGrant=undefined;
     preferred = "";
+  }
+  function reset() {
+    held.clear();
+    refocus();
   }
   function next(items: ReviewItem[], redraw: () => void, guided=false) {
     const turn = ++generation;
@@ -121,7 +125,7 @@ export function reviewQueue() {
       generation++;
       preferenceGrant=undefined;
       preferred = Array.from(held).reverse().find(key => rows.some(row => row.key === key)) ?? "";
-      held.clear();
+      for (const row of rows) held.delete(row.key);
       redraw();
     } : undefined;
     if (!pending.length) return { reopen };
@@ -157,8 +161,11 @@ export function reviewQueue() {
         proposals.clear();
         if (plan) for (const part of plan) {
           const option=options[part.choice-1];
-          for (const row of pending) if (guided ? row===option : row.group===option.group)
+          for (const row of pending) if (guided ? row===option : row.group===option.group) {
+            // A replacement plan supersedes earlier advice even when it offers no new order.
+            if (row.item.target) ranked.delete(JSON.stringify([row.item.target,row.item.version]));
             proposals.set(row.key,{action:part.action,cluster:part.group,group:row.group,grant,question:row===options[index] ? question : undefined});
+          }
         }
         if (index<0) {
           // A hold recommends no action. Keep the optional private form
@@ -188,10 +195,14 @@ export function reviewQueue() {
       };
       return {proposal,reopen,open};
     }
-    const cluster=proposals.get(selected.key)?.cluster;
-    const similar = pending.filter(row => guided
-      ? cluster!==undefined && proposals.get(row.key)?.cluster===cluster
-      : row.group === selected.group && row.item.matchedCopy === selected.item.matchedCopy).length;
+    const questionGroup = (row:typeof pending[number]) => {
+      const advice=proposals.get(row.key);
+      if (advice && advice.action!=="ASK" && advice.action!=="FACT") return;
+      return guided ? advice?.cluster : row.group;
+    };
+    const group=questionGroup(selected);
+    const similar = group===undefined ? 0 : pending.filter(row =>
+      questionGroup(row)===group && (guided || row.item.matchedCopy===selected.item.matchedCopy)).length;
     const text = [
       similar > 1 ? (guided ? "Model review group · " : "Similar public features · ") + similar + " posts. Each needs its own confirmation." : "",
       selected.fact.advertised ? "The site marks this as a paid partnership." : "",
@@ -201,5 +212,5 @@ export function reviewQueue() {
     ].filter(Boolean).join(" ");
     return { selected: selected.item, text, hold, reopen, proposal };
   }
-  return { next, reset, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
+  return { next, reset, refocus, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
 }

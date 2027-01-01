@@ -30,6 +30,9 @@ test("only the public guide can accept a single empty-argument call, never a cas
       ? { reply:"", guideCall:"call_1" } : {state:"STOP",calls:0});
     assert.deepEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED), {state:"STOP",calls:0});
     assert.equal(JSON.parse(String(requests[1].init.body)).tools, undefined);
+    assert.deepEqual(await callByokModel(ROUTE, MESSAGES, readKey, fetch, TYPED, undefined, undefined, "Planner.initial"),
+      {state:"STOP",calls:0});
+    assert.equal(JSON.parse(String(requests[2].init.body)).tools, undefined);
   }
 });
 

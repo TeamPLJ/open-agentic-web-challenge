@@ -1,4 +1,5 @@
 import { record, type Obj } from "../../platform/common.ts";
+import { scopes, searchFrom } from "./turn.ts";
 
 // These are spelling changes to a closed, already offered vocabulary.
 // Never apply them to targets, user text, versions, credentials or tool arguments.
@@ -20,7 +21,11 @@ export function optionalFields(input: Obj, nullable: string[], empty: string[] =
 
 export function intakeEnvelope(input: unknown) {
   if (!record(input) || input.delegate !== "Planner") return input;
-  const result = optionalFields(input, ["intent", "context"]);
+  const result = optionalFields(input, ["intent", "context", "reviewMode"]);
+  // An optional hint can be absent. A free-form label is neither a mode
+  // nor an instruction. Never forward it, or relax the delegation schema.
+  if (typeof result.reviewMode==="string" && result.reviewMode!=="ORDER" && result.reviewMode!=="LIMIT")
+    delete result.reviewMode;
   if (result.reply === "") delete result.reply;
   return result;
 }
@@ -42,6 +47,26 @@ export function visitorEnvelope(input: unknown, step: string | undefined, answer
       result.prompt=prompt;
     }
     if (Array.isArray(result.search) && result.search.length === 1) result.search = result.search[0];
+    // Both initial formats keep unanswered choices open. Site mentions
+    // cannot select a site or expand the search beyond the named sites.
+    if (result.search !== undefined && (!("kind" in result) || result.kind==="consultation")) {
+      const {search:codes,questions,sites}=result;
+      const pair=scopes.find(s=>s.code===codes || (Array.isArray(questions) && Array.isArray(codes) && codes.length===2 &&
+        codes.includes("sites:"+s.site) && codes.includes("method:"+s.method)));
+      const openSite=(site:string)=> (Array.isArray(questions) && questions.includes("sites")) ||
+        (Array.isArray(sites) && sites.length>0 &&
+          (site==="both" ? !sites.includes("Weave") || !sites.includes("Frame") : !sites.includes(site)));
+      const askMethod=Array.isArray(questions) && questions.includes("method");
+      if (pair) {
+        const askSite=openSite(pair.site);
+        if (askSite && askMethod) delete result.search;
+        else result.search=askSite ? "method:"+pair.method : askMethod ? "sites:"+pair.site : pair.code;
+      } else {
+        const code=searchFrom(codes);
+        if ((code?.startsWith("sites:") && openSite(code.slice(6))) ||
+            (code?.startsWith("method:") && askMethod)) delete result.search;
+      }
+    }
     return result;
   }
   if ("answer" in result) {

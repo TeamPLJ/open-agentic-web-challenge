@@ -1,6 +1,6 @@
 import { faceNotice } from "./permission-guide.ts";
 import type { Desk } from "../../executor/bound-read.ts";
-import { Device, type Kind, type Progress } from "../../investigation/device.ts";
+import { Device, type Kind, type ModelTransfer, type Progress } from "../../investigation/device.ts";
 import { copyAdapter, type CopyCore } from "../../investigation/copy-adapter.ts";
 import { faceAdapter, type FaceCore } from "../../investigation/face-adapter.ts";
 
@@ -64,6 +64,38 @@ function control(text: string) {
   return button;
 }
 
+const MiB = 1024 * 1024;
+// Updating the live region for every stream chunk would also rebuild the
+// guided controls. Sample byte counts and report a quiet connection even
+// if the stream has stopped producing events.
+function modelDownload(show: (message: string) => void) {
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let latest: { verified: number; total: number; transfer: ModelTransfer } | undefined;
+  let lastData = 0;
+  function draw() {
+    if (!latest) return;
+    const { verified, total, transfer: { received, pending } } = latest;
+    const amount = Math.floor(verified/MiB) + " of " + Math.ceil(total/MiB) + " MiB verified";
+    const size = received < MiB ? Math.floor(received/1024) + " KiB" : (Math.floor(received*10/MiB)/10) + " MiB";
+    const quiet = Math.floor((Date.now()-lastData)/10_000)*10;
+    show("Downloading missing model parts · " + amount + " (includes cached parts). " +
+      size + " received over the network." + (pending && quiet >= 10 ? " No new model data for " + quiet + "s." : ""));
+  }
+  function stop() {
+    clearInterval(timer);
+    timer = undefined;
+    latest = undefined;
+  }
+  function update(verified: number, total: number, transfer: ModelTransfer) {
+    if (!latest || latest.transfer.received !== transfer.received || !latest.transfer.pending) lastData = Date.now();
+    const changed = latest?.verified !== verified;
+    latest = { verified, total, transfer };
+    timer ??= setInterval(draw, 2_000);
+    if (changed) draw();
+  }
+  return { update, stop };
+}
+
 /** Separate from intake, OCR, the model prompt and the submission form. */
 export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds: Kind[], advance: () => Promise<void>,
   refresh: () => void = () => {}, copySites: readonly ("SOCIAL" | "VIDEO")[] = [],
@@ -98,7 +130,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
     label.append(input);
     const limits = document.createElement("p");
     const requirements = "Up to 10 MiB per image, 40 MiB total. Only for this search. " +
-      (face ? "First use may download about 286 MiB and take several minutes. Verified files can be reused in this browser. " :
+      (face ? "First use may download about 246 MiB (286 MiB unpacked) and take several minutes. Verified files can be reused in this browser. " :
         "The desk may download public models. ") + "Your files stay in this tab.";
     limits.textContent = requirements;
     const register = control(face ? "I consent to face comparison on connected sites" : "Allow copy comparison");
@@ -263,9 +295,23 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         return;
       }
       const current = () => !closed && active === revision && !signal.aborted;
+      const download = modelDownload(message => {
+        if (!current()) return;
+        const deadlines = grants.map(({site, grant}) => {
+          const state = access?.connectionStatus(site);
+          const expires = state?.photoExpiresAt;
+          if (!expires || expires <= Date.now() || grant.aborted || grant !== access?.reviewAccess(site)?.signal)
+            return siteName(site) + " needs new access";
+          return siteName(site) + " until " + new Date(expires).toLocaleTimeString("en-US");
+        });
+        if (!current()) return;
+        const text = message + (deadlines.length ? " Photo access · " + deadlines.join(" · ") + "." : "");
+        if (status.textContent !== text) detail.textContent = status.textContent = text;
+      });
       let failure = "";
       let limited = false;
       signal.addEventListener("abort", () => {
+        download.stop();
         if (closed || revision !== active) return;
         if (failure) reset(failure);
         else reset("Comparison permission ended. Reconnect the affected site and select the photos again if needed.","expired");
@@ -277,8 +323,13 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
       stop.hidden = false;
       stop.textContent = "Cancel " + name.toLowerCase() + " check";
       status.textContent = "Reading photos on this device…";
-      const progress: Progress = (step, done, total) => {
+      const progress: Progress = (step, done, total, transfer) => {
         if (!current()) return;
+        if (step === "DOWNLOAD" && total && done !== undefined && transfer) {
+          download.update(done, total, transfer);
+          return;
+        }
+        download.stop();
         if (step === "COPY_LIMITED") { limited = true; return; }
         if (step === "MODEL_FAILED" || step === "PHOTO_REJECTED" || step === "REGISTRATION_FAILED" || step === "REGISTRATION_EXPIRED") {
           failure = {
@@ -293,7 +344,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
           TILES: "Checking image sections", COMPARE: "Checking a permitted post and comparing its image",
           RECHECK: "Rechecking a face", READY: "Ready" }[step];
         if ((step==="MODELS" || step==="DOWNLOAD") && total && done!==undefined) {
-          const amount=Math.floor(done/1048576)+" of "+Math.ceil(total/1048576)+" MiB verified";
+          const amount=Math.floor(done/MiB)+" of "+Math.ceil(total/MiB)+" MiB verified";
           detail.textContent=status.textContent=done===total ? "Preparing the verified model…" :
             (step==="DOWNLOAD" ? "Downloading missing model parts" : "Preparing on-device models")+" · "+amount+"…";
           return;
@@ -312,7 +363,7 @@ export function photoPanel(root: HTMLElement, desk: Desk, device: Device, kinds:
         else if (step === "DOWNLOAD") status.textContent = "Downloading a public model for on-device comparison…";
         else if (step === "REGISTER") status.textContent = "Preparing your photos on this device…";
       };
-      const ready = await readPhotos(desk, kind, files, signal, progress);
+      const ready = await readPhotos(desk, kind, files, signal, progress).finally(download.stop);
       if (!current()) return;
       if (!ready) {
         reset(failure || "Registration on hold. Check the image format and file sizes, then try again.");

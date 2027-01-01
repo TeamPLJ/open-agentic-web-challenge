@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
+import { gzipSync } from "node:zlib";
 import { startInvestigation } from "../../investigation/investigation.ts";
 import { Device, type DeviceModule, type LocalScope, type Receipt } from "../../investigation/device.ts";
 import { photoDevice, photoPanel } from "./photo-panel.ts";
@@ -18,10 +19,11 @@ class Control extends EventTarget {
   files: Blob[] = [];
   onclick!: () => Promise<void> | void;
   append(...items: Control[]) { this.children.push(...items); }
+  insertBefore(item: Control, next: Control) { this.children.splice(this.children.indexOf(next),0,item); }
   replaceChildren() { this.children = []; }
   setAttribute() {}
 }
-function panel(t: TestContext, device = photoDevice()) {
+function panel(t: TestContext, device = photoDevice(), access?: Parameters<typeof photoPanel>[7]) {
   const saved = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: { createElement: () => new Control() } });
   t.after(() => {
@@ -38,7 +40,7 @@ function panel(t: TestContext, device = photoDevice()) {
   const root = new Control();
   const calls = { advance: 0, refresh: 0 };
   const ui = photoPanel(root as unknown as HTMLElement, desk, device, ["COPY", "FACE_PAST"],
-    async () => { calls.advance++; }, () => { calls.refresh++; });
+    async () => { calls.advance++; }, () => { calls.refresh++; }, access ? ["VIDEO"] : [], access);
   function controls(i: number) {
     const nodes = root.children[i].children;
     const disclosure = nodes.findIndex(node => node.className === "face-notice");
@@ -209,6 +211,60 @@ test("a stalled registration cannot retain bytes or block a new module", { timeo
   assert.notEqual(fresh.prepared[0].grant, old.destroyed[0].grant);
 });
 
+for (const cancel of [true, false]) {
+  test("model progress distinguishes new data, verified parts and expired access until " + (cancel ? "cancel" : "ready"), async t => {
+    t.mock.timers.enable({ apis: ["Date", "setInterval"], now: 1000 });
+    const { module } = mockModule();
+    const finish = module.prepareFaces!;
+    const grant = new AbortController();
+    const expires = Date.now() + 15_000;
+    const { desk, face, calls } = panel(t, new Device({ FACE_PAST: module }), {
+      reviewAccess: () => ({ signal: grant.signal, expiresAt: expires+60_000, current: () => true }),
+      connectionStatus: () => ({
+        active: true, expiresAt: expires+60_000, reason: undefined, imagesSelected: true, imagesAllowed: Date.now()<expires,
+        photoExpiresAt: Date.now()<expires ? expires : undefined, needsPhotos: false, previous: undefined,
+      }),
+      photosReady: () => true,
+      withdrawImages() {},
+      observePhotos: () => () => true,
+    });
+    desk.authorize("VIDEO", { lookup: true, scope: "LIST", explore: true });
+    const observed: string[] = [];
+    module.prepareFaces = async (scope, bytes, progress) => {
+      const mb = 1024*1024;
+      progress!("DOWNLOAD",20*mb,40*mb,{received:0,pending:true});
+      observed.push(face.status.textContent);
+      progress!("DOWNLOAD",20*mb,40*mb,{received:mb/2,pending:true});
+      t.mock.timers.tick(2_000);
+      observed.push(face.status.textContent);
+      t.mock.timers.tick(10_000);
+      observed.push(face.status.textContent);
+      progress!("DOWNLOAD",20*mb,40*mb,{received:mb*1.5,pending:true});
+      t.mock.timers.tick(4_000);
+      observed.push(face.status.textContent);
+      if (cancel) {
+        face.withdraw.onclick();
+        progress!("DOWNLOAD",40*mb,40*mb,{received:20*mb,pending:false});
+        return false;
+      }
+      progress!("MODELS",40*mb,40*mb);
+      observed.push(face.status.textContent);
+      return finish(scope, bytes, progress);
+    };
+    face.input.files = [file(),file()];
+    await face.register.onclick();
+    assert.match(observed[0],/20 of 40 MiB verified.*Frame until/);
+    assert.match(observed[1],/20 of 40 MiB verified.*512 KiB received/);
+    assert.match(observed[2],/No new model data for 10s/);
+    assert.match(observed[3],/1.5 MiB received.*Frame needs new access/);
+    assert.doesNotMatch(observed[3],/No new model data/);
+    if (!cancel) assert.match(observed[4],/Preparing the verified model/);
+    t.mock.timers.tick(30_000);
+    assert.match(face.status.textContent,cancel ? /withdrawn/ : /registered/);
+    assert.equal(calls.advance, cancel ? 0 : 1);
+  });
+}
+
 test("skipping a reference clears only its selection and reopening grants no permission", t => {
   const a = mockModule(), b = mockModule();
   const { copy, face, calls } = panel(t, new Device({ COPY: a.module, FACE_PAST: b.module }));
@@ -267,7 +323,8 @@ for (const kind of ["FACE_PAST", "COPY"] as const) for (const mode of ["cache", 
           desk.revoke(kind);
           late = slot.status.textContent;
         }
-        controller.enqueue(data);
+        // A single byte has identical lane order. OPFS still holds the raw byte.
+        controller.enqueue(gzipSync(data));
         controller.close();
       } }));
       Object.defineProperty(response, "url", { value: url.href });

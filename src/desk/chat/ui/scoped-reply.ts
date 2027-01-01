@@ -6,10 +6,20 @@ import { confirmChange } from "./change-help.ts";
 import { draftText, postQuestions, type Proposal } from "./scoped-answers.ts";
 
 import { binding, withdrawal, type Command } from "./lookup-command.ts";
+// A progress element is replaced after each read. Only the running lookup
+// can associate the replacements with the same grant-checked operation.
+export type ProgressCheck = () => (() => boolean) | undefined;
+const progressChecks = new WeakMap<Element,ProgressCheck>();
+export function bindProgress(element: Element, check: ProgressCheck) {
+  progressChecks.set(element,check);
+}
 export type Option = [string, () => unknown, Command?];
 export type Prompt = {
   id: string;
   text: string;
+  // A changing byte count is not a new question or permission.
+  progressText?: string;
+  progressCheck?: ProgressCheck;
   notice?:string;
   proposedName?: string;
   localHandle?: string;
@@ -109,7 +119,6 @@ export function investigationTurns(options?:{guided:boolean}) {
   }
   function reviewChoices(order:readonly ("Weave"|"Frame")[]=[], accept=()=>true):Option[] {
     const possible=sites.filter(canRequest);
-    const first=order[0]==="Frame" ? "VIDEO" : "SOCIAL";
     const start=(sequence:readonly Site[]):Option[1]=>{
       const entries=sequence.map(site=>({site,signal:signalFor(site)!,version:matchVersion(site),allowed:false}));
       return ()=>{
@@ -121,7 +130,17 @@ export function investigationTurns(options?:{guided:boolean}) {
       };
     };
     const choices:Option[]=[];
-    if(possible.length===2) for(const site of [first,first==="SOCIAL"?"VIDEO":"SOCIAL"] as const)
+    // Confirmation must commit the same sites and order as the request
+    // passed to review. The general results screen still offers all choices.
+    if (order.length) {
+      const requested=order.map(name=>possible.find(site=>label(site)===name));
+      const [first,second]=requested;
+      if (requested.length===1 && first) choices.push(["Review "+label(first)+" only",start([first])]);
+      if (requested.length===2 && first && second && first!==second)
+        choices.push(["Review both · "+label(first)+" first",start([first,second])]);
+      return choices;
+    }
+    if(possible.length===2) for(const site of sites)
       choices.push(["Review both · "+label(site)+" first",start([site,site==="SOCIAL"?"VIDEO":"SOCIAL"])]);
     for(const site of possible) choices.push(["Review "+label(site)+" only",start([site])]);
     return choices;
@@ -195,7 +214,8 @@ export function investigationTurns(options?:{guided:boolean}) {
     if(busy) return state(busy.textContent ?? "Requesting photo access…");
     if (progress) {
       const pause = access.querySelector<HTMLButtonElement>(".pause-investigation");
-      return {...state(progress.textContent!), owner:progress, choices:pause && binding(pause)?.key === "pause" ? [option(pause)] : []};
+      return {...state(progress.textContent!), owner:progress, progressCheck:progressChecks.get(progress),
+        choices:pause && binding(pause)?.key === "pause" ? [option(pause)] : []};
     }
     const held = access.querySelector(".pause-unconfirmed");
     if (held) {
@@ -308,15 +328,15 @@ export function investigationTurns(options?:{guided:boolean}) {
         text:[face ? "Attach at least two different face photos using + below. Use photos of yourself, one person per photo. + replaces your selection. Drop photos here to add more." :
           "Attach one shared copy using + below or drop it here. A new selection replaces it.", box.dataset.targets,
           "Up to 10 MiB each and 40 MiB total. Files stay on this device for this search. Desk may download public models.",
-          face ? "The first download is about 286 MiB and may take several minutes. This browser can reuse verified files when storage is available." : "",
+          face ? "The first download is about 246 MiB (286 MiB unpacked) and may take several minutes. This browser can reuse verified files when storage is available." : "",
           face ? faceRisk : "On-device comparison can miss copies or find similar images. A match cannot prove harm or authorize a report.",
           notice?.includes(files) ? "" : files, apply && !apply.disabled && count === 1 ? apply.closest("label")!.textContent!.trim() + (apply.checked ? " Selected." : " Not selected.") : "", notice && notice !== "Waiting for reference material." ? notice : ""].filter(Boolean).join(" ")};
     }
     const reading = photos.querySelector('fieldset[data-phase="reading"]');
     if (reading) {
       const cancel=Array.from(reading.querySelectorAll("button")).find(b=>b.dataset.cancelCheck && !b.hidden);
-      return {...state(reading.querySelector('[role="status"]')?.textContent || "Preparing photos on this device…"),
-        choices:cancel?[option(cancel)]:[]};
+      return {...state("Preparing photos on this device…"), owner:cancel ?? reading,
+        progressText:reading.querySelector('[role="status"]')?.textContent || undefined, choices:cancel?[option(cancel)]:[]};
     }
     if (guided && resultReady() && !requested) {
       const choices:Option[]=[];

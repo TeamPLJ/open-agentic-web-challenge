@@ -641,6 +641,22 @@ test("existing receipt keeps another fresh approval accessible without submittin
  assert.equal(untouched.clicks,0);
 });
 
+test("a review proposal cannot expand one site, reverse priority or silently shrink after access changes", t=>{
+  const {turns,life}=pendingPreparation(t,true);
+  const labels=(sites:("Weave"|"Frame")[])=>turns.reviewChoices(sites).map(([name])=>name);
+  assert.deepEqual(labels(["Frame"]),["Review Frame only"]);
+  assert.deepEqual(labels(["Weave","Frame"]),["Review both · Weave first"]);
+  assert.deepEqual(labels(["Frame","Weave"]),["Review both · Frame first"]);
+  assert.deepEqual(labels(["Frame","Frame"]),[]);
+  assert.equal(labels([]).length,4);
+  let accepted=0;
+  const [,run]=turns.reviewChoices(["Weave","Frame"],()=>{accepted++;return true})[0];
+  life.abort();
+  assert.equal(run(),false);
+  assert.equal(accepted,0);
+  assert.deepEqual(labels(["Weave","Frame"]),[]);
+});
+
 test("partial results keep a separate scan, photo renewal and two independent preparation choices", t=>{
   const {access,turns,control,frame,life}=pendingPreparation(t,true);
   const renew=new Node("Renew photo access on Weave");

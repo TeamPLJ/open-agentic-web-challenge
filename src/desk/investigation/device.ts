@@ -3,9 +3,12 @@ import type { Row } from "../candidates/dedup-candidate.ts";
 import type { PhotoModule } from "./photographs.ts";
 
 export type Kind = "COPY" | "FACE_PAST";
+// Network bytes for this preparation only. "done" on model steps counts
+// verified parts, including any that were reused from local storage.
+export type ModelTransfer = { received: number; pending: boolean };
 export type Progress = (step: "MODELS" | "DOWNLOAD" | "REGISTER" | "TILES" | "COMPARE" | "RECHECK" | "READY" |
   "MODEL_FAILED" | "REGISTRATION_FAILED" | "PHOTO_REJECTED" | "REGISTRATION_EXPIRED" | "COPY_LIMITED",
-  done?: number, total?: number) => void;
+  done?: number, total?: number, transfer?: ModelTransfer) => void;
 export type Choice = { material?: string; source: "COPY" | "SELF"; consented: boolean; direct?: boolean };
 export type Reference = {
   ref: string; purpose: "HASH" | "FACE_PAST"; released: true;

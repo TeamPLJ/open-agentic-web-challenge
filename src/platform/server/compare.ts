@@ -21,7 +21,9 @@ export function compareEndpoint(db: Library, desk: string, valid = () => true, p
     if (req.method === "OPTIONS") {
       const headers = String(req.headers["access-control-request-headers"] ?? "").toLowerCase().split(",").filter(Boolean);
       if (req.headers["access-control-request-method"] !== "POST" ||
-          headers.some(h => !["content-type", "x-compare-scope"].includes(h.trim()))) return fail(res, 403);
+          headers.some(h => !["content-type", "x-compare-scope", "cache-control"].includes(h.trim()))) return fail(res, 403);
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, X-Compare-Scope, Cache-Control");
+      res.setHeader("Access-Control-Max-Age", "60");
       res.writeHead(204).end();
       return;
     }

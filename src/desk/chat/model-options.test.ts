@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { createByokChat, deskDestination } from "./byok.ts";
 import { candidates } from "./provider-checks.ts";
-import { runAgent } from "./run-agent.ts";
+import { publicAgent, runAgent } from "./run-agent.ts";
+import type { DeskNetwork } from "../executor/desk-network.ts";
 import { bases } from "../../runtime/router/model-profiles.ts";
 import { localModels } from "../../site-config.ts";
 import { callByokModel } from "../../runtime/router/call-byok-model.ts";
@@ -53,16 +54,69 @@ for (const preset of candidates) test(preset.name + " uses exactly its saved rou
   assert.equal(await chat.testConnection(new AbortController().signal), false);
   assert.equal(chat.session.view().keyHeld, false);
 });
-test("only OpenAI Luna has the Chat Completions tool override", async t => {
+test("only direct OpenAI Luna and its dated versions receive operation-specific effort", async t => {
   const seen = capture(t);
-  for (const provider of [bases.openai, bases.google, "https://api.anthropic.com.untrusted.org/v1"])
-    for (const model of ["gpt-6-luna", "gpt-5.4-mini"]) {
-      await callByokModel({route:"BYOK",provider,model,ready:true},[],()=>token,fetch,
-        {origin:"TYPED"},undefined,undefined,"get_desk_options");
-      const request = seen.at(-1)!;
-      assert.equal(request.body.reasoning_effort, provider === bases.openai && model === "gpt-6-luna" ? "none" : undefined);
-      assert.equal(request.headers.has("anthropic-dangerous-direct-browser-access"), false);
+  const luna = ["gpt-6-luna", "gpt-6-luna-2026-12-01"];
+  for (const provider of [bases.openai, bases.google, bases.openai + "/other",
+    "https://api.openai.com.untrusted.example/v1", "https://api.anthropic.com.untrusted.org/v1"])
+    for (const model of [...luna, "gpt-5.4-mini", "gpt-6-luna-preview", "gpt-6-luna-2026-1-1"]) {
+      for (const [operation, effort] of [["get_desk_options","none"], ["Planner.initial","low"], [undefined,undefined]] as const) {
+        const count = seen.length;
+        await callByokModel({route:"BYOK",provider,model,ready:true},[],()=>token,fetch,
+          {origin:"TYPED"},undefined,undefined,operation);
+        assert.equal(seen.length, count + 1);
+        const request = seen.at(-1)!;
+        assert.equal(request.body.reasoning_effort, provider === bases.openai && luna.includes(model) ? effort : undefined);
+        assert.equal("tools" in request.body, operation === "get_desk_options");
+        assert.equal("operation" in request.body, false);
+        assert.equal(request.headers.has("anthropic-dangerous-direct-browser-access"), false);
+      }
     }
+});
+
+test("only the connected initial Planner call selects low effort, including after a tool response", async t => {
+  const network:DeskNetwork = {
+    start:"Intake", plannerInstructions:"Planner", delegate:()=>true, allowedPeers:()=>[], accepts:()=>false,
+    publicOptions:()=>({supported:[], investigation:"guide", status:"status"}),
+  };
+  const calls: {reasoning_effort?:string; tools?:unknown}[] = [];
+  const delegate = {content:JSON.stringify({delegate:"Planner"})};
+  const answer = {content:JSON.stringify({kind:"explanation",reply:"Photos stay on your device."})};
+  const responses:object[] = [
+    {content:null, tool_calls:[{id:"guide",type:"function",function:{name:"get_desk_options",arguments:"{}"}}]},
+    delegate, answer,
+  ];
+  t.mock.method(globalThis, "fetch", async (_url:string, init:RequestInit) => {
+    calls.push(JSON.parse(String(init.body)));
+    return Response.json({choices:[{message:responses.shift()}]});
+  });
+  const chat = createByokChat(publicAgent(network));
+  await chat.save(chat.review(bases.openai, "gpt-6-luna", "PRESET"),token);
+  assert.ok(await chat.session.send("Where are photos checked?"));
+  assert.deepEqual(calls.map(call=>call.reasoning_effort), ["none",undefined,"low"]);
+  assert.deepEqual(calls.map(call=>!!call.tools), [true,false,false]);
+  calls.length=0;
+  responses.push(delegate,answer);
+  assert.ok(await chat.session.send("How does comparison work?"));
+  assert.deepEqual(calls.map(call=>call.reasoning_effort), ["none","low"]);
+  calls.length=0;
+  const message="Planner.initial";
+  for (const step of ["region","matches","change","approval","delivery"] as const) {
+    responses.push(delegate,answer);
+    assert.ok(await chat.session.send(message,undefined,{step,confirmedMessage:message,options:[],
+      current:()=>true,apply:()=>assert.fail("no edit")}));
+  }
+  responses.push(answer);
+  await chat.session.askForLookup([{role:"system",content:"You are Planner. Initial visitor message."}],new AbortController().signal);
+  assert.equal(calls.length,11);
+  assert.ok(calls.every(call=>!("reasoning_effort" in call) && !("tools" in call)));
+  const preview = createByokChat(publicAgent({...network,preview:true}));
+  await preview.save(preview.review(bases.openai,"gpt-6-luna","PRESET"),token);
+  responses.push({content:JSON.stringify({reply:"Guidance only."})});
+  assert.ok(await preview.session.send(message));
+  assert.equal(calls.length,12);
+  assert.equal(calls.at(-1)!.reasoning_effort,"none");
+  assert.equal(responses.length,0);
 });
 test("no anonymous remote fallback or unconfirmed routing", async t => {
   const seen = capture(t);

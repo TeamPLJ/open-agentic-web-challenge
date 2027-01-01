@@ -226,6 +226,33 @@ test("review criteria come from Planner-selected originals, including requests a
   assert.deepEqual(session.reviewRequest?.(), [message]);
 });
 
+test("a preference-only correction replaces or clears the active request without taking an action",async t=>{
+  const {session}=await open(publicAgent(network));
+  const first="Review endorsements first.",next="Focus on impersonation instead.";
+  const queue:object[]=[];
+  t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(queue.shift())));
+  const send=(message:string,choice:object)=>{
+    queue.push({delegate:"Planner"},choice);
+    return session.send(message,undefined,{confirmedMessage:message,step:"matches",current:()=>true,
+      result:{checked:6,possible:3,held:1,representativeOnly:false},
+      options:["draft:Weave"],apply:()=>assert.fail("a review correction is not an action")});
+  };
+  queue.push({delegate:"Planner"},{reply:"Understood.",reviewRefs:[0]});
+  assert.ok(await session.send(first,()=>assert.fail()));
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  for (const invalid of [{reviewRefs:[2]},{reviewRefs:[0,0]},{reviewRefs:[],fields:["held"]},
+       {reviewRefs:[],kind:"discussion",reply:"Keep the same request."}]) {
+    assert.equal(await send("What’s on hold?",{fields:[],...invalid}),false);
+    assert.deepEqual(session.reviewRequest?.(),[first]);
+  }
+  assert.ok(await send(next,{fields:[],reviewRefs:[0]}));
+  assert.deepEqual(session.reviewRequest?.(),[next]);
+  assert.match(session.view().replies.at(-1)!,/Review priority updated/);
+  assert.ok(await send("Clear that preference.",{fields:[],reviewRefs:[]}));
+  assert.equal(session.reviewRequest?.(),undefined);
+  assert.match(session.view().replies.at(-1)!,/Review priority cleared/);
+});
+
 test("09 only the current confirmed question goes out even if an optional device model would veto it",async t=>{
   const saved=Object.getOwnPropertyDescriptor(globalThis,"LanguageModel");
   t.after(()=>{ if(saved) Object.defineProperty(globalThis,"LanguageModel",saved);
@@ -367,6 +394,29 @@ test("117 an unconfirmed choice does not announce the next question or an eligib
   assert.doesNotMatch(session.view().replies.join(" "),/eligible|Which site/);
 });
 
+test("a site offer during a correction can save the criteria alone once without starting review", async t=>{
+  const {session}=await open(publicAgent(network));
+  const first="Review ordinary posts first.",change="Change just the order. Paid posts first.";
+  const intake={delegate:"Planner",intent:"Change the order.",reviewMode:"ORDER"};
+  const responses=[intake,{reply:"I can help.",reviewRefs:[0]},
+    intake,{reviewRefs:[1,0],reviewSites:["Weave"]}];
+  t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(responses.shift())));
+  assert.ok(await session.send(first,()=>{}));
+  let save:()=>boolean=()=>assert.fail();
+  assert.ok(await session.send(change,undefined,{confirmedMessage:change,step:"matches",current:()=>true,
+    options:["draft:Weave"],apply:()=>assert.fail(),offerDraft:()=>assert.fail(),
+    offerReview:(sites,accept,canSaveCriteria)=>{
+      assert.deepEqual(sites,["Weave"]);
+      assert.equal(canSaveCriteria,true);
+      save=accept;
+    }}));
+  assert.deepEqual(session.reviewRequest?.(),[first]);
+  assert.equal(save(),true);
+  assert.equal(save(),false);
+  assert.deepEqual(session.reviewRequest?.(),[first,change]);
+  assert.equal(responses.length,0);
+});
+
 test("117 both-site offer waits for one current confirmation and never runs a site edit",async t=>{
   const {session}=await open(publicAgent(network));
   const message="Review the two sites.",reviewSites=["Frame","Weave"];
@@ -384,4 +434,27 @@ test("117 both-site offer waits for one current confirmation and never runs a si
     assert.equal(confirm(),false);
   }
   assert.deepEqual(session.reviewRequest?.(),[message]);
+});
+
+test("a conversational site offer commits only the selected originals after a live choice",async t=>{
+  const {session}=await open(publicAgent(network));
+  const initial="Prioritize clips.", message="Start with Frame and include both services.";
+  const delegate={delegate:"Planner"},reviewSites=["Frame","Weave"];
+  const plan={kind:"discussion",reply:"I suggest starting with the other service.",reviewSites,reviewRefs:[1,0]};
+  const replies=[delegate,{reply:"Understood.",reviewRefs:[0]},delegate,plan,delegate,plan];
+  const fetch=t.mock.method(globalThis,"fetch",async()=>answer(JSON.stringify(replies.shift())));
+  assert.ok(await session.send(initial,()=>assert.fail()));
+  for (const stale of [true,false]) {
+    let live=true,confirm:()=>boolean=()=>assert.fail();
+    assert.ok(await session.send(message,undefined,{confirmedMessage:message,step:"matches",current:()=>live,
+      options:["draft:Frame","draft:Weave"],apply:()=>assert.fail(),offerDraft:()=>assert.fail(),
+      offerReview:(sites,accept)=>{assert.deepEqual(sites,reviewSites);confirm=accept;}}));
+    assert.doesNotMatch(session.view().replies.at(-1)!,/other service/);
+    assert.deepEqual(session.reviewRequest?.(),[initial]);
+    live=!stale;
+    assert.equal(confirm(),!stale);
+    assert.equal(confirm(),false);
+  }
+  assert.deepEqual(session.reviewRequest?.(),[initial,message]);
+  assert.equal(fetch.mock.callCount(),6);
 });

@@ -6,7 +6,7 @@ import type { Site } from "../../investigation/intake.ts";
 import { draftReason, postTitle, refusalReason, siteNames } from "./case-progress.ts";
 
 type Draft = Pick<Display, "site" | "target" | "outcome" | "reasonCode"> & {
-  pending?: "HUMAN"|"QUALITY"|"ERROR"|"DETAIL"|"COMPARE"|"FACT"|"DEFERRED"; allowed: boolean; checking: boolean; questions: readonly string[];
+  pending?: "HUMAN"|"QUALITY"|"ERROR"|"DETAIL"|"COMPARE"|"FACT"|"DEFERRED"|"GOAL"|"CONTEXT"; allowed: boolean; checking: boolean; questions: readonly string[];
 };
 export type BoardAttempt = { site: Site; target: string; pending: boolean; delivery?: Delivery; previous?: boolean };
 const labels = {
@@ -32,6 +32,8 @@ export function draftCard(item: Draft) {
   if (!item.allowed) return card(item, "waiting", "Allow draft preparation.");
   if (item.checking) return card(item, "checking", "Verifying the current post.");
   if (item.pending === "FACT") return card(item,"waiting","Similarity alone is insufficient. Confirm the change when asked.");
+  if (item.pending === "GOAL") return card(item,"held","Your model held this post because it may be outside your review criteria.");
+  if (item.pending === "CONTEXT") return card(item,"held","Your model found too little public context to ask about this post.");
   if (item.pending === "DEFERRED") return card(item,"held","Change not confirmed. Resume with Review held posts.");
   const reason = item.reasonCode === "MISSING_FIELDS" && item.questions.includes("timeRange")
     ? "Video start time needed." : draftReason(item.reasonCode);

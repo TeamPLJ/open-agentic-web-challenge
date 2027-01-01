@@ -221,9 +221,11 @@ export function createPublicPeer(site: Site, origin: string, signal: AbortSignal
   }
 
   async function exchange(phase: Setup | "tools/call", url: string, body?: string) {
+    // MCP reads are POSTs with explicit HTTP no-store so Chrome may reuse
+    // the CORS preflight. Discovery GETs still bypass the browser cache.
     const init: RequestInit = { mode: "cors", credentials: "omit", redirect: "manual", referrerPolicy: "no-referrer",
-      cache: "no-store", method: body ? "POST" : "GET", body };
-    if (body) init.headers = { "Content-Type": "application/json", Accept: "application/json, text/event-stream",
+      cache: body ? "default" : "no-store", method: body ? "POST" : "GET", body };
+    if (body) init.headers = { "Content-Type": "application/json", "Cache-Control": "no-store", Accept: "application/json, text/event-stream",
       ...(phase === "initialize" ? {} : { "MCP-Protocol-Version": protocol }) };
     return bounded(signal, ledger, async timeout => {
       init.signal = timeout;

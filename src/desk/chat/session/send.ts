@@ -1,7 +1,9 @@
 import { searchFrom, type Search, editFrom, compoundEdit, scopes, type Edit, type Turn } from "../turn.ts";
 import { procedureRule, questionPlan, type IntakeQuestion } from "../procedure.ts";
-import { isPlainRecord, type HarmType } from "../../eligibility/check-eligibility.ts";
-import { chatLink, reasonPlan, suggestedTypes } from "../suggestions.ts";
+import { isHarmType, isPlainRecord, type HarmType } from "../../eligibility/check-eligibility.ts";
+import { exact } from "../../../platform/common.ts";
+import { safeReply } from "../reply-safety.ts";
+import { chatLink, reasonPlan, suggestedTypes, type ReasonPlan } from "../suggestions.ts";
 import { handleChat } from "../handle-chat.ts";
 import type { ChatStore, ChatTopic } from "../types.ts";
 import { turnLimits } from "./consultation.ts";
@@ -76,6 +78,18 @@ function revisedTopics(previous: readonly ChatTopic[], edit: Edit): ChatTopic[] 
   return [...topics];
 }
 
+// Replace only an existing preference. Do not infer priorities from new
+// selections or the device's eligibility checks.
+function revisedPriority(plan: ReasonPlan, edit: Edit): ReasonPlan {
+  const [action, from, to] = edit.split(":");
+  if (action !== "replace" || !isHarmType(from) || !isHarmType(to) || !plan.order.includes(from)) return plan;
+  const replace = (values: HarmType[]) => [...new Set(values.map(type => type === from ? to : type))];
+  return {
+    order: replace(plan.order),
+    byService: Object.fromEntries(Object.entries(plan.byService).map(([service, values]) => [service, replace(values)])),
+  };
+}
+
 export async function send(store: ChatStore, message: string, suggest?: (types: HarmType[], search?: Search, questions?: IntakeQuestion[], prompt?: unknown, proposedName?: string) => void, request?: Turn, accepted?: () => void, onStage?: (stage: "Intake" | "Planner") => void): Promise<boolean> {
   const procedure = request?.step;
   if (request !== undefined && (!procedure || !procedureRule(procedure) ||
@@ -111,20 +125,40 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     let denied = false;
     const previous = store.reviewRequest;
     let selection: ChatStore["reviewRequest"];
+    let canSaveCriteria=false;
     let proposedName: string | undefined;
+    let explanation: {reply:string} | undefined;
     let rejectedAction: "priority" | undefined;
     let invalidStage: "Intake" | "Planner" | undefined;
     const result = await Promise.race([deadline, store.deps.runAgent({ ...output, message }, { signal: call.signal,
-      ...(consultation && {activeReview:previous, onNameProposal:(value:string) => { proposedName = value; }, onReviewSelection: (selected: readonly string[]) => { selection = selected; }}),
+      ...(consultation && {activeReview:previous, onNameProposal:(value:string) => { proposedName = value; },
+        onReviewSelection: (selected: NonNullable<ChatStore["reviewRequest"]>, criteriaOnly=false) => {
+          selection=selected;
+          canSaveCriteria=criteriaOnly && !!previous?.length && selected.includes(message);
+        }}),
       canConfirmDraft: !!request?.offerDraft,
+      onProgressExplanation: display => { explanation = display; },
       onStage: stage => { if (!dropped() && !call.signal.aborted) onStage?.(stage); },
       onDelegationDenied: () => { denied=true; },
       onInvalidReply: (stage, action) => { invalidStage = stage; rejectedAction = action; },
       ...(procedure && { procedure, answers:request?.answers, options: request?.options, result: request?.result, receiptConfirmed:request?.receiptConfirmed }),
       ...(topics?.length && { topics: [...topics] }),
       checkStep: turn.check, callModel: modelCaller(store, call, turn), ...(modelRoute && { modelRoute }) })]);
-    if (dropped() || previous !== store.reviewRequest || request?.current() === false) return false;
+    if (dropped() || previous !== store.reviewRequest) return false;
     const blocked = turn.blocked();
+    if (request?.current() === false) {
+      // A lookup redraw can retire the result snapshot during a model call.
+      // This exit can only display the exact Planner explanation. It never
+      // invokes accept/apply, commits a selection or consumes an offer.
+      if (procedure !== "progress" || !consultation || blocked || call.signal.aborted ||
+          denied || invalidStage || selection !== undefined || proposedName !== undefined ||
+          !explanation || result !== explanation || !exact(result,["reply"]) ||
+          !safeReply(result.reply) || !request.explanationCurrent?.()) return false;
+      const shown = handleChat({public:true,reply:result.reply});
+      if (!("display" in shown) || typeof shown.display !== "string") return false;
+      store.view.replies.push(shown.display);
+      return true;
+    }
     if (blocked) return refuse(store, blocked);
     if (!isPlainRecord(result)) return refuse(store, { state: "STOP" });
     const { reply, state, code } = result;
@@ -148,14 +182,17 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
           Object.keys(result).some(key=>key!=="reply" && key!=="reviewSites"))
         return refuse(store,{state:"PLANNER_FAILED"});
       let open=true;
+      // Saving just the revised criteria and accepting site navigation
+      // share a one-shot commit. Only the latter starts a site review.
       request.offerReview(Object.freeze([...sites]),()=>{
         if (!open || dropped() || !request.current() || previous!==store.reviewRequest) return false;
         open=false;
         if (selection) store.reviewRequest=selection.length ? selection : undefined;
         delete store.view.goal;
         return true;
-      });
-      store.view.replies.push(shown.display);
+      },canSaveCriteria);
+      store.view.replies.push(canSaveCriteria ?
+        "You can save just the new review criteria or choose a site to review. Saving criteria starts no draft." : shown.display);
       return true;
     }
     if ("draftOffer" in result) {
@@ -177,23 +214,38 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     // The proposal still needs confirmation. A legacy answer's accompanying
     // prose may claim success or ask a future question prematurely.
     const proposed = request?.accept && !combined && "answer" in result && result.answer!=="verbatim";
+    let display = shown.display;
     if (proposed) {
       const info=handleChat({public:true,reply:result.consultation});
-      store.view.replies.push("display" in info && typeof info.display==="string"
-        ? info.display : "Please confirm or change the proposed answer below.");
-    } else store.view.replies.push(shown.display);
+      display = "display" in info && typeof info.display==="string"
+        ? info.display : "Please confirm or change the proposed answer below.";
+    }
     // A refocus proposal must survive the existing visitor confirmation.
+    let readyToCommit = false;
     const commit = () => {
-      if (dropped() || store.reviewRequest !== previous || !selection) return false;
+      if (!readyToCommit || dropped() || store.reviewRequest !== previous || !selection) return false;
+      readyToCommit = false;
       store.reviewRequest = selection.length ? selection : undefined;
       return true;
     };
     const edit = combined ?? (request && editFrom(result, request.options));
     if (request && edit) {
-      if (request.apply(edit, edit==="refocus" && selection ? commit : undefined) === false || !consultation || dropped()) return true;
-      store.topics = revisedTopics(topics ?? [], edit);
-      if (edit.startsWith("draft:")) delete store.view.goal;
+      const applied = request.apply(edit, edit==="refocus" && selection ? commit : undefined);
+      if (dropped()) return false;
+      // The UI can decline an edit or ask the visitor for clarification.
+      // Keep its controls and do not present the model's claim as a result.
+      if (applied === false) {
+        store.view.replies.push("The change was not applied. Check the current options.");
+        return true;
+      }
+      if (consultation) {
+        store.topics = revisedTopics(topics ?? [], edit);
+        if (store.view.priority) store.view.priority = revisedPriority(store.view.priority, edit);
+        if (edit.startsWith("draft:")) delete store.view.goal;
+      }
     }
+    store.view.replies.push(display);
+    readyToCommit = true;
     if (selection && edit!=="refocus") commit();
     if (suggest && !procedure && result.kind !== "explanation") {
       const {sites,preference,search,questions,goal,prompt,...suggestion} = result;

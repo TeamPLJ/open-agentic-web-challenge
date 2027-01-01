@@ -27,7 +27,6 @@ export function rehearsalModels(root) {
     const desk = join(realpathSync(root), "desk/public");
     mkdirSync(desk, {recursive:true});
     if (realpathSync(desk) !== desk) throw Error("ISOLATED_REHEARSAL_REQUIRED");
-    assembleParts(versions, source, join(desk, "models"));
-    return versions;
+    return assembleParts(versions, source, join(desk, "models"));
   } finally { rmSync(scratch, {recursive:true,force:true}); }
 }

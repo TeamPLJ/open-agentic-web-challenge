@@ -21,6 +21,8 @@ const reasons = {
   NO_SUPPORTED_FORM: "The site has no form for this type of report.",
   CHECK_EXCEPTIONS: "Confirm which accounts to exclude again.",
   EXCEPTION: "Excluded because of your account or sharing choices.",
+  REVIEW_EXCLUDED: "Outside your current review criteria.",
+  REVIEW_UNKNOWN: "On hold because the site label needed for review is missing.",
   INSUFFICIENT_EVIDENCE: "More evidence is needed for this post.",
   CHOOSE_REASON: "Choose a category in the draft panel to prepare one report for this post.",
   DRAFT_NOT_READY: "Check the current post and preview before preparing a draft.",

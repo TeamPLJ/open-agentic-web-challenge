@@ -34,7 +34,7 @@ export type ListCoverage = {
   missing: number; moreUnknown: boolean; cursorRejected: boolean;
 };
 type Outcome = "EMPTY" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "UNKNOWN" | "CHANGED";
-type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "LIST_ONLY" | "NO_SESSION";
+type Gap = "WITHDRAWN" | "SESSION_LOST" | "LIST_PENDING" | "LIST_REJECTED" | "LIST_ONLY" | "NO_SESSION";
 type Lookup = { locations?: Set<string>; reason?: Outcome; order: number };
 type Facts = { relation?: { order: number; value: string }; conflict?: { order: number; value: boolean } };
 type History = { version?: number; hidden?: boolean; missingAt?: number; facts?: Facts };
@@ -43,7 +43,7 @@ type Authority = {
   listing?: {
     cursor: string | null; seen: Set<string>; limit?: number; done: boolean; empty?: boolean;
     known: Set<string>; restart?: ListRestart;
-    failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "CHANGED";
+    failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "LIST_REJECTED";
     active?: { request: PageRequest; order: number; ref: string };
   };
   grant: Grant; context: Context; scope: Consent["scope"]; clues: Map<string, Clue>;
@@ -305,7 +305,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     if (!list || request.cursor === null || list.active?.request !== request) return false;
     list.active = undefined;
     list.cursor = null;
-    list.failed = "CHANGED";
+    list.failed = "LIST_REJECTED";
     list.restart = Object.freeze({ site });
     const at = ++order;
     for (const candidate of candidates.values()) {

@@ -5,7 +5,6 @@ import { copyFileSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirS
   renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, relative, dirname, resolve } from "node:path";
 import { files, digest, mediaFor } from "../src/platform/compare/manifest.ts";
-import { models } from "../src/desk/investigation/model-versions.ts";
 import { pathToFileURL } from "node:url";
 import { assembleReleaseModels } from "./build-models.ts";
 import { buildImages } from "./build-comparison.ts";
@@ -109,8 +108,7 @@ async function assemble() {
     const { rehearsalModels } = await import("./deploy-rehearsal.mjs");
     candidate.versions = rehearsalModels(root);
   } else {
-    candidate.versions = models;
-    assembleReleaseModels(desk);
+    candidate.versions = assembleReleaseModels(desk);
   }
   node("scripts/build-ocr.ts",desk + "/ocr");
   if (candidate.notices) installNotices(desk,process.env.PLJ_NOTICE_DIR);

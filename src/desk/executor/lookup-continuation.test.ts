@@ -223,6 +223,7 @@ test("expired cursor requires a fresh decision, revalidates revisions and counts
   assert.deepEqual(reads.view().publicRefs, []);
   assert.deepEqual(desk.formRefs(), []);
   assert.equal(reads.progress().coverage[0].missing, 3);
+  assert.deepEqual(reads.progress().unchecked, [{site,reason:"LIST_REJECTED"}]);
   const item = reads.listRestart(site)!;
   assert.ok(item);
   assert.equal(reads.restartList({ ...item }, consent), false);
@@ -433,7 +434,7 @@ test("a transient photo warning clears and cannot hide a rejected cursor", async
   transport.photo = false;
   await reads.list(site);
   reads.progress();
-  assert.match(reads.report().warnings[0].message, /page expired/i);
+  assert.match(reads.report().warnings[0].message, /rejected the next page/i);
 });
 
 for (const limited of [true,false]) test("finishing never consumes an unavailable photo check, limit=" + limited, async t => {
@@ -889,7 +890,9 @@ for (const mode of ["changed", "deleted", "later-page", "partial", "mixed-negati
     function counts(checked: number, possible: number) {
       publishResults(desk, reads.progress(), false, true, s => ({ current: () => !!desk.access(s) }),
         reads.previousChecks, reads.reviewLocations);
-      assert.ok(summaryText().startsWith("Checked: " + checked + " · Possible matches: " + possible + " ·"), summaryText());
+      const heading=summaryText().split("\n")[0];
+      assert.match(heading,/^(Weave|Case total including earlier checks) — Checked: /);
+      assert.ok(heading.split(" — ")[1].startsWith("Checked: " + checked + " · Possible matches: " + possible + " ·"), summaryText());
     }
     desk.request("COPY", copy);
     transport.matched = true;

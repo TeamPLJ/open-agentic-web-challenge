@@ -101,7 +101,8 @@ test("demo mode pins the view to this peer's MCP, never to discovery files, tool
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const headers = new Headers(init.headers);
     assert.equal(init.credentials, "omit");
-    assert.equal(init.cache, "no-store");
+    assert.equal(init.cache, init.body ? "default" : "no-store");
+    assert.equal(headers.get("Cache-Control"), init.body ? "no-store" : null);
     assert.equal(init.redirect, "manual");
     assert.ok(!url.includes(view) && !String(init.body).includes(view));
     if (!init.body) {

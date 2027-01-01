@@ -17,6 +17,8 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean, 
   const renew = new URL(request.url).pathname === '/compare/renew'
   const allow = renew ? ['Content-Type', 'X-Photo-Renewal'] : report ? ['Content-Type', 'X-Case-Link'] : compare ? ['Content-Type', 'X-Compare-Scope']
     : ['Content-Type', 'MCP-Protocol-Version', 'Accept', 'X-Demo-View']
+  const readPreflight = request.method === 'OPTIONS' && !renew && !report
+  if (readPreflight) allow.push('Cache-Control')
   res.setHeader('Vary', 'Origin')
   if (h.has('cookie') || h.has('authorization') ||
       (source !== env.DESK_ORIGIN && (report || compare || source !== null || request.method === 'OPTIONS'))) return res.deny()
@@ -31,6 +33,9 @@ function publicAccess(request: Request, env: Env, res: Reply, compare: boolean, 
         (renew && names.map(n => n.trim()).sort().join(',') !== 'content-type,x-photo-renewal') ||
         (report && names.map(n => n.trim()).sort().join(',') !== 'content-type,x-case-link') ||
         names.some(name => !allow.some(value => value.toLowerCase() === name.trim()))) return res.deny()
+    // Only the Desk origin's permitted header names are reusable. Each
+    // credential-free POST still checks the current grant and ticket.
+    if (readPreflight) res.setHeader('Access-Control-Max-Age', '60')
     return res.writeHead(204).response()
   }
   if (request.method !== 'POST') return res.deny(405)

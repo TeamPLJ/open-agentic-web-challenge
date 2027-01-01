@@ -5,6 +5,8 @@ import { startInvestigation } from "../../investigation/investigation.ts";
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
 import { createReadLedger, localLimits } from "../../executor/read-ledger.ts";
 import { draftPanel } from "./draft-panel.ts";
+import { selectReview } from "../review-request.ts";
+import type { ReviewRequest } from "../types.ts";
 
 class Control {
   children: Control[] = [];
@@ -35,7 +37,7 @@ class Control {
   querySelector(tags: string) { return this.all().find(node => tags.split(", ").includes(node.tag)); }
 }
 
-async function matchedPanel(t:TestContext,both=false) {
+async function matchedPanel(t:TestContext,both=false,reviewRequest?:()=>ReviewRequest|undefined) {
   const root = new Control();
   const prior = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable:true, value:{
@@ -87,7 +89,8 @@ async function matchedPanel(t:TestContext,both=false) {
   const reads = createPublicLookup(desk, {ledger,propose:async () => assert.fail("no model")});
   const sessions=new Map<"SOCIAL"|"VIDEO",typeof login|typeof frame>([["SOCIAL",login]]);
   if(both) sessions.set("VIDEO",frame);
-  const panel = draftPanel(desk, reads, ledger, () => assert.fail("no submission"), sessions);
+  const panel = draftPanel(desk, reads, ledger, () => assert.fail("no submission"), sessions,
+    reviewRequest?{reviewRequest,siteWindow:()=>null,issue:()=>assert.fail("no number")}:undefined);
   closePanel = panel.close;
   const active = () => root.all().filter(node => node.dataset.target && node.querySelector("textarea"));
   panel.draw(false);
@@ -155,6 +158,7 @@ test("112 only an authorized AI thread can review a masked public bio during pre
   t.after(()=>{panel.close();desk.close();});
   const label=panel.preparationChoice("SOCIAL",()=>true)!;
   assert.match(Array.from(label.children).join(" "),/kinds of evidence you confirmed for this post/);
+  assert.match(Array.from(label.children).join(" "),/your category choice or, if you have not chosen one, an available AI suggestion/);
   const choice=label.children[0] as unknown as HTMLInputElement;
   choice.checked=true;
   choice.onchange!(new Event("change"));
@@ -176,6 +180,78 @@ test("112 only an authorized AI thread can review a masked public bio during pre
   assert.ok("qualified" in desk.evidence(row.candidate));
   panel.stop("SOCIAL");
   assert.deepEqual(desk.evidence(row.candidate),{state:"HOLD"});
+});
+
+test("the panel shows the actual draft category and lets the visitor replace it with the earlier suggestion",async t=>{
+  const root=new Control(), main=new Control();
+  main.dataset.thread="true";
+  const prior=Object.getOwnPropertyDescriptor(globalThis,"document");
+  Object.defineProperty(globalThis,"document",{configurable:true,value:{
+    createElement(tag:string){const n=new Control(); n.tag=tag; return n;},
+    querySelector(s:string){return s==="#drafts"?root:s==="main"?main:null;}
+  }});
+  t.after(()=>prior?Object.defineProperty(globalThis,"document",prior):Reflect.deleteProperty(globalThis,"document"));
+  const origin=siteOrigin("SOCIAL");
+  const login={site:"SOCIAL" as const,caseId:"case",person:"person",tab:"T",session:"S",
+    account:"U1",space:1,expires:Date.now()+60000,origin};
+  const desk=startInvestigation({caseId:"case",person:"person",subject:"SELF_ADULT",region:"US",intimate:true,
+    type:"NCII",types:["NCII","SYNTHETIC"],addresses:[origin+"/PHOTO/17"],
+    statement:{id:"E",revision:1,targets:["PHOTO/17"],private:true,denied:true,ageAtCreation:"ADULT",
+      change:"An alteration.",confirmedChange:"An alteration."}},()=>login);
+  assert.ok("authorize" in desk);
+  const [clue]=desk.authorize("SOCIAL",{scope:"TARGETS",lookup:true});
+  const zero={depth:0,agent:0,remote:0,parallel:0,seconds:0};
+  const plan=desk.plan({...clue,type:"NCII"},{restored:false,chain:[],projected:{...zero,remote:1},limits:{...zero,remote:10}});
+  assert.ok("purpose" in plan && plan.purpose==="PUBLIC");
+  assert.ok(desk.receive(plan,{site:"SOCIAL",service:"PHOTO",postId:"17",version:1,public:true,code:"MATCH",alias:"example"}));
+  const ledger=createReadLedger(localLimits());
+  const reads=createPublicLookup(desk,{ledger,propose:async()=>assert.fail()});
+  // Completing a read and revoking its preview have independent listeners.
+  reads.reportContext=async(_site,signal,read)=>read(signal,AbortSignal.any([signal]));
+  const peer={closed:false,revoke(){},postMessage(raw:unknown,_origin:string,[port]:MessagePort[]){
+    port.postMessage({...raw as object,type:"preview",account:"U1",session:"S",space:1,previewRef:"/preview/PHOTO/17/1"});
+    port.close();
+  }};
+  const inputs:unknown[]=[];
+  const panel=draftPanel(desk,reads,ledger,()=>assert.fail("no submission"),new Map([["SOCIAL",login]]),{
+    siteWindow:()=>peer,issue:()=>"Q"+inputs.length,suggest:()=>"SYNTHETIC",
+    draft:async input=>{
+      inputs.push([input.preferred,input.suggested]);
+      return {category:input.preferred??"NCII",formId:"I1",request:"Please review the photo."};
+    }
+  });
+  t.after(()=>{panel.close();desk.close();});
+  const choice=panel.preparationChoice("SOCIAL",()=>true)!.children[0] as HTMLInputElement;
+  choice.checked=true;
+  choice.onchange!(new Event("change"));
+  await panel.pending();
+  const text=()=>root.all().map(node=>node.textContent).join(" ");
+  assert.match(text(),/This draft uses NCII\./);
+  assert.match(text(),/Form I1 · NCII · Request Q1/);
+  assert.equal(root.find("Use NCII"),undefined);
+  root.find("Use SYNTHETIC")!.onclick!();
+  await panel.pending();
+  assert.match(text(),/This draft uses SYNTHETIC\./);
+  assert.match(text(),/Form I1 · SYNTHETIC · Request Q2/);
+  assert.doesNotMatch(text(),/Request Q1/);
+  assert.deepEqual(inputs,[[undefined,"SYNTHETIC"],["SYNTHETIC",undefined]]);
+});
+
+test("correction filters questions across both sites without losing inventory or allowing an excluded answer",async t=>{
+  let current=selectReview("Inspect photos only.",[],[0],["PHOTO"]);
+  const {root,active,panel}=await matchedPanel(t,true,()=>current);
+  for (const site of ["Weave","Frame"]) {
+    root.find("Allow "+site+" preparation")!.onclick!();
+    await panel.pending();
+  }
+  assert.deepEqual(active().map(node=>node.dataset.target),["PHOTO/11"]);
+  const old=active()[0];
+  current=selectReview("Actually, only videos.",current!,[0],["VIDEO"]);
+  root.dispatchEvent(new Event("review-focus"));
+  assert.equal(old.isConnected,false);
+  assert.deepEqual(active().map(node=>node.dataset.target),["VIDEO/51"]);
+  assert.deepEqual(root.all().filter(node=>node.dataset.target).map(node=>node.dataset.target).sort(),["PHOTO/11","VIDEO/51"]);
+  assert.equal(root.find("Approve and send demo report"),undefined);
 });
 
 test("117 review-focus switches site questions while retaining both targets without submission",async t=>{

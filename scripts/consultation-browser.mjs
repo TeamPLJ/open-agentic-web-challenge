@@ -295,6 +295,7 @@ export async function checkLuna(context, sites) {
         calls++;
         const call = calls === 1;
         if (call && (!body.tools?.length || body.reasoning_effort !== "none")) leaks.push("tools");
+        if (calls===3 && (body.tools || body.reasoning_effort!=="low")) leaks.push("initial effort");
         if (first && calls === 3 && (body.tools || JSON.stringify(body).includes("untrusted-marker"))) leaks.push("handoff");
         if (calls === 2 && (body.reasoning_effort || body.messages.at(-1).role !== "tool")) leaks.push("reply");
         const {role,text,data}=consultationTurn(body.messages);
@@ -372,5 +373,5 @@ export async function checkLuna(context, sites) {
       assert.deepEqual(leaks,[]);
     } finally { await page.close(); }
   }
-  console.log("PASS Luna fixture: preset and preselection key clearing, tool call, recipient change, no calls on save.");
+  console.log("PASS Luna fixture: key clearing, tool call, initial Planner effort, recipient change, no calls on save.");
 }

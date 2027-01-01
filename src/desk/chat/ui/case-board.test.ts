@@ -11,6 +11,14 @@ function receipt(site: Site, target: string): BoardAttempt {
 const waiting = { site: "VIDEO", target: "VIDEO/52", allowed: true, checking: false,
   outcome: "WAITING", reasonCode: "MISSING_FIELDS", questions: ["timeRange"] } as const;
 
+test("a held review never asks for a private confirmation on the board",()=>{
+  for (const pending of ["GOAL","CONTEXT"] as const) {
+    const card=draftCard({...waiting,pending});
+    assert.equal(card.status,"held");
+    assert.doesNotMatch(card.reason,/Confirm the change/);
+  }
+});
+
 test("two confirmed receipts do not turn a third post with a missing timestamp into a report", () => {
   const a = attemptCard(receipt("SOCIAL", "PROFILE/17"));
   const b = attemptCard(receipt("VIDEO", "VIDEO/51"));
