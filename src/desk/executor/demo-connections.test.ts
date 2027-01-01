@@ -4,6 +4,7 @@ import type { Site } from "../../platform/common.ts";
 import { watchDesk } from "../../platform/web/session.mjs";
 import { demoAccounts } from "../../platform/web/view.mjs";
 import { createDemoConnections } from "./demo-connections.ts";
+import { beginWithdrawal, finishDecision } from "../decision.ts";
 import { siteOrigin } from "./public-lookup.ts";
 
 const desk = "https://desk.example";
@@ -125,10 +126,15 @@ test("reconnect rejects an old window, reused greeting, wrong reply, expired tok
   assert.equal(links.state("VIDEO"), "blocked");
 });
 
-function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, network: Site = "SOCIAL", viewLifetime = 10000, paired=false, renewable=false) {
+function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, network: Site = "SOCIAL", viewLifetime = 10000, paired=false, renewable=false, deferred=false) {
   const { host, links, target, next } = setup(t);
+  // The pre-defer bridge remains supported while rolling out the two sites.
+  if (!deferred) host.addEventListener("message",e=>{
+    if ((e as MessageEvent).data.type==="demo-deferred-photo") e.stopImmediatePropagation();
+  });
   const calls: string[] = [];
   const reserve: number[] = [];
+  const viewDeadline=Date.now()+viewLifetime;
   links.open(network, purpose, photo, send => { reserve.push(1); send(); return true; });
   const peer = Object.assign(target(), { opener: host });
   const globals = globalThis as unknown as Record<string, unknown>;
@@ -166,7 +172,7 @@ function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, netw
         assert.equal(new Headers(init.headers).get("x-photo-renewal"),"renew_"+"e".repeat(43));
         const body = JSON.parse(String(init.body));
         if (!body.close) {
-          assert.deepEqual(body, {consented:true, previousExpiry:Date.now()});
+          assert.deepEqual(body, deferred && body.start ? {consented:true,start:true} : {consented:true, previousExpiry:Date.now()});
           return Object.defineProperty(Response.json({scope:"cmp_"+"f".repeat(43),expiresAt:Date.now()+10000},{headers:{"Cache-Control":"no-store"}}),"url",{value:url});
         }
       }
@@ -184,14 +190,71 @@ function bridge(t: TestContext, purpose: "login" | "lookup", photo = false, netw
       return Response.json(current, { headers });
     }
     assert.equal(init.method, "POST");
+    if (deferred && url.endsWith("/compare-scope")) {
+      assert.deepEqual(JSON.parse(String(init.body)),{epoch:7,consented:true,defer:true});
+      return Response.json({deferred:true,expiresAt:viewDeadline},{headers});
+    }
     assert.deepEqual(JSON.parse(String(init.body)), { epoch: 7, consented: true });
     return Response.json({ ...(url.endsWith("/demo-view") ? { view } : { scope }),
-      expiresAt: Date.now() + (url.endsWith("/demo-view") ? viewLifetime : 10000) }, { headers });
+      expiresAt: url.endsWith("/demo-view") ? viewDeadline : Date.now()+10000 }, { headers });
   });
   return { host, links, calls, peer, next, reserve, site, accepted, start: () => site.update(current),
     replaceStream() { stream = "other"; },
     switchRole() { current = { ...current, role: "OPERATOR", epoch: 8 }; site.update(current); } };
 }
+
+test("closing the popup and a long model download do not consume the first photo grant",async t=>{
+  let now=Date.now();
+  t.mock.method(Date,"now",()=>now);
+  const b=bridge(t,"lookup",true,"SOCIAL",3600000,true,true,true);
+  b.start();
+  await b.accepted;
+  b.peer.closed=true;
+  const control=new AbortController();
+  b.links.bindPhoto("SOCIAL","original",control.signal);
+  now+=1000000;
+  assert.equal(b.links.photoState("SOCIAL"),"deferred");
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.equal(await b.links.startPhoto("SOCIAL",AbortSignal.abort()),false);
+  assert.equal(b.calls.length,2);
+  const first=b.links.startPhoto("SOCIAL",control.signal);
+  assert.equal(b.links.photoState("SOCIAL"),"starting");
+  assert.equal(await b.links.startPhoto("SOCIAL",control.signal),false);
+  assert.ok(await first);
+  assert.equal(b.links.photoScope("SOCIAL")?.grant,"original");
+  assert.equal(b.links.photoScope("SOCIAL")?.expiresAt,now+10000);
+  now+=10000;
+  beginWithdrawal();
+  try {
+    assert.ok(b.links.canRenewPhoto("SOCIAL"));
+    assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  } finally { finishDecision(); }
+  assert.equal(await b.links.startPhoto("SOCIAL",control.signal),false);
+  assert.equal(b.calls.length,3);
+  assert.ok(await b.links.renewPhoto("SOCIAL"));
+  control.abort();
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+  assert.ok(b.links.demoView("SOCIAL"));
+});
+
+test("an unconfirmed first activation cannot be replayed or turn into a renewal",{timeout:3000},async t=>{
+  const b=bridge(t,"lookup",true,"SOCIAL",3600000,true,true,true);
+  b.start();
+  await b.accepted;
+  const control=new AbortController();
+  b.links.bindPhoto("SOCIAL","original",control.signal);
+  const sent:object[]=[];
+  t.mock.method(globalThis,"fetch",async (_url:string,init:RequestInit)=>{
+    sent.push(JSON.parse(String(init.body)));
+    throw Error("lost response");
+  });
+  assert.equal(await b.links.startPhoto("SOCIAL",control.signal),false);
+  assert.equal(await b.links.startPhoto("SOCIAL",control.signal),false);
+  assert.equal(await b.links.renewPhoto("SOCIAL"),false);
+  assert.deepEqual(sent,[{start:true,consented:true},{close:true}]);
+  assert.equal(b.links.photoScope("SOCIAL"),undefined);
+});
 
 for (const mode of ["login", "public", "comparison"]) {
   test("site-window exchange uses only the authorized fixed paths for " + mode, { timeout: 3000 }, async t => {

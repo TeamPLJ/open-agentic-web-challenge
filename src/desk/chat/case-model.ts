@@ -2,16 +2,17 @@ import { investigationEnvelope, reviewEnvelope, questionEnvelope } from "./respo
 import { safeReply } from "./reply-safety.ts";
 import { relationInput, validateRelations, type Relation } from "./material-review.ts";
 import { suggestedTypes } from "./suggestions.ts";
-import { exact, validAlias, validId, validSite } from "../../platform/common.ts";
+import { exact, record, validAlias, validId, validSite } from "../../platform/common.ts";
 import type { Propose } from "../executor/bound-read.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { siteOrigin, type createPublicLookup, type ReadOutcome, type ReadHistory, type ReviewDecision } from "../executor/public-lookup.ts";
-import type { ChatSession } from "./types.ts";
+import type { ChatSession, ReviewRequest } from "./types.ts";
 
 export type Group = Readonly<{
   ref: string;
   service: "PHOTO" | "VIDEO";
   advertised: boolean;
+  unknownLabel?: boolean;
   hasContext: boolean;
   followUp?: boolean;
   publicText?: string;
@@ -22,12 +23,14 @@ export type ReviewPlan = readonly {choice:number; action:Disposition; group?:num
 
 // A choice names an anonymous group in this turn. Each usable group
 // needs an explicit disposition, even if no question is recommended.
-function plannedReview(raw:unknown, options:readonly Group[]) {
+function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewRequest) {
   const withOrder=exact(raw,["plan","order"]);
   if (!withOrder && !exact(raw,["plan"])) throw invalid();
   if (!Array.isArray(raw.plan) || raw.plan.length!==options.length) throw invalid();
   const ids=new Set<number>();
-  const plan:ReviewPlan=raw.plan.map(item=>{
+  const ranked:ReviewPlan=raw.plan.map(entry=>{
+    if (!record(entry)) throw invalid();
+    const {restriction,...item}=entry;
     if (!exact(item,["choice","action"]) && !exact(item,["choice","action","group"])) throw invalid();
     const group=item.group;
     if ("group" in item && (typeof group!=="number" || !Number.isSafeInteger(group) || group<1)) throw invalid();
@@ -35,14 +38,37 @@ function plannedReview(raw:unknown, options:readonly Group[]) {
     if (typeof choice!=="number" || !Number.isSafeInteger(choice) || choice<1 ||
         choice>options.length || ids.has(choice)) throw invalid();
     if (action!=="ASK" && action!=="FACT" && action!=="GOAL" && action!=="CONTEXT") throw invalid();
+    // A free-form exclusion must point back to a clause of a selected
+    // original. Never carry the quoted text into a card, draft or decision.
+    if ("restriction" in entry && (action!=="GOAL" || typeof restriction!=="string" ||
+        !/[\p{L}\p{N}]/u.test(restriction) || !request?.some(original=>original.includes(restriction)))) throw invalid();
     ids.add(choice);
-    return {choice,action,...(typeof group==="number" && {group})};
+    const target=options[choice-1];
+    // Scope, version, user holds and hard filters were already checked.
+    // Reopen an unexplained model hold only for a Planner scope check.
+    const reconsider=request && !restriction && action==="GOAL" &&
+      target.hasContext && target.publicText && /[\p{L}\p{N}]/u.test(target.publicText) && !target.followUp;
+    return {choice,action:reconsider ? "FACT" : action,...(typeof group==="number" && {group})};
   });
-  const first=plan.find(p=>p.action==="ASK");
+  const original=ranked.find(p=>p.action==="ASK");
   const order=withOrder ? suggestedTypes({reply:"review",suggestions:raw.order}) : undefined;
-  if (withOrder && (!first || !order)) throw invalid();
-  if (!first) return {plan,hold:plan[0].action};
-  return {ref:options[first.choice-1].ref,plan,order};
+  if (withOrder && (!original || !order)) throw invalid();
+  const plan=orderQuestions(ranked,options,request?.first);
+  const first=plan.find(p=>p.action==="ASK");
+  if (!first) return {plan,hold:plan.find(row=>row.action==="FACT")?.action ?? plan[0].action};
+  // The category advice was specific to the original first ASK.
+  return {ref:options[first.choice-1].ref,plan,order:first===original ? order : undefined};
+}
+
+function preferredGroup(item:Group, first:ReviewRequest["first"]) {
+  return first==="PAID" || first==="UNMARKED" ? !item.unknownLabel && item.advertised===(first==="PAID") :
+    item.service===first;
+}
+
+function orderQuestions(plan:ReviewPlan, options:readonly Group[], first:ReviewRequest["first"]):ReviewPlan {
+  if (!first) return plan;
+  const preferred=(row:ReviewPlan[number])=>preferredGroup(options[row.choice-1],first);
+  return [...plan.filter(preferred),...plan.filter(row=>!preferred(row))];
 }
 
 type Context = ReturnType<ReturnType<typeof createPublicLookup>["view"]>;
@@ -208,15 +234,15 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
   }
   // Only the permitted review may use the original chat request. It stays
   // in the data message, never in the system instructions or site requests.
-  async function prioritize(groups: readonly Group[], request: import("./types.ts").ReviewRequest|string|undefined, signal: AbortSignal,
+  async function prioritize(groups: readonly Group[], request: ReviewRequest|string|undefined, signal: AbortSignal,
     coverage: readonly {service:string;state:string}[] = [], complete = false, sharePublicText = false) {
     if (!groups.length || !network.delegate("Planner","Normalizer")) throw invalid();
     const ids = new Set<string>();
-    const options = groups.map(({ref, service, advertised, hasContext, followUp}) => {
+    const options = groups.map(({ref, service, advertised, hasContext, followUp,unknownLabel}) => {
       if (!/^[0-9a-f-]{36}$/.test(ref) || ids.has(ref) || !(service==="VIDEO"||service==="PHOTO") ||
           typeof advertised!=="boolean" || typeof hasContext!=="boolean") throw invalid();
       ids.add(ref);
-      return {ref,service,advertised,hasContext,...(followUp===true && {followUp:true})};
+      return {ref,service,advertised,hasContext,...(unknownLabel===true && {unknownLabel:true}),...(followUp===true && {followUp:true})};
     });
     const candidates = coverage.map(({service,state})=>{
       if (!["VIDEO","PROFILE","PHOTO"].includes(service) ||
@@ -226,14 +252,24 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     // Legacy calls without review permission can pass public labels only.
     const goal = complete && sharePublicText ? request :
       request==="AD" || request==="PHOTO" || request==="VIDEO" ? request : undefined;
+    const criteria=complete && sharePublicText && typeof goal!=="string" ? goal ?? [] : undefined;
+    // Keep complete coverage by state without presenting the same long list
+    // of unrelated, non-selectable rows to the model on each question.
+    const counts=new Map<string,{service:string;state:string;count:number}>();
+    if (complete) for (const {service,state} of candidates) {
+      const key=service+"/"+state;
+      const prior=counts.get(key);
+      if (prior) prior.count++;
+      else counts.set(key,{service,state,count:1});
+    }
     const instructions=complete ? network.operationInstructions?.("Normalizer","reviewCandidates") : normalizer("pickQuestion");
     const answer = await ask((instructions ?? network.roleInstructions?.("Normalizer") ?? network.plannerInstructions) +
       "\nOperation: "+(complete?"reviewCandidates":"pickQuestion"),
       complete ? {reviewTargets:options.map(({ref,...facts},i)=>({
         choice:i+1,...facts,...(sharePublicText && groups[i].publicText && {publicText:groups[i].publicText})
-      })),referenceOnly:{allCandidates:candidates},goal} :
+      })),referenceOnly:{counts:[...counts.values()]},goal,reviewFirst:criteria?.first,reviewOnly:criteria?.only} :
         {groups:options,goal,...(candidates.length && {candidates})},signal);
-    if (complete) return plannedReview(reviewEnvelope(answer), options);
+    if (complete) return plannedReview(reviewEnvelope(answer),groups,criteria);
     if (groups.length===1 && exact(answer,["reply"]) && answer.reply==="ask") return {ref:options[0].ref};
     if (exact(answer,["reply","reason"]) && answer.reply==="hold" &&
         (answer.reason==="CONTEXT" || answer.reason==="GOAL" || answer.reason==="FACT"))
@@ -268,20 +304,24 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     if (!exact(answer,["selfClaim"]) || typeof answer.selfClaim!=="boolean") throw invalid();
     return answer.selfClaim;
   }
-  async function postQuestion(groups:readonly Group[], plan:ReviewPlan, goal:import("./types.ts").ReviewRequest|string|undefined, signal:AbortSignal) {
-    // With a visitor request, only Normalizer ranks. Planner authors a
-    // question for that version. A missing fact is a fallback, never a way
-    // to override an ASK or bring a held post back into the queue.
+  async function postQuestion(groups:readonly Group[], plan:ReviewPlan, goal:ReviewRequest|string|undefined, signal:AbortSignal) {
+    // With a visitor request, bind the question to the ranked version.
+    // Planner can decline an all-FACT clarification, never substitute a hold.
     const candidates=plan.filter(row=>row.action==="ASK" || row.action==="FACT");
-    const ranked=Array.isArray(goal) && goal.length>0;
+    const criteria=typeof goal==="string" ? undefined : goal;
+    const ranked=criteria?.length;
     const next=candidates.find(row=>row.action==="ASK") ?? candidates[0];
-    const options=(ranked && next ? [next] : candidates).map(({choice,group,action})=>{
-      const {service,advertised,publicText,followUp}=groups[choice-1];
-      return {choice,group,action,service,advertised,publicText,followUp};
+    // Never downgrade an actionable question just because a preferred post
+    // still needs clarification. Offer that question as the sole fallback.
+    const earlier=criteria?.first && next?.action==="ASK" && !preferredGroup(groups[next.choice-1],criteria.first)
+      ? candidates.find(row=>row.action==="FACT" && preferredGroup(groups[row.choice-1],criteria.first)) : undefined;
+    const options=(ranked && next ? (earlier ? [earlier,next] : [next]) : candidates).map(({choice,group,action})=>{
+      const {service,advertised,unknownLabel,publicText,followUp}=groups[choice-1];
+      return {choice,group,action,service,advertised,unknownLabel,publicText,followUp};
     });
     if (!options.length || !network.delegate(network.start,"Planner")) throw invalid();
     const answer=questionEnvelope(await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",
-      {requestedFact:"change",questionOptions:options,goal},signal));
+      {requestedFact:"change",questionOptions:options,goal,reviewFirst:criteria?.first,reviewOnly:criteria?.only},signal));
     if (options.every(row=>row.action==="FACT") && exact(answer,["hold"]) && answer.hold===true) return;
     if (!exact(answer,["choice","question"]) || !safeReply(answer.question)) throw invalid();
     const picked=options.find(row=>row.choice===answer.choice);

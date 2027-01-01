@@ -1239,6 +1239,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
     progress, finish, plannerView, withdraw,
     prepareCopy: checks.prepareCopy, prepareFaces: checks.prepareFaces,
+    discardPausedPhotos: checks.discardPausedPhotos,
     skipPhoto: checks.skip, revoke(kind:Kind) {
       if (kind==="FACE_PAST") reviewRows = new WeakMap();
       return checks.withdraw(kind);

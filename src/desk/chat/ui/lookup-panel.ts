@@ -169,6 +169,9 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     draw();
   }
   const reads = createPublicLookup(desk, { ledger, onPeerChange: () => { forms.reset(); references.reset(); onPeerChange(); },
+    initialPhoto:site=>links?.photoState?.(site)==="deferred" && imageSelection.has(site) &&
+      permissions.has(site) && !ended && !decidingWithdrawal() ? registrations.get(site) : undefined,
+    startPhoto:links?.startPhoto,
     onPhotoRejected: links?.rejectPhoto, canRenewPhoto: links?.canRenewPhoto, renewPhoto: links?.renewPhoto,
     photoScope: links ? links.photoScope : runtime?.photoScope, demoView: links?.demoView, onViewRejected: site => links?.disconnect(site, "rejected"),
     review: provider?.review,
@@ -310,7 +313,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           const images = new AbortController();
           imageGrants.set(site, images);
           links.bindPhoto(site, access.grant.grant, AbortSignal.any([access.signal, images.signal]));
-          if (losses.has(site) && links.photoScope(site)) needsPhotos.add(site);
+          if (losses.has(site) && photoAvailable(site)) needsPhotos.add(site);
         }
         losses.delete(site);
         clearReminder(site);
@@ -409,8 +412,15 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   // cannot satisfy a replacement grant, even for the same account.
   // Consent captures these site grants before loading models. If the
   // photo clock ran out during loading, retain only that same registration.
+  function awaitingPhoto(site:Site) {
+    const state=links?.photoState?.(site);
+    return state==="deferred" || state==="starting";
+  }
+  function photoAvailable(site:Site) {
+    return !!links?.photoScope(site) || awaitingPhoto(site);
+  }
   function photoConnection(site:Site) {
-    return !!links?.photoScope(site) || links?.photoState?.(site)==="expired" ||
+    return photoAvailable(site) || links?.photoState?.(site)==="expired" ||
       (renewing?.site===site && renewing.grant===desk.access(site)?.signal && !renewing.images.aborted);
   }
   function photosReady(site: Site, grant: AbortSignal, registration: AbortSignal) {
@@ -451,6 +461,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const photo = access && links?.photoScope(site);
     return { active: !!access, expiresAt: access?.expiresAt, reason: losses.get(site),
       imagesSelected: imageSelection.has(site), imagesAllowed: !!photo,
+      ...(access && awaitingPhoto(site) && {photoDeferred:true}),
       photoExpiresAt: photo && access ? Math.min(photo.expiresAt,access.expiresAt) : undefined,
       needsPhotos: needsPhotos.has(site), previous: reads.previousChecks(site) };
   }
@@ -609,7 +620,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       line.dataset.lookupSite = names[site];
       line.dataset.access = source;
       line.dataset.connection = active ? "connected" : links?.state(site) ?? "new";
-      line.dataset.images = String(active ? !!links?.photoScope(site) : imageSelection.has(site));
+      line.dataset.images = String(active ? photoAvailable(site) : imageSelection.has(site));
       const recovery = viewing && owners.has(site) && !reads.paused();
       const loss = losses.get(site);
       const prior = reads.previousChecks(site);
@@ -638,6 +649,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           else line.append("Permission expires at " + new Date(login.expires).toLocaleTimeString("en-US") + ". ");
           const photo=links.photoScope(site);
           if(photo) line.append("Photo access expires at "+new Date(photo.expiresAt).toLocaleTimeString("en-US")+". ");
+          if(state==="deferred") line.append("Photo access starts at the first comparison and lasts up to 15 minutes. ");
+          else if(state==="starting") line.append("Starting photo access for this comparison. ");
+          if(state==="unavailable" && imageSelection.has(site) && registration && block==="PHOTO_UNAVAILABLE")
+            notes.push(names[site]+" could not start photo access. Withdraw this site's permission and reconnect to try again.");
           if (needsPhotos.has(site)) line.append("The old image permission ended. Select photos and allow comparison again. ");
         }
         const preparation = forms.preparationChoice(site, settled);
@@ -702,7 +717,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }
     const singleSite = !!links && !onHold && !consentPending && connected.length === 1 && sites.length > 1;
     area.toggleAttribute?.("data-photo-ready", photos && !onHold &&
-      connected.some(row => !!links?.photoScope(row.site)));
+      connected.some(row => photoAvailable(row.site)));
     area.toggleAttribute?.("data-single-site", singleSite && proceedWithConnected);
     for (const update of photoObservers) update();
     if (links && singleSite) {
@@ -718,7 +733,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           }
           proceedWithConnected = true;
           draw();
-          const focus = photos && links.photoScope(site) ?
+          const focus = photos && photoAvailable(site) ?
             document.querySelector<HTMLElement>("#photo-checks label:not([hidden]) input[type=file]:enabled") : undefined;
           (focus ?? document.querySelector<HTMLElement>("#case-board"))?.focus();
         });
@@ -740,7 +755,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     lastModelNote = modelNote();
     if (lastModelNote) notes.push(lastModelNote);
     const waitingForPhotos = photos && connected.some(({ site }) =>
-      imageSelection.has(site) && !!links?.photoScope(site) && !registrations.has(site));
+      imageSelection.has(site) && photoAvailable(site) && !registrations.has(site));
     const review = settled() && !choosing && desk.offerDiscoveryReview();
     if (review) {
       const explanation = document.createElement("p");
@@ -922,6 +937,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const plan = scopeRevision;
       const grants = Array.from(permissions, ([site, consent]) => {
         const images = imageSelection.has(site);
+        if (images && awaitingPhoto(site)) {
+          const siteAccess = reviewAccess(site);
+          const registration = registrations.get(site);
+          return () => permissions.get(site)===consent && imageSelection.has(site) && !!siteAccess?.current() &&
+            !!registration && !registration.aborted && registrations.get(site)===registration && photoAvailable(site);
+        }
         const access = reviewAccess(site,images ? "photo" : "post");
         return () => permissions.get(site) === consent && images === imageSelection.has(site) && !!access?.current();
       });

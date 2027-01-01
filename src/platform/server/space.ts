@@ -3,6 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { randomBytes, randomInt, randomUUID } from 'node:crypto'
 import { type Site, positive, exact } from '../common.ts'
 import { digest } from '../compare/manifest.ts'
+import { photoConsent } from '../compare/contracts.ts'
 import { Library, type Session, type LocalFeed } from '../fixtures/catalog.ts'
 import { attachInbox } from '../inbox/http.ts'
 import type { Res } from './http.ts'
@@ -34,7 +35,7 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
   const sql = options && new DatabaseSync(options.file ?? '')
   const live = new Map<string, Space>()
   const grants = new Map<string, { space: Space; epoch: number; expires: number; purpose: 'view' | 'photo' | 'report' | 'renew';
-    renewal?: { viewHash: string; photoHash: string; after: number }; reports?: ReturnType<typeof caseReports> }>()
+    renewal?: { viewHash: string; photoHash?: string; after: number }; reports?: ReturnType<typeof caseReports> }>()
   let timer: NodeJS.Timeout | undefined
   let stopped = false
   sql?.exec(`
@@ -213,16 +214,18 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
     if (lookup(view) === s && ![...grants.values()].some(g=>g.renewal?.viewHash===hash))
       return grants.get(hash)?.expires
   }
-  function pairPhoto(s: Space, view: string, photo: {scope:string; expiresAt:number}) {
+  function pairPhoto(s: Space, view: string, photo?: {scope:string; expiresAt:number}) {
     const viewHash = digest(view)
-    const expires = grants.get(viewHash)?.expires
-    const candidate = grants.get(digest(photo.scope))
-    if (candidate?.space !== s || candidate.purpose !== 'photo' || candidate.epoch !== s.session.epoch ||
-        candidate.expires !== photo.expiresAt || !expires || lookup(view) !== s || expires <= photo.expiresAt ||
-        [...grants.values()].some(g => g.renewal?.viewHash === viewHash)) return
+    const expires = pairedExpiry(s,view)
+    if (!expires) return
+    if (photo) {
+      const candidate = grants.get(digest(photo.scope))
+      if (candidate?.space !== s || candidate.purpose !== 'photo' || candidate.epoch !== s.session.epoch ||
+          candidate.expires !== photo.expiresAt || expires <= photo.expiresAt) return
+    }
     const raw = 'renew_' + randomBytes(32).toString('base64url')
     grants.set(digest(raw), {space:s, epoch:s.session.epoch, expires, purpose:'renew',
-      renewal:{viewHash, photoHash:digest(photo.scope), after:photo.expiresAt}})
+      renewal:{viewHash, ...(photo && {photoHash:digest(photo.scope)}), after:photo?.expiresAt ?? 0}})
     return raw
   }
   function renewPhoto(raw: string, input: unknown) {
@@ -232,10 +235,10 @@ export function spaces(site: Site, desk: string, attach: typeof attachInbox | un
         g.space.session.epoch !== g.epoch) return
     const pair = g.renewal
     if (exact(input,['close']) && input.close === true) {
-      grants.delete(pair.photoHash)
+      if (pair.photoHash) grants.delete(pair.photoHash)
       return grants.delete(key)
     }
-    if (!exact(input,['consented','previousExpiry']) || input.consented !== true || input.previousExpiry !== pair.after ||
+    if (!photoConsent(input,pair.after) ||
         grants.get(pair.viewHash)?.space !== g.space) return
     // The viewer and binding are valid but the device clock may be ahead.
     if (now() < pair.after) return false

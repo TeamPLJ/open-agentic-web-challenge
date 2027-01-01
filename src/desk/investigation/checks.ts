@@ -375,6 +375,11 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     for (const kind of requested) drop(ref, kind);
   }
 
+  function discardPausedPhotos(site:string) {
+    for (const group of jobs.values()) for (const job of group.values())
+      if (job.paused && job.site===site && job.work) discardWork(job.work);
+  }
+
   function close() {
     unsubscribe();
     for (const kind of requested) withdraw(kind);
@@ -388,7 +393,7 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     requested.delete(kind);
   }
 
-  return { request, skip, refreshFace, forget, run, progress, withdraw, close, sameContent, matched,
+  return { request, skip, refreshFace, forget, discardPausedPhotos, run, progress, withdraw, close, sameContent, matched,
     faceReady: (site: string) => !!permissions.get("FACE_PAST")?.registered &&
       typeof inspect("FACE_PAST", site) !== "string",
     prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),

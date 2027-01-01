@@ -8,6 +8,7 @@
 - 공개 CI의 확장 목록은 Weave 103건과 Frame 34건입니다. 예약 게시물 6건은 공개 시각이 지나야 보입니다. 영상에서는 대표 이미지만 대조합니다.
 - 아래 가상 자료로 `npm run test:core`를 실행하면 현재 상담 화면에서 두 사이트에 연결하고 실제 기기 모델로 얼굴과 사본을 대조합니다. 외부 AI는 모의 응답을 사용하며 접수하지 않습니다. `PLJ_SAMPLES_DIR`이 있으면 `npm run test:core -- --faces --sample=Casey`로 얼굴만 대조할 수 있습니다. Riley, Casey, Jordan 중 하나를 선택합니다. 공개 CI는 이 시험이나 인식 성능을 검증하지 않습니다.
 - `npm run test:core -- --faces --sample=Casey --review-kit`은 실제 기기 대조 뒤 유료 제휴 표시만 검토하는 사례를 이어서 실행합니다. 두 사이트의 137건을 확인하고, Weave의 초안 준비와 한 건의 수정 사실 확인을 거쳐 1083번만 승인 대상으로 표시되는지 검사합니다. 모의 AI에는 원본 사진이나 기기에서 확인한 진술이 전달되지 않아야 합니다. 승인 버튼은 누르지 않습니다.
+- 같은 명령에서 `--review-kit`을 `--order-kit`으로 바꾸면 일반 게시물의 질문을 받던 중 표시 광고를 먼저 검토해 달라고 요청합니다. 확인 전에는 현재 질문을 유지하고, 확인 후에는 나머지 검토 대상도 남는지 검사합니다. 두 시험 모두 사진 접근을 모델 준비 이후 사이트별 첫 대조 직전에 한 번만 시작하는지 확인합니다.
 - `test:expanded`는 별도의 패널 시험입니다. `test:linked`는 예전 New case와 직접 입력 버튼을 사용하므로 현재 화면에서는 실행되지 않습니다.
 - 외부 자료를 쓰는 시험에는 저장소 밖의 승인된 가상 미디어와 기기 대조 모델이 필요합니다. `PLJ_MEDIA_DIR`은 [표본 목록](scripts/festival.ts)의 JPEG·MP4 폴더, `PLJ_LOCAL_RILEY`는 가상 성인 Riley의 face-1.jpg, face-2.jpg, face-3.jpg, original.jpg, scene.jpg 폴더, `PLJ_MODEL_ROOT`는 [모델 빌드](scripts/build-models.ts)로 만든 models 폴더의 상위 경로입니다. 기본 모델 경로는 `dist/desk`입니다. 개인 사진이나 API 키를 사용하지 마세요.
 - 직접 시연할 때는 같은 경로에서 `npm run demo:expanded`를 실행합니다. 새 Chrome에서 Get started로 들어가 제공자와 대화 전송 범위를 확인하고 동의한 뒤 연결합니다. Demo guide에서 Sample photos를 열어 사진을 준비합니다. 대화에는 본인이 직접 입력한 키와 실제 제공자를 사용하며 요금이 발생할 수 있습니다. 제공자와 양쪽 사이트의 권한은 각각 확인합니다. Desk 탭을 닫으면 로컬 서버가 종료됩니다.

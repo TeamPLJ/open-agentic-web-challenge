@@ -4,7 +4,7 @@ import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathS
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, gzipSync, gunzipSync } from "node:zlib";
-import { models, partSize, wireSize, wireVersion } from "../src/desk/investigation/model-versions.ts";
+import { models, packetDigests, partSize, wireSize, wireVersion, type ModelName } from "../src/desk/investigation/model-versions.ts";
 
 type Versions = Record<string, {size: number; id: string; parts: readonly string[]}>;
 type Packet = {bytes: number; sha256: string};
@@ -107,6 +107,10 @@ export function assembleParts(versions: Versions, source: string, target?: strin
   const packed: Packed = {};
   if (target) mkdirSync(target);
   for (const [name, model] of Object.entries(versions)) {
+    const packetsExpected = packetDigests[name as ModelName];
+    const approved = models[name as ModelName]?.id === model.id && model.size > wireSize;
+    if (approved && packetsExpected?.length !== Math.ceil(model.size / wireSize))
+      throw Error("INCOMPLETE_PACKET_DIGESTS");
     const dir = join(source, model.id);
     exactFiles(dir, model.parts.map((_, i) => i + ".bin"));
     const wire: Packet[][] = [];
@@ -121,6 +125,10 @@ export function assembleParts(versions: Versions, source: string, target?: strin
       if (!info.isFile() || info.nlink !== 1 || info.size !== expected) throw Error("MODEL_PART_SIZE " + name);
       const bytes = readFileSync(path);
       if (bytes.length !== expected || hash(bytes) !== digest) throw Error("MODEL_PART_MISMATCH " + name);
+      if (approved) for (let offset=0;offset<bytes.length;offset+=wireSize) {
+        if (hash(bytes.subarray(offset,offset+wireSize)) !== packetsExpected?.[(total+offset)/wireSize])
+          throw Error("MODEL_PACKET_DIGEST_MISMATCH " + name);
+      }
       combined.update(bytes);
       total += bytes.length;
       if (target) {

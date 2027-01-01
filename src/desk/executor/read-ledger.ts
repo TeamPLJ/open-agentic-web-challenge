@@ -192,15 +192,18 @@ export function createReadLedger(config: Limits, statusReads = 0) {
     }
   }
 
-  function extension(limit?: keyof Usage): Extension | undefined {
+  function extension(limit?: keyof Usage, startingPhotos = false): Extension | undefined {
     if (!ok || restored || (limit !== "agent" && limit !== "remote" && limit !== "seconds")) return;
     const amount = Math.min(add[limit], maximum[limit] - limits[limit]);
     const used = usage()[limit];
-    if (amount > 0 && used >= limits[limit]) return { limit, amount, used, cap: limits[limit] };
+    // Starting a photo clock needs room for activation, ticket, image and
+    // version check. Offer the same explicit decision before spending it.
+    const required=limit==="remote" && startingPhotos ? 4 : 1;
+    if (amount > 0 && used+required > limits[limit]) return { limit, amount, used, cap: limits[limit] };
   }
 
-  function extend(offer: Extension) {
-    const fresh = extension(offer.limit);
+  function extend(offer: Extension, startingPhotos = false) {
+    const fresh = extension(offer.limit,startingPhotos);
     if (!fresh || fresh.amount !== offer.amount || fresh.cap !== offer.cap || fresh.used !== offer.used) return false;
     limits[fresh.limit] += fresh.amount;
     if (fresh.limit === "seconds") timedOut = false;

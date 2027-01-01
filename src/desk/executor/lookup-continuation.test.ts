@@ -13,6 +13,7 @@ const site = "SOCIAL";
 const origin = siteOrigin(site);
 const consent = { lookup: true, scope: "LIST", explore: true } as const;
 const copy = { consented: true, source: "COPY", material: "material" } as const;
+const face = { consented: true, source: "SELF", material: "photos", direct: true } as const;
 const post = (postId: string, version = 1) => ({ service: "PHOTO", postId, version });
 const page = (posts: ReturnType<typeof post>[], nextCursor: string | null = null) =>
   ({ site, posts, nextCursor, code: posts.length ? "MATCH" : "EMPTY" });
@@ -29,7 +30,12 @@ const tools = [
 const jpeg = () => Uint8Array.of(255, 216, 255, 192, 0, 11, 8, 0, 1, 0, 1, 1, 1, 1, 1,
   255, 218, 0, 8, 1, 1, 0, 0, 63, 0, 1, 255, 217);
 
-function scene(t: TestContext, config = localLimits(), addresses: string[] = [], type:"NCII"|"IMPERSONATION"="NCII") {
+type Deferred = {
+  registered?: AbortSignal; state?: "starting" | "active" | "ended"; wait?: () => Promise<void>;
+};
+
+function scene(t: TestContext, config = localLimits(), addresses: string[] = [], type:"NCII"|"IMPERSONATION"="NCII",
+  deferred?: Deferred) {
   const owner = { caseId: "case", person: "person" };
   const session = { ...owner, site, origin, session: "session", tab: "tab", account: "account",
     space: 1, expires: Date.now() + 300_000 };
@@ -47,31 +53,60 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [],
         { verdict: "NO_MATCH", performed: ["pdq", "sscd"] };
     } },
   };
+  const faces: DeviceModule = {
+    ...device,
+    current: scope => ({ scope, revision: 1, expiresAt: session.expires,
+      evaluation: { module: "FACE", modelVersion: "v", ready: true },
+      reference: { ref: "local-only", module: "FACE", modelVersion: "v", installed: "v", ready: true,
+        purpose: "FACE_PAST", source: "SELF", consented: true, released: true, allowed: true, faces: 1,
+        case_id: "1234567890abcdef", from_records: 2, expires_in: 60 } }),
+    photos: { compareFaces: async (bytes, _receipt, _signal, quality) => {
+      buffers.push(bytes);
+      transport.before("compare " + quality);
+      if (transport.lowQuality) return { verdict: "NO_MATCH", performed: ["face"], retry: "LOW_QUALITY" };
+      return transport.matched ? { verdict: "MATCH", performed: ["face"], basis: "face", crossChecked: true } :
+        { verdict: "NO_MATCH", performed: ["face"] };
+    } },
+  };
   const desk = startInvestigation({ ...owner, subject: "SELF_ADULT", region: "US", intimate: true,
-    type, types: [type], addresses }, () => session, undefined, new Device({ COPY: device }));
+    type, types: [type], addresses }, () => session, undefined, new Device({ COPY: device, FACE_PAST: faces }));
   assert.ok("authorize" in desk);
   const transport = {
     before: (_: string) => {},
     limited: false, limitedPage: false, denied: "",
-    photo: true, matched: false,
+    photo: true, matched: false, photoUntil: Infinity, lowQuality: false,
     pages: [] as (ReturnType<typeof page> | "expired" | "invalid")[],
     versions: new Map<string, number>(),
     view: "view_" + "v".repeat(43),
   };
+  const activated = () => !deferred || deferred.state === "active";
   const reads = createPublicLookup(desk, {
     config, propose: async () => assert.fail("no model needed"),
     onViewRejected: site => desk.withdraw(site),
     onPhotoRejected: () => {transport.photo=false;},
-    canRenewPhoto: source => source===site && !transport.photo,
+    initialPhoto: source => source===site && !deferred?.state ? deferred?.registered : undefined,
+    startPhoto: deferred ? async (source,signal) => {
+      assert.equal(source,site);
+      assert.ok(deferred.registered && !deferred.state && !signal.aborted);
+      calls.push("start photo");
+      deferred.state="starting";
+      await deferred.wait?.();
+      deferred.state=signal.aborted ? "ended" : "active";
+      transport.photoUntil=Date.now()+30_000;
+      return !signal.aborted;
+    } : undefined,
+    canRenewPhoto: source => source===site && activated() && (!transport.photo || Date.now()>=transport.photoUntil),
     renewPhoto: async (source,signal) => {
       assert.equal(source,site);
       assert.ok(!signal.aborted);
       calls.push("/compare/renew");
       transport.photo=true;
+      transport.photoUntil=session.expires;
       return true;
     },
     demoView: () => ({ site, origin, expiresAt: session.expires, view: transport.view }),
-    photoScope: () => transport.photo ? ({ ...session, site, expiresAt: session.expires, scope: "cmp_" + "s".repeat(43),
+    photoScope: () => activated() && transport.photo && Date.now() < transport.photoUntil ? ({ ...session, site,
+      expiresAt: Math.min(session.expires, transport.photoUntil), scope: "cmp_" + (calls.includes("/compare/renew") ? "n" : "s").repeat(43),
       grant: desk.access(site)?.grant.grant ?? "" }) : undefined,
   });
   const requests: PageRequest[] = [];
@@ -110,7 +145,7 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [],
       case "/compare/ticket":
         if (transport.limited) return send(new Response(null, { status: 429, headers: { "Retry-After":"20" } }));
         transfers.push(args.postId + "/" + args.version);
-        return json({ ticket: "img_" + "t".repeat(43), expiresAt: Date.now() + 15_000 });
+        return json({ ticket: "img_" + "t".repeat(43), expiresAt: Math.min(transport.photoUntil, Date.now() + 15_000) });
       case "/compare/image":
         return send(new Response(jpeg(), { headers: { "cache-control": "no-store", "content-type": "image/jpeg" } }));
       case "get_post_public": {
@@ -419,6 +454,284 @@ test("117 list consent cannot restore photo access, one fresh approval resumes o
   await reads.step();
   assert.deepEqual(transfers,["1/1","2/1"]);
   assert.equal(reads.progress().state,"CHECKED");
+});
+
+function expiring(t: TestContext, config = localLimits(), deferred?: Deferred) {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const s = scene(t, config, [], "NCII", deferred);
+  s.transport.photoUntil = now + 30_000;
+  s.transport.matched = true;
+  const registration = s.desk.request("FACE_PAST", face);
+  assert.ok(registration);
+  if (deferred) deferred.registered = registration;
+  return { ...s, expire() { now = s.transport.photoUntil; s.transport.before = () => {}; } };
+}
+
+test("a deferred site waits for registration and a valid target, then requires explicit renewal after expiry", async t => {
+  const deferred: Deferred = {};
+  const { reads, transport, calls, expire } = expiring(t, localLimits(), deferred);
+  const registration = deferred.registered;
+  deferred.registered = undefined;
+  transport.pages.push(page([post("1")]));
+  await reads.list(site);
+  const proposal = { candidateRef: reads.view().publicRefs[0], kind:"FACE_PAST" };
+  await reads.step();
+  await reads.match(proposal);
+  assert.equal(reads.progress().coverage[0].unchecked,1);
+  assert.equal(calls.length,6);
+  expire(); // Preparation time must not shorten the first photo window.
+  deferred.registered = registration;
+  assert.equal(reads.canRenewPhoto(site),false);
+  assert.ok(reads.hasPhotoCheck());
+  await reads.match({ ...proposal, extra:true });
+  await reads.match({ ...proposal, kind:"COPY" });
+  assert.equal(calls.length,6);
+  transport.before = phase => { if (phase==="/compare/image") expire(); };
+  await reads.step();
+  await reads.step();
+  await reads.match(proposal);
+  assert.deepEqual(calls.slice(6),["start photo","/compare/ticket","/compare/image"]);
+  assert.equal(reads.progress().coverage[0].unchecked,1);
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  await reads.step();
+  assert.deepEqual(calls.slice(9),["/compare/renew","/compare/ticket","/compare/image","get_post_public"]);
+  assert.equal(reads.progress().state,"CHECKED");
+});
+
+for (const action of ["pause","revoke"]) test("concurrent first checks share one activation across " + action, async t => {
+  let release!: () => void;
+  const deferred: Deferred = { wait: () => new Promise(resolve => { release=resolve; }) };
+  const { desk, reads, transport, calls } = expiring(t,localLimits(),deferred);
+  transport.pages.push(page([post("1"),post("2")]));
+  await reads.list(site);
+  const matches = reads.view().publicRefs.map(candidateRef=>reads.match({ candidateRef, kind:"FACE_PAST" }));
+  assert.equal(deferred.state,"starting");
+  assert.equal((await reads.step()).state,"WAIT");
+  if (action==="revoke") desk.revoke("FACE_PAST");
+  else assert.ok(reads.pause());
+  release();
+  await Promise.all(matches);
+  await reads.step();
+  assert.deepEqual(calls.slice(6),["start photo"]);
+  if (action==="revoke") {
+    assert.ok(deferred.registered?.aborted);
+    assert.equal(deferred.state,"ended");
+    assert.equal(reads.hasPhotoCheck(),false);
+    return;
+  }
+  assert.ok(reads.resumePaused(reads.paused()!));
+  assert.equal(reads.progress().coverage[0].unchecked,2);
+  await reads.step();
+  await reads.step();
+  assert.equal(calls.filter(c=>c==="start photo").length,1);
+  assert.equal(reads.progress().performed.length,2);
+});
+
+for (const [limit,maximum] of [[6,9],[6,10],[7,10],[8,10],[9,10]]) {
+  test("deferred photo activation and all three comparison calls share the remote limit " + limit + "/" + maximum, async t => {
+    const config = localLimits();
+    config.limits.remote=limit;
+    config.maximum.remote=maximum;
+    const { reads, transport, calls } = expiring(t,config,{});
+    transport.pages.push(page([post("1")]));
+    await reads.list(site);
+    await reads.step();
+    assert.equal(calls.length,6); // do not start a clock that cannot fund even one check
+    const offer = reads.continuation();
+    if (maximum<10) {
+      assert.equal(offer,undefined);
+      assert.equal(reads.report().photoBlocks.get(site),"BUDGET");
+      assert.ok(!calls.includes("start photo"));
+      return;
+    }
+    assert.equal(offer?.change.limit,"remote");
+    assert.equal((await reads.resume(offer!)).state,"REPLAN");
+    await reads.step();
+    assert.deepEqual(calls.slice(6),["start photo","/compare/ticket","/compare/image","get_post_public"]);
+    assert.equal(reads.progress().state,"CHECKED");
+  });
+}
+
+for (const point of ["before", "/compare/ticket", "/compare/image", "compare SMALL", "get_post_public", "between"]) {
+  test("photo expiry at " + point + " preserves completed checks and restarts only unfinished work after renewal", async t => {
+    const { desk, reads, transport, expire, transfers, calls, buffers, requests } = expiring(t);
+    transport.pages.push(page([post("1"),post("2")]));
+    await reads.list(site);
+    const owner = desk.access(site)!.signal;
+    if (point === "before") expire();
+    else {
+      transport.before = phase => { if (phase === point) expire(); };
+      await reads.step();
+      if (point === "between") expire();
+    }
+    const completed = point === "between" ? 1 : 0;
+    const waiting = reads.progress();
+    assert.equal(waiting.coverage[0].unchecked, 2 - completed);
+    assert.equal(waiting.coverage[0].held, 0);
+    assert.equal(waiting.performed.length, completed);
+    assert.ok(waiting.skipped.every(c => c.reason==="PENDING" && c.next==="photo permission"));
+    assert.equal(reads.report().photoBlocks.get(site), "PHOTO_UNAVAILABLE");
+    const used = calls.length;
+    const target = waiting.skipped[0];
+    await reads.step();
+    await reads.match({candidateRef:target.candidateRef, kind:target.kind});
+    assert.equal(await reads.renewPhoto(site,AbortSignal.abort()), false);
+    assert.equal(calls.length, used);
+    assert.ok(buffers.every(bytes => bytes.every(b => !b)));
+
+    assert.ok(await reads.renewPhoto(site, new AbortController().signal));
+    assert.equal(calls.length, used + 1);
+    assert.equal(desk.access(site)!.signal, owner);
+    for (let i=0; i<2 && reads.hasPhotoCheck(); i++) await reads.step();
+    const final = reads.progress();
+    assert.equal(final.state,"CHECKED");
+    assert.deepEqual(final.performed.map(c=>c.result),["MATCH","MATCH"]);
+    assert.deepEqual(final.skipped,[]);
+    assert.equal(requests.length,1);
+    assert.equal(reads.report().used.agent,0);
+    assert.deepEqual(transfers,point==="between" || point==="before" ? ["1/1","2/1"] : ["1/1","1/1","2/1"]);
+  });
+}
+
+for (const checkpoint of ["/compare/ticket", "/compare/image"]) {
+  test("a user pause across photo expiry discards the old " + checkpoint + " checkpoint", async t => {
+    const { reads, transport, expire, calls, buffers, transfers } = expiring(t);
+    transport.pages.push(page([post("1")]));
+    await reads.list(site);
+    transport.before = phase => { if (phase===checkpoint) reads.pause(); };
+    await reads.step();
+    const pause = reads.paused()!;
+    assert.ok(pause);
+    assert.equal(reads.progress().skipped[0].next,checkpoint==="/compare/image" ? "verify post" : "photo");
+    expire();
+    transport.matched=false;
+    assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+    await reads.step();
+    assert.equal(calls.at(-1),"/compare/renew");
+    assert.equal(reads.progress().skipped[0].next,"photo permission");
+    assert.ok(reads.resumePaused(pause));
+    await reads.step();
+    assert.deepEqual(transfers,["1/1","1/1"]);
+    assert.equal(buffers.length,checkpoint==="/compare/image" ? 2 : 1);
+    assert.equal(reads.progress().performed[0].result,"NO_MATCH");
+  });
+}
+
+test("renewal does not retry a quality hold or reuse a partial DETAIL result", async t => {
+  const { reads, transport, expire, calls, transfers } = expiring(t);
+  transport.pages.push(page([post("1"),post("2")]));
+  transport.lowQuality = true;
+  await reads.list(site);
+  await reads.step();
+  assert.equal(reads.progress().skipped[0].review,"QUALITY");
+  transport.before = phase => { if (phase === "compare DETAIL") expire(); };
+  await reads.step();
+  assert.equal(reads.progress().coverage[0].held,1);
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  transport.lowQuality=false;
+  const phases: string[] = [];
+  transport.before = name => phases.push(name);
+  await reads.step();
+  assert.deepEqual(phases,["/compare/ticket","/compare/image","compare SMALL","get_post_public"]);
+  assert.deepEqual(transfers,["1/1","1/1","2/1","2/1","2/1"]);
+  assert.equal(calls.filter(c=>c==="/compare/renew").length,1);
+  assert.equal(reads.progress().skipped[0].review,"QUALITY");
+  assert.equal(reads.progress().performed[0].result,"MATCH");
+  assert.equal(reads.hasPhotoCheck(),false);
+});
+
+for (const limit of ["remote","seconds"]) test("photo renewal waits for separate " + limit + " extension", async t => {
+  let clock = 0;
+  t.mock.method(performance,"now",()=>clock);
+  const config = localLimits();
+  if (limit==="remote") {
+    config.limits.remote=8;
+    config.maximum.remote=12;
+  }
+  const { reads, transport, expire, calls } = expiring(t,config);
+  transport.pages.push(page([post("1")]));
+  await reads.list(site);
+  transport.before = phase => {
+    if (phase!=="/compare/image") return;
+    if (limit==="seconds") clock=config.limits.seconds*1000+1;
+    expire();
+  };
+  await reads.step();
+  assert.equal(calls.length,8);
+  assert.equal(reads.canRenewPhoto(site),false);
+  const offer = reads.continuation()!;
+  assert.equal(offer?.change.limit,limit);
+  assert.equal(offer.remainingWork,1);
+  assert.equal((await reads.resume(offer)).state,"REPLAN");
+  assert.equal((await reads.resume(offer)).state,"STOP");
+  await reads.step();
+  assert.equal(calls.length,8);
+  assert.equal(reads.progress().state,"HOLD");
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  await reads.step();
+  assert.equal(reads.progress().state,"CHECKED");
+  assert.equal(calls.length,12);
+});
+
+test("a 403 at expiry can resume only under a fresh scope and a still-current version", async t => {
+  const { reads, desk, transport, expire, calls, transfers } = expiring(t);
+  transport.pages.push(page([post("1")]));
+  await reads.list(site);
+  transport.denied="/compare/image";
+  transport.before = phase => { if (phase===transport.denied) expire(); };
+  await reads.step();
+  assert.equal(reads.progress().coverage[0].unchecked,1);
+  assert.equal(calls.at(-1),"/compare/image");
+  transport.denied="";
+  transport.versions.set("1",2);
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  await reads.step();
+  assert.deepEqual(transfers,["1/1","1/1"]);
+  assert.equal(reads.progress().performed.length,0);
+  assert.deepEqual(desk.candidateVersions().map(row => row.version), [2]);
+});
+
+test("two concurrent expired images cannot be revived after withdrawal", async t => {
+  const { reads, transport, expire, calls, buffers } = expiring(t);
+  transport.pages.push(page([post("1"),post("2")]));
+  await reads.list(site);
+  let images = 0;
+  transport.before = phase => { if (phase==="/compare/image" && ++images===2) expire(); };
+  const proposals = reads.view().publicRefs.map(candidateRef=>({candidateRef,kind:"FACE_PAST"}));
+  await Promise.all(proposals.map(reads.match));
+  assert.equal(images,2);
+  assert.equal(buffers.length,0);
+  assert.equal(reads.progress().coverage[0].unchecked,2);
+  assert.ok(reads.canRenewPhoto(site));
+  const used = calls.length;
+  reads.withdraw(site);
+  assert.equal(await reads.renewPhoto(site,new AbortController().signal),false);
+  await Promise.all(proposals.map(reads.match));
+  assert.equal(calls.length,used);
+  assert.deepEqual(reads.view().publicRefs,[]);
+});
+
+for (const denied of [1,2]) test("server expiry interrupts both checks with " + denied + " early ticket refusals", async t => {
+  const { reads, transport, calls } = expiring(t);
+  transport.pages.push(page([post("1"),post("2")]));
+  await reads.list(site);
+  let tickets = 0;
+  transport.before = phase => {
+    if (phase==="/compare/ticket") transport.denied = ++tickets<=denied ? phase : "";
+  };
+  const proposals = reads.view().publicRefs.map(candidateRef=>({ candidateRef, kind:"FACE_PAST" }));
+  await Promise.all(proposals.map(reads.match));
+  assert.equal(tickets,2);
+  assert.equal(reads.progress().coverage[0].unchecked,2);
+  assert.equal(reads.canRenewPhoto(site),true);
+  const used = calls.length;
+  await reads.step();
+  assert.equal(calls.length,used);
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  await reads.step();
+  await reads.step();
+  assert.equal(reads.progress().performed.length,2);
 });
 
 test("a transient photo warning clears and cannot hide a rejected cursor", async t => {

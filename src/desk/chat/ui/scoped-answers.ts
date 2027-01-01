@@ -2,6 +2,7 @@ import { changeHint } from "./change-help.ts";
 import type { HarmType } from "../../eligibility/check-eligibility.ts";
 import { stampSeconds } from "../../../platform/draft/index.ts";
 import { confirmedChange } from "../../../change-description.ts";
+import { paidLabel } from "../review-request.ts";
 
 // The caller routes free-form intent. Here only the form's own data contract applies.
 export function draftText(field: string, raw: string, confirmed?:string) {
@@ -52,12 +53,14 @@ function context(item: ReviewItem) {
   const { post } = item;
   if (post.service !== "PHOTO" && post.service !== "VIDEO") return;
   // 'tag' is a discrete platform label. Do not infer an ad from prose.
-  const advertised = post.sponsored === true || post.tag === "Paid partnership";
+  const paid=paidLabel(post);
   const excerpts = [post.title, post.caption, post.body, post.tag]
     .filter((value): value is string => typeof value === "string" && !!value.trim())
     .map(value => value.trim().slice(0, 180));
   const text = [...new Set(excerpts)].map(value => "“" + value + "”").join(" · ");
-  const fact = { service: post.service, advertised, hasContext: !!text, ...(item.followUp && {followUp:true}) } as const;
+  const hasContext=[post.title,post.caption,post.body].some(value=>typeof value==="string" && value.trim());
+  const fact = { service: post.service, advertised:paid===true, hasContext,
+    ...(paid===undefined && {unknownLabel:true}), ...(item.followUp && {followUp:true}) } as const;
   return {
     item, fact, text,
     key: JSON.stringify([item.ref, item.version]),

@@ -9,16 +9,17 @@ import { readFileSync } from "node:fs";
 // Only the local calculation is fixed. No model or report can be sent.
 export async function checkListPause(browser, sites, expire) {
   await checkBudget(browser, sites, false, true);
+  await checkBudget(browser, sites, false, true, 1);
   await checkBudget(browser, sites, expire, false);
 }
 
 // Force exhaustion independently of the production defaults. Use a fresh
 // visitor for the real allowance so neither the cursor nor site quota is reused.
-async function checkBudget(browser, sites, expire, constrained) {
+async function checkBudget(browser, sites, expire, constrained, extra = 0) {
   const config = localLimits();
   if (constrained) {
-    config.limits.remote = 40;
-    config.maximum.remote = 48;
+    config.limits.remote = 40 + extra;
+    config.maximum.remote = 48 + extra;
     config.add.remote = 2;
   }
   const context = await browser.newContext({ viewport: {width:390,height:844} });
@@ -142,6 +143,7 @@ async function checkBudget(browser, sites, expire, constrained) {
     if (expire) assert.deepEqual(list().slice(0,3),["first","next","first"]);
     else assert.equal(list().filter(s=>s==="first").length,1);
     assert.deepEqual(tickets,[]);
+    assert.ok(!events.includes("/compare/renew"));
     assert.equal(coverage.length, 1);
     assert.equal(coverage[0].site, "SOCIAL");
     assert.equal(coverage[0].moreUnknown, false);
@@ -187,8 +189,14 @@ async function checkBudget(browser, sites, expire, constrained) {
       assert.ok(stages.at(-1).used <= previous+2);
     }
     assert.equal(await more.count(),0);
+    assert.equal(events.filter(path=>path==="/compare/renew").length,1);
+    assert.equal(events.indexOf("/compare/renew")+1,events.indexOf("/compare/ticket"));
     if (constrained) {
-      assert.deepEqual(stages.map(s=>s.used),[40,42,44,46,48]);
+      // First activation costs one call. At 46/48 the next ticket,
+      // image and version check cannot all fit. One more call allows a
+      // complete comparison and exercises all four explicit extensions.
+      assert.deepEqual(stages.map(s=>s.used),extra ? [41,43,45,47,49] : [40,42,44,46]);
+      assert.equal(stages.at(-1).issued,stages.at(-1).confirmed);
       assert.ok(stages.at(-1).confirmed < total);
     } else {
       assert.equal(stages.length,1);

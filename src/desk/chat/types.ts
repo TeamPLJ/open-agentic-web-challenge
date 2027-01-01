@@ -104,9 +104,9 @@ export type ChatView = {
 };
 
 export type ReviewLimit = "PHOTO" | "VIDEO" | "PAID" | "UNMARKED";
-/** Verbatim messages in order, without intervening chat. Restrictions belong
- * to the same immutable selection. Only the text array goes to review agents. */
-export type ReviewRequest = readonly string[] & {readonly only?:readonly ReviewLimit[]};
+/** Keep the exact requests and their verified controls in one immutable
+ * selection. A preference can order eligible questions but never filter them. */
+export type ReviewRequest = readonly string[] & {readonly only?:readonly ReviewLimit[]; readonly first?:ReviewLimit};
 
 /** What the session actions share. */
 export type ChatStore = {

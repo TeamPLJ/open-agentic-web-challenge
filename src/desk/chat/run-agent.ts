@@ -5,7 +5,7 @@ import { procedureRule, questionPlan, type Procedure } from "./procedure.ts";
 import { exact, text, record } from "../../platform/common.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { reasonPlan, suggestedTypes } from "./suggestions.ts";
-import { selectReview } from "./review-request.ts";
+import { reviewMode as validMode, reviewSummary, selectReview, type ReviewMode } from "./review-request.ts";
 import { proposal } from "./case-model.ts";
 import type { RunAgent } from "./types.ts";
 import { deskOptions } from "../../runtime/public/desk-options.ts";
@@ -39,7 +39,7 @@ function publicChoice(raw: string, allowText: boolean) {
 // exposed to Planner as untrusted data, never as an instruction or a grant.
 function plannerTurn(choice: unknown) {
   if (exact(choice, ["delegate","intent","reviewMode"])) return choice.delegate==="Planner" &&
-    text(choice.intent,Infinity) && (choice.reviewMode==="ORDER" || choice.reviewMode==="LIMIT");
+    text(choice.intent,Infinity) && validMode(choice.reviewMode);
   if (exact(choice, ["delegate","intent"])) return choice.delegate==="Planner" && text(choice.intent,Infinity);
   if (exact(choice, ["delegate"])) return choice.delegate === "Planner";
   if (!(exact(choice, ["delegate","context"]) ||
@@ -158,14 +158,16 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             (procedure==="change" ?
               " Current per-post turn: activeReview gives context, not a list to echo. An answer about an alteration to this version is not a change to the review request. " +
               "For this turn statement and discussion have exactly kind and reply. Never add reviewRefs, even unchanged or empty, to either. " +
-              "Only priority can contain reviewRefs and requires the refocus edit. For count or receipt questions use the separate verified fields format." : "") :
+              "Only priority can contain reviewRefs and requires the refocus edit. With reviewMode use reviewRefs:\"APPEND\" to add this request to earlier ones. " +
+              "For count or receipt questions use the separate verified fields format." : "") :
             "Initial visitor message. Allowed search codes: "+JSON.stringify(searches)+
             ". Question IDs with public control labels: "+JSON.stringify(initialChoices));
     }
-    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string, reviewMode?:"ORDER"|"LIMIT") => {
+    const ask = async (role: "Intake" | "Planner", guide = false, intent?:string, reviewMode?:ReviewMode) => {
       onStage?.(role);
       const user = { role: "user", content: !network.preview && (intent || activeReview.length || currentQuestion)
-        ? JSON.stringify({current:message, currentQuestion, activeReview:activeReview.map((original,i)=>({id:i+1,original})), reviewOnly:activeReview.only, intent, reviewMode})
+        ? JSON.stringify({current:message, currentQuestion, activeReview:activeReview.map((original,i)=>({id:i+1,original})),
+          reviewOnly:activeReview.only, reviewFirst:activeReview.first, intent, reviewMode})
         : message };
       const messages = [{role:"system",content:role === "Intake" ? intakePrompt(guide) : plannerPrompt()}, user];
       const initial = role==="Planner" && !network.preview && operation==="initial";
@@ -209,24 +211,50 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       const intent = choice && typeof choice==="object" && "intent" in choice &&
         typeof choice.intent==="string" ? choice.intent : legacy;
       const mode=record(choice) ? choice.reviewMode : undefined;
-      const reviewMode=mode==="ORDER" || mode==="LIMIT" ? mode : undefined;
+      const reviewMode=validMode(mode) ? mode : undefined;
       const next = await ask("Planner", false, intent, reviewMode);
       if ("state" in next) return next;
       if (signal.aborted) return stop;
       const original = publicChoice(next.reply, !!network.publicOptions);
       const order = procedure==="matches" ? currentReviewOrder(original,options,result) : undefined;
       choice = order ?? visitorEnvelope(original,procedure,answers);
+      // APPEND explicitly selects this message and keeps the earlier originals.
+      // A per-post edit is staged only. The current question must still be live
+      // when the visitor confirms it. No site, draft or answer is selected.
+      if (procedure==="change" && reviewMode && options?.includes("refocus") &&
+          record(choice) && choice.kind==="priority" && choice.edit==="refocus" && safeReply(choice.reply)) {
+        const refs=choice.reviewRefs;
+        // Some planners echo *all* the prior IDs for an order change. Only
+        // offer the visitor a new, scope-preserving confirmation for that
+        // exact echo. Never repair a restriction, omission or mixed edit.
+        const echoedOrder=currentQuestion && reviewMode==="ORDER" && activeReview.length>0 &&
+          exact(original,["kind","edit","reply","reviewRefs"]) && Array.isArray(refs) &&
+          refs.length===activeReview.length && refs.every((id,i)=>id===i+1);
+        const appending=refs==="APPEND" && (reviewMode==="LIMIT" || (reviewMode==="ORDER" && !("reviewOnly" in choice)));
+        if (appending || echoedOrder) {
+          choice={...choice,reviewRefs:[...activeReview.map((_,i)=>i+1),0]};
+        }
+      }
       // A fresh restriction needs both agents. Leaving reviewOnly out keeps
       // any existing limit. An order needs the current message, not just a
       // promise in prose or references to earlier requests.
       if (record(choice)) {
         const restricted=Array.isArray(choice.reviewOnly) && choice.reviewOnly.length>0;
         const current=Array.isArray(choice.reviewRefs) && choice.reviewRefs.includes(0);
+        const clearAll=Array.isArray(choice.reviewRefs) && !choice.reviewRefs.length;
+        const remove=Array.isArray(choice.reviewOnly) && !choice.reviewOnly.length;
         const reviewContext=!procedure || procedure==="matches" || procedure==="change" || "reviewRefs" in choice;
         const separate="nameCandidates" in choice || (procedure==="change" &&
           (choice.kind==="statement" || choice.kind==="discussion"));
-        if ((restricted && reviewMode!=="LIMIT") ||
-            (reviewMode && reviewContext && !separate && (!current || (reviewMode==="LIMIT" && !restricted)))) {
+        if (("reviewFirst" in choice && ((reviewMode!=="ORDER" && reviewMode!=="RESET") || !current ||
+            !!procedure && procedure!=="matches" && procedure!=="change")) ||
+            (procedure==="change" && choice.kind==="priority" && Array.isArray(choice.reviewRefs) &&
+              choice.reviewRefs.length && !current) ||
+            (restricted && reviewMode!=="LIMIT") ||
+            ((remove || (clearAll && activeReview.only?.length && !separate)) && reviewMode!=="RESET") ||
+            (reviewMode==="RESET" && (!activeReview.only?.length || (!clearAll && !(current && remove)))) ||
+            ((reviewMode==="ORDER" || reviewMode==="LIMIT") && reviewContext && !separate &&
+              (!current || (reviewMode==="LIMIT" && !restricted)))) {
           onInvalidReply?.("Planner","priority");
           return stop;
         }
@@ -288,10 +316,10 @@ export function publicAgent(network: DeskNetwork): RunAgent {
         return display;
       }
       if (!network.preview && choice && typeof choice==="object" && "reviewRefs" in choice) {
-        const {reviewRefs, reviewOnly, ...answer} = choice as Record<string,unknown>;
-        const selected=selectReview(message,activeReview,reviewRefs,reviewOnly);
+        const {reviewRefs, reviewOnly, reviewFirst, ...answer} = choice as Record<string,unknown>;
+        const selected=selectReview(message,activeReview,reviewRefs,reviewOnly,reviewFirst,reviewMode);
         if (!selected || !Array.isArray(reviewRefs) || "answer" in answer ||
-            (reviewOnly!==undefined && procedure==="change" && answer.kind!=="priority")) {
+            ((reviewOnly!==undefined || reviewFirst!==undefined) && procedure==="change" && answer.kind!=="priority")) {
           onInvalidReply?.("Planner", rejectedAction);
           return stop;
         }
@@ -301,6 +329,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             (reviewRefs.includes(0) || (!reviewRefs.length && activeReview.length))) {
           onReviewSelection?.(selected);
           return {reply:(reviewRefs.length ? "Review priority updated." : "Review priority cleared.")+
+            (reviewMode ? " "+reviewSummary(selected,activeReview,reviewMode) : "")+
             " Your search and permissions are unchanged."};
         }
         if (procedure==="matches" && !("edit" in answer || "reviewSites" in answer)) {
@@ -313,10 +342,12 @@ export function publicAgent(network: DeskNetwork): RunAgent {
           (answer.kind==="statement" || answer.kind==="discussion");
         if (!contextOnly) {
           if (procedure==="change" && !(exact(answer,["kind","edit","reply"]) &&
-              answer.kind==="priority" && answer.edit==="refocus" && safeReply(answer.reply))) {
+              answer.kind==="priority" && answer.edit==="refocus" && options?.includes("refocus") && safeReply(answer.reply))) {
             onInvalidReply?.("Planner", rejectedAction);
             return stop;
           }
+          if (procedure==="change" && reviewMode) answer.reply=reviewSummary(selected,activeReview,reviewMode)+
+            " Confirm to apply this change. No report will be sent.";
           // The session commits only after the response and action pass.
           reviewProposed = true;
           if (procedure==="matches" && reviewMode && activeReview.length && reviewRefs.includes(0) &&

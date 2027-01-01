@@ -1,5 +1,6 @@
 import { record, type Obj } from "../../platform/common.ts";
 import { scopes, searchFrom } from "./turn.ts";
+import { reviewMode } from "./review-request.ts";
 
 // These are spelling changes to a closed, already offered vocabulary.
 // Never apply them to targets, user text, versions, credentials or tool arguments.
@@ -24,7 +25,7 @@ export function intakeEnvelope(input: unknown) {
   const result = optionalFields(input, ["intent", "context", "reviewMode"]);
   // An optional hint can be absent. A free-form label is neither a mode
   // nor an instruction. Never forward it, or relax the delegation schema.
-  if (typeof result.reviewMode==="string" && result.reviewMode!=="ORDER" && result.reviewMode!=="LIMIT")
+  if (typeof result.reviewMode==="string" && !reviewMode(result.reviewMode))
     delete result.reviewMode;
   if (result.reply === "") delete result.reply;
   return result;

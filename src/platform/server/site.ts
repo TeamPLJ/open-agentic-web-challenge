@@ -258,13 +258,21 @@ export function createSite(site: Site, port: number, desk = '', extend?: Extensi
       return res.end()
     }
     if (path === '/demo-view' || path === '/compare-scope') {
-      if (!desk || accounts[session.identity].role !== 'VIEWER' || !exact(x, ['epoch', 'consented']) || x.epoch !== session.epoch || x.consented !== true)
+      const deferred = path === '/compare-scope' && exact(x,['epoch','consented','defer']) && x.defer === true
+      if (!desk || accounts[session.identity].role !== 'VIEWER' || (!deferred && !exact(x, ['epoch', 'consented'])) ||
+          x.epoch !== session.epoch || x.consented !== true)
         return fail(res, 403)
       res.setHeader('X-Local-Session', space.stream + '.' + session.epoch)
       res.setHeader('X-Local-Account', accounts[session.identity].account)
       const viewToken = req.headers['x-photo-view']
       const until = typeof viewToken === 'string' ? pool.pairedExpiry(space,viewToken) : undefined
       if (viewToken !== undefined && !until) return fail(res,403)
+      if (deferred) {
+        const renewal = until && typeof viewToken==='string' && pool.pairPhoto(space,viewToken)
+        if (!renewal) return fail(res,403)
+        res.setHeader('X-Photo-Renewal',renewal)
+        return json(res,200,{deferred:true,expiresAt:until})
+      }
       const reply = path === '/demo-view' ? pool.issueView(space) : pool.authorize(space,until)
       if (!reply) return fail(res, 429)
       if ('scope' in reply && typeof viewToken === 'string') {
