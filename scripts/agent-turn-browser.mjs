@@ -68,7 +68,11 @@ async function chatFixture(context, sites, scopeOnly) {
     await connectFixture(page);
     assert.equal(bodies.length,0);
     if (scopeOnly) {
-      await send("Check the photo.","subject",{...initialPlan(["SYNTHETIC"]),search:"scope:both:face"});
+      // This fixture proposes both dimensions. Listing either one as an
+      // unanswered question would leave it open for the visitor instead.
+      await send("Check both sites by face.","subject",{
+        ...initialPlan(["SYNTHETIC"]),search:"scope:both:face",questions:["subject","region","intimate"],
+      });
       assert.equal(bodies.length,2);
       await choose("Yes");
       assert.deepEqual(await scopeSource(),{sites:"proposed",method:"proposed"});
@@ -107,7 +111,11 @@ async function chatFixture(context, sites, scopeOnly) {
       console.log("PASS scope sources, no extra provider request or site access");
       return;
     }
-    await send("A public ad appears altered.","subject",initialPlan(["SYNTHETIC"]));
+    await send("A public ad appears altered.","subject",{
+      ...initialPlan(["SYNTHETIC"]),search:"scope:both:face",
+    });
+    assert.deepEqual(await scopeSource(),{sites:"default",method:"default"});
+    assert.deepEqual(await selectedSites(),[]);
     const replay = await import("node:fs/promises").then(fs=>fs.readFile(new URL("./agent-turns.txt",import.meta.url),"utf8"));
     const start=turns.length;
     const lines = replay.trim().split("\n");
