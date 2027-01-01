@@ -1,4 +1,4 @@
-import { bases, isLocal, otariMode, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
+import { bases, isLocal, otariMode, otariAutoModel, otariFixedModel, probeOnly, router } from "../../../runtime/router/model-profiles.ts";
 import { deskDestination, developmentProviders } from "../byok.ts";
 import type { ByokChat } from "../byok.ts";
 import { modelHints } from "./error-panel.ts";
@@ -65,7 +65,7 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
 
     function selectedPreset() {
       const preset = firstByURL.get(selectedBase());
-      return preset && selectedMode() === "auto" ? { ...preset, model: "alibaba/qwen3-32b" } : preset;
+      return preset && selectedMode() === "auto" ? { ...preset, model: otariAutoModel } : preset;
     }
 
     const connected = () => !!session.view().model?.ready && !session.pendingChange();
@@ -274,8 +274,8 @@ export function settingsPanel(chat: ByokChat, presets: readonly ProviderPreset[]
       element('label[for="model-key"]').textContent = local ? "Server token (optional)" : "API key";
       const route=deskDestination(base,true);
       element("#otari-format").textContent = selectedMode() === "auto"
-        ? "Use a catalog ID such as alibaba/qwen3-32b. The provider can change between requests."
-        : "Use provider:model, for example deepinfra:Qwen/Qwen3-32B. Check model availability with Otari.";
+        ? "Use a catalog ID such as "+otariAutoModel+". The provider can change between requests."
+        : "Use provider:model, for example "+otariFixedModel+". Check model availability with Otari.";
       const requiresGoogle=!!route && new URL(route).hostname==="generativelanguage.googleapis.com";
       conditions.hidden=!requiresGoogle;
       if (!requiresGoogle) googleUse.value="";

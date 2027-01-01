@@ -595,9 +595,11 @@ test("112 public review keeps full reference rows separate and Planner authors t
     if(choice===5){await assert.rejects(run()); continue;}
     const picked=await run();
     assert.ok(picked);
+    assert.equal(JSON.parse(JSON.parse(planner.sent[0])[1].content).requestedFact,"change");
     assert.ok(p.apply(picked.ref,undefined,signal,result.plan,picked.question));
     assert.equal(draw().selected,rows[choice-1]);
     assert.ok(draw().text!.includes(question));
+    assert.equal(draw().postQuestion,question);
     assert.ok(!draw().text!.includes("What, if anything, was altered in this post?"));
   }
 });

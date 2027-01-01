@@ -9,6 +9,7 @@ import { selectReview } from "./review-request.ts";
 import { proposal } from "./case-model.ts";
 import type { RunAgent } from "./types.ts";
 import { deskOptions } from "../../runtime/public/desk-options.ts";
+import { bases, otariFixedModel } from "../../runtime/router/model-profiles.ts";
 
 import { INTAKE_INSTRUCTIONS, INTAKE_OPERATIONS } from "./intake-definition.ts";
 export { INTAKE_INSTRUCTIONS };
@@ -76,12 +77,21 @@ function supportedSites(sites: Services) {
 }
 
 export function publicAgent(network: DeskNetwork): RunAgent {
-  return async ({ message }, { callModel, signal, topics, procedure, options, result, receiptConfirmed, answers, checkStep, activeReview = [], onNameProposal, onReviewSelection, onProgressExplanation, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
+  return async ({ message }, { callModel, signal, modelRoute, topics, procedure, options, result, receiptConfirmed, answers, postQuestion, checkStep, activeReview = [], onNameProposal, onReviewSelection, onProgressExplanation, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
     // Only a closed action label may accompany a rejected reply. Never
     // display rejected prose or infer an action from the visitor's text.
     let rejectedAction: "priority" | undefined;
     let support: ReturnType<typeof supportedSites> | undefined;
     const stop = { state: "STOP", calls: 0 };
+    if (signal.aborted) return stop;
+    // The alteration field needs a description. A bare acknowledgement
+    // cannot fill it or grant access, no matter how the question was phrased.
+    // Keep any explanation, correction or other request on the normal path.
+    if (!network.preview && procedure==="change" &&
+        /^(?:yes|no|ok|okay|yeah|nope|네|예|응|아니요|아니|ㅇㅇ)[.!,。！]*$/iu.test(message.trim()))
+      return {reply:"Nothing was confirmed. What, if anything, was changed in this version without your permission? If you’re unsure, leave it on hold."};
+    const currentQuestion = !network.preview && procedure==="change" &&
+      safeReply(postQuestion) && postQuestion.length<=320 ? postQuestion : undefined;
     // Only constant labels can reach the system prompt. This is a hint for
     // resolving a brief follow-up, never a statement, lookup scope or grant.
     const rule = procedure && procedureRule(procedure);
@@ -94,7 +104,8 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       receipt: confirmed === true ? "confirmed" : confirmed === false ? "unconfirmed" : "no_visible_record"
     }) + "\n" : "";
     // A question at any step can concern the whole process. Reference only
-    // the verified public roles, never the visible question or private case data.
+    // the verified public roles. A model-authored question can accompany the
+    // user message as data, never the rendered card or a private form value.
     const intake = network.roleInstructions?.("Intake") ?? INTAKE_INSTRUCTIONS;
     const part = (key: keyof typeof INTAKE_OPERATIONS) =>
       network.operationInstructions?.("Intake",key) ?? INTAKE_OPERATIONS[key];
@@ -153,12 +164,13 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     }
     const ask = async (role: "Intake" | "Planner", guide = false, intent?:string, reviewMode?:"ORDER"|"LIMIT") => {
       onStage?.(role);
-      const user = { role: "user", content: !network.preview && (intent || activeReview.length)
-        ? JSON.stringify({current:message, activeReview:activeReview.map((original,i)=>({id:i+1,original})), reviewOnly:activeReview.only, intent, reviewMode})
+      const user = { role: "user", content: !network.preview && (intent || activeReview.length || currentQuestion)
+        ? JSON.stringify({current:message, currentQuestion, activeReview:activeReview.map((original,i)=>({id:i+1,original})), reviewOnly:activeReview.only, intent, reviewMode})
         : message };
       const messages = [{role:"system",content:role === "Intake" ? intakePrompt(guide) : plannerPrompt()}, user];
       const initial = role==="Planner" && !network.preview && operation==="initial";
-      const first = await callModel(messages, guide ? deskOptions.name : initial ? "Planner.initial" : undefined);
+      const first = await callModel(messages, guide ? deskOptions.name : initial ? "Planner.initial" :
+        network.preview ? undefined : role==="Intake" ? "Intake.followup" : "Planner.followup");
       if ("state" in first || !first.guideCall) return first;
       if (!guide || !network.publicOptions || signal.aborted) return { state: "STOP", calls: 0 } as const;
       const tool = checkStep?.("get_desk_options");
@@ -171,9 +183,15 @@ export function publicAgent(network: DeskNetwork): RunAgent {
           { id, type: "function", function: { name: deskOptions.name, arguments: "{}" } },
         ] },
         { role: "tool", tool_call_id: id, content: JSON.stringify(guideOptions) },
-      ]);
+      ], "Intake.followup");
     };
-    const first = await ask("Intake", !rule && !!network.publicOptions);
+    // These fixed routes tend to ask for the public list even when it is
+    // already in Intake's context. Leave the tool available if it is missing.
+    const supplied = !network.preview && support?.length &&
+      (modelRoute?.provider===bases.otari || modelRoute?.provider===bases.eu) &&
+      (modelRoute.model===otariFixedModel ||
+       modelRoute.model==="deepinfra:nvidia/NVIDIA-Nemotron-3.5-Lightning");
+    const first = await ask("Intake", !rule && !!network.publicOptions && !supplied);
     if ("state" in first) return first;
     if (signal.aborted) return stop;
     let choice = intakeEnvelope(publicChoice(first.reply, !!network.publicOptions));

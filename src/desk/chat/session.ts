@@ -56,7 +56,8 @@ export function createChatSession(deps: ChatDependencies): ChatSession & { retir
       signal.addEventListener("abort", abort, { once: true });
       store.calls.add(call);
       try {
-        const result = await modelCaller(store, call)(messages);
+        // The connection probe is a lone user message without an agent role.
+        const result = await modelCaller(store, call)(messages, messages[0]?.role==="system" ? "Desk.lookup" : undefined);
         return call.signal.aborted ? { state: "STOP", calls: 0 } : result;
       } finally {
         store.calls.delete(call);

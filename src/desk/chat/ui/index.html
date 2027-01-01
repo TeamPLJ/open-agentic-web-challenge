@@ -414,6 +414,11 @@
       </section>
       <p id="retention-notice">Save your report file and note any other original request numbers before leaving or starting another case. Withdrawing ends the session and clears the messages, replies, report and key from this tab. Your model provider may still hold copies.</p>
       <button type="button" id="data-withdraw" aria-describedby="retention-notice">Withdraw and end session</button>
+      <section id="downloaded-models" hidden aria-labelledby="model-storage-title">
+        <h3 id="model-storage-title">Downloaded comparison models</h3>
+        <p id="model-storage-status" role="status"></p>
+        <button type="button" id="remove-models" hidden>Remove downloaded models</button>
+      </section>
     </dialog>
     <dialog id="withdraw-dialog" aria-labelledby="withdraw-title" aria-describedby="withdraw-info withdraw-state">
       <h2 id="withdraw-title">Withdraw and end this session?</h2>

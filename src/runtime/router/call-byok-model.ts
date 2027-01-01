@@ -14,7 +14,7 @@ import { exact } from "../../platform/common.ts";
 import type { RouterResult } from "./decide-model-route.ts";
 import { deskOptions } from "../public/desk-options.ts";
 import { localModels } from "../../site-config.ts";
-import { anthropic, router, supportedEndpoint, validRecipient, isLocal, isOtari, otariMode, probeOnly, type OtariMode } from "./model-profiles.ts";
+import { anthropic, bases, router, supportedEndpoint, validRecipient, isLocal, isOtari, otariMode, probeOnly, type OtariMode } from "./model-profiles.ts";
 import { halt } from "./halt.ts";
 import { namesUser } from "./names-user.ts";
 
@@ -29,7 +29,15 @@ function completionText(content: unknown) {
 export type ByokRoute = Extract<RouterResult, { route: "BYOK" }>;
 
 /** Caller-selected operation. Never infer a model setting from message text. */
-export type ModelOperation = typeof deskOptions.name | "Planner.initial";
+export type ModelOperation = typeof deskOptions.name | "Planner.initial" | "Intake.followup" | "Planner.followup" | "Desk.lookup";
+
+function reasoningEffort(destination: string, model: string, operation?: ModelOperation) {
+  if (!operation) return;
+  if (destination === bases.google + "/chat/completions" && model === "gemini-helium")
+    return operation === deskOptions.name || operation === "Intake.followup" ? "minimal" : "low";
+  if (destination === bases.openai + "/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model))
+    return operation === deskOptions.name ? "none" : operation === "Planner.initial" ? "low" : undefined;
+}
 
 export type ModelMessage = { readonly role: string; readonly content: string;
   readonly tool_call_id?: string; readonly tool_calls?: readonly {
@@ -150,11 +158,10 @@ export async function callByokModel(
   let body: string;
   try {
     const tools = operation === deskOptions.name ? [{ type: "function", function: deskOptions }] : undefined;
-    const effort = tools ? "none" : operation === "Planner.initial" ? "low" : undefined;
+    const effort = reasoningEffort(destination, model, operation);
     body = JSON.stringify({ model, messages: probe ? [{ role: "user", content: "Reply with OK." }] : messages, tools,
       ...(destination === router ? { provider: { only: [recipient], allow_fallbacks: false } } : {}),
-      ...(effort && destination === "https://api.openai.com/v1/chat/completions" && /^gpt-6-luna(?:-\d{4}-\d{2}-\d{2})?$/.test(model)
-        ? { reasoning_effort: effort } : {}),
+      ...(effort && { reasoning_effort: effort }),
     });
   } catch {
     return fail("STOP", "SETTINGS");

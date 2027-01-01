@@ -142,6 +142,7 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
       onDelegationDenied: () => { denied=true; },
       onInvalidReply: (stage, action) => { invalidStage = stage; rejectedAction = action; },
       ...(procedure && { procedure, answers:request?.answers, options: request?.options, result: request?.result, receiptConfirmed:request?.receiptConfirmed }),
+      ...(procedure==="change" && request?.postQuestion && {postQuestion:request.postQuestion}),
       ...(topics?.length && { topics: [...topics] }),
       checkStep: turn.check, callModel: modelCaller(store, call, turn), ...(modelRoute && { modelRoute }) })]);
     if (dropped() || previous !== store.reviewRequest) return false;

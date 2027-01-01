@@ -207,24 +207,33 @@ function hasDraftOption(site:string,options?:readonly Edit[]) {
 }
 
 // A matches reply may echo the count keys that informed its proposed order.
-// Only a reference to this turn is unambiguous. Validate every extra field
-// against the snapshot, then let the normal offer and confirmation path run.
+// Validate every extra field against the snapshot, then let the normal
+// reference checks, offer and confirmation path run.
 export function currentReviewOrder(value:unknown, options?:readonly Edit[], data?:Counts) {
-  if (!record(value) || value.kind!=="discussion" || !data?.possible) return;
-  const keys=["kind","reply","reviewSites","reviewRefs","fields"];
-  if ("reasons" in value) keys.push("reasons");
-  if (!exact(value,keys) || !safeReply(value.reply)) return;
+  if (!record(value) || !data?.possible) return;
   const {reviewRefs,reviewSites,fields}=value;
-  if (!Array.isArray(reviewRefs) || reviewRefs.length!==1 || reviewRefs[0]!==0 ||
+  if (!Array.isArray(reviewRefs) || !reviewRefs.includes(0) ||
       !Array.isArray(fields) || !fields.includes("possible") ||
       !Array.isArray(reviewSites) || !reviewSites.length || new Set(reviewSites).size!==reviewSites.length) return;
+  const scoped="site" in value;
+  if (scoped) {
+    // A counter selector may repeat the first of two available sites.
+    // Keep prior IDs intact for selectReview to check against the originals.
+    if (!exact(value,["site","fields","reviewSites","reviewRefs"]) || value.site!==reviewSites[0] ||
+        reviewSites.length!==2 || data.sites?.length!==2) return;
+  } else {
+    const keys=["kind","reply","reviewSites","reviewRefs","fields"];
+    if ("reasons" in value) keys.push("reasons");
+    if (!exact(value,keys) || value.kind!=="discussion" || !safeReply(value.reply) || reviewRefs.length!==1) return;
+  }
   const sites=resultContext(data)?.sites;
   // A photo renewal is for further image reads. Existing post matches may
   // still have an active review control in the current site session.
   if (!reviewSites.every(site=>sites?.some(row=>row.site===site && row.possible>0 &&
       !row.earlier && (!row.photo || row.photo==="active" ||
         (row.photo==="expired" && hasDraftOption(row.site,options)))))) return;
-  const evidence="reasons" in value ? {fields,reasons:value.reasons} : {fields};
+  if (scoped && !reviewSites.every(site=>hasDraftOption(site,options))) return;
+  const evidence=scoped ? {fields,site:value.site} : "reasons" in value ? {fields,reasons:value.reasons} : {fields};
   if (!reviewTurn("matches",evidence,undefined,data)) return;
   // Discard all generated prose. reviewOffer still checks membership and
   // uniqueness, owns the displayed text, and does not start a draft.

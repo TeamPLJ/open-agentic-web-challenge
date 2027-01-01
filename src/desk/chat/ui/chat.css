@@ -363,6 +363,10 @@ main[data-home=true] #case-actions button { border:none; border-radius:0; border
 #copy-message { background:var(--teal); color:white }
 #demo-guide .case-heading { z-index:1 }
 #retention #data-withdraw { margin-right:0; color:#8b3628 }
+#downloaded-models { border-top:1px solid var(--line); margin-top:1rem }
+#downloaded-models h3 { font:1.25rem Georgia,serif; margin:1rem 0 .5rem }
+#downloaded-models p { margin:.45rem 0; color:var(--muted) }
+#retention #remove-models { color:#8b3628; margin-bottom:0 }
 #withdraw-dialog { color:var(--ink); border:1px solid var(--line); border-radius:1rem; padding:clamp(1rem,4vw,1.6rem); width:min(92vw,29rem); max-height:88dvh; overflow:auto }
 #withdraw-dialog::backdrop { background:#09272080 }
 #withdraw-dialog h2 { margin-top:0; line-height:1.3 }

@@ -1,4 +1,4 @@
-import { bases, profile, otariMode } from "../../runtime/router/model-profiles.ts";
+import { bases, profile, otariMode, otariFixedModel } from "../../runtime/router/model-profiles.ts";
 import { localModels } from "../../site-config.ts";
 import { completionsUrl } from "../../runtime/router/call-byok-model.ts";
 
@@ -37,10 +37,10 @@ export const verifiedPresets: readonly ProviderPreset[] = [
 export const candidates: readonly ProviderPreset[] = [
   ...verifiedPresets,
   { name: "OpenAI · GPT-5.4 mini", provider: bases.openai, model: "gpt-5.4-mini" },
-  { name: "Google · Gemini", provider: bases.google, model: "gemini-3.8-flash" },
-  { name: "Anthropic · Claude", provider: bases.anthropic, model: "claude-sonnet-5-6" },
-  { name: "Mozilla Otari", provider: bases.otari, model: "deepinfra:Qwen/Qwen3-32B" },
-  { name: "Mozilla Otari · EU", provider: bases.eu, model: "deepinfra:Qwen/Qwen3-32B" },
+  { name: "Google · Gemini", provider: bases.google, model: "gemini-helium" },
+  { name: "Anthropic · Claude", provider: bases.anthropic, model: "claude-haiku-5-5" },
+  { name: "Mozilla Otari", provider: bases.otari, model: otariFixedModel },
+  { name: "Mozilla Otari · EU", provider: bases.eu, model: otariFixedModel },
   { name: "OpenRouter", provider: bases.router, model: "openai/gpt-5.4-mini" },
   ...localModels.slice(0, 2).map((provider, i) => ({
     name: (i === 0 ? "Ollama" : "LM Studio") + " · Local", provider, model: "",
@@ -92,4 +92,4 @@ export function providerPolicy(destination:string, recipient?:string, model = ""
   }
 }
 
-export const dataScope="Chat sends each whole message, including sensitive details you type. For this case your AI may automatically reuse original requests it selects for review and follow-up. It may receive topics, the current step, sites, comparison method, available actions, counts, hold and receipt status, public handles, profile excerpts, post IDs, excerpts including names, candidate states and grouping labels. Photos, device comparison values and separate private answers stay off the model route.";
+export const dataScope="Chat sends each whole message, including sensitive details you type. For this case your AI may automatically reuse original requests it selects for review and follow-up. It may receive topics, the current step, its question about the current post, sites, comparison method, available actions, counts, hold and receipt status, public handles, profile excerpts, post IDs, excerpts including names, candidate states and grouping labels. Photos, device comparison values and separate private answers stay off the model route.";

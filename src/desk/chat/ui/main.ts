@@ -6,6 +6,7 @@ import { caseReady } from "./panel.ts";
 import { caseActions, caseTravel, type CaseView } from "./case-travel.ts";
 import { installGuide } from "./demo-guide.ts";
 import { localLimits } from "../../executor/read-ledger.ts";
+import { savedModels } from "../../investigation/public-models.ts";
 import { createDemoConnections } from "../../executor/demo-connections.ts";
 import { pageNetwork, previewNetwork } from "../../executor/desk-network.ts";
 import { createByokChat } from "../byok.ts";
@@ -277,7 +278,50 @@ if (network === null || !guideNetwork) {
   }, { capture:true });
   endSession.addEventListener("click", finished);
   withdraw.onclick = () => askWithdrawal(withdraw);
-  document.getElementById("data-link")!.onclick = () => retention.showModal();
+  const storage = document.getElementById("downloaded-models")!;
+  const storageStatus = document.getElementById("model-storage-status")!;
+  const removeModels = document.querySelector<HTMLButtonElement>("#remove-models")!;
+  let inspection = 0;
+  let removing = false;
+  async function inspectModels(removed = false) {
+    const turn = ++inspection;
+    const current = () => turn===inspection && retention.open && main.dataset.home==="true" && !resting;
+    storage.hidden = !current();
+    removeModels.hidden = true;
+    removeModels.onclick = null;
+    if (storage.hidden) return;
+    storageStatus.textContent = removing ? "Removing downloaded files…" : "Checking this browser…";
+    if (removing) return;
+    try {
+      const snapshot = await savedModels();
+      if (!current()) return;
+      if (!snapshot.count || !snapshot.remove) {
+        storageStatus.textContent = removed ? "Downloaded models removed. The next comparison will download the files it needs." :
+          "No comparison models saved for this version in this browser.";
+        return;
+      }
+      const remove = snapshot.remove;
+      const size = Math.ceil(snapshot.bytes / 1048576);
+      storageStatus.textContent = size+" MiB saved in this browser. Ending a session keeps these files for future comparisons.";
+      removeModels.hidden = false;
+      removeModels.onclick = async () => {
+        if (!current() || removing || !window.confirm("Remove the downloaded comparison models for this site? The next comparison will download them again. Close other Desk tabs first.")) return;
+        removing = true;
+        removeModels.hidden = true;
+        storageStatus.textContent = "Removing downloaded files…";
+        try { await remove(); }
+        catch {
+          storageStatus.textContent = "Some files could not be removed. Close other Desk tabs and reopen Your data to retry.";
+          return;
+        } finally { removing = false; }
+        await inspectModels(true);
+      };
+    } catch { if (current()) storageStatus.textContent = "This browser’s saved model files could not be checked."; }
+  }
+  document.getElementById("data-link")!.onclick = () => {
+    retention.showModal();
+    void inspectModels();
+  };
   document.getElementById("return-data")!.onclick = () => retention.close();
   fromData.onclick = () => askWithdrawal(fromData);
   restore.addEventListener("click", event => {

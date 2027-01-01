@@ -54,7 +54,7 @@ for (const preset of candidates) test(preset.name + " uses exactly its saved rou
   assert.equal(await chat.testConnection(new AbortController().signal), false);
   assert.equal(chat.session.view().keyHeld, false);
 });
-test("only direct OpenAI Luna and its dated versions receive operation-specific effort", async t => {
+test("only direct OpenAI Luna and its dated versions receive the Luna settings", async t => {
   const seen = capture(t);
   const luna = ["gpt-6-luna", "gpt-6-luna-2026-12-01"];
   for (const provider of [bases.openai, bases.google, bases.openai + "/other",
@@ -74,7 +74,36 @@ test("only direct OpenAI Luna and its dated versions receive operation-specific 
     }
 });
 
-test("only the connected initial Planner call selects low effort, including after a tool response", async t => {
+test("Helium effort follows the caller on Google's exact route, not model-like text or other routes", async t => {
+  const seen = capture(t);
+  for (const [provider,model] of [[bases.google,"gemini-helium"],[bases.google,"gemini-4-hydrogen"],
+    [bases.google,"gemini-helium-preview"],[bases.anthropic,"claude-haiku-5-5"],[bases.openai,"gemini-helium"]]) {
+    for (const [op,expected] of [["get_desk_options","minimal"],["Intake.followup","minimal"],
+      ["Planner.initial","low"],["Planner.followup","low"],["Desk.lookup","low"],[undefined,undefined]] as const) {
+      const count=seen.length;
+      await callByokModel({route:"BYOK",ready:true,provider,model},[{role:"user",content:"Intake.followup"}],
+        ()=>token,fetch,{origin:"TYPED"},undefined,undefined,op);
+      assert.equal(seen.length,count+1);
+      const body=seen[count].body;
+      assert.equal(body.reasoning_effort,provider===bases.google && model==="gemini-helium" ? expected : undefined);
+      assert.equal(!!body.tools,op==="get_desk_options");
+      assert.ok(!("operation" in body));
+    }
+  }
+});
+
+test("editable presets keep fixed Otari, automatic routing and the verified list separate", async () => {
+  const {verifiedPresets}=await import("./provider-checks.ts");
+  assert.equal(candidates.find(c=>c.provider===bases.openai)?.model,"gpt-6-luna");
+  assert.equal(candidates.find(c=>c.provider===bases.google)?.model,"gemini-helium");
+  assert.equal(candidates.find(c=>c.provider===bases.anthropic)?.model,"claude-haiku-5-5");
+  for (const provider of [bases.otari,bases.eu]) {
+    assert.equal(candidates.find(c=>c.provider===provider)?.model,"deepinfra:deepseek-ai/DeepSeek-V4-Flash-0731");
+    assert.ok(!verifiedPresets.some(c=>c.provider===provider));
+  }
+});
+
+test("Luna selects low only for the connected initial Planner, including after a tool response", async t => {
   const network:DeskNetwork = {
     start:"Intake", plannerInstructions:"Planner", delegate:()=>true, allowedPeers:()=>[], accepts:()=>false,
     publicOptions:()=>({supported:[], investigation:"guide", status:"status"}),

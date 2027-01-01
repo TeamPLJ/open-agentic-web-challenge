@@ -997,6 +997,7 @@ export function guidedReplies(directQuestions: () => boolean) {
       notice.replaceChildren(confirm, cancel);
     };
     questionsForAI.set(event, {confirmedMessage:message,step,answers,options,
+      ...(step==="change" && task.postQuestion && {postQuestion:task.postQuestion}),
       // Keep the original question above the typed answer while the live
       // controls are unavailable. The history contains text only.
       waiting(pending) {
