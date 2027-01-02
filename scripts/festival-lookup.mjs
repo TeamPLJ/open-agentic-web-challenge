@@ -192,8 +192,10 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     assert.equal(events.filter(path=>path==="/compare/renew").length,1);
     assert.equal(events.indexOf("/compare/renew")+1,events.indexOf("/compare/fetch"));
     if (constrained) {
-      // Each additional pair of calls must complete one more version.
-      assert.deepEqual(stages.map(s=>s.used),[40,42,44,46,48].map(n=>n+extra));
+      // A temporary limit can pause between fetch and verification. At
+      // the hard ceiling a spare call must not start an unfinishable pair.
+      assert.deepEqual(stages.map(s=>s.used),extra ? [41,43,45,47,49] : [40,42,44,46,47]);
+      assert.equal(stages.at(-1).issued,stages.at(-1).confirmed);
       for (const [i,stage] of stages.entries()) assert.equal(stage.confirmed, stages[0].confirmed+i);
       assert.ok(stages.at(-1).confirmed < total);
     } else {
