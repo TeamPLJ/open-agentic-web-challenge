@@ -19,6 +19,8 @@ export function safeReply(text: unknown): text is string {
 export function safeReviewReply(text: unknown): text is string {
   if (!safeReply(text)) return false;
   const sentence = text.normalize("NFKC").replace(/\s+/gu, " ");
-  if (/\b(?:on|from|to|under|using|through) (?:my|your) (?:own )?(?:account|profile|page|channel|feed)\b/iu.test(sentence)) return false;
-  return !/\b(?:(?:I|you)(?:['’]ve| have| had)? (?:(?:originally|previously|first) )?(?:posted|published|uploaded|shared)|(?:posted|published|uploaded|shared) by (?:me|you))\b/iu.test(sentence);
+  // Using my profile picture does not make the posting account mine.
+  if (/\b(?:on|from|to|under|using|through) (?:my|your) (?:own )?(?:account|profile|page|channel|feed)\b(?! (?:photo|picture|image|avatar)s?\b)/iu.test(sentence)) return false;
+  if (/\b(?:I|you)(?:['’]ve| have| had)? (?:(?:originally|previously|first) )?(?:posted|published|uploaded|shared)\b/iu.test(sentence)) return false;
+  return !/(?<!(?:\bnot|\bnever|n['’]t) )\b(?:posted|published|uploaded|shared) by (?:me|you)\b/iu.test(sentence);
 }

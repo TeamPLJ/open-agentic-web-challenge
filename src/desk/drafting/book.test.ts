@@ -1440,11 +1440,16 @@ test("112 Drafter sends the confirmed operator kind for that post only, without 
 });
 
 test("review wording can describe the visitor’s photo and an impersonator without claiming publication",async()=>{
-  const request="Please review this profile. Someone is using my photo and posing as me.";
-  const reply={category:"IMPERSONATION",formId:"F2",request};
-  const draft=drafter(draftNetwork,{askForLookup:async()=>({reply:JSON.stringify(reply),calls:1})},()=>true);
-  assert.deepEqual(await draft({service:"PROFILE",options:{IMPERSONATION:"F2"},
-    confirmedEvidence:["OTHER_OPERATOR"]},new AbortController().signal),reply);
+  for (const request of [
+    "Please review this profile. Someone is using my photo and posing as me.",
+    "Someone is using my profile picture to pose as me.",
+    "This was not posted by me. Please review the impersonation.",
+  ]) {
+    const reply={category:"IMPERSONATION",formId:"F2",request};
+    const draft=drafter(draftNetwork,{askForLookup:async()=>({reply:JSON.stringify(reply),calls:1})},()=>true);
+    assert.deepEqual(await draft({service:"PROFILE",options:{IMPERSONATION:"F2"},
+      confirmedEvidence:["OTHER_OPERATOR"]},new AbortController().signal),reply);
+  }
 });
 
 test("112 Drafter refuses a non-code in the evidence list before the provider call",async()=>{
