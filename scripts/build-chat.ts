@@ -61,7 +61,7 @@ for (const name of selected) {
 // Clear individual outputs from previous local builds. No other folder is copied or removed.
 if (flag === "--local") for (const person of ["Jordan", "Casey"]) for (const name of selected)
   rmSync(join(out, "samples", person, name + ".jpg"), {force:true});
-let html = readFileSync("src/desk/chat/ui/index.html", "utf8").replace("KIT_EDITION", festivalEdition);
+let html = readFileSync("src/desk/chat/ui/index.html", "utf8");
 if (flag === "--production") html = html.replace('<option value="custom">Custom provider</option>', "");
 const expanded = flag === "--production" ? process.env.PLJ_FEED_EDITION === "festival"
   : flag === "--local" && process.env.PLJ_EXPANDED === "1";

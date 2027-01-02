@@ -354,7 +354,7 @@ main[data-home=true] #case-actions button { border:none; border-radius:0; border
 #demo-guide { scroll-padding-top:5rem; overflow-wrap:anywhere }
 #demo-guide h3 { font:1.4rem Georgia,serif; margin:1.3rem 0 .55rem }
 #demo-guide p { margin:.45rem 0 .85rem }
-#demo-guide .guide-note,#demo-guide small { display:block; color:var(--muted); font-size:.89rem }
+#demo-guide .guide-note { color:var(--muted); font-size:.89rem }
 #demo-guide .samples { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:clamp(.4rem,2vw,1rem) }
 #demo-guide .samples a { margin:0; line-height:1.35; font-size:.92rem; text-align:center }
 #demo-guide .samples img { display:block; aspect-ratio:4/5; object-fit:cover; width:100%; border-radius:.75rem; margin-bottom:.5rem; background:var(--mint) }
@@ -407,6 +407,9 @@ main[data-home=true] #case-actions button { border:none; border-radius:0; border
   main[data-home=true] .tools { flex-wrap:nowrap }
   main[data-home=true] .tools button { padding:.25rem; font-size:.79rem }
   #case-actions small { font-size:.82rem }
+}
+@media(max-width:23rem) {
+  main[data-home=true] .tools button svg { display:none }
 }
 
 /* Review the evidence, then one delivery at a time. */

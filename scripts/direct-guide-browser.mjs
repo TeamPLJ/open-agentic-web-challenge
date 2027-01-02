@@ -51,8 +51,24 @@ async function checkDeskGuide(browser) {
     history: history.length,
   }))
   const home = await state()
-  assert.ok(await page.isHidden('#show-guide'))
-  // The six read-only examples now open separately from the active chat guide.
+  async function previewGuide() {
+    const before = await state()
+    showingKit = hasKit
+    await page.click('#show-guide')
+    assert.ok(await guide.isVisible())
+    assert.doesNotMatch(await guide.innerText(), /KIT_EDITION|festival-\d+/)
+    if (hasKit) {
+      await guide.locator('#reference-kit img').evaluateAll(images => Promise.all(images.map(img => img.decode())))
+      assert.match(await guide.innerText(), /several minutes.*239 MiB.*286 MiB/)
+    }
+    showingKit = false
+    await page.keyboard.press('Escape')
+    await guide.waitFor({state:'hidden'})
+    assert.deepEqual(await state(), before)
+  }
+  assert.deepEqual(samples, [])
+  await previewGuide()
+  // The six read-only examples open separately from the interactive guide.
   const link = page.locator('.story-link')
   assert.equal(await link.getAttribute('rel'), 'noopener noreferrer')
   readingStory = true
@@ -77,7 +93,7 @@ async function checkDeskGuide(browser) {
   assert.deepEqual(await state(), home)
 
   await page.click('#start-intake')
-  assert.ok(await page.isHidden('#show-guide'))
+  await previewGuide()
   assert.equal(await page.locator('#private-entry').count(), 0)
   await page.selectOption('#provider-choice', 'custom')
   await page.fill('#model-provider', 'https://model.example/v1')
