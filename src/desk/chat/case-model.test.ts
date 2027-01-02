@@ -1005,3 +1005,20 @@ test("117 preserve only accountable investigation and review decisions",async()=
   for(const extra of [{choice:"1"},{hold:true},{reply:"Something different?"},{approve:true}])
     await assert.rejects(model({choice:1,question,...extra}).postQuestion(groups,plan,undefined,signal));
 });
+
+test("an ordinary FACT cannot crowd an eligible preferred CONTEXT out of Planner",async()=>{
+  const request=selectReview("Prioritize sponsored posts. Keep the rest.",[],[0],undefined,"PAID","ORDER")!;
+  const question="Is anything different in this version?";
+  for (const flag of ["eligible","followUp","unknownLabel","noContext"]) {
+    const groups=[false,true].map(advertised=>({ref:crypto.randomUUID(),service:"PHOTO" as const,advertised,
+      hasContext:flag!=="noContext",publicText:flag==="noContext" ? "" : "A public caption",
+      followUp:flag==="followUp",unknownLabel:flag==="unknownLabel"}));
+    const plan=[{choice:1,action:"FACT"},{choice:2,action:"CONTEXT"}];
+    const result=await model({plan}).prioritize(groups,request,signal,[],true,true);
+    assert.ok(result && "plan" in result && result.plan);
+    const preferred=flag==="eligible";
+    const planner=model({choice:preferred ? 2 : 1,question});
+    assert.equal((await planner.postQuestion(groups,result.plan,request,signal))?.ref,groups[preferred ? 1 : 0].ref);
+    assert.equal(await model({hold:true}).postQuestion(groups,result.plan,request,signal),undefined);
+  }
+});

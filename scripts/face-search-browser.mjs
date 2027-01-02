@@ -34,6 +34,9 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const limits = localLimits();
   const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
   const photoRequests = [], errors = [], sends = [], photos = [], messages = [];
+  // Hold the first Frame question until the visitor is back on Weave.
+  const release=Promise.withResolvers();
+  let delayed=false;
   let approved = false;
   context.on("page", page => page.on("pageerror", error => errors.push(error.message.slice(0,140))));
   await context.route("**/*", async route => {
@@ -78,6 +81,11 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data,orderKit) :
           role==="Intake" ? {delegate:"Planner"} :
           role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
+        const input=messages.at(-1).at(-1).content;
+        if (orderKit && !delayed && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="VIDEO") {
+          delayed=true;
+          await release.promise;
+        }
         return route.fulfill({headers,json:{choices:[{message:{role:"assistant",content}}]}});
       }
     }
@@ -255,7 +263,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
             await confirm.click();
           }
           await page.locator('main[data-task="change-PHOTO/1083"]').waitFor({timeout:30000});
-          await confirmKitDraft(page,messages,story,orderKit);
+          await confirmKitDraft(page,messages,story,orderKit,release.resolve);
           assert.equal(sends.length,0);
         }
       }
@@ -324,7 +332,7 @@ function kitDecision(messages,role,data,orderKit) {
   const raw=messages.at(-1).content;
   const input=raw.startsWith("{") && JSON.parse(raw);
   if (orderKit && (input.current ?? raw)===progressRequest) return role==="Intake" ?
-    {delegate:"Planner",intent:"Read current progress."} : {fields:["checked","possible","held"]};
+    {delegate:"Planner",intent:"Read current progress."} : {kind:"discussion",reply:"The earlier totals changed.",fields:["checked","possible","held"]};
   if (orderKit && (input.current ?? raw)===scopeRequest) return role==="Intake" ?
     {delegate:"Planner",intent:"Check both sites by face."} :
     {kind:"reply",reply:"Review the search plan before connecting.",answer:"Both sites",edit:"scope:both:face"};
@@ -343,7 +351,7 @@ function kitDecision(messages,role,data,orderKit) {
   return modelStep(data);
 }
 
-async function confirmKitDraft(page,messages,story,orderKit) {
+async function confirmKitDraft(page,messages,story,orderKit,release) {
   const statement="A different face was replaced with mine on the compact ad.";
   const question=await page.innerText("#local-question");
   assert.match(question,/paid partnership/i);
@@ -379,7 +387,21 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     // The pending Weave approval must neither prefetch more questions nor block Frame.
     await choose(page,"Continue review on Frame");
     await page.locator('main[data-task="prepare-VIDEO"]').waitFor();
+    const pending=page.waitForRequest(req=>!!req.postData()?.includes("questionOptions"));
     await choose(page,"Allow drafts");
+    const request=await pending;
+    try {
+      await choose(page,"Continue review on Weave");
+      await page.locator('main[data-task="approval"]').waitFor();
+      await page.getByRole("button",{name:"Continue review on Frame",exact:true}).waitFor();
+      await page.getByRole("button",{name:"Back to investigation results",exact:true}).waitFor();
+    } finally { release(); }
+    const response=await request.response();
+    assert.ok(response?.ok());
+    await response.finished();
+    assert.equal(await page.getAttribute("main","data-task"),"approval");
+    assert.equal(await article.count(),1);
+    await choose(page,"Continue review on Frame");
     await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
     const review=messages.slice(beforeDraft+1).map(m=>JSON.parse(m.at(-1).content));
     assert.deepEqual(review.map(t=>(t.reviewTargets ?? t.questionOptions)?.map(o=>o.service)),[["VIDEO"],["VIDEO"]]);
@@ -391,6 +413,7 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     assert.equal(await page.innerText("#local-question"),frameQuestion);
     assert.equal(messages.length,beforeDraft+3);
     assert.equal(review[1].questionOptions[0].action,"FACT");
+    console.log("Navigated during the Frame request. One classification and one question across both visits.");
     const privateEntry=async value=>{
       await page.click("#show-answers");
       await page.selectOption("#device-field","current");
@@ -419,11 +442,11 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     await article.getByRole("button",{name:"Clear alteration",exact:true}).click();
     await page.locator('main[data-task="change-PHOTO/1083"]').waitFor();
     assert.equal(await page.locator(".approve-report").count(),1);
-    assert.deepEqual(JSON.parse(messages[beforeDraft+4].at(-1).content).reviewTargets,reviews.at(-1).reviewTargets);
+    assert.match(await page.innerText("#local-question"),/Describe the change/);
     await choose(page,"Continue review on Frame");
     await page.locator('main[data-task="approval"]').waitFor();
     assert.equal(await video.count(),1);
-    assert.equal(messages.length,beforeDraft+6);
+    assert.equal(messages.length,beforeDraft+4);
     console.log("One draft per site. Weave correction reopened only Weave. Frame retained its draft.");
   }
   const turns=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v));

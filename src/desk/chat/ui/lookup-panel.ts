@@ -879,7 +879,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const checks = element("#checks");
     checks.dataset.viewing=String(viewing);
     checks.setAttribute?.("aria-live", running ? "off" : "polite");
-    publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
+    // A review occupies a ledger slot while the lookup itself is complete.
+    // Keep its existing results navigable. Starting new work still uses settled().
+    const reviewing=!!choosing && !choosing.signal.aborted;
+    publishResults(desk, report, running, settled(reviewing) || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
@@ -1074,10 +1077,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       if (group.live()) return group;
       const next=forms.grouping();
       const shape=(rows:typeof group.facts)=>JSON.stringify(rows.map(({ref,...fact})=>fact));
-      if (next?.key===group.key && next.decision===group.decision && next.live() && shape(group.facts)===shape(next.facts)) return next;
+      if (next?.key===group.key && next.site===group.site && next.decision===group.decision && next.live() && shape(group.facts)===shape(next.facts)) return next;
     }
-    const valid = (ownSlot = false) => choosing === owner && !owner.signal.aborted && !ended && settled(ownSlot) && !!current() &&
+    const permitted = (ownSlot=false) => choosing===owner && !owner.signal.aborted && !ended && settled(ownSlot) &&
       grants.length > 0 && grants.every(s=>!s.aborted) && !!runtime.ready?.();
+    const valid = (ownSlot = false) => permitted(ownSlot) && !!current();
     const progressNote = document.createElement("p");
     progressNote.setAttribute("role","status");
     try {
@@ -1098,11 +1102,14 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           ledger.internal("planning","Normalizer");
           return provider.prioritize(group.facts,goal,owner.signal,group.coverage,true,true);
         });
-        if (!valid()) return;
+        if (!permitted() || (!current() && !group.away())) return;
         if (!selection || !("plan" in selection) || !selection.plan) throw new Error("Incomplete review");
         pendingQuestion={key:group.key,decision:group.decision,grant:AbortSignal.any(grants),
           plan:selection.plan,order:"ref" in selection ? selection.order : undefined};
       }
+      // An already issued call can finish on its own site. Never start
+      // a new one for a site the visitor has left.
+      if (!current()) return;
       const saved=pendingQuestion;
       const plan=saved.plan;
       const first=plan.find(row=>row.action==="ASK");
@@ -1114,8 +1121,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         ledger.internal("planning");
         return provider.postQuestion(group.facts,plan,goal,owner.signal);
       }) : undefined;
-      if (!valid()) return;
-      const active=current();
+      if (!permitted()) return;
+      const active=current() ?? (group.away() ? group : undefined);
       if (!active) return;
       const order=first && picked && group.facts[first.choice-1]?.ref===picked.ref ? saved.order : undefined;
       const index=group.facts.findIndex(f=>f.ref===picked?.ref);
@@ -1131,7 +1138,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       groupRetry = false;
       const reason=picked ? undefined : reviewHoldReason(context ? "CONTEXT" : clarify ? "FACT" : plan[0]?.action);
       cycle.complete(group,grant,reason);
-      if (reason) showHeld(current() ?? active,reason);
+      if (group.away()) queueMicrotask(requestReview);
+      else if (reason) showHeld(current() ?? active,reason);
     } catch (error) {
       if (valid()) {
         if (error instanceof Blocked) groupLimit = error.reason;
