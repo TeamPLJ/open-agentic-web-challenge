@@ -292,7 +292,8 @@ test("113 dialogue: Planner explains without proposing an action",async()=>{
        callModel:async messages=>{
          assert.ok(++calls<=2);
          assert.doesNotMatch(JSON.stringify(messages),/receiptConfirmed|ALL messages with a Current step/);
-         assert.match(messages[0].content,/"receipt":"confirmed"/);
+         if (calls===1) assert.doesNotMatch(messages[0].content,/Case evidence:/);
+         else assert.match(messages[0].content,/"receipt":"confirmed"/);
          return {reply:JSON.stringify(calls===1 ? {delegate:"Planner"} : {kind:"explanation",...answer}),calls:1};
        }});
    };
@@ -307,7 +308,7 @@ test("113 dialogue: Planner explains without proposing an action",async()=>{
  }
 });
 
-test("112 case context: Intake and Planner see the same local evidence without receipt identifiers",async()=>{
+test("112 case context: only Planner sees local evidence without receipt identifiers",async()=>{
  for (const [receiptConfirmed,expected] of [[true,"confirmed"],[false,"unconfirmed"],[undefined,"no_visible_record"]] as const){
    for (const summary of [true,false]){
      const result=summary?{checked:128,possible:7,held:9,representativeOnly:true,reasons:["UNRESOLVED"],requestId:"RQ_not_for_ai",receiptId:"REC_not_for_ai"}:undefined;
@@ -319,7 +320,9 @@ test("112 case context: Intake and Planner see the same local evidence without r
          return {reply:JSON.stringify(prompts.length===1?{delegate:"Planner"}:{fields:[],status:true}),calls:1};
        }});
      assert.equal(prompts.length,2);
-     for(const prompt of prompts){
+     assert.doesNotMatch(prompts[0],/Case evidence:|RQ_not_for_ai|REC_not_for_ai/);
+     {
+       const prompt=prompts[1];
        const facts=JSON.parse(prompt.split("\nCase evidence: ")[1].split("\n")[0]);
        assert.equal(facts.receipt,expected);
        assert.equal(facts.results?.possible,summary?7:undefined);
@@ -341,7 +344,8 @@ test("112 change questions can refer to current case evidence without becoming a
      prompts.push(messages[0].content);
      return {reply:JSON.stringify(prompts.length===1?{delegate:"Planner"}:{fields:[],status:true}),calls:1};
    }});
- for (const prompt of prompts) assert.match(prompt,/"receipt":"confirmed"/);
+ assert.doesNotMatch(prompts[0],/Case evidence:/);
+ assert.match(prompts[1],/"receipt":"confirmed"/);
  assert.match((turn as {reply:string}).reply,/A receipt is confirmed/);
  assert.deepEqual(Object.keys(turn as object),["reply"]);
 });

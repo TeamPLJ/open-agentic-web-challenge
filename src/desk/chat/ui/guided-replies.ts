@@ -8,7 +8,7 @@ import { knownChoices, readPlan, planControls, type ScopeSource, type StepContex
 import type { ChatSession } from "../types.ts";
 import type { DeskNetwork } from "../../executor/desk-network.ts";
 import { showConversationResults, updateConversationMeter, currentSummary, resultHeadline, showBreakdown } from "./conversation-results.ts";
-import { procedureFor, nextQuestion, intakeQuestions, type IntakeQuestion } from "../procedure.ts";
+import { fixedQuestions as questions, procedureFor, nextQuestion, intakeQuestions, type IntakeQuestion } from "../procedure.ts";
 import { type Search, siteLabels, methodLabels, scopes, compoundEdit, type Edit, type Turn } from "../turn.ts";
 import { caseFacts } from "./case-facts.ts";
 import { accountReplies } from "./account-replies.ts";
@@ -21,11 +21,6 @@ export function connectPlanner(form: HTMLFormElement, session: ChatSession, netw
   planners.set(form, {session, network});
 }
 
-const questions = {
-  subject: "Are you 18 or older and reporting for yourself?",
-  region: "Do you currently live in the United States?",
-  intimate: "Does this involve private intimate material?",
-};
 type Task = Prompt & { identityStep?:StepContext["identityStep"]; available?:StepContext["available"]; edits?: Partial<Record<Edit, (confirmReview?:()=>boolean) => void | boolean>> };
 const fields = Object.keys(questions) as (keyof typeof questions)[];
 
@@ -614,7 +609,7 @@ export function guidedReplies(directQuestions: () => boolean) {
     edit.textContent = "Edit on device";
     attach.hidden = !privateMode || !next?.file;
     if (next) input.placeholder = next.file === accounts.file ? "Reply or attach an account screenshot…" : next.file ? "Attach photos or ask a question…" : "Reply or ask about this step…";
-    send.title = "Send this entire message to your AI";
+    send.title = "Your full message may be sent to your AI";
     send.setAttribute("aria-label", "Send message");
     if (!next) { clearBreakdown?.(); clearBreakdown=undefined; element("#local-context").textContent = ""; if (live) archive(); version = ""; return; }
     const scopeState=scopeControls();

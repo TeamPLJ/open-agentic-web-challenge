@@ -137,7 +137,7 @@ export async function checkConsultation(context, sites) {
       assert.match(messages[0].content,/Current step: region\. Current Desk rule: .*US residents/);
       assert.doesNotMatch(messages[0].content,/\bD\d{2}\b/);
       assert.equal(messages[0].content.match(/Earlier chat topics[^:]*: ([^.]+)/)?.[1],
-        "SYNTHETIC, IMPERSONATION, Weave, post link");
+        messages===why[0] ? undefined : "SYNTHETIC, IMPERSONATION, Weave, post link");
       assert.doesNotMatch(JSON.stringify(messages),/SELF_ADULT|미국에|18세|PHOTO\/14|My photo was changed/);
     }
     assert.match(await page.innerText("#local-question"),/United States/);
