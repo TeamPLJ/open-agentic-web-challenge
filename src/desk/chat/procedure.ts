@@ -1,6 +1,6 @@
 import { PROCEDURES } from "./intake-definition.ts";
 
-export type Procedure = "self" | "scope" | "clarify" | "identity" | "operator" | "unauthorized" | "captureOther" | "change" | "description" | "private" | "ageAtCreation" | "consent" | "medium" | "timeRange" | "answers" | "waiting" | "limit" | "subject" | "region" | "intimate" | "issue" | "sites" | "method" | "connect" | "prepare" | "photos" | "plan" | "paused" | "resume" | "accounts" | "capture" | "progress" | "matches" | "approval" | "delivery";
+export type Procedure = "self" | "scope" | "clarify" | "identity" | "operator" | "unauthorized" | "captureOther" | "change" | "description" | "private" | "ageAtCreation" | "consent" | "medium" | "timeRange" | "answers" | "waiting" | "limit" | "subject" | "region" | "intimate" | "issue" | "sites" | "method" | "connect" | "prepare" | "photos" | "intakePlan" | "plan" | "paused" | "resume" | "accounts" | "capture" | "progress" | "matches" | "approval" | "delivery";
 export function procedureRule(step: Procedure) {
   return Object.hasOwn(PROCEDURES, step) ? PROCEDURES[step] : undefined;
 }

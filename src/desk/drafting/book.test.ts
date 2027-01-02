@@ -1629,6 +1629,129 @@ test("a failed preview does not hide new advice before the next request",async()
   assert.deepEqual(preferences,["SYNTHETIC","NCII"]);
 });
 
+for (const category of ["SYNTHETIC","NCII"] as const) {
+  test("a single "+category+" video reason waits for valid local answers before requesting wording", async()=>{
+    const id="VIDEO/57";
+    const {book,ref,prepare,item,issued}=open([id],{...facts,change:"My face was replaced."},{},[category]);
+    book.withdraw("VIDEO");
+    const sent:unknown[]=[];
+    const request="Please review this video.";
+    assert.ok(book.allow("VIDEO",drafter(draftNetwork,{askForLookup:async messages=>{
+      sent.push(JSON.parse(messages[1].content));
+      assert.deepEqual(issued,[]);
+      return {reply:JSON.stringify({category,formId:"Y1",request}),calls:1};
+    }},()=>true)));
+    await prepare();
+    assert.deepEqual(sent,[]);
+    assert.deepEqual(item(id).questions,["description","medium","timeRange"]);
+    book.edit(ref(id),"description","This is private.");
+    book.edit(ref(id),"medium","IMAGE");
+    await prepare();
+    assert.deepEqual(item(id).questions,["timeRange"]);
+    book.edit(ref(id),"timeRange","00:36");
+    await prepare();
+    assert.equal(item(id).reasonCode,"INVALID_FIELDS");
+    assert.deepEqual(item(id).questions,["timeRange"]);
+    assert.deepEqual(sent,[]);
+    assert.deepEqual(issued,[]);
+    book.edit(ref(id),"timeRange","00:35");
+    await prepare();
+    await prepare();
+    assert.deepEqual(sent,[{service:"VIDEO",options:{[category]:"Y1"},
+      confirmedEvidence:category==="SYNTHETIC" ? ["ALTERATION"] : ["PRIVATE_MATERIAL","SHARING_DENIED"]}]);
+    assert.deepEqual(issued,["57"]);
+    const ready=item(id);
+    assert.equal(ready.request,request);
+    assert.deepEqual(ready.draft,{postId:"57",category,formId:"Y1",requestId:"Q1"});
+    const approval=book.approve(ready.ref,ready.draft!,ready.answerVersion!)!;
+    book.edit(ref(id),"medium",null);
+    await prepare();
+    assert.ok(approval.signal.aborted);
+    assert.deepEqual(item(id).questions,["medium"]);
+    assert.equal(sent.length,1);
+    assert.deepEqual(issued,["57"]);
+  });
+}
+
+test("video wording waits for shared descriptions to agree and each timestamp to be supplied",async()=>{
+  const a="VIDEO/51", b="VIDEO/52";
+  const {book,ref,prepare,issued}=open([a,b],facts);
+  book.withdraw("VIDEO");
+  let calls=0;
+  assert.ok(book.allow("VIDEO",async()=>{
+    calls++;
+    return {category:"NCII",formId:"Y1",request:"Please review this video."};
+  }));
+  const {questions}=await prepare();
+  assert.deepEqual(questions.filter(q=>q.field==="description").map(q=>q.targets),[[a,b]]);
+  for (const id of [a,b]) {
+    book.edit(ref(id),"medium","IMAGE");
+    book.edit(ref(id),"description",id===a?"First":"Second",false);
+  }
+  book.edit(ref(a),"timeRange","00:08");
+  assert.ok((await prepare()).list.every(row=>row.reasonCode==="CONFLICT"));
+  assert.equal(calls,0);
+  assert.deepEqual(issued,[]);
+  book.edit(ref(a),"description","First");
+  assert.deepEqual((await prepare()).questions.map(q=>[q.field,q.targets]),[["timeRange",[b]]]);
+  assert.deepEqual(issued,["51"]);
+  book.edit(ref(b),"timeRange","00:18");
+  await prepare();
+  assert.equal(calls,2);
+  assert.deepEqual(issued,["51","52"]);
+});
+
+test("a lost video preview, correction, replacement or withdrawal cancels pending wording before a number",async()=>{
+  for (const event of ["preview","edit","version","withdraw"]) {
+    const id="VIDEO/61";
+    const {book,desk,ref,prepare,issued,views}=open([id],facts);
+    book.withdraw("VIDEO");
+    let cancelled=false;
+    assert.ok(book.allow("VIDEO",async(_input,signal,current)=>{
+      if (event==="preview") views.get(id)!.abort();
+      if (event==="edit") book.edit(ref(id),"timeRange",null);
+      if (event==="version") desk.confirmPublication(desk.candidate(ref(id))!,{site:"VIDEO",code:"MATCH",posts:[
+        {service:"VIDEO",postId:"61",version:2,duration:36,alias:"acct61"}]});
+      if (event==="withdraw") book.withdraw("VIDEO");
+      cancelled=signal.aborted && !current();
+      return {category:"NCII",formId:"Y1",request:"Please review this video."};
+    }));
+    await prepare();
+    book.edit(ref(id),"description","Private footage");
+    book.edit(ref(id),"medium","VOICE");
+    book.edit(ref(id),"timeRange","00:09");
+    const result=await prepare();
+    assert.ok(cancelled,event);
+    assert.ok(result.list.every(row=>!row.draft && !row.request));
+    assert.deepEqual(issued,[]);
+  }
+});
+
+test("a video suggestion still goes to Drafter, but a visitor choice waits for the matching answers",async()=>{
+  const id="VIDEO/51";
+  const {book,ref,prepare,item,issued}=open([id],{...facts,change:"An alteration."},
+    {suggest:()=>"SYNTHETIC"},["SYNTHETIC","NCII"]);
+  book.withdraw("VIDEO");
+  const sent:(HarmType|undefined)[][]=[];
+  assert.ok(book.allow("VIDEO",async input=>{
+    sent.push([input.suggested,input.preferred]);
+    return {category:"NCII",formId:"Y1",request:"Please review this video."};
+  }));
+  await prepare();
+  assert.equal(item(id).reason,"NCII");
+  assert.ok(book.choose(ref(id),"NCII"));
+  await prepare();
+  assert.deepEqual(item(id).questions,["description","medium","timeRange"]);
+  assert.deepEqual(sent,[["SYNTHETIC",undefined]]);
+  assert.deepEqual(issued,[]);
+  book.edit(ref(id),"description","Private footage");
+  book.edit(ref(id),"medium","VOICE");
+  book.edit(ref(id),"timeRange","00:04");
+  await prepare();
+  assert.deepEqual(sent,[["SYNTHETIC",undefined],[undefined,"NCII"]]);
+  assert.deepEqual(issued,["51"]);
+});
+
 test("112 D4 correction keeps video answers scoped to the category without pinning the next choice", async()=>{
   const id="VIDEO/51";
   const {book,ref,prepare,item,issued}=open([id],{...facts,change:"An alteration."},{},["SYNTHETIC","NCII"]);

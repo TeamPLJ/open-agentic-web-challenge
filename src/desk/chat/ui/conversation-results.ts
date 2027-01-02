@@ -156,6 +156,9 @@ function previousStatus() {
     "Earlier matches are counts only until the same versions appear in a newly authorized list.";
 }
 export function currentSummary() {return latest?.summary;}
+export function runningSummary(owner:Desk) {
+  return latest?.owner===owner && latest.running ? latest.summary : undefined;
+}
 export function resultReady() {
   return latest?.settled && !latest.running && !!(latest.report.coverage.length || latest.report.performed.length || latest.report.emptyLists.length || latest.rows.length || latest.report.unchecked.length);
 }

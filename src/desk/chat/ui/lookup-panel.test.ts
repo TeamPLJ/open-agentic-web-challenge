@@ -14,6 +14,7 @@ class Node {
   dataset: Record<string,string> = {};
   children: Node[] = [];
   textContent = "";
+  value = "";
   isConnected = true;
   onclick?: () => void;
   querySelector(_selector:string) {
@@ -23,6 +24,7 @@ class Node {
   append(...nodes: Node[]) { this.children.push(...nodes.filter(n => n instanceof Node)); }
   replaceChildren(...nodes: Node[]) { this.children = nodes; }
   addEventListener(_: string, run: () => void) { this.onclick = run; }
+  setAttribute() {}
   find(label: string): Node | undefined {
     if (this.textContent === label) return this;
     for (const child of this.children) {
@@ -67,6 +69,9 @@ for (const action of ["Pause investigation", "View current results"]) {
     const config = localLimits();
     const view = action === "View current results";
     if (view) config.limits.remote = 1;
+    let reviewed=0;
+    t.mock.method(desk,"offerDiscoveryReview",()=>Object.assign(
+      ()=>{reviewed++;return true;},{targets:[]}));
     const ledger = createReadLedger(config);
     let listener!: Parameters<DemoConnections["subscribe"]>[0];
     let reserve!: NonNullable<Parameters<DemoConnections["open"]>[3]>;
@@ -99,7 +104,14 @@ for (const action of ["Pause investigation", "View current results"]) {
     click("Connect Frame");
     assert.equal(waiting, true);
     if (view) { release(); await work; }
+    assert.equal(find("Review possible alterations"),undefined);
     click(action);
+    if (view) {
+      assert.equal(roots.get("#checks")!.dataset.viewing,"true");
+      click("Review possible alterations");
+      assert.equal(reviewed,1);
+      assert.equal(ledger.report().limits.remote,1);
+    } else assert.equal(find("Review possible alterations"),undefined);
     assert.equal(waiting, false);
     assert.equal(find("Connect Frame"), undefined);
     assert.equal(find("Use only the connected site for now"), undefined);

@@ -662,6 +662,44 @@ test("review respects quoted exclusions and leaves incomplete checks, label-only
   assert.doesNotMatch(legacy.sent[0],/겨울|Winter fair|Second exhibit/);
 });
 
+test("an all-context hold lets Planner consider every eligible version once and still decline",async()=>{
+  const {reviewQueue}=await import("./ui/scoped-answers.ts");
+  const goal=selectReview("Start with marked posts, then keep the others.",["Skip the parade."],[1,0],undefined,"PAID","ORDER")!;
+  const rows=[{caption:"Station walk"},{title:"Summer sale",sponsored:true},{caption:"Parade"},
+    {body:"An unfinished check"},{caption:"…",tag:"Paid partnership"},{tag:"Free"},{caption:"Later"}]
+    .map((post,i)=>({ref:"private-"+i,version:1,matchedCopy:false,followUp:i===3,post:{...post,service:"VIDEO"}}));
+  const queue=reviewQueue();
+  const draw=()=>queue.next(rows,()=>{},true);
+  draw().open!(rows.at(-1)!.ref);
+  draw().hold!();
+  const {facts}=draw().proposal!;
+  const plan=facts.map(({publicText},i)=>publicText?.includes("Parade") ?
+    {choice:i+1,action:"GOAL",restriction:"Skip the parade."} : {choice:i+1,action:"CONTEXT"});
+  const normal=model({plan});
+  const result=await normal.prioritize(facts,goal,signal,[],true,true);
+  assert.ok(result && "plan" in result && result.plan && !("ref" in result));
+  assert.equal(normal.sent.length,1);
+  assert.doesNotMatch(normal.sent[0],/Later|private-/);
+  assert.equal(result.plan.filter(p=>p.action==="GOAL").length,1);
+  const eligible=["Summer sale","Station walk"].map(text=>facts.findIndex(f=>f.publicText?.includes(text))+1);
+  const question="What looks different in this version, if anything?";
+  const planner=model({choice:eligible[1],question});
+  assert.deepEqual(await planner.postQuestion(facts,result.plan,goal,signal),{ref:facts[eligible[1]-1].ref,question});
+  assert.equal(planner.sent.length,1);
+  const input=JSON.parse(JSON.parse(planner.sent[0])[1].content);
+  assert.deepEqual(input.questionOptions.map((item:{choice:number;action:string})=>[item.choice,item.action]),
+    eligible.map(choice=>[choice,"FACT"]));
+  assert.equal(input.reviewFirst,"PAID");
+  assert.doesNotMatch(planner.sent[0],/unfinished|Paid partnership|Free|Later|private-/);
+  assert.equal(await model({hold:true}).postQuestion(facts,result.plan,goal,signal),undefined);
+  for(const {choice} of plan) if(!eligible.includes(choice))
+    await assert.rejects(model({choice,question}).postQuestion(facts,result.plan,goal,signal));
+  const withheld=await model({plan:plan.map(({choice})=>({choice,action:"CONTEXT"}))})
+    .prioritize(facts,goal,signal,[],true,false);
+  assert.ok(withheld && "plan" in withheld && withheld.plan);
+  await assert.rejects(model({choice:eligible[1],question}).postQuestion(facts,withheld.plan,goal,signal));
+});
+
 test("a fragment or an order is not enough to exclude a version from clarification",async()=>{
   const rows=[{ref:crypto.randomUUID(),service:"PHOTO" as const,advertised:false,hasContext:true,publicText:"New exhibit"}];
   const goal="Start with paid posts, then the others.";

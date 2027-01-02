@@ -30,6 +30,7 @@ type PublicContext = {
 export type ReviewItem = {
   ref: string;
   version: number;
+  revision?: string;
   target?: string;
   post: PublicContext;
   matchedCopy: boolean;
@@ -60,11 +61,12 @@ function context(item: ReviewItem) {
   if (post.service !== "PHOTO" && post.service !== "VIDEO") return;
   // 'tag' is a discrete platform label. Do not infer an ad from prose.
   const paid=paidLabel(post);
-  const excerpts = [post.title, post.caption, post.body, post.tag]
+  const excerpts = [post.title, post.caption, post.body]
     .filter((value): value is string => typeof value === "string" && !!value.trim())
     .map(value => value.trim().slice(0, 180));
+  const hasContext=excerpts.some(value=>/[\p{L}\p{N}]/u.test(value));
+  if (typeof post.tag==="string" && post.tag.trim()) excerpts.push(post.tag.trim().slice(0,180));
   const text = [...new Set(excerpts)].map(value => "“" + value + "”").join(" · ");
-  const hasContext=[post.title,post.caption,post.body].some(value=>typeof value==="string" && value.trim());
   const fact = { service: post.service, advertised:paid===true, hasContext,
     ...(paid===undefined && {unknownLabel:true}), ...(item.followUp && {followUp:true}) } as const;
   return {
@@ -78,7 +80,7 @@ function context(item: ReviewItem) {
 // version, and D11 alone determines which form answers can be shared.
 export function reviewQueue() {
   const held = new Set<string>();
-  const proposals = new Map<string,{action:Disposition;group:string;cluster?:number;question?:string;grant?:AbortSignal}>();
+  const proposals = new Map<string,{action:Disposition;group:string;cluster?:number;selected:boolean;question?:string;grant?:AbortSignal}>();
   function disposition(ref:string, version:number) {
     const entry=proposals.get(JSON.stringify([ref,version]));
     return entry && !entry.grant?.aborted ? entry.action : undefined;
@@ -118,13 +120,16 @@ export function reviewQueue() {
     // or letting delivery order choose a different version to ask about.
     // Navigation alone does not retire the last question. Only the active
     // site's pending rows may enter the proposal or any visitor action.
-    const live = new Map(pending.map(row=>[row.key,row.group]));
+    const scope=(row:typeof pending[number])=>guided ? JSON.stringify([row.group,row.text,row.item.revision]) : row.group;
+    const live = new Map(pending.map(row=>[row.key,scope(row)]));
     for (const item of otherSite) {
       const row=context(item);
-      if (row && !held.has(row.key)) live.set(row.key,row.group);
+      if (row && !held.has(row.key)) live.set(row.key,scope(row));
     }
-    for (const [key,p] of proposals)
-      if (p.grant?.aborted || live.get(key)!==p.group) proposals.delete(key);
+    for (const [key,p] of proposals) if (p.grant?.aborted || live.get(key)!==p.group) {
+      proposals.delete(key);
+      if (key===preferred) preferred="";
+    }
     const identity = (row: typeof pending[number]) =>
       JSON.stringify([row.item.target ?? "",row.item.version,row.key]);
     for (const row of pending) {
@@ -134,7 +139,8 @@ export function reviewQueue() {
         groups.set(option,row);
     }
     if (preferenceGrant?.aborted) preferred="";
-    const selected = pending.find(row => row.key === preferred) ?? (guided ? undefined : pending[0]);
+    const selected = pending.find(row => row.key === preferred) ??
+      (guided ? pending.find(row=>proposals.get(row.key)?.selected) : pending[0]);
     if (selected?.key !== preferred && !proposals.has(preferred)) preferred = "";
     const reopen = rows.some(row => held.has(row.key)) ? () => {
       if (turn !== generation) return;
@@ -174,13 +180,14 @@ export function reviewQueue() {
                 (p.action==="ASK" || (p.action==="FACT" && guided && !!question))))) return false;
         }
         generation++;
-        proposals.clear();
+        for (const row of pending) proposals.delete(row.key);
         if (plan) for (const part of plan) {
           const option=options[part.choice-1];
           for (const row of pending) if (guided ? row===option : row.group===option.group) {
             // A replacement plan supersedes earlier advice even when it offers no new order.
             if (row.item.target) ranked.delete(JSON.stringify([row.item.target,row.item.version]));
-            proposals.set(row.key,{action:part.action,cluster:part.group,group:row.group,grant,question:row===options[index] ? question : undefined});
+            proposals.set(row.key,{action:part.action,cluster:part.group,group:scope(row),grant,
+              selected:row===options[index],question:row===options[index] ? question : undefined});
           }
         }
         if (index<0) {

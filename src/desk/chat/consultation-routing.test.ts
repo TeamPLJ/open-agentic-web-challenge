@@ -406,3 +406,48 @@ test("matches can carry verified count keys with a current review proposal, neve
   assert.deepEqual(await ask(mixed,{result:expired,options:["draft:Weave"]}),canonical);
   for(const procedure of ["change","progress"] as const) assert.deepEqual(await ask(mixed,{procedure}),stop);
 });
+
+test("one search proposal binds the offered label, edit and combined scope together",async()=>{
+  const intake={delegate:"Planner",intent:"Check both sites by face.",reviewMode:"LIMIT"};
+  const reply="Review the search before connecting.";
+  const stop={state:"STOP",calls:0};
+  const params={procedure:"sites" as const,answers:["Weave","Both sites","No public search"],
+    options:["sites:Weave","sites:both","scope:both:face","scope:Frame:copy","sites:Frame","method:face","method:copy","review","withdraw:Frame"] as const};
+  const ask=async(value:object,perTurn:Partial<Parameters<RunAgent>[1]>={})=>
+    (await exercise(intake,{reply,...value},{...params,options:[...params.options],...perTurn})).result;
+  for (const answer of ["Both sites","both sites"]) {
+    for (const edit of ["method:face","scope:both:face"])
+      assert.deepEqual(await ask({kind:"reply",answer,edit}),{reply,edit:"scope:both:face"});
+    assert.deepEqual(await ask({answer,edit:"sites:both"}),{reply,answer:"Both sites"});
+  }
+  const method={procedure:"method" as const,answers:["Face photos","A shared copy"]};
+  assert.deepEqual(await ask({answer:"A shared copy",edit:"sites:Frame"},method),{reply,edit:"scope:Frame:copy"});
+  assert.deepEqual(await ask({answer:"Face photos",edit:"scope:Frame:copy"},method),stop);
+  const pair={kind:"reply",answer:"Both sites",edit:"scope:both:face"};
+  for(const bad of [{answer:"Weave"},{answer:"Frame"},{answer:"No public search"},{answer:"verbatim"},
+      {kind:"statement"},{grant:true},{edit:"review"},{edit:"withdraw:Frame"},{edit:"sites:Weave"},{edit:"method:copy"}])
+    assert.deepEqual(await ask({...pair,...bad}),stop);
+  assert.deepEqual(await ask(pair,{answers:["Weave"]}),stop);
+  assert.deepEqual(await ask(pair,{options:["sites:both"]}),stop);
+  assert.deepEqual(await ask(pair,{procedure:"connect"}),stop);
+});
+
+test("choosing an intake question is distinct from reviewing lookup results",async()=>{
+  const edit={reply:"Check the plan.",edit:"scope:Frame:copy"};
+  for (const procedure of ["intakePlan","plan"] as const) {
+    const {result,turns}=await exercise({delegate:"Planner"},edit,{procedure,options:["scope:Frame:copy"]});
+    const {Planner}=source.metadata.operations;
+    assert.ok(turns[1].system.includes(procedure==="intakePlan" ? Planner.answer : Planner.results));
+    assert.deepEqual(result,procedure==="intakePlan" ? edit : {state:"STOP",calls:0});
+  }
+});
+
+test("a post hold can only point to the current hold button for confirmation",async()=>{
+  const ask=async(value:object,offered=true)=>(await exercise({delegate:"Planner"},value,
+    {procedure:"change",options:offered ? ["hold"] : [],result:{checked:4,possible:1,held:0,representativeOnly:false}})).result;
+  const hold={fields:[],edit:"hold"};
+  assert.deepEqual(await ask(hold),{edit:"hold",reply:"Use the hold control to confirm leaving this item unresolved."});
+  for(const sample of [{fields:["checked"]},{status:true},{kind:"statement"},{grant:true}])
+    assert.deepEqual(await ask({...hold,...sample}),{state:"STOP",calls:0});
+  assert.deepEqual(await ask(hold,false),{state:"STOP",calls:0});
+});

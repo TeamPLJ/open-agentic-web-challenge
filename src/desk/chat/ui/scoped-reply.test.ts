@@ -570,6 +570,50 @@ test("117 site lookup failure stays visible alongside verified results",t=>{
   assert.equal(turns().notice,warning);
 });
 
+test("a review hold keeps the other site and investigation results reachable without retry or consent",t=>{
+  const {turns,access,frame,control,doc,life}=pendingPreparation(t,true);
+  const act=(label:string)=>turns().choices!.find(([name])=>name===label)![1]();
+  act("Review both · Frame first");
+  act("Allow drafts");
+  const drafts=doc.querySelector("#drafts")!;
+  drafts.set('article[data-target][data-site="VIDEO"]',new Node());
+  const retry=access.set(".group-model:enabled",new Node("Ask my model to review again"));
+  assert.equal(turns().id,"plan");
+  assert.equal(act("Continue review on Weave"),true);
+  assert.equal(turns().id,"prepare-SOCIAL");
+  act("Continue review on Frame");
+  assert.equal(turns().id,"plan");
+  act("Back to investigation results");
+  assert.equal(turns().id,"matches");
+  act("Continue review on Frame");
+  const stale=turns().choices!.find(([name])=>name==="Continue review on Weave")!;
+  life.abort();
+  assert.equal(stale[1](),false);
+  assert.deepEqual([frame.clicks,control.clicks,retry.clicks],[1,0,0]);
+});
+
+test("viewing partial results allows a scoped review and preserves explicit investigation limits",t=>{
+  const {turns,frame,control,doc}=pendingPreparation(t,true);
+  const checks=doc.querySelector("#checks")!;
+  const extend=checks.set(".extend-investigation",new Node("Continue"));
+  const stop=new Node("Stop");
+  checks.set(".allowance-change",new Node("Continuing allows up to 2 more remote calls."));
+  checks.set("button",extend,new Node("View current results"),stop);
+  assert.equal(turns().id,"limit");
+  checks.dataset.viewing="true";
+  checks.set("button",extend,stop);
+  const view=turns();
+  assert.equal(view.id,"matches");
+  assert.match(view.notice!,/2 more remote calls/);
+  assert.equal(view.reply!("Allow extra investigation and continue"),false);
+  assert.equal(view.reply!("Review Frame only"),true);
+  assert.equal(turns().id,"prepare-VIDEO");
+  turns().reply!("Not now");
+  assert.deepEqual([frame.clicks,control.clicks,extend.clicks,stop.clicks],[0,0,0,0]);
+  turns().choices!.find(([name])=>name==="Allow extra investigation and continue")![1]();
+  assert.deepEqual([extend.clicks,stop.clicks],[1,0]);
+});
+
 test("112 defer concern until live permission, then scope to selected site and type once",t=>{
   const {access,turns,seen}=pendingPreparation(t);
   assert.equal(turns.request("VIDEO","NCII"),false);

@@ -23,7 +23,9 @@ export type Preview = Location & {
   peer?: import("./preview.ts").SitePeer;
 };
 export type Ticket = { requestId: string; expiresAt: number };
-type Issue = { ref: string; checked: (item: Omit<Report, "requestId">, version: number) => Ticket | undefined };
+type Check =
+  | { ref: string; readyToDraft: () => void }
+  | { ref: string; checked: (item: Omit<Report, "requestId">, version: number) => Ticket | undefined };
 export type Ports = {
   preview: (where: Location, signal: AbortSignal) => Promise<Preview | undefined>;
   refresh: (ref: string, signal: AbortSignal) => Promise<boolean>;
@@ -68,6 +70,11 @@ function location(source: Source): Location | undefined {
   const { site, postId, version } = source.post;
   if ((site !== "VIDEO" && site !== "SOCIAL") || !versioned(source.post, site)) return;
   return { site, service: source.post.service, postId, version };
+}
+
+// A ranking cannot settle which reason a video description belongs to.
+function fixedVideoReason(stage: Stage, preferred: HarmType | undefined, options: DraftInput["options"]) {
+  return stage.type && options[stage.type] === "Y1" && (preferred === stage.type || Object.keys(options).length === 1);
 }
 
 function invalidate(r: RecordState) {
@@ -477,10 +484,36 @@ export function draftBook(desk: Desk, ports: Ports) {
       invalidate(r);
       return false;
     };
+    const openPreview = async () => {
+      if (where.service === "VIDEO" && !positive(first.post.duration)) {
+        if (!await ports.refresh(ref, pending.signal)) return;
+        if (pending.signal.aborted || !positive(current(r)?.source.post.duration)) return;
+      }
+      if (!stillCurrent()) return;
+      const v = await ports.preview(where, pending.signal);
+      if (!stillCurrent() || !validPreview(first, r, v)) return;
+      r.preview = v;
+      r.observed = pending;
+      v.signal.addEventListener("abort", () => {
+        invalidate(r);
+        ports.changed?.();
+      }, { once: true, signal: r.observed.signal });
+      return v;
+    };
     try {
+      let v: Preview | undefined;
       if (draft) {
         const options=formOptions(first,stage);
         if (!Object.keys(options).length || (preferred && !options[preferred])) return;
+        if (fixedVideoReason(stage, preferred, options)) {
+          // Use the same live D10, shared answers and P07 checks as review.
+          // Missing or invalid answers need only local questions, never wording.
+          v = await openPreview();
+          if (!v || !stillCurrent()) return;
+          let ready = false;
+          evaluate({ ref, readyToDraft() { ready = true; } });
+          if (!ready) return;
+        }
         r.draftHeld="unavailable";
         // D09 has already bound the statement to this publication. Keep private
         // evidence scoped to the forms that use it. An original-only permission
@@ -514,21 +547,10 @@ export function draftBook(desk: Desk, ports: Ports) {
           return;
         }
       }
-      if (where.service === "VIDEO" && !positive(first.post.duration)) {
-        if (!await ports.refresh(ref, pending.signal)) return;
-        if (pending.signal.aborted || !positive(current(r)?.source.post.duration)) return;
-      }
-      if (!stillCurrent()) return;
-      const v = await ports.preview(where, pending.signal);
-      if (!stillCurrent() || !validPreview(first, r, v)) return;
+      v ??= await openPreview();
+      if (!v || !stillCurrent() || !validPreview(first, r, v)) return;
       // A failed preview must not pin a new attempt to the previous answer.
       r.composition = composition;
-      r.preview = v;
-      r.observed = pending;
-      v.signal.addEventListener("abort", () => {
-        invalidate(r);
-        ports.changed?.();
-      }, { once: true, signal: r.observed.signal });
       await number(r, v, pending, stillCurrent);
     } catch { /* No current preview means D10 holds just this item. */ }
     finally {
@@ -538,7 +560,7 @@ export function draftBook(desk: Desk, ports: Ports) {
     }
   }
 
-  function publish(work: Work, row: SharedTarget, out: Display, issue?: Issue, pending?: AbortController) {
+  function publish(work: Work, row: SharedTarget, out: Display, issue?: Check, pending?: AbortController) {
     const { source: s, record: r, stage, target, grant } = work;
     const where = location(s);
     const eligible = { ...s.eligible, intimate: stage.facts.private ?? s.eligible.intimate };
@@ -566,6 +588,8 @@ export function draftBook(desk: Desk, ports: Ports) {
       } else held("DRAFT_NOT_READY");
       return;
     }
+    if (issue && "readyToDraft" in issue) return issue.readyToDraft();
+    if (permissions.get(r.site)?.draft && !r.composition) return held("DRAFT_NOT_READY");
     out.answerVersion = row.answerVersion;
     if (r.ready && (r.ready.binding.answerVersion !== row.answerVersion || r.ready.binding.reason !== target.type)) {
       return held("DRAFT_NOT_READY");
@@ -614,13 +638,14 @@ export function draftBook(desk: Desk, ports: Ports) {
     if (!("purpose" in target)) return;
     const plan = planFor(s, stage, target);
     if ("state" in plan) return plan;
-    if (permissions.get(r.site)?.draft &&
-        (r.composition?.formId!==plan.formId || r.composition.category!==target.type)) return;
+    if (permissions.get(r.site)?.draft && (r.composition
+      ? r.composition.formId !== plan.formId || r.composition.category !== target.type
+      : !fixedVideoReason(stage, r.preferred, formOptions(s, stage)))) return;
     const input = { ...target, ...plan, target: s.target, answers: answerFields(plan, stage, s) };
     return { source: s, record: r, stage, grant, target, input };
   }
 
-  function evaluate(issue?: Issue, pending?: AbortController) {
+  function evaluate(issue?: Check, pending?: AbortController) {
     const list: Display[] = [];
     const groups = new Map<string, Work[]>();
     const outputs = new Map<string, Display>();

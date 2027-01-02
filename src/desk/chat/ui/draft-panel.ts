@@ -160,7 +160,10 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   advisor?: {ready:()=>boolean; canReviewBio?:()=>boolean; bio?:(profile:string,signal:AbortSignal)=>Promise<boolean>; relate:ReturnType<typeof import("../case-model.ts").caseModel>["relate"]}) {
   const area = element("#drafts");
   function refocusReview() {
-    if(!closed && !running && !checking.size) draw(false);
+    if(!closed && !running && !checking.size) {
+      draw(false);
+      refreshLookup?.(); // Rebind any held-review controls to this site.
+    }
   }
   area.addEventListener?.("review-focus",refocusReview);
   const review = reviewQueue();
@@ -483,6 +486,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
 
   // Local evidence identity. Never include it in a provider request.
   let rendered = "";
+  let reviewSite:Site|undefined;
   let decisionFor = ()=>"";
   let offered: ReturnType<typeof review.next>["proposal"];
   function visibleReview() {
@@ -601,6 +605,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     // Site navigation narrows the active questions. Explicit review limits
     // are applied to every draft in the book, including ready ones.
     const focus = area.dataset.focusSite;
+    reviewSite=focus==="SOCIAL" || focus==="VIDEO" ? focus : undefined;
     const questions=focus ? snapshot.questions.filter(q=>q.refs.some(ref=>
       list.some(item=>item.ref===ref && item.site===focus))) : snapshot.questions;
     rendered = "";
@@ -759,7 +764,9 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
       if (!open.has(item.ref) || !source?.canDescribe || !book.allowed(item.site) || source.target !== item.target ||
           source.row.version !== item.version || item.reasonCode !== "INSUFFICIENT_EVIDENCE") continue;
       const group = focus && item.site!==focus ? otherSite : candidates;
-      group.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post, matchedCopy: source.matchedCopy });
+      group.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post,
+        revision:JSON.stringify([source.revision,source.correctionRevision,book.reviewRevision(item.ref),item.answerVersion]),
+        matchedCopy: source.matchedCopy });
     }
     const task = review.next(candidates, () => draw(running), !!advisor, otherSite);
     offered = task.proposal;
@@ -960,15 +967,24 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
 
   function grouping() {
     if (running || closed || checking.size) return;
+    const site=reviewSite;
+    if (area.dataset.focusSite!==site || (!site && document.querySelector("main")?.dataset.thread==="true")) return;
     const field = area.querySelector<HTMLTextAreaElement>('textarea[name="postChange"]');
     const proposal = offered;
     if (!proposal || field?.value) return;
     const task = field && postQuestions.get(field);
     const key = rendered;
     const decision = decisionFor();
-    const live = () => key===rendered && offered===proposal && decision===decisionFor() && (!field || !!task?.current()) &&
+    const coverage=visibleReview().coverage.filter(row=>book.allowed(row.site) && (!site || row.site===site));
+    const preparation=Array.from(new Set(coverage.map(row=>row.site)),source=>{
+      let life=reviews.get(source);
+      if (!life) reviews.set(source,life=new AbortController());
+      return life.signal;
+    });
+    const live = () => area.dataset.focusSite===site && preparation.every(grant=>!grant.aborted) &&
+      key===rendered && offered===proposal && decision===decisionFor() && (!field || !!task?.current()) &&
       evidence(visibleReview(),outstanding().follow)===key && !field?.value && !element<HTMLTextAreaElement>("#chat-message").value;
-    return {key,decision,facts:proposal.facts, coverage:visibleReview().coverage, live, apply:(...args:Parameters<typeof proposal.apply>)=>live() && proposal.apply(...args)};
+    return {key,decision,site,preparation,facts:proposal.facts,coverage,live,apply:(...args:Parameters<typeof proposal.apply>)=>live() && proposal.apply(...args)};
   }
 
   return { draw, preparationChoice, prepareAllowed, grouping, pending: () => checking.size ? Promise.all(checking.values()) : undefined,

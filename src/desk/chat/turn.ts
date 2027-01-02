@@ -4,6 +4,8 @@ import type { Procedure } from "./procedure.ts";
 // Public proposals are UI edits or navigation, never a tool call or grant.
 // Nothing in the model's free-form reply is interpreted as an action.
 // One editable search scope. These values never include a connection or grant.
+export const siteLabels = {Weave:"Weave",Frame:"Frame",both:"Both sites",none:"No public search"} as const;
+export const methodLabels = {face:"Face photos",copy:"A shared copy",both:"Face and copy",none:"No photo"} as const;
 export const scopes = (["Weave","Frame","both"] as const).flatMap(site =>
   (["face","copy","both","none"] as const).map(method =>
     ({ code: `scope:${site}:${method}` as const, site, method })));
@@ -43,8 +45,8 @@ export type Turn = {
   receiptConfirmed?:boolean;
   confirmedMessage: string;
   current(): boolean;
-  /** Display-only exception for a general explanation during a live lookup. */
-  explanationCurrent?(): boolean;
+  /** Display-only data from this same authorized, running lookup. */
+  progressSummary?(): import("./review-turn.ts").Counts | undefined;
   offerReview?(sites: readonly ("Weave"|"Frame")[], confirm: () => boolean, canSaveCriteria?: boolean): void;
   offerDraft?(edit: Edit, confirm: () => boolean): void;
   accept?(result: unknown): boolean;

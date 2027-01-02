@@ -5,6 +5,7 @@ import { startInvestigation } from "../../investigation/investigation.ts";
 import { createPublicLookup, siteOrigin } from "../../executor/public-lookup.ts";
 import { createReadLedger, localLimits } from "../../executor/read-ledger.ts";
 import { draftPanel } from "./draft-panel.ts";
+import { reviewCycle } from "./lookup-panel.ts";
 import { selectReview } from "../review-request.ts";
 import type { ReviewRequest } from "../types.ts";
 
@@ -37,12 +38,13 @@ class Control {
   querySelector(tags: string) { return this.all().find(node => tags.split(", ").includes(node.tag)); }
 }
 
-async function matchedPanel(t:TestContext,both=false,reviewRequest?:()=>ReviewRequest|undefined) {
+async function matchedPanel(t:TestContext,both=false,reviewRequest?:()=>ReviewRequest|undefined,onReview?:()=>void) {
   const root = new Control();
+  const message = new Control();
   const prior = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable:true, value:{
     createElement(tag: string) { const node = new Control(); node.tag = tag; return node; },
-    querySelector(selector: string) { return selector === "#drafts" ? root : null; },
+    querySelector(selector: string) { return selector === "#drafts" ? root : selector==="#chat-message" ? message : null; },
   }});
   let closePanel: (() => void) | undefined;
   let closeDesk: (() => void) | undefined;
@@ -90,7 +92,8 @@ async function matchedPanel(t:TestContext,both=false,reviewRequest?:()=>ReviewRe
   const sessions=new Map<"SOCIAL"|"VIDEO",typeof login|typeof frame>([["SOCIAL",login]]);
   if(both) sessions.set("VIDEO",frame);
   const panel = draftPanel(desk, reads, ledger, () => assert.fail("no submission"), sessions,
-    reviewRequest?{reviewRequest,siteWindow:()=>null,issue:()=>assert.fail("no number")}:undefined);
+    reviewRequest?{reviewRequest,siteWindow:()=>null,issue:()=>assert.fail("no number")}:undefined,
+    undefined,undefined,undefined,onReview,onReview ? {ready:()=>true,relate:async()=>assert.fail()} : undefined);
   closePanel = panel.close;
   const active = () => root.all().filter(node => node.dataset.target && node.querySelector("textarea"));
   panel.draw(false);
@@ -268,4 +271,57 @@ test("117 review-focus switches site questions while retaining both targets with
     assert.equal(root.find("Approve and send demo report"),undefined);
   }
   assert.equal(ledger.report().used.remote,0);
+});
+
+test("site navigation preserves each current question or hold without repeating review",async t=>{
+  const cycle=reviewCycle();
+  const calls:string[]=[];
+  let request=selectReview("Start with paid posts.",[],[0],undefined,"PAID","ORDER");
+  const {root,active,panel,desk}=await matchedPanel(t,true,()=>request,()=>{
+    const group=cycle.offer(panel.grouping());
+    if(!group?.live()) return;
+    const {service,ref}=group.facts[0];
+    calls.push(service);
+    assert.deepEqual(group.coverage.map(c=>c.service),[service]);
+    const ask=service==="PHOTO";
+    const grant=AbortSignal.any([desk.access(ask?"SOCIAL":"VIDEO")!.signal,...group.preparation]);
+    assert.ok(group.apply(ask?ref:"",undefined,grant,[{choice:1,action:ask?"ASK":"CONTEXT"}],
+      ask?"What looks different here, if anything?":undefined));
+    cycle.complete(group,grant,ask?undefined:"Insufficient public context");
+  });
+  const focus=async (site:string)=>{
+    root.dataset.focusSite=site;
+    root.dispatchEvent(new Event("review-focus"));
+    await new Promise<void>(resolve=>setImmediate(resolve));
+  };
+  for(const [site,name] of [["SOCIAL","Weave"],["VIDEO","Frame"]]){
+    await focus(site);
+    root.find("Allow "+name+" preparation")!.onclick!();
+    await panel.pending();
+  }
+  for(const site of ["SOCIAL","VIDEO","SOCIAL","VIDEO"]) {
+    await focus(site);
+    if (site==="SOCIAL") {
+      assert.deepEqual(active().map(node=>node.dataset.site),["SOCIAL"]);
+      assert.ok(root.all().some(node=>node.textContent.includes("What looks different here, if anything?")));
+    } else {
+      assert.equal(active().length,0);
+      assert.equal(cycle.reason(panel.grouping()!),"Insufficient public context");
+    }
+  }
+  assert.deepEqual(calls,["PHOTO","VIDEO"]);
+  request=selectReview("Videos only.",request!,[1,0],["VIDEO"],undefined,"LIMIT");
+  await focus("VIDEO");
+  await focus("SOCIAL");
+  assert.equal(active().length,0);
+  assert.equal(panel.grouping(),undefined);
+  assert.deepEqual(calls,["PHOTO","VIDEO","VIDEO"]);
+  await focus("VIDEO");
+  const prior=panel.grouping()!;
+  root.find("Withdraw Frame preparation")!.onclick!();
+  assert.equal(prior.live(),false);
+  root.find("Allow Frame preparation")!.onclick!();
+  await panel.pending();
+  assert.deepEqual(calls,["PHOTO","VIDEO","VIDEO","VIDEO"]);
+  assert.equal(root.find("Approve and send demo report"),undefined);
 });

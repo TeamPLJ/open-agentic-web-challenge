@@ -358,7 +358,7 @@ test("a bare question can only fall back to the device's existing question and c
   assert.deepEqual(readPlan(line,fixed),{question:"scope",actions:fixed.choices,reply:"",fallback:true});
   for (const ctx of [
     {...fixed,choices:[]}, {...fixed,choices:["Send"]}, {...fixed,choices:["Weave","Weave"]},
-    {...fixed,step:"plan",available:{region:["Yes","No"],subject:["Yes","No"]}},
+    {...fixed,step:"intakePlan",available:{region:["Yes","No"],subject:["Yes","No"]}},
     {...fixed,step:"matches"}, {...fixed,step:"approval"}, {...fixed,step:"identity"},
   ] as StepContext[]) assert.equal(readPlan(line,ctx),undefined);
   for(const invalid of ["Where? Or here?", "I have sent a report. Continue?", "Try https://other.test?",
@@ -416,7 +416,7 @@ test("117 fixed stage owns its controls but a choice of stages still belongs to 
   const sentence={...choice,question:choice.reply};
   assert.equal(readPlan(JSON.stringify(sentence),subject)?.fallback,true);
   assert.equal(readPlan(JSON.stringify({...sentence,edit:"resume"}),subject),undefined);
-  const plan:StepContext={...subject,step:"plan",available:{subject:subject.choices,region:subject.choices}};
+  const plan:StepContext={...subject,step:"intakePlan",available:{subject:subject.choices,region:subject.choices}};
   assert.equal(readPlan(JSON.stringify(sentence),plan),undefined);
   for (const step of ["region","subject"]) {
     assert.equal(readPlan(JSON.stringify({...actionless,actions:subject.choices,step}),plan)?.question,step);

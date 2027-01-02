@@ -19,7 +19,11 @@ export type Group = Readonly<{
 }>;
 
 export type Disposition = "ASK" | "CONTEXT" | "GOAL" | "FACT";
-export type ReviewPlan = readonly {choice:number; action:Disposition; group?:number}[];
+export type ReviewPlan = readonly {choice:number; action:Disposition; group?:number; checkContext?:true}[];
+
+function canClarify(target:Group) {
+  return target.hasContext && !target.followUp && !!target.publicText && /[\p{L}\p{N}]/u.test(target.publicText);
+}
 
 // A substring is not evidence of a scope decision. A complete quotation
 // still expresses a model's judgment, never a confirmed visitor exclusion.
@@ -55,8 +59,7 @@ function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewReq
     const target=options[choice-1];
     // Scope, version, user holds and hard filters were already checked.
     // Reopen an unexplained model hold only for a Planner scope check.
-    const reconsider=request && action==="GOAL" && !quotedExclusion(request,restriction) &&
-      target.hasContext && target.publicText && /[\p{L}\p{N}]/u.test(target.publicText) && !target.followUp;
+    const reconsider=request && action==="GOAL" && !quotedExclusion(request,restriction) && canClarify(target);
     return {choice,action:reconsider ? "FACT" : action,...(typeof group==="number" && {group})};
   });
   const original=ranked.find(p=>p.action==="ASK");
@@ -64,7 +67,14 @@ function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewReq
   if (withOrder && (!original || !order)) throw invalid();
   const plan=orderQuestions(ranked,options,request?.first);
   const first=plan.find(p=>p.action==="ASK");
-  if (!first) return {plan,hold:plan.find(row=>row.action==="FACT")?.action ?? plan[0].action};
+  if (!first) {
+    const fact=plan.find(row=>row.action==="FACT");
+    // Keep the original holds. When no question was proposed, Planner may
+    // check whether any shared excerpt warrants a personal clarification.
+    if (request && !fact) return {plan:plan.map(row=>row.action==="CONTEXT" && canClarify(options[row.choice-1])
+      ? {...row,checkContext:true as const} : row),hold:plan[0].action};
+    return {plan,hold:fact?.action ?? plan[0].action};
+  }
   // The category advice was specific to the original first ASK.
   return {ref:options[first.choice-1].ref,plan,order:first===original ? order : undefined};
 }
@@ -316,17 +326,17 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
   async function postQuestion(groups:readonly Group[], plan:ReviewPlan, goal:ReviewRequest|string|undefined, signal:AbortSignal) {
     // With a visitor request, bind the question to the ranked version.
     // Planner can decline an all-FACT clarification, never substitute a hold.
-    const candidates=plan.filter(row=>row.action==="ASK" || row.action==="FACT");
+    const candidates=plan.filter(row=>row.action==="ASK" || row.action==="FACT" || row.checkContext);
     const criteria=typeof goal==="string" ? undefined : goal;
-    const ranked=criteria?.length;
+    const ranked=criteria?.length && !candidates.some(row=>row.checkContext);
     const next=candidates.find(row=>row.action==="ASK") ?? candidates[0];
     // Never downgrade an actionable question just because a preferred post
     // still needs clarification. Offer that question as the sole fallback.
     const earlier=criteria?.first && next?.action==="ASK" && !preferredGroup(groups[next.choice-1],criteria.first)
       ? candidates.find(row=>row.action==="FACT" && preferredGroup(groups[row.choice-1],criteria.first)) : undefined;
-    const options=(ranked && next ? (earlier ? [earlier,next] : [next]) : candidates).map(({choice,group,action})=>{
+    const options=(ranked && next ? (earlier ? [earlier,next] : [next]) : candidates).map(({choice,group,action,checkContext})=>{
       const {service,advertised,unknownLabel,publicText,followUp}=groups[choice-1];
-      return {choice,group,action,service,advertised,unknownLabel,publicText,followUp};
+      return {choice,group,action:checkContext ? "FACT" : action,service,advertised,unknownLabel,publicText,followUp};
     });
     if (!options.length || !network.delegate(network.start,"Planner")) throw invalid();
     const answer=questionEnvelope(await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",

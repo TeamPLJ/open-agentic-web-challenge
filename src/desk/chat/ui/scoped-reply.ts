@@ -8,7 +8,7 @@ import { draftText, pendingApproval, postQuestions, type Proposal } from "./scop
 import { binding, withdrawal, type Command } from "./lookup-command.ts";
 // A progress element is replaced after each read. Only the running lookup
 // can associate the replacements with the same grant-checked operation.
-export type ProgressCheck = () => (() => boolean) | undefined;
+export type ProgressCheck = () => (() => import("../review-turn.ts").Counts | undefined) | undefined;
 const progressChecks = new WeakMap<Element,ProgressCheck>();
 export function bindProgress(element: Element, check: ProgressCheck) {
   progressChecks.set(element,check);
@@ -229,6 +229,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         buttonOnly:choices.map(([name])=>name)};
     }
     const checks = element("#checks");
+    let allowance:Prompt|undefined;
     if (checks.querySelector("button")) {
       const actions = Array.from(checks.querySelectorAll("button")).filter(button => !button.disabled && !button.hidden);
       const detail = checks.querySelector(".allowance-change")?.textContent;
@@ -239,8 +240,11 @@ export function investigationTurns(options?:{guided:boolean}) {
         if (detail && button === extend) choice[0] = grant;
         return choice;
       });
-      return {id:"limit", owner:extend ?? actions[0], text:detail || "Review the remaining search limit and choose how to continue.",
+      allowance={id:"limit", owner:extend ?? actions[0], text:detail || "Review the remaining search limit and choose how to continue.",
         buttonOnly:detail ? [grant] : [], choices};
+      // Viewing partial results leaves the live allowance controls available
+      // on the results page, without blocking a separately authorized review.
+      if (!guided || checks.dataset.viewing!=="true" || !resultReady()) return allowance;
     }
     const siteStep = guided ? connectionPrompt(access) : undefined;
     if (siteStep && error) siteStep.notice = error;
@@ -344,8 +348,10 @@ export function investigationTurns(options?:{guided:boolean}) {
       if (canReviewMatches()) choices.push(["Review possible matches",()=>false]);
       choices.push(["View investigation",()=>false]);
       for(const scan of scans) choices.push(option(scan));
-      const notice=[error,...scans.map(b=>b.previousElementSibling?.textContent)].filter(Boolean).join(" ");
-      return {id:"matches",text:summaryText(),choices,buttonOnly:scans.map(b=>b.textContent!),...(notice && {notice})};
+      choices.push(...allowance?.choices ?? []);
+      const notice=[error,...scans.map(b=>b.previousElementSibling?.textContent),allowance?.text].filter(Boolean).join(" ");
+      return {id:"matches",text:summaryText(),choices,owner:allowance?.owner,
+        buttonOnly:[...scans.map(b=>b.textContent!),...allowance?.buttonOnly ?? []],...(notice && {notice})};
     }
     const reviewCard=requested && drafts.querySelector('article[data-target][data-site="'+requested+'"]');
     if (guided && requested && stateAtPrompt?.allowed) {
@@ -485,7 +491,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         }
         for(const choice of reviewChoices()) append(choice);
       }
-      if (["matches","concern","delivery","approval","progress","answers"].includes(step.id) ||
+      if (["matches","concern","delivery","approval","progress","answers","plan"].includes(step.id) ||
           /^(change|answer|prepare)-/.test(step.id)) {
         for (const [site,previous] of queue) {
           if(!samePermission(previous)) {queue.delete(site);continue;}
