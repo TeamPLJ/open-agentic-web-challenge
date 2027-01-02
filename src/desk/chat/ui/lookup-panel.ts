@@ -669,6 +669,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           // The user granted preparation during a review. Recheck the
           // grants after this slot is released before starting the work.
           choosing.prepare=true;
+          choosing.redraw=true;
           return false;
         });
         if (preparation) {
@@ -810,8 +811,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         if (!name.value.trim()) return name.focus();
         confirm("IMPERSONATION");
       },false));
-      const altered=button("Review possible alterations",()=>confirm("SYNTHETIC"));
-      const intimate=button("Check for intimate images shared without consent",()=>confirm("NCII"));
+      const altered=button("Review possible alterations",()=>confirm("SYNTHETIC"),false);
+      const intimate=button("Check for intimate images shared without consent",()=>confirm("NCII"),false);
       altered.dataset.concern="SYNTHETIC";
       intimate.dataset.concern="NCII";
       area.append(explanation, details, altered, intimate,operator);
@@ -1076,6 +1077,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (!provider || !runtime || choosing || !cycle.offer(group) || !settled() || !group.live()) return;
     const owner = new AbortController();
     choosing={controller:owner,redraw:false,prepare:false};
+    // A concern on another site can predate this slot. Keep navigation,
+    // but never acknowledge a choice that confirm() cannot apply yet.
+    const concerns=Array.from(area.querySelectorAll<HTMLButtonElement>("button[data-concern]"));
+    for (const control of concerns) control.disabled=true;
     const input = element<HTMLTextAreaElement>("#chat-message");
     const stop = () => owner.abort();
     input.addEventListener("input",stop,{once:true});
@@ -1166,6 +1171,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       if (choosing?.controller === owner) {
         const {redraw,prepare}=choosing;
         choosing = undefined;
+        if (!redraw) for (const control of concerns) control.disabled=false;
         if (groupRetry && !ended && !input.value && grants.some(signal=>signal.aborted)) {
           groupRetry=false;
           queueMicrotask(requestReview);

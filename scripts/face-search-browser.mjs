@@ -19,7 +19,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const orderKit = process.argv.includes("--order-kit");
   const reviewKit = orderKit || process.argv.includes("--review-kit");
   if (reviewKit && sample !== "Casey") throw Error("The draft rehearsal uses --sample=Casey");
-  const story = orderKit ? "Check for edited pictures of me on both sites. Ask before sending." :
+  const story = orderKit ? "Please find where my photos are being used. Ask before sending." :
     reviewKit ? "My face was added without permission. Review only marked paid partnerships. Let me approve drafts." :
     "My face was pasted into a fake ad. I have no link.";
   const copy = scan ? process.argv.includes("--both") || !process.argv.includes("--faces") : combined && !process.argv.includes("--faces");
@@ -34,9 +34,10 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const limits = localLimits();
   const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
   const photoRequests = [], errors = [], sends = [], photos = [], messages = [];
-  // Hold the first Frame question until the visitor is back on Weave.
+  // Exercise both directions, before and after granting preparation.
+  const first=Promise.withResolvers();
   const release=Promise.withResolvers();
-  let delayed=false;
+  let delayed=false, waiting=false;
   let approved = false;
   context.on("page", page => page.on("pageerror", error => errors.push(error.message.slice(0,140))));
   await context.route("**/*", async route => {
@@ -86,6 +87,10 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           role==="Intake" ? {delegate:"Planner"} :
           role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
         const input=turn.at(-1).content;
+        if (orderKit && !waiting && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="PHOTO") {
+          waiting=true;
+          await first.promise;
+        }
         if (orderKit && !delayed && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="VIDEO") {
           delayed=true;
           await release.promise;
@@ -113,7 +118,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       await page.fill("#chat-message",story);
       await page.press("#chat-message","Enter");
       await page.waitForSelector("#local-choices button");
-      for(const answer of ["Yes","Yes","No"]) await click(answer);
+      for(const answer of orderKit ? ["Yes","Yes"] : ["Yes","Yes","No"]) await click(answer);
       if (checkConversation) {
         await page.fill("#chat-message",scopeRequest);
         await page.press("#chat-message","Enter");
@@ -255,6 +260,19 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           await click("Allow drafts");
           if (await page.locator("#site-access .allow-model").count()) await click("Allow model for this investigation");
           if (orderKit) {
+            const asked=page.waitForRequest(r=>!!r.postData()?.includes("questionOptions"));
+            await click("Review possible alterations");
+            const r=await asked;
+            try {
+              await click("Continue review on Frame");
+              await click("Allow drafts");
+              await page.locator('main[data-task="progress"]').waitFor();
+              assert.equal(await page.locator("#local-choices").getByRole("button",{name:"Review possible alterations"}).count(),0);
+              await page.getByRole("button",{name:"Continue review on Weave",exact:true}).waitFor();
+            } finally { first.resolve(); }
+            await (await r.response()).finished();
+            await page.locator('main[data-task="concern"]').waitFor();
+            await click("Continue review on Weave");
             await page.locator('main[data-task^="change-PHOTO/"]').waitFor({timeout:30000});
             const original=await page.getAttribute("main","data-task");
             assert.notEqual(original,"change-PHOTO/1083");
@@ -350,7 +368,7 @@ function kitDecision(messages,role,data,orderKit) {
     {delegate:"Planner",intent:"Change review order.",reviewMode:"ORDER"} : {delegate:"Planner"};
   if (orderKit && role==="Planner") return input.current===reorder ?
     {kind:"priority",edit:"refocus",reply:"Review marked partnerships first?",reviewRefs:"APPEND",reviewFirst:"PAID"} :
-    {...initialPlan(["SYNTHETIC"]),reviewRefs:[0]};
+    {reply:"Check the scope.",goal:"investigate",questions:["subject","region","sites","method"],reviewRefs:[0]};
   if (role==="Intake") return {delegate:"Planner",intent:"Review paid partnerships only.",reviewMode:"LIMIT"};
   if (role==="Planner") return {...initialPlan(["SYNTHETIC"]),reviewRefs:[0],reviewOnly:["PAID"]};
   return modelStep(data);
@@ -391,9 +409,9 @@ async function confirmKitDraft(page,messages,story,orderKit,release) {
   if (orderKit) {
     // The pending Weave approval must neither prefetch more questions nor block Frame.
     await choose(page,"Continue review on Frame");
-    await page.locator('main[data-task="prepare-VIDEO"]').waitFor();
+    await page.locator('main[data-task="concern"]').waitFor();
     const pending=page.waitForRequest(req=>!!req.postData()?.includes("questionOptions"));
-    await choose(page,"Allow drafts");
+    await choose(page,"Review possible alterations");
     const request=await pending;
     try {
       await choose(page,"Continue review on Weave");
