@@ -90,8 +90,14 @@ for (const file of ["ort.wasm.min.mjs", "ort-wasm-simd-threaded.mjs", "ort-wasm-
   copyFileSync(join(ort, file), join(out, "ort", file));
 for (const name of names) {
   const files = publicFiles(name, sites);
-  if (name === "DESK") for (const [file, data] of Object.entries(files))
-    writeFileSync(out + "/" + file, JSON.stringify(data));
+  if (name !== "DESK") continue;
+  // The JSON is read again after tsc. Catch concurrent edits here, before
+  // a visitor gets a screen whose built-in Intake rejects its own network.
+  const definition = files["desk.network.json"];
+  if (definition.tools[0].instructions !== INTAKE_INSTRUCTIONS ||
+      JSON.stringify(definition.metadata.operations.Intake) !== JSON.stringify(INTAKE_OPERATIONS))
+    throw Error("INTAKE_CHANGED_DURING_BUILD");
+  for (const [file, data] of Object.entries(files)) writeFileSync(out + "/" + file, JSON.stringify(data));
 }
 writeFileSync(out + "/site-config.js", "export const sites = " + JSON.stringify(sites) +
   ";\nexport const standalone = " + !flag + ";\nexport const localModels = " + JSON.stringify(flag === "--production" ? [] : localModels) + ";\n");

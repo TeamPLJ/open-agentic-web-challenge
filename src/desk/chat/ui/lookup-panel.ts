@@ -625,7 +625,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const loss = losses.get(site);
       const prior = reads.previousChecks(site);
       if (prior) line.append("Earlier checks on " + names[site] + ": " + prior.checked +
-        " completed, " + prior.matches + " possible matches. Unchanged completed versions will be skipped. ");
+        " completed, " + prior.matches + " possible matches. Desk can skip unchanged posts only for the same checks and reference photos. ");
       if (!active && !consentPending && (!onHold || recovery) && links && links.state(site) !== "waiting") {
         if (cancelledLogins.has(site)) line.append("Login cancelled before permission was granted. ");
         if (loss === "expired") line.append(names[site] + " permission expired. Confirm access again for this case. ");

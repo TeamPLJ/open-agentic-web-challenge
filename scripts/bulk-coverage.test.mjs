@@ -1,5 +1,5 @@
 // Run after build-comparison. Exercise the real two-site lookup, MCP, catalog,
-// comparison tickets and JPEGs in process. No sockets, credentials or models.
+// comparison requests and JPEGs in process. No sockets, credentials or models.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
@@ -37,7 +37,7 @@ test("both sites cover every festival ID and classic control once across two pau
   const owner = { caseId: "bulk", person: "person" };
   const expires = Date.now() + 300_000;
   const contexts = new Map();
-  const tickets = [], verified = [], images = [], buffers = [], expected = [];
+  const requestsForPhotos = [], verified = [], images = [], buffers = [], expected = [];
   const media = new Map([...festival, ...scheduled].map(row => [key(row), row.media]));
   sameItems(scheduled.map(key), delayed);
   sameItems(festival.map(key), all.filter(id => !delayed.includes(id)));
@@ -92,9 +92,9 @@ test("both sites cover every festival ID and classic control once across two pau
     const request = new Request(url, init);
     request.headers.set("Origin", ctx.desk);
     let result;
-    if (pathname === "/compare/ticket" || pathname === "/compare/image") {
+    if (pathname === "/compare/fetch") {
       const data = await request.json();
-      if (pathname === "/compare/ticket") tickets.push(key(data));
+      requestsForPhotos.push(key(data));
       const reply = await ctx.authority.request(pathname.slice(9), request.headers.get("X-Compare-Scope"), data);
       assert.equal(reply.status, 200);
       const headers = { "Cache-Control": "no-store" };
@@ -126,7 +126,7 @@ test("both sites cover every festival ID and classic control once across two pau
     assert.ok(i < 20);
     await lookup.step();
   }
-  assert.equal(tickets.length, 0);
+  assert.equal(requestsForPhotos.length, 0);
   desk.request("COPY", { consented: true, source: "COPY", material: "local" });
   for (let i = 0; lookup.hasPhotoCheck(); i++) {
     assert.ok(i < expected.length);
@@ -139,9 +139,9 @@ test("both sites cover every festival ID and classic control once across two pau
     compared: images.length, requestBytes: report.requestBytes, responseBytes: report.responseBytes}));
   sameItems(progress.coverage.map(row => row.site), names);
   assert.equal(progress.state, "CHECKED");
-  sameItems(tickets, expected);
-  assert.deepEqual(verified, tickets);
-  assert.deepEqual(images, tickets.map(id => resolve(media.get(id), "SMALL").id));
+  sameItems(requestsForPhotos, expected);
+  assert.deepEqual(verified, requestsForPhotos);
+  assert.deepEqual(images, requestsForPhotos.map(id => resolve(media.get(id), "SMALL").id));
   assert.ok(buffers.every(data => data.every(byte => byte === 0)));
   assert.equal(report.used.remote, route.mock.callCount());
   assert.equal(report.used.agent, 0);

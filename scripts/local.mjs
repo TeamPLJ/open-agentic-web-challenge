@@ -103,7 +103,7 @@ async function routes() {
     if (name === "DESK") continue;
     assert.equal((await probe(row,"/compare/renew","POST",{Origin:desk,"X-Photo-View":"invalid"})).code,403);
     for (const {origin} of rows) {
-      for (const [route, header] of [["/mcp","x-demo-view"], ["/compare/image","x-compare-scope"],
+      for (const [route, header] of [["/mcp","x-demo-view"], ["/compare/image","x-compare-scope"], ["/compare/fetch","x-compare-scope"],
           ["/compare/ticket","x-compare-scope"], ["/compare/renew","content-type,x-photo-renewal"], ["/private/session","content-type"]]) {
         const {code, headers} = await probe(row, route, "OPTIONS", {Origin: origin,
           "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": header});

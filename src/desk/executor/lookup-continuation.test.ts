@@ -142,11 +142,9 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [],
         }
         return reply(next);
       }
-      case "/compare/ticket":
+      case "/compare/fetch":
         if (transport.limited) return send(new Response(null, { status: 429, headers: { "Retry-After":"20" } }));
         transfers.push(args.postId + "/" + args.version);
-        return json({ ticket: "img_" + "t".repeat(43), expiresAt: Math.min(transport.photoUntil, Date.now() + 15_000) });
-      case "/compare/image":
         return send(new Response(jpeg(), { headers: { "cache-control": "no-store", "content-type": "image/jpeg" } }));
       case "get_post_public": {
         const key = params.arguments.postId;
@@ -163,7 +161,25 @@ function scene(t: TestContext, config = localLimits(), addresses: string[] = [],
     assert.doesNotMatch(JSON.stringify([reads.report(), reads.progress(), reads.view()]), /cmp_|img_|view_|local-only/);
     desk.close();
   });
-  return { reads, desk, allow, session, calls, requests, transfers, transport, buffers };
+  const receipt = device.current;
+  const registerCopy = async (byte = 1) => {
+    // Like the UI, use a fresh ID even if the same file was picked twice.
+    let prepared = false;
+    const expiresAt = session.expires + 600_000;
+    device.current = scope => prepared ? { ...receipt(scope)!, expiresAt } : undefined;
+    device.prepareCopy = async () => prepared = true;
+    assert.ok(desk.request("COPY", { ...copy, material: crypto.randomUUID() }));
+    assert.ok(await desk.prepareCopy(Uint8Array.of(byte)));
+  };
+  const faceReceipt = faces.current;
+  const registerFaces = async (second = 2) => {
+    let prepared = false;
+    faces.current = scope => prepared ? faceReceipt(scope) : undefined;
+    faces.prepareFaces = async () => prepared = true;
+    assert.ok(desk.request("FACE_PAST", { ...face, material: crypto.randomUUID() }));
+    assert.ok(await desk.prepareFaces([Uint8Array.of(1), Uint8Array.of(second)]));
+  };
+  return { reads, desk, allow, session, calls, requests, transfers, transport, buffers, registerCopy, registerFaces };
 }
 
 test("pause between pages retains the same live grant and cursor, with no extra authority", async t => {
@@ -191,7 +207,7 @@ test("pause between pages retains the same live grant and cursor, with no extra 
   assert.equal(reads.report().limits.remote, 1000);
 });
 
-for (const phase of ["/agent-manifest.json", "initialize", pageTool, "/compare/ticket", "/compare/image", "get_post_public"]) {
+for (const phase of ["/agent-manifest.json", "initialize", pageTool, "/compare/fetch", "get_post_public"]) {
   test("pause during " + phase + " accepts the in-flight result once and gates the next dispatch", async t => {
     const { reads, desk, calls, transfers, buffers, transport } = scene(t);
     desk.request("COPY", copy);
@@ -217,7 +233,7 @@ for (const phase of ["/agent-manifest.json", "initialize", pageTool, "/compare/t
     assert.equal(reads.progress().state, "CHECKED");
     assert.deepEqual(transfers, ["1/1"]);
     assert.equal(buffers.length, 1);
-    assert.equal(calls.length, 9);
+    assert.equal(calls.length, 8);
   });
 }
 
@@ -412,7 +428,7 @@ test("117 slow photo work cannot starve an already authorized next page",async t
   transport.pages.push(page([post("1"),post("2")],cursor),page([post("3")]));
   desk.request("COPY",copy);
   await reads.list(site,2);
-  transport.before=name=>{if(name==="/compare/image") clock+=51000;};
+  transport.before=name=>{if(name==="/compare/fetch") clock+=51000;};
   await reads.step();
   assert.deepEqual(transfers,["1/1"]);
   assert.equal(requests.length,1);
@@ -487,15 +503,15 @@ test("a deferred site waits for registration and a valid target, then requires e
   await reads.match({ ...proposal, extra:true });
   await reads.match({ ...proposal, kind:"COPY" });
   assert.equal(calls.length,6);
-  transport.before = phase => { if (phase==="/compare/image") expire(); };
+  transport.before = phase => { if (phase==="/compare/fetch") expire(); };
   await reads.step();
   await reads.step();
   await reads.match(proposal);
-  assert.deepEqual(calls.slice(6),["start photo","/compare/ticket","/compare/image"]);
+  assert.deepEqual(calls.slice(6),["start photo","/compare/fetch"]);
   assert.equal(reads.progress().coverage[0].unchecked,1);
   assert.ok(await reads.renewPhoto(site,new AbortController().signal));
   await reads.step();
-  assert.deepEqual(calls.slice(9),["/compare/renew","/compare/ticket","/compare/image","get_post_public"]);
+  assert.deepEqual(calls.slice(8),["/compare/renew","/compare/fetch","get_post_public"]);
   assert.equal(reads.progress().state,"CHECKED");
 });
 
@@ -528,8 +544,8 @@ for (const action of ["pause","revoke"]) test("concurrent first checks share one
   assert.equal(reads.progress().performed.length,2);
 });
 
-for (const [limit,maximum] of [[6,9],[6,10],[7,10],[8,10],[9,10]]) {
-  test("deferred photo activation and all three comparison calls share the remote limit " + limit + "/" + maximum, async t => {
+for (const [limit,maximum] of [[6,8],[6,9],[7,9],[8,9]]) {
+  test("deferred photo activation and both comparison calls share the remote limit " + limit + "/" + maximum, async t => {
     const config = localLimits();
     config.limits.remote=limit;
     config.maximum.remote=maximum;
@@ -539,21 +555,22 @@ for (const [limit,maximum] of [[6,9],[6,10],[7,10],[8,10],[9,10]]) {
     await reads.step();
     assert.equal(calls.length,6); // do not start a clock that cannot fund even one check
     const offer = reads.continuation();
-    if (maximum<10) {
+    if (maximum<9) {
       assert.equal(offer,undefined);
       assert.equal(reads.report().photoBlocks.get(site),"BUDGET");
       assert.ok(!calls.includes("start photo"));
       return;
     }
     assert.equal(offer?.change.limit,"remote");
+    assert.equal(offer?.next,"photo permission");
     assert.equal((await reads.resume(offer!)).state,"REPLAN");
     await reads.step();
-    assert.deepEqual(calls.slice(6),["start photo","/compare/ticket","/compare/image","get_post_public"]);
+    assert.deepEqual(calls.slice(6),["start photo","/compare/fetch","get_post_public"]);
     assert.equal(reads.progress().state,"CHECKED");
   });
 }
 
-for (const point of ["before", "/compare/ticket", "/compare/image", "compare SMALL", "get_post_public", "between"]) {
+for (const point of ["before", "/compare/fetch", "compare SMALL", "get_post_public", "between"]) {
   test("photo expiry at " + point + " preserves completed checks and restarts only unfinished work after renewal", async t => {
     const { desk, reads, transport, expire, transfers, calls, buffers, requests } = expiring(t);
     transport.pages.push(page([post("1"),post("2")]));
@@ -570,7 +587,7 @@ for (const point of ["before", "/compare/ticket", "/compare/image", "compare SMA
     assert.equal(waiting.coverage[0].unchecked, 2 - completed);
     assert.equal(waiting.coverage[0].held, 0);
     assert.equal(waiting.performed.length, completed);
-    assert.ok(waiting.skipped.every(c => c.reason==="PENDING" && c.next==="photo permission"));
+    assert.ok(waiting.skipped.every(c => c.reason==="PENDING" && c.next==="photo"));
     assert.equal(reads.report().photoBlocks.get(site), "PHOTO_UNAVAILABLE");
     const used = calls.length;
     const target = waiting.skipped[0];
@@ -594,29 +611,27 @@ for (const point of ["before", "/compare/ticket", "/compare/image", "compare SMA
   });
 }
 
-for (const checkpoint of ["/compare/ticket", "/compare/image"]) {
-  test("a user pause across photo expiry discards the old " + checkpoint + " checkpoint", async t => {
-    const { reads, transport, expire, calls, buffers, transfers } = expiring(t);
-    transport.pages.push(page([post("1")]));
-    await reads.list(site);
-    transport.before = phase => { if (phase===checkpoint) reads.pause(); };
-    await reads.step();
-    const pause = reads.paused()!;
-    assert.ok(pause);
-    assert.equal(reads.progress().skipped[0].next,checkpoint==="/compare/image" ? "verify post" : "photo");
-    expire();
-    transport.matched=false;
-    assert.ok(await reads.renewPhoto(site,new AbortController().signal));
-    await reads.step();
-    assert.equal(calls.at(-1),"/compare/renew");
-    assert.equal(reads.progress().skipped[0].next,"photo permission");
-    assert.ok(reads.resumePaused(pause));
-    await reads.step();
-    assert.deepEqual(transfers,["1/1","1/1"]);
-    assert.equal(buffers.length,checkpoint==="/compare/image" ? 2 : 1);
-    assert.equal(reads.progress().performed[0].result,"NO_MATCH");
-  });
-}
+test("a user pause across photo expiry discards the previous local result", async t => {
+  const { reads, transport, expire, calls, buffers, transfers } = expiring(t);
+  transport.pages.push(page([post("1")]));
+  await reads.list(site);
+  transport.before = phase => { if (phase==="/compare/fetch") reads.pause(); };
+  await reads.step();
+  const pause = reads.paused()!;
+  assert.ok(pause);
+  assert.equal(reads.progress().skipped[0].next,"verify post");
+  expire();
+  transport.matched=false;
+  assert.ok(await reads.renewPhoto(site,new AbortController().signal));
+  await reads.step();
+  assert.equal(calls.at(-1),"/compare/renew");
+  assert.equal(reads.progress().skipped[0].next,"photo");
+  assert.ok(reads.resumePaused(pause));
+  await reads.step();
+  assert.deepEqual(transfers,["1/1","1/1"]);
+  assert.equal(buffers.length,2);
+  assert.equal(reads.progress().performed[0].result,"NO_MATCH");
+});
 
 test("renewal does not retry a quality hold or reuse a partial DETAIL result", async t => {
   const { reads, transport, expire, calls, transfers } = expiring(t);
@@ -633,7 +648,7 @@ test("renewal does not retry a quality hold or reuse a partial DETAIL result", a
   const phases: string[] = [];
   transport.before = name => phases.push(name);
   await reads.step();
-  assert.deepEqual(phases,["/compare/ticket","/compare/image","compare SMALL","get_post_public"]);
+  assert.deepEqual(phases,["/compare/fetch","compare SMALL","get_post_public"]);
   assert.deepEqual(transfers,["1/1","1/1","2/1","2/1","2/1"]);
   assert.equal(calls.filter(c=>c==="/compare/renew").length,1);
   assert.equal(reads.progress().skipped[0].review,"QUALITY");
@@ -646,19 +661,19 @@ for (const limit of ["remote","seconds"]) test("photo renewal waits for separate
   t.mock.method(performance,"now",()=>clock);
   const config = localLimits();
   if (limit==="remote") {
-    config.limits.remote=8;
-    config.maximum.remote=12;
+    config.limits.remote=7;
+    config.maximum.remote=10;
   }
   const { reads, transport, expire, calls } = expiring(t,config);
   transport.pages.push(page([post("1")]));
   await reads.list(site);
   transport.before = phase => {
-    if (phase!=="/compare/image") return;
+    if (phase!=="/compare/fetch") return;
     if (limit==="seconds") clock=config.limits.seconds*1000+1;
     expire();
   };
   await reads.step();
-  assert.equal(calls.length,8);
+  assert.equal(calls.length,7);
   assert.equal(reads.canRenewPhoto(site),false);
   const offer = reads.continuation()!;
   assert.equal(offer?.change.limit,limit);
@@ -666,28 +681,28 @@ for (const limit of ["remote","seconds"]) test("photo renewal waits for separate
   assert.equal((await reads.resume(offer)).state,"REPLAN");
   assert.equal((await reads.resume(offer)).state,"STOP");
   await reads.step();
-  assert.equal(calls.length,8);
+  assert.equal(calls.length,7);
   assert.equal(reads.progress().state,"HOLD");
   assert.ok(await reads.renewPhoto(site,new AbortController().signal));
   await reads.step();
   assert.equal(reads.progress().state,"CHECKED");
-  assert.equal(calls.length,12);
+  assert.equal(calls.length,10);
 });
 
 test("a 403 at expiry can resume only under a fresh scope and a still-current version", async t => {
   const { reads, desk, transport, expire, calls, transfers } = expiring(t);
   transport.pages.push(page([post("1")]));
   await reads.list(site);
-  transport.denied="/compare/image";
+  transport.denied="/compare/fetch";
   transport.before = phase => { if (phase===transport.denied) expire(); };
   await reads.step();
   assert.equal(reads.progress().coverage[0].unchecked,1);
-  assert.equal(calls.at(-1),"/compare/image");
+  assert.equal(calls.at(-1),"/compare/fetch");
   transport.denied="";
   transport.versions.set("1",2);
   assert.ok(await reads.renewPhoto(site,new AbortController().signal));
   await reads.step();
-  assert.deepEqual(transfers,["1/1","1/1"]);
+  assert.deepEqual(transfers,["1/1"]);
   assert.equal(reads.progress().performed.length,0);
   assert.deepEqual(desk.candidateVersions().map(row => row.version), [2]);
 });
@@ -697,7 +712,7 @@ test("two concurrent expired images cannot be revived after withdrawal", async t
   transport.pages.push(page([post("1"),post("2")]));
   await reads.list(site);
   let images = 0;
-  transport.before = phase => { if (phase==="/compare/image" && ++images===2) expire(); };
+  transport.before = phase => { if (phase==="/compare/fetch" && ++images===2) expire(); };
   const proposals = reads.view().publicRefs.map(candidateRef=>({candidateRef,kind:"FACE_PAST"}));
   await Promise.all(proposals.map(reads.match));
   assert.equal(images,2);
@@ -712,17 +727,17 @@ test("two concurrent expired images cannot be revived after withdrawal", async t
   assert.deepEqual(reads.view().publicRefs,[]);
 });
 
-for (const denied of [1,2]) test("server expiry interrupts both checks with " + denied + " early ticket refusals", async t => {
+for (const denied of [1,2]) test("server expiry interrupts both checks with " + denied + " early scope refusals", async t => {
   const { reads, transport, calls } = expiring(t);
   transport.pages.push(page([post("1"),post("2")]));
   await reads.list(site);
-  let tickets = 0;
+  let requestsSeen = 0;
   transport.before = phase => {
-    if (phase==="/compare/ticket") transport.denied = ++tickets<=denied ? phase : "";
+    if (phase==="/compare/fetch") transport.denied = ++requestsSeen<=denied ? phase : "";
   };
   const proposals = reads.view().publicRefs.map(candidateRef=>({ candidateRef, kind:"FACE_PAST" }));
   await Promise.all(proposals.map(reads.match));
-  assert.equal(tickets,2);
+  assert.equal(requestsSeen,2);
   assert.equal(reads.progress().coverage[0].unchecked,2);
   assert.equal(reads.canRenewPhoto(site),true);
   const used = calls.length;
@@ -766,7 +781,7 @@ for (const limited of [true,false]) test("finishing never consumes an unavailabl
   const expected = limited ? [1,1,1] : [1,0,2];
   const { checked, held, unchecked } = reads.progress().coverage[0];
   assert.deepEqual([checked,held,unchecked],expected);
-  assert.equal(calls.filter(c => c === "/compare/ticket").length, limited ? 2 : 1);
+  assert.equal(calls.filter(c => c === "/compare/fetch").length, limited ? 2 : 1);
   assert.equal(reads.progress().state, "HOLD");
 });
 
@@ -793,7 +808,7 @@ test("a settings reset or withdrawal discards the checkpoint after a photo is re
   transport.pages.push(page([post("1")]));
   desk.request("COPY", copy);
   await reads.step();
-  transport.before = phase => { if (phase === "/compare/image") reads.pause(); };
+  transport.before = phase => { if (phase === "/compare/fetch") reads.pause(); };
   await reads.step();
   assert.equal(reads.progress().skipped[0].next, "verify post");
   assert.equal(buffers.length, 1);
@@ -803,7 +818,7 @@ test("a settings reset or withdrawal discards the checkpoint after a photo is re
   assert.equal(reads.resumePaused(paused), false);
   await reads.step();
   assert.deepEqual(reads.progress().skipped, []);
-  assert.equal(calls.at(-1), "/compare/image");
+  assert.equal(calls.at(-1), "/compare/fetch");
 });
 
 test("D17 decisions stay one-use across a user pause and settings change, including the final allowance", async t => {
@@ -949,9 +964,10 @@ test("a small allowance stops at 40 and each explicit two-call extension ends at
   config.add.remote = 2;
   const { reads, desk, calls, transport, transfers } = scene(t, config);
   desk.request("COPY", copy);
-  const posts = Array.from({ length: 16 }, (_, i) => post(String(i + 1)));
+  const posts = Array.from({ length: 22 }, (_, i) => post(String(i + 1)));
   transport.pages.push(page(posts.slice(0, 10), crypto.randomUUID()), page(posts.slice(10, 14), crypto.randomUUID()),
-    page([posts[14]], crypto.randomUUID()), page([posts[15]], crypto.randomUUID()));
+    page(posts.slice(14, 18), crypto.randomUUID()), page(posts.slice(18, 21), crypto.randomUUID()),
+    page([posts[21]], crypto.randomUUID()));
   async function runUntilDecision() {
     while (reads.progress().state === "REPLAN") {
       const before = calls.length;
@@ -962,7 +978,7 @@ test("a small allowance stops at 40 and each explicit two-call extension ends at
   }
   const first = await runUntilDecision();
   assert.equal(first.state, "CONTINUE");
-  assert.equal(first.coverage[0].checked, 11);
+  assert.equal(first.coverage[0].checked, 16);
   assert.equal(calls.length, 40);
   for (const cap of [40, 42, 44, 46]) {
     assert.equal((await reads.step()).state, "CONTINUE");
@@ -975,9 +991,9 @@ test("a small allowance stops at 40 and each explicit two-call extension ends at
   }
   const final = reads.progress();
   assert.equal(final.state, "HOLD");
-  assert.deepEqual(final.coverage[0], { site, known: 16, checked: 13, held: 0, unchecked: 3,
+  assert.deepEqual(final.coverage[0], { site, known: 22, checked: 19, held: 0, unchecked: 3,
     missing: 0, moreUnknown: true, cursorRejected: false });
-  assert.equal(transfers.length, 13);
+  assert.equal(transfers.length, 19);
   assert.equal(reads.continuation(), undefined);
   assert.equal(reads.report().used.agent, 0);
   reads.changeSettings();
@@ -1000,7 +1016,7 @@ test("an ambiguous page arriving during pause shows a hold, not a dead Resume bu
   assert.equal(calls.length, 6);
 });
 
-for (const phase of ["page", "ticket"]) test("manual 429 resume preserves the unfinished " + phase, async t => {
+for (const phase of ["page", "photo"]) test("manual 429 resume preserves the unfinished " + phase, async t => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
   const { reads, desk, transport, calls, session } = scene(t);
@@ -1011,9 +1027,9 @@ for (const phase of ["page", "ticket"]) test("manual 429 resume preserves the un
   desk.request("COPY", copy);
   transport.pages.push(page([post("1")]));
   transport.limitedPage = phase === "page";
-  transport.limited = phase === "ticket";
+  transport.limited = phase === "photo";
   await reads.step();
-  if (phase === "ticket") await reads.step();
+  if (phase === "photo") await reads.step();
   const hold = reads.siteHold(site)!;
   assert.ok(hold);
   assert.equal(hold.until, now + 20_000);
@@ -1028,15 +1044,15 @@ for (const phase of ["page", "ticket"]) test("manual 429 resume preserves the un
   assert.equal(calls.length, used);
   assert.equal(reads.progress().state, "REPLAN");
   await reads.step();
-  assert.equal(calls[used], phase === "page" ? pageTool : "/compare/ticket");
+  assert.equal(calls[used], phase === "page" ? pageTool : "/compare/fetch");
   assert.equal(reads.report().used.remote, calls.length);
 });
 
 test("112 expiry requires fresh authorization and a fresh list, skipping only completed versions", async t => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
-  const { desk, reads, session, transport, transfers, requests, allow, calls } = scene(t);
-  desk.request("COPY", copy);
+  const { desk, reads, session, transport, transfers, requests, allow, calls, registerCopy } = scene(t);
+  await registerCopy();
   const cursor = crypto.randomUUID();
   transport.pages.push(page([post("1"), post("2"), post("3")], cursor));
   await reads.list(site);
@@ -1060,7 +1076,7 @@ test("112 expiry requires fresh authorization and a fresh list, skipping only co
   assert.notEqual(desk.access(site)?.grant.grant, old.grant.grant);
   transport.versions.set("2", 2);
   transport.pages.push(page([post("1"), post("2", 2), post("3")]));
-  desk.request("COPY", { ...copy, material: "fresh" });
+  await registerCopy();
   await reads.list(site);
   await reads.step();
   await reads.step();
@@ -1069,6 +1085,105 @@ test("112 expiry requires fresh authorization and a fresh list, skipping only co
   assert.equal(reads.view().publicRefs.length, 2);
   reads.withdraw(site);
   assert.equal(reads.previousChecks(site), undefined);
+});
+
+for (const when of ["before", "after"]) {
+  test("127 adding face checks " + when + " a renewed list reopens all 103 copy-only checks", async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { desk, reads, session, transport, transfers, requests, allow, registerCopy, registerFaces } = scene(t);
+    const posts = Array.from({ length: 103 }, (_, i) => post(String(1001 + i)));
+    async function catalog() {
+      for (let i = 0; i < posts.length; i += 10) {
+        transport.pages.push(page(posts.slice(i, i + 10), i + 10 < posts.length ? crypto.randomUUID() : null));
+        await reads.list(site);
+      }
+    }
+    await registerCopy();
+    desk.request("FACE_PAST", { consented: true, source: "SELF", direct: true });
+    desk.skipPhoto("FACE_PAST");
+    await catalog();
+    for (const _ of posts) await reads.step();
+    assert.equal(transfers.length, posts.length);
+    const old = reads.view().publicRefs;
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    session.expires = now + 300_000;
+    transport.view = "view_" + "n".repeat(43);
+    assert.ok(allow());
+    if (when === "before") await registerFaces();
+    await catalog();
+    if (when === "after") {
+      assert.equal(reads.previousChecks(site)?.checked, posts.length);
+      assert.deepEqual(reads.view().publicRefs, []);
+      await registerFaces();
+    }
+    assert.equal(reads.previousChecks(site), undefined);
+    assert.equal(reads.progress().coverage[0].unchecked, posts.length);
+    assert.ok(old.every(ref => !desk.candidate(ref)));
+    for (const _ of posts) { await reads.step(); await reads.step(); }
+    const result = reads.progress();
+    assert.equal(result.performed.filter(check => check.kind === "FACE_PAST").length, posts.length);
+    assert.equal(result.skipped.length, 0);
+    assert.equal(requests.length, 22);
+  });
+}
+
+for (const when of ["before", "after", "unverified"]) {
+  test("127 replaced or unverified copy reopens a renewed location · " + when, async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const { desk, reads, session, transport, transfers, allow, registerCopy } = scene(t);
+    await registerCopy();
+    transport.matched = true;
+    transport.pages.push(page([post("17")]), page([post("17")]));
+    await reads.list(site);
+    await reads.step();
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    session.expires = now + 300_000;
+    transport.view = "view_" + "n".repeat(43);
+    assert.ok(allow());
+    if (when === "unverified") desk.request("COPY", { ...copy, material: "fresh" });
+    if (when === "before") await registerCopy(2);
+    await reads.list(site);
+    if (when === "after") {
+      const old = reads.reviewLocations(site)[0];
+      assert.ok(old.current());
+      await registerCopy(2);
+      assert.equal(old.current(), false);
+    }
+    assert.deepEqual(reads.reviewLocations(site), []);
+    transport.matched = false;
+    await reads.step();
+    assert.deepEqual(transfers, ["17/1", "17/1"]);
+    assert.equal(reads.progress().performed[0]?.result, "NO_MATCH");
+  });
+}
+
+test("127 face reuse requires all registered photos, not just the first", async t => {
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const { desk, reads, session, transport, transfers, allow, registerFaces } = scene(t);
+  await registerFaces();
+  transport.pages.push(page([post("17")]));
+  await reads.list(site);
+  await reads.step();
+  for (const second of [2, 3]) {
+    now = session.expires;
+    assert.equal(desk.access(site), undefined);
+    session.expires = now + 300_000;
+    transport.view = "view_" + String(second).repeat(43);
+    assert.ok(allow());
+    await registerFaces(second);
+    transport.pages.push(page([post("17")]));
+    await reads.list(site);
+    assert.equal(reads.previousChecks(site)?.checked, second === 2 ? 1 : undefined);
+    assert.equal(reads.view().publicRefs.length, second === 2 ? 0 : 1);
+  }
+  await reads.step();
+  assert.deepEqual(transfers, ["17/1", "17/1"]);
+  assert.equal(reads.progress().performed[0]?.kind, "FACE_PAST");
 });
 
 test("112 late list after revocation cannot replace a new account or import an old candidate", async t => {
@@ -1090,39 +1205,32 @@ test("112 late list after revocation cannot replace a new account or import an o
   assert.deepEqual(desk.candidateVersions().map(row => row.target), ["PHOTO/2"]);
 });
 
-for (const denied of ["/compare/ticket", "/compare/image"]) {
-  test("112 refused scope and refused one-use ticket have different effects " + denied, async t => {
-    const { desk, reads, transport, calls } = scene(t);
-    desk.request("COPY", copy);
-    const original = desk.access(site)!;
-    transport.pages.push(page([post("1")]));
-    await reads.list(site);
-    transport.denied = denied;
-    await reads.step();
-    assert.equal(calls.at(-1), denied);
-    assert.equal(original.signal.aborted,false);
-    assert.equal(transport.photo,denied === "/compare/image");
-    if(!transport.photo) {
-      assert.match(reads.report().warnings[0].message,/permission is unavailable/);
-      transport.photo=true;
-      assert.equal(reads.report().warnings.length,0);
-      transport.denied="";
-      await reads.step();
-      assert.equal(reads.progress().performed.length,1);
-      return;
-    }
-    assert.equal(reads.progress().performed.length, 0);
-  });
-}
-
+test("a refused image scope preserves public reads and requires fresh permission", async t => {
+  const { desk, reads, transport, calls } = scene(t);
+  desk.request("COPY", copy);
+  const original = desk.access(site)!;
+  transport.pages.push(page([post("1")]));
+  await reads.list(site);
+  transport.denied = "/compare/fetch";
+  await reads.step();
+  assert.equal(calls.at(-1), transport.denied);
+  assert.equal(original.signal.aborted,false);
+  assert.equal(transport.photo,false);
+  assert.match(reads.report().warnings[0].message,/permission is unavailable/);
+  transport.photo=true;
+  assert.equal(reads.report().warnings.length,0);
+  transport.denied="";
+  await reads.step();
+  assert.equal(reads.progress().performed.length,1);
+});
 
 for (const mode of ["same", "changed", "absent", "negative", "account", "withdraw", "stale list", "cursor", "session", "revoke images"]) {
   test("112 historical location only after new list · " + mode, async t => {
     let now = Date.now();
     t.mock.method(Date, "now", () => now);
-    const { desk, reads, session, transport, transfers, allow } = scene(t);
+    const { desk, reads, session, transport, transfers, allow, registerCopy } = scene(t);
     transport.matched = mode !== "negative";
-    desk.request("COPY", copy);
+    await registerCopy();
     transport.pages.push(page([post("17")]));
     await reads.list(site);
     await reads.step();
@@ -1138,7 +1246,7 @@ for (const mode of ["same", "changed", "absent", "negative", "account", "withdra
     session.expires = now + 300_000;
     transport.view = "view_" + "n".repeat(43);
     assert.ok(allow());
-    desk.request("COPY", { ...copy, material: "fresh" });
+    await registerCopy();
     assert.deepEqual(reads.reviewLocations(site), []);
     transport.pages.push(page(mode === "absent" ? [] : [post("17", mode === "changed" ? 2 : 1)],
       mode === "cursor" ? crypto.randomUUID() : null));
@@ -1199,7 +1307,7 @@ for (const mode of ["changed", "deleted", "later-page", "partial", "mixed-negati
   test("112 renewed totals follow admitted versions · " + mode, async t => {
     let now = Date.now();
     t.mock.method(Date, "now", () => now);
-    const { desk, reads, session, transport, transfers, allow } = scene(t);
+    const { desk, reads, session, transport, transfers, allow, registerCopy } = scene(t);
     function counts(checked: number, possible: number) {
       publishResults(desk, reads.progress(), false, true, s => ({ current: () => !!desk.access(s) }),
         reads.previousChecks, reads.reviewLocations);
@@ -1207,7 +1315,7 @@ for (const mode of ["changed", "deleted", "later-page", "partial", "mixed-negati
       assert.match(heading,/^(Weave|Case total including earlier checks) — Checked: /);
       assert.ok(heading.split(" — ")[1].startsWith("Checked: " + checked + " · Possible matches: " + possible + " ·"), summaryText());
     }
-    desk.request("COPY", copy);
+    await registerCopy();
     transport.matched = true;
     transport.pages.push(page([post("1"), post("2")]));
     await reads.list(site);
@@ -1222,7 +1330,7 @@ for (const mode of ["changed", "deleted", "later-page", "partial", "mixed-negati
     session.expires = now + 300_000;
     transport.view = "view_" + "n".repeat(43);
     assert.ok(allow());
-    desk.request("COPY", { ...copy, material: "fresh" });
+    await registerCopy();
     counts(2, matches);
     if (mode === "deleted") transport.pages.push(page([]));
     else if (mode === "changed" || mode === "later-page") {

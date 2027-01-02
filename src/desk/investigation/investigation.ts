@@ -42,7 +42,7 @@ type Authority = {
   occupied?: (target: string) => boolean;
   listing?: {
     cursor: string | null; seen: Set<string>; limit?: number; done: boolean; empty?: boolean;
-    known: Set<string>; restart?: ListRestart;
+    known: Set<string>; restart?: ListRestart; reuse?: AbortSignal;
     failed?: "UNKNOWN" | "DENIED" | "UNSUPPORTED" | "LOOKUP_FAILED" | "LIST_REJECTED";
     active?: { request: PageRequest; order: number; ref: string };
   };
@@ -58,7 +58,7 @@ type Verified = Ticket & { authority: Authority };
 type BatchItem = { previous?: Lookup; result: DedupResult; before: Row[] };
 type Candidate = {
   row: Row; post: PublicPost; evidenceVersion?: number; authority: Authority; order: number; listedOnly: boolean;
-  suspendedAt?: number;
+  suspendedAt?: number; reused?: AbortSignal;
   confirmedBy: Set<string>; disposals: Set<() => void>;
 };
 
@@ -215,8 +215,12 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
 
   function current(ref: string, includeSuspended = false) {
     const candidate = candidates.get(ref);
-    if (candidate && (includeSuspended || !candidate.suspendedAt) &&
+    if (candidate && (includeSuspended || (!candidate.suspendedAt && !reused(candidate))) &&
         candidate.authority === live(candidate.row.key[1] as Site)) return candidate.row;
+  }
+
+  function reused(candidate: Candidate) {
+    return candidate.listedOnly && candidate.reused && !candidate.reused.aborted;
   }
 
   function rows(includeSuspended = false) {
@@ -328,7 +332,8 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
     return true;
   }
 
-  function receivePage(site: Site, request: PageRequest, body: unknown) {
+  function receivePage(site: Site, request: PageRequest, body: unknown,
+    prior?: { skipped: ReadonlyMap<string, unknown>; reuse: AbortSignal }) {
     const authority = live(site);
     const list = authority?.listing;
     const page = list?.active;
@@ -368,6 +373,14 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         { before, result: batch.results[index] });
       if (!row) return;
       list.known.add(location);
+      // Keep only this grant's freshly confirmed list entry, never old refs
+      // or evidence. A changed selection immediately reopens the location.
+      const candidate = candidates.get(row.candidate)!;
+      candidate.reused = prior?.skipped.has(post.service + "/" + post.postId) ? prior.reuse : undefined;
+      if (reused(candidate)) {
+        list.reuse = candidate.reused;
+        continue;
+      }
       if (!duplicate) result.push(row);
     }
     if (live(site) !== authority) return;
@@ -1132,7 +1145,12 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         // Count locations, not checks. A post can need both COPY and FACE_PAST.
         // The protocol has no total. Missing known locations are included in
         // unchecked, while the size of any unread tail remains unknown.
-        const known = scan.known.size;
+        let known = scan.known.size;
+        if (scan.reuse && !scan.reuse.aborted) {
+          for (const candidate of candidates.values()) {
+            if (candidate.authority === authority && reused(candidate) && scan.known.has(JSON.stringify(candidate.row.key))) known--;
+          }
+        }
         let missing = known, checked = 0, onHold = 0;
         for (const row of list) {
           if (row.key[1] !== site || !scan.known.has(JSON.stringify(row.key))) continue;
@@ -1237,7 +1255,7 @@ function investigation(record: Intake, read: (site: Site) => Context | undefined
         !entry.suspendedAt && outcome.locations!.has(JSON.stringify(entry.row.key)));
     },
     valid: (plan: PublicPlan) => Boolean(ticket(plan)), plan, receive, receiveLookup, failed, unavailable, evidence, prepare, onDiscard, request, match,
-    progress, finish, plannerView, withdraw,
+    progress, finish, plannerView, withdraw, checkBasis: checks.checkBasis,
     prepareCopy: checks.prepareCopy, prepareFaces: checks.prepareFaces,
     discardPausedPhotos: checks.discardPausedPhotos,
     skipPhoto: checks.skip, revoke(kind:Kind) {

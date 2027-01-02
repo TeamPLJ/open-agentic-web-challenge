@@ -21,6 +21,15 @@ export type Group = Readonly<{
 export type Disposition = "ASK" | "CONTEXT" | "GOAL" | "FACT";
 export type ReviewPlan = readonly {choice:number; action:Disposition; group?:number}[];
 
+// A substring is not evidence of a scope decision. A complete quotation
+// still expresses a model's judgment, never a confirmed visitor exclusion.
+// When the only original also sets an order, let Planner check the context.
+function quotedExclusion(request:ReviewRequest, quote:unknown) {
+  if (typeof quote!=="string" || request.first && request.length===1) return false;
+  const sentence=quote.trim().replace(/[.!?。！？]+$/u,"").trim();
+  return request.some(original=>original.split(/[.!?。！？\n]+/u).some(part=>part.trim()===sentence));
+}
+
 // A choice names an anonymous group in this turn. Each usable group
 // needs an explicit disposition, even if no question is recommended.
 function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewRequest) {
@@ -46,7 +55,7 @@ function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewReq
     const target=options[choice-1];
     // Scope, version, user holds and hard filters were already checked.
     // Reopen an unexplained model hold only for a Planner scope check.
-    const reconsider=request && !restriction && action==="GOAL" &&
+    const reconsider=request && action==="GOAL" && !quotedExclusion(request,restriction) &&
       target.hasContext && target.publicText && /[\p{L}\p{N}]/u.test(target.publicText) && !target.followUp;
     return {choice,action:reconsider ? "FACT" : action,...(typeof group==="number" && {group})};
   });
@@ -323,7 +332,9 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     const answer=questionEnvelope(await ask((network.operationInstructions?.("Planner","postQuestion") ?? network.plannerInstructions)+"\nOperation: postQuestion",
       {requestedFact:"change",questionOptions:options,goal,reviewFirst:criteria?.first,reviewOnly:criteria?.only},signal));
     if (options.every(row=>row.action==="FACT") && exact(answer,["hold"]) && answer.hold===true) return;
-    if (!exact(answer,["choice","question"]) || !safeReply(answer.question)) throw invalid();
+    // An explanation carries no choice, authority or text for display.
+    const explained=exact(answer,["choice","question","reason"]) && typeof answer.reason==="string" && answer.reason.trim();
+    if ((!explained && !exact(answer,["choice","question"])) || !safeReply(answer.question)) throw invalid();
     const picked=options.find(row=>row.choice===answer.choice);
     if (!picked) throw invalid();
     return {ref:groups[picked.choice-1].ref,question:answer.question};

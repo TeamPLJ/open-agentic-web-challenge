@@ -96,6 +96,16 @@ function siteStatus(data?:Counts,heldShown=false) {
 // The user owns the statement. Only the active version can accept it.
 export function reviewTurn(step:"change"|"matches", input:unknown, options?:readonly Edit[], data?:Counts, status?:{rule:string;delivery:boolean;receiptConfirmed?:boolean}) {
   if (!record(input)) return;
+  // Open only an offered correction. The existing UI owns confirmation
+  // and the new answer. Neither can come from a post statement or prose.
+  if (typeof input.edit==="string" && input.edit.startsWith("edit:") &&
+      ((exact(input,["fields","edit"]) && Array.isArray(input.fields) && !input.fields.length) ||
+       (exact(input,["reply","edit"]) && safeReply(input.reply)))) {
+    const reply="Review the earlier answer before making a correction.";
+    const edit=editFrom({reply,edit:input.edit},options);
+    if (edit) return {reply,edit};
+    return;
+  }
   let choice=input;
   // A model may select a site's public counters, never supply the values.
   // Project before resolving both counts and reasons. A missing, stale or

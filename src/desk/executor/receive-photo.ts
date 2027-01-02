@@ -1,8 +1,8 @@
-import { exact, positive, serviceAt, validId, type Site } from "../../platform/common.ts";
-import { allowedImage, detailUnavailable, imageCap, scopePattern, ticketLifetime, ticketPattern, type Quality } from "../../platform/compare/contracts.ts";
+import { positive, serviceAt, validId, type Site } from "../../platform/common.ts";
+import { allowedImage, detailUnavailable, imageCap, scopePattern, type Quality } from "../../platform/compare/contracts.ts";
 import { checkBeforeSend } from "../../runtime/read/read-check.ts";
 import { filterLookupRequest } from "../profile-filter/filter-lookup-request.ts";
-import { discardWork, finding, type PhotoInput, type Ticket, type Verified } from "../investigation/photographs.ts";
+import { discardWork, finding, type PhotoInput, type Verified } from "../investigation/photographs.ts";
 import type { Desk, Access, Peer } from "./bound-read.ts";
 import { Blocked, type ReadLedger } from "./read-ledger.ts";
 import { bounded, PeerError } from "./public-peer.ts";
@@ -48,21 +48,8 @@ async function readLimited(reply: Response, cap: number, signal: AbortSignal) {
   }
 }
 
-/** The site enforces its own ticket expiry. This device only counts from when it
- * asked, so a slow or fast device clock does not reject or expire a fresh ticket. */
-function parsePermission(bytes: Uint8Array, expires: number, asked: number): Ticket {
-  let data: unknown;
-  try { data = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-  catch { throw new PeerError("ERROR"); }
-  finally { bytes.fill(0); }
-  if (!exact(data, ["ticket", "expiresAt"]) || typeof data.ticket !== "string" ||
-      !ticketPattern.test(data.ticket) || !positive(data.expiresAt) ||
-      data.expiresAt > expires) throw new PeerError("ERROR");
-  return { ticket: data.ticket, expiresAt: Math.min(expires, asked + ticketLifetime) };
-}
-
-/** The K03 receiver is the only image fetcher. Checkpoints hold at most a
- * short-lived ticket or a distilled finding, never downloaded image bytes. */
+/** The K03 receiver is the only image fetcher. The site consumes its ticket
+ * immediately. Only a distilled finding can survive a device checkpoint. */
 export async function receivePhoto(source: Source, task: PhotoInput): Promise<Verified | "PAUSED"> {
   const { site, desk, peer, ledger, access, scope, permitted, paused, markers } = source;
   const { context, grant } = access;
@@ -77,7 +64,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
   const life = AbortSignal.any([signal, access.signal]);
   const original = scope(site);
   // A known expired photo grant leaves the same version pending. Do not
-  // carry a ticket, a partial comparison or a DETAIL decision into renewal.
+  // carry a partial comparison or a DETAIL decision into renewal.
   // A revoked grant or a changed candidate cannot use this path.
   // A sibling's rejected scope can also signal expiry before this clock.
   const renewable = () => source.renewable?.(site) && !scope(site);
@@ -112,14 +99,13 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
     }
   }
 
-  async function request(path: "ticket" | "image", data: object, quality: Quality) {
-    const url = origin + "/compare/" + path;
-    const body = JSON.stringify(data);
+  async function request(quality: Quality) {
+    const url = origin + "/compare/fetch";
+    const body = JSON.stringify({ service, postId, version, purpose: "COMPARE", quality });
     return bounded(life, ledger, async timeout => {
       if (!ready()) throw new PeerError("WITHDRAWN");
       let response!: Promise<Response>;
-      const sent = ledger.remote(path === "ticket" ? "photo permission" : "photo", site, peer.delegate, () => {
-        if (path === "image") work.permission = undefined;
+      const sent = ledger.remote("photo", site, peer.delegate, () => {
         // Fetch's no-store mode also bypasses Chrome's CORS preflight cache.
         // Keep the one-use POST and its response no-store at the HTTP layer.
         response = fetch(url, { method: "POST", credentials: "omit", redirect: "error", cache: "default",
@@ -129,25 +115,22 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       });
       if (!sent) throw new PeerError("WITHDRAWN");
       const reply = await response;
-      const expected = path === "ticket" ? "application/json" : "image/jpeg";
       if (reply.url !== url || reply.redirected || reply.type === "opaqueredirect") {
         void reply.body?.cancel().catch(() => {});
         throw new PeerError("ERROR");
       }
-      if (reply.status !== 200 || reply.headers.get("content-type")?.split(";")[0].trim() !== expected ||
+      if (reply.status !== 200 || reply.headers.get("content-type")?.split(";")[0].trim() !== "image/jpeg" ||
           reply.headers.get("cache-control") !== "no-store") {
         void reply.body?.cancel().catch(() => {});
         if (quality === "DETAIL" && reply.status === detailUnavailable) return;
         if (reply.status === 429) throw PeerError.limited(reply);
         if (reply.status === 409 && ready()) desk.unavailable(row.candidate, version);
         if (reply.status === 409 || reply.status === 404) throw new PeerError("LOOKUP_FAILED");
-        // A refused one-use image ticket does not establish that the
-        // underlying permission was revoked. A denied scope request does.
         if ([401, 403, 410].includes(reply.status)) {
           if (Date.now() >= expires || renewable()) throw new PeerError("WITHDRAWN");
-          if (path === "ticket" && ready()) source.rejected?.(site);
+          if (ready()) source.rejected?.(site);
+          throw new PeerError("SITE_DENIED");
         }
-        if (reply.status === 403) throw new PeerError("SITE_DENIED");
         throw new PeerError("ERROR");
       }
       // The site responded normally, but the tab may no longer be allowed
@@ -156,13 +139,13 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
         void reply.body?.cancel().catch(() => {});
         throw new PeerError("WITHDRAWN");
       }
-      const bytes = await readLimited(reply, path === "ticket" ? 1024 : imageCap[quality], timeout);
+      const bytes = await readLimited(reply, imageCap[quality], timeout);
       ledger.transfer(0, bytes.length);
       if (!ready()) {
         bytes.fill(0);
         throw new PeerError("WITHDRAWN");
       }
-      if (path === "image" && !allowedImage(bytes, quality)) {
+      if (!allowedImage(bytes, quality)) {
         bytes.fill(0);
         throw new PeerError("ERROR");
       }
@@ -182,22 +165,7 @@ export async function receivePhoto(source: Source, task: PhotoInput): Promise<Ve
       const { quality } = work;
       if (!ready()) return interrupted();
       if (paused()) return "PAUSED";
-      if (!work.permission) {
-        const asked = Date.now();
-        const bytes = await remoteResult(request("ticket", { service, postId, version, purpose: "COMPARE", quality }, quality));
-        if (!bytes) return failure("HOLD");
-        const permission = parsePermission(bytes, expires, asked);
-        if (!ready()) return interrupted();
-        work.permission = permission;
-      }
-      if (paused()) return "PAUSED";
-      if (work.permission.expiresAt <= Date.now()) {
-        work.permission = undefined;
-        if (work.expired) return failure("HOLD");
-        work.expired = true;
-        continue;
-      }
-      const bytes = await remoteResult(request("image", { ticket: work.permission.ticket }, quality));
+      const bytes = await remoteResult(request(quality));
       if (!bytes) return failure("HOLD");
       const clear = () => bytes.fill(0);
       life.addEventListener("abort", clear, { once: true });

@@ -20,9 +20,8 @@ export type Finding = { missing?: "SSCD"; review?: "HUMAN" | "QUALITY" } & (
   | { code: "MATCH"; signal: "PHOTO_SIMILAR" | "FACE_SIMILAR"; basis: "pdq" | "sscd" | "face"; recheck: boolean }
   | { code: "NO_MATCH" | "NO_FACE" | "HOLD" | "ERROR"; recheck: boolean });
 export type Verified = { finding: Finding; same: boolean };
-export type Ticket = { ticket: string; expiresAt: number };
 export type Work = {
-  quality: Quality; pendingReview?: boolean; permission?: Ticket; completed?: Verified; expired?: boolean;
+  quality: Quality; pendingReview?: boolean; completed?: Verified;
   photoUntil?: number;
 };
 export type PhotoInput = {
@@ -33,15 +32,13 @@ export type ReceivePhoto = (input: PhotoInput) => Promise<Verified | "PAUSED">;
 export function discardWork(work: Work) {
   work.photoUntil = undefined;
   work.quality = "SMALL";
-  work.expired = undefined;
-  work.permission = undefined;
   work.completed = undefined;
   work.pendingReview = undefined;
 }
 export function nextPhoto(work: Work) {
   if (work.photoUntil !== undefined && work.photoUntil <= Date.now()) discardWork(work);
   if (work.completed) return "verify post";
-  return work.permission && work.permission.expiresAt > Date.now() ? "photo" : "photo permission";
+  return "photo";
 }
 
 /** Only the decision crosses the K04 boundary. Raw scores, images and per-face

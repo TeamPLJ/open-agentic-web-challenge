@@ -15,6 +15,7 @@ type Source = { site: string; account: string; session: string; expires: number;
 type FaceAccess = { grant: Grant; valid: () => boolean; cancel: () => void };
 type Permission = {
   lifetime: AbortController; preparing?: boolean; registered?: string; progress?: Progress;
+  content?: string;
   scope: LocalScope; face?: Map<string, FaceAccess>; owner: DeviceModule;
   expiry?: { at: number; cancel: () => void };
 };
@@ -58,6 +59,22 @@ export function retire(grant: Grant) {
 export function localChecks(caseId: string, current: (ref: string) => Row | undefined,
   invalidate: (candidate: string, kind: Kind) => void, device = new Device()) {
   const requested = new Set<Kind>();
+  let selection = new AbortController();
+  // Per investigation, never exported as a photo identifier. A new material
+  // UUID alone says nothing about the bytes submitted for registration.
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  async function contentKey(photos: Uint8Array[]) {
+    try {
+      const hashes = await Promise.all(photos.map(photo => {
+        const bytes = new Uint8Array(salt.length + photo.byteLength);
+        bytes.set(salt);
+        bytes.set(photo, salt.length);
+        try { return crypto.subtle.digest("SHA-256", bytes); }
+        finally { bytes.fill(0); }
+      }));
+      return hashes.map(hash => String.fromCharCode(...new Uint8Array(hash))).join("");
+    } catch { return undefined; }
+  }
   const waiting = new Map<Kind, "MATERIAL" | "NOT_READY">();
   const permissions = new Map<Kind, Permission>();
   const jobs = new Map<Kind, Map<string, Job>>([["COPY", new Map()], ["FACE_PAST", new Map()]]);
@@ -76,6 +93,9 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   }
 
   function withdraw(kind: Kind) {
+    const changed = selection;
+    selection = new AbortController();
+    changed.abort();
     waiting.delete(kind);
     const old = permissions.get(kind);
     permissions.delete(kind);
@@ -184,6 +204,19 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
     } catch { return permission.registered ? unavailable(kind, "NOT_READY") : "UNKNOWN"; }
   }
 
+  // Only a live registration with verified input bytes can suppress work.
+  function checkBasis(site: string) {
+    if (!requested.size) return;
+    const parts = [];
+    for (const kind of [...requested].sort()) {
+      const ready = inspect(kind, site);
+      if (typeof ready === "string" || !ready.permission.content) return;
+      const { permission, receipt } = ready;
+      parts.push([kind, receipt.evaluation.modelVersion, receipt.requiresSSCD, permission.content]);
+    }
+    return { key: JSON.stringify(parts), signal: selection.signal };
+  }
+
   function stage(ref: string, kind: Kind, budget: Budget): Reason | "PHOTO_BUDGET" | Job | (Ready & { row: Row }) {
     const row = current(ref);
     if (!row || !requested.has(kind)) return "CHANGED";
@@ -282,12 +315,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
           // Even before a job exists this is a remote photo operation. D17
           // must check its scope and remaining calls before offering more time.
           const work = jobs.get(kind)?.get(ref)?.work;
-          skipped.push({ ...id, reason: "BUDGET", next: work ? nextPhoto(work) : "photo permission" });
+          skipped.push({ ...id, reason: "BUDGET", next: work ? nextPhoto(work) : "photo" });
         } else if (typeof state === "string") skipped.push({ ...id, reason: state });
         else if ("row" in state) {
           const work = jobs.get(kind)?.get(ref)?.work;
           skipped.push({ ...id, reason: "PENDING", ...(state.module.photos ? {
-            next: work ? nextPhoto(work) : "photo permission" as const } : {}) });
+            next: work ? nextPhoto(work) : "photo" as const } : {}) });
         } else if (state.result) {
           performed.push({ ...id, result: state.result, ...(state.finding ? { finding: { ...state.finding } } : {}) });
         } else {
@@ -321,14 +354,16 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
         signal.addEventListener("abort", cancel, { once: true });
       });
       const scope = { ...permission.scope };
+      const content = contentKey(photos);
       const work = kind === "COPY" ? module.prepareCopy?.(scope, photos[0], progress)
         : photos.length >= 2 && module.prepareFaces?.(scope, photos, progress);
-      const prepared = await Promise.race([work, stopped]);
+      const prepared = await Promise.race([Promise.all([work, content]), stopped]);
       if (kind === "FACE_PAST") refreshFace();
-      if (prepared !== true || signal.aborted || device.installed(kind) !== module) return false;
+      if (!prepared || prepared[0] !== true || signal.aborted || device.installed(kind) !== module) return false;
       const receipt = module.current({ ...permission.scope });
       if (!receipt || !usable(permission.scope, receipt, Date.now()) || signal.aborted) return false;
       permission.registered = identity(receipt);
+      permission.content = prepared[1];
       permission.progress = progress;
       setDeadline(permission, receipt.expiresAt);
       ready = true;
@@ -389,11 +424,12 @@ export function localChecks(caseId: string, current: (ref: string) => Row | unde
   // Skipping an unregistered input changes the search scope. Withdrawing
   // an active permission keeps the record that its requested work was held.
   function skip(kind: Kind) {
+    if (!requested.has(kind)) return;
     withdraw(kind);
     requested.delete(kind);
   }
 
-  return { request, skip, refreshFace, forget, discardPausedPhotos, run, progress, withdraw, close, sameContent, matched,
+  return { request, skip, refreshFace, forget, discardPausedPhotos, run, progress, withdraw, close, sameContent, matched, checkBasis,
     faceReady: (site: string) => !!permissions.get("FACE_PAST")?.registered &&
       typeof inspect("FACE_PAST", site) !== "string",
     prepareCopy: (bytes: Uint8Array, progress?: Progress) => prepare("COPY", [bytes], progress),

@@ -196,9 +196,9 @@ export function createReadLedger(config: Limits, statusReads = 0) {
     if (!ok || restored || (limit !== "agent" && limit !== "remote" && limit !== "seconds")) return;
     const amount = Math.min(add[limit], maximum[limit] - limits[limit]);
     const used = usage()[limit];
-    // Starting a photo clock needs room for activation, ticket, image and
+    // Starting a photo clock needs room for activation, image and
     // version check. Offer the same explicit decision before spending it.
-    const required=limit==="remote" && startingPhotos ? 4 : 1;
+    const required=limit==="remote" && startingPhotos ? 3 : 1;
     if (amount > 0 && used+required > limits[limit]) return { limit, amount, used, cap: limits[limit] };
   }
 

@@ -77,8 +77,8 @@ async function runCase(browser, sites, scenario) {
       requests.push(path);
       if (req.method() === "POST") {
         if (path === "/private/work/report") reports.push(req.postDataJSON());
-        const keys = path === "/compare/image" ? ["ticket"] :
-          path === "/compare/ticket" ? ["postId","purpose","quality","service","version"] : null;
+        if (path === "/compare/ticket" || path === "/compare/image") issues.push("split request");
+        const keys = path === "/compare/fetch" ? ["postId","purpose","quality","service","version"] : null;
         if (keys && Object.keys(req.postDataJSON()).sort().join() !== keys.join()) issues.push("compare fields");
       }
       return route.continue();

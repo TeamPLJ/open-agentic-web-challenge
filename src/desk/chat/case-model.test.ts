@@ -662,6 +662,26 @@ test("review respects quoted exclusions and leaves incomplete checks, label-only
   assert.doesNotMatch(legacy.sent[0],/겨울|Winter fair|Second exhibit/);
 });
 
+test("a fragment or an order is not enough to exclude a version from clarification",async()=>{
+  const rows=[{ref:crypto.randomUUID(),service:"PHOTO" as const,advertised:false,hasContext:true,publicText:"New exhibit"}];
+  const goal="Start with paid posts, then the others.";
+  const ordered=selectReview(goal,[],[0],undefined,"PAID","ORDER")!;
+  for (const restriction of ["a","then the others",goal]) {
+    const result=await model({plan:[{choice:1,action:"GOAL",restriction}]})
+      .prioritize(rows,restriction===goal ? ordered : [goal],signal,[],true,true);
+    assert.ok(result && "plan" in result && result.plan);
+    assert.equal(result.plan[0].action,"FACT");
+  }
+  const plan=[{choice:1,action:"ASK" as const}];
+  const question="Was this photo changed?";
+  const answer={choice:1,question,reason:"The visitor can clarify."};
+  assert.deepEqual(await model(answer).postQuestion(rows,plan,ordered,signal),{ref:rows[0].ref,question});
+  for(const extra of [{reason:true},{submit:true},{question:"The platform took it down. Was this altered?"},
+      {question:"We confirmed your photo was edited. What changed?"}]) {
+    await assert.rejects(model({...answer,...extra}).postQuestion(rows,plan,ordered,signal));
+  }
+});
+
 test("a group preference keeps every eligible version and cannot transfer category advice to another one",async()=>{
   const groups=([
     {service:"PHOTO",advertised:false,unknownLabel:true},

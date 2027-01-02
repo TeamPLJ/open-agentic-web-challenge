@@ -3,7 +3,7 @@ import {connectFixture} from "./fixture-connect.mjs";
 import {consultationTurn, initialPlan, modelStep, choose, editDevice, settle} from "./consultation-browser.mjs";
 
 // Only replace the model provider and the local comparison core. Keep both
-// site grants, image tickets, user choices and the live report controls.
+// site grants, image photoRequests, user choices and the live report controls.
 const core=`
 import {Device} from "../desk/investigation/device.js";
 import {faceAdapter} from "../desk/investigation/face-adapter.js";
@@ -34,7 +34,7 @@ export async function checkTwoSiteReview(browser,sites) {
   const p=await ctx.newPage();
   p.setDefaultTimeout(5000);
   const origins=Object.values(sites).map(s=>s.origin);
-  const blocked=[],errors=[],tickets=new Set();
+  const blocked=[],errors=[],photoRequests=new Set();
   let summaries=0;
   const fixedRequests=[];
   const confirmRegion=Promise.withResolvers();
@@ -85,7 +85,7 @@ export async function checkTwoSiteReview(browser,sites) {
     }
     if(url.origin===sites.DESK.origin&&url.pathname==="/match/cores.js")
       return route.fulfill({contentType:"text/javascript",body:core});
-    if(url.pathname==="/compare/ticket"&&r.method()==="POST")tickets.add(url.origin);
+    if(url.pathname==="/compare/fetch"&&r.method()==="POST")photoRequests.add(url.origin);
     return route.continue();
   });
   const click=name=>choose(p,name);
@@ -156,7 +156,7 @@ export async function checkTwoSiteReview(browser,sites) {
     await conversation.getByText(waitAnswer,{exact:true}).waitFor();
     await p.evaluate(()=>window.dispatchEvent(new Event("test-finish-download")));
     await p.locator("#local-choices [data-stage-retry]").waitFor({timeout:15000});
-    assert.deepEqual(tickets,new Set([sites.SOCIAL.origin,sites.VIDEO.origin]));
+    assert.deepEqual(photoRequests,new Set([sites.SOCIAL.origin,sites.VIDEO.origin]));
     assert.equal(summaries,1);
     await click("Review possible matches");
     const results=p.locator("#conversation-results");
@@ -211,7 +211,7 @@ export async function checkTwoSiteReview(browser,sites) {
     assert.deepEqual(fixedRequests,[]);
     console.log("PASS typed confirmation, zero redundant stage calls, scope return, download focus and chat, both photo grants, failed AI summary, review and switch back. No draft or submission.");
   }catch(e){
-    console.log("Review",await p.getAttribute("main","data-task"),await p.innerText("#local-question"),await p.innerText("#local-choices"),blocked,errors,tickets);
+    console.log("Review",await p.getAttribute("main","data-task"),await p.innerText("#local-question"),await p.innerText("#local-choices"),blocked,errors,photoRequests);
     throw e;
   }finally{confirmRegion.resolve();duringDownload.resolve();await ctx.close();}
 }

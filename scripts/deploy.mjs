@@ -157,6 +157,8 @@ async function check() {
   rollout(record.recovery, name => {
     authorize(process.env,candidate,git,build.artifact,record);
     stable();
+    if (name === "DESK") execFileSync(process.execPath,["scripts/check-worker.mjs","--published-photos"],
+      {env:{...env,PLJ_WORKERS_SUBDOMAIN:process.env.PLJ_WORKERS_SUBDOMAIN},stdio:"inherit"});
     if (record.recovery.kind === "first") confirmAbsent(name);
   }, name => {
     const {args,io} = prepare(name,configs[name]);

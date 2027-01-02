@@ -1,3 +1,4 @@
+import { comparisonAction } from '../compare/contracts.ts'
 import { byteRange } from './range.ts'
 import { fail } from './json.ts'
 import { createReadStream, statSync } from 'node:fs'
@@ -12,7 +13,7 @@ export { fail }
 export function denyGrant(req: Pick<Req, 'method' | 'headers' | 'url'>, res: Parameters<typeof fail>[0], desk: string) {
   const { headers, url } = req
   if (desk && headers.origin === desk && req.method === 'POST' &&
-      (url === '/mcp' || url === '/compare/ticket' || url === '/compare/image') &&
+      (url === '/mcp' || comparisonAction(url)) &&
       headers.cookie === undefined && headers.authorization === undefined) {
     res.setHeader('Vary', 'Origin')
     res.setHeader('Access-Control-Allow-Origin', desk)

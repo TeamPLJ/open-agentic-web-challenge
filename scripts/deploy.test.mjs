@@ -433,6 +433,7 @@ test("inventory covers config, bundled worker, route rules, media and scripts; r
 
 test("CSP allows DESK's import map and embedded WASM while retaining the two-site opener", async () => {
   const policy = deskPolicy(readFileSync("src/desk/chat/ui/index.html","utf8"));
+  assert.equal(policy["Document-Isolation-Policy"],"isolate-and-require-corp");
   assert.equal(policy["Cross-Origin-Opener-Policy"],"same-origin-allow-popups");
   assert.match(policy["Content-Security-Policy"],/script-src 'self' 'wasm-unsafe-eval' 'sha256-/);
   assert.doesNotMatch(policy["Content-Security-Policy"],/'unsafe-eval'/);

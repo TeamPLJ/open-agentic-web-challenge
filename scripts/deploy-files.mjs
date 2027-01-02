@@ -22,7 +22,10 @@ export function deskPolicy(html, development = false) {
   if (!imports) throw Error("MISSING_IMPORT_MAP");
   const hash = createHash("sha256").update(imports).digest("base64");
   return {
+    // Keep the site connection popups. Supported browsers can also use
+    // shared memory in the on-device inference worker.
     "Cross-Origin-Opener-Policy":"same-origin-allow-popups",
+    "Document-Isolation-Policy":"isolate-and-require-corp",
     "Content-Security-Policy":"default-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; " +
       "form-action 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' https:" + loopback + "; " +
       "worker-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-" + hash + "'",

@@ -133,7 +133,7 @@ test('only canonical links use the shared HTML, never internal names or API look
 
 test('credential-free DESK preflight never creates a space or reads an asset', async () => {
   const { send, assets, calls } = platform()
-  for (const path of ['/mcp', '/compare/ticket', '/compare/image']) {
+  for (const path of ['/mcp', '/compare/fetch', '/compare/ticket', '/compare/image']) {
     const mcp = path === '/mcp'
     const permit = { origin: desk, 'access-control-request-method': 'POST',
       'access-control-request-headers': mcp ? 'content-type, X-Demo-View' : 'Content-Type, x-compare-scope' }
@@ -262,21 +262,28 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   const grant = await post('/private/compare-scope', { epoch: 1, consented: true }, user)
   const h = { origin: desk, 'cache-control': 'no-store', 'x-compare-scope': (await grant.json()).scope }
   const input = { ...video, purpose: 'COMPARE', quality: 'SMALL' }
-  assert.equal((await post('/compare/ticket', input, { ...user, ...h })).status, 403)
-  assert.equal((await post('/compare/ticket', input, { origin: desk })).status, 403)
+  for (const path of ['/compare/ticket', '/compare/fetch']) {
+    assert.equal((await post(path, input, { ...user, ...h })).status, 403)
+    assert.equal((await post(path, input, { origin: desk })).status, 403)
+  }
   assert.equal(assets.length, 0)
   objects.clear()
   const issued = await post('/compare/ticket', input, h)
   assert.equal(issued.status, 200)
   const ticket = { ticket: (await issued.json()).ticket }
+  const direct = await post('/compare/fetch', input, h)
   const image = await post('/compare/image', ticket, h)
-  for (const response of [issued, image]) {
+  for (const response of [issued, image, direct]) {
     assert.equal(response.headers.get('cache-control'), 'no-store')
     assert(!response.headers.has('access-control-max-age'))
   }
-  assert.equal(image.headers.get('content-type'), 'image/jpeg')
-  assert.equal(image.headers.get('access-control-allow-origin'), desk)
-  assert.deepEqual(Buffer.from(await image.arrayBuffer()), jpeg)
+  for (const response of [image, direct]) {
+    assert.equal(response.headers.get('content-type'), 'image/jpeg')
+    assert.equal(response.headers.get('access-control-allow-origin'), desk)
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), jpeg)
+  }
+  assert.equal((await post('/compare/fetch', { ...input, version: 2 }, h)).status, 409)
+  assert.equal((await post('/compare/fetch', ticket, h)).status, 400)
   assert.equal((await post('/compare/image', ticket, h)).status, 403)
   const unused = await post('/compare/ticket', input, h)
   assert.equal(unused.status, 200)
@@ -286,6 +293,7 @@ test('comparison requires distinct consent, a current scope and a single-use tic
   assert.equal(denied.status, 403)
   assert.equal(denied.headers.get('cache-control'), 'no-store')
   assert.equal((await post('/compare/ticket', input, h)).status, 403)
+  assert.equal((await post('/compare/fetch', input, h)).status, 403)
 })
 
 test('routing rejects forged, mixed, duplicate, cross-site and expired credentials before DO lookup', async t => {
@@ -829,16 +837,17 @@ test('hibernation revalidates attachments and closes stale tabs before sending a
 })
 
 test('reset can interrupt either the comparison manifest or the image transfer', async () => {
-  for (const step of ['ticket', 'image']) {
+  for (const step of ['ticket', 'image', 'fetch']) {
     const { env, post, login } = platform()
     const user = await login()
     const { scope } = await (await post('/private/compare-scope', consent, user)).json()
     const headers = { origin: desk, 'x-compare-scope': scope }
     const input = { ...video, purpose: 'COMPARE', quality: 'SMALL' }
-    const data = step === 'ticket' ? input :
+    const data = step !== 'image' ? input :
       { ticket: (await (await post('/compare/ticket', input, headers)).json()).ticket }
     const fetch = env.ASSETS.fetch
     env.ASSETS.fetch = async request => {
+      if (step === 'fetch' && !request.url.endsWith('.jpg')) return fetch(request)
       assert.equal((await post('/private/reset', { epoch: 1 }, user)).status, 204)
       return fetch(request)
     }
