@@ -343,6 +343,12 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
     const review=messages.slice(beforeDraft+1).map(m=>JSON.parse(m.at(-1).content));
     assert.deepEqual(review.map(t=>(t.reviewTargets ?? t.questionOptions)?.map(o=>o.service)),[["VIDEO"],["VIDEO"]]);
+    const frameQuestion=await page.innerText("#local-question");
+    await choose(page,"Continue review on Weave");
+    await page.locator('main[data-task="approval"]').waitFor();
+    await choose(page,"Continue review on Frame");
+    await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
+    assert.equal(await page.innerText("#local-question"),frameQuestion);
     await choose(page,"Continue review on Weave");
     await page.locator('main[data-task="approval"]').waitFor();
     assert.equal(await article.getAttribute("data-target"),"PHOTO/1083");

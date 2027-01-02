@@ -43,6 +43,24 @@ test("a replacement plan retires previous rankings only for the versions it cove
   assert.equal(suggested(video),undefined);
 });
 
+test("a question survives navigation only for an eligible version with live permission",()=>{
+  const photo=post(1), video=post(2,"VIDEO");
+  const question="What changes do you notice, if any?";
+  for (const exit of ["return","withdraw","revise","exclude"]) {
+    const queue=reviewQueue(), grant=new AbortController();
+    const p=queue.next([video],()=>{},true).proposal!;
+    assert.ok(p.apply(p.facts[0].ref,undefined,grant.signal,[{choice:1,action:"ASK"}],question));
+    if (exit==="withdraw") grant.abort();
+    const other=exit==="revise" ? {...video,version:2} : video;
+    const away=queue.next([photo],()=>{},true,exit==="exclude" ? [] : [other]);
+    assert.equal(away.selected,undefined);
+    assert.deepEqual(away.proposal!.facts.map(f=>f.service),["PHOTO"]);
+    const back=queue.next([video],()=>{},true,[photo]);
+    assert.equal(back.postQuestion,exit==="return" ? question : undefined);
+    assert.equal(back.selected,exit==="return" ? video : undefined);
+  }
+});
+
 test("reopening the visible site's holds leaves the other site's posts on hold", () => {
   const queue = reviewQueue();
   const photo = post(1), video = post(2,"VIDEO");

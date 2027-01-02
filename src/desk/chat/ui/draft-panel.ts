@@ -751,16 +751,17 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     // Only already verified, permitted and still unanswered post versions
     // can enter this queue. Grouping a question never groups its statement.
     const candidates: ReviewItem[] = [];
+    const otherSite: ReviewItem[] = [];
     const open = new Set(coverage.filter(row=>row.state==="QUESTION").map(row=>row.ref));
     const sources = new Map(posts.map(item => [item.ref, desk.formSource(item.ref)]));
     for (const item of posts) {
       const source = sources.get(item.ref);
-      if (focus && item.site!==focus) continue;
       if (!open.has(item.ref) || !source?.canDescribe || !book.allowed(item.site) || source.target !== item.target ||
           source.row.version !== item.version || item.reasonCode !== "INSUFFICIENT_EVIDENCE") continue;
-      candidates.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post, matchedCopy: source.matchedCopy });
+      const group = focus && item.site!==focus ? otherSite : candidates;
+      group.push({ followUp:followUp.has(item.ref), ref: item.ref, target:item.target, version: item.version, post: source.post, matchedCopy: source.matchedCopy });
     }
-    const task = review.next(candidates, () => draw(running), !!advisor);
+    const task = review.next(candidates, () => draw(running), !!advisor, otherSite);
     offered = task.proposal;
     if (task.proposal) {
       const rows=evidenceRows(snapshot,followUp);
