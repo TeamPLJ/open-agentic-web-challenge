@@ -127,6 +127,24 @@ test("only an unchanged pending version receives its in-flight question off scre
   }
 });
 
+test("a late decision supersedes a manual preference on its own site only",()=>{
+  const a=post(1),b=post(2),video=post(3,"VIDEO");
+  for (const hold of [false,true]) {
+    const queue=reviewQueue();
+    const draw=()=>queue.next([a,b],()=>{},true,[video]);
+    const old=draw().proposal!;
+    old.apply("",undefined,undefined,[{choice:1,action:"CONTEXT"},{choice:2,action:"CONTEXT"}]);
+    draw().open!(a.ref);
+    const current=draw();
+    assert.equal(current.selected,a);
+    const p=current.proposal!;
+    queue.next([video],()=>{},true,[a,b]);
+    assert.ok(p.finishAway!(hold ? "" : p.facts[1].ref,undefined,new AbortController().signal,
+      [{choice:1,action:"CONTEXT"},{choice:2,action:hold ? "CONTEXT" : "ASK"}],hold ? undefined : "What changed?"));
+    assert.equal(draw().selected,hold ? undefined : b);
+  }
+});
+
 test("clearing a statement reopens only the eligible corrected version until held or replaced",()=>{
   const photo=post(1),other=post(2),video=post(3,"VIDEO");
   for (const exit of ["same","modified","excluded","held","refocused"]) {

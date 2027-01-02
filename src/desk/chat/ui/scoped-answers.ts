@@ -209,6 +209,7 @@ export function reviewQueue() {
                 (p.action==="ASK" || (p.action==="FACT" && guided && !!question))))) return false;
         }
         if (!background) generation++;
+        else if (pending.some(row=>row.key===preferred)) preferred="";
         for (const row of pending) proposals.delete(row.key);
         if (plan) for (const part of plan) {
           const option=options[part.choice-1];

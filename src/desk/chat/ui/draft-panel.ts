@@ -911,15 +911,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         const details = node("details");
         details.append(node("summary", "Correct or clear details"));
         for (const field of edits) details.append(button("Clear " + labels[field], () => {
-          if (!box.isConnected || !book.allowed(site) || checking.has(site) || running) return;
-          if (field==="change") {
-            book.edit(ref, field, null, false);
-            review.correct(ref,version);
-            void prepare(site,false,false,{ref,target,version});
-          } else {
-            book.edit(ref, field, null);
-            void prepare(site);
-          }
+          if (!book.allowed(site)) return;
+          // Retraction invalidates the approval and any in-flight wording
+          // immediately, even while a different post is being prepared.
+          book.edit(ref, field, null, field!=="change");
+          if (field==="change") review.correct(ref,version);
+          if (running || checking.has(site)) draw(running);
+          else void prepare(site,false,false,field==="change" ? {ref,target,version} : undefined);
         }));
         box.append(details);
       }

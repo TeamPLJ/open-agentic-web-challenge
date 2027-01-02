@@ -68,20 +68,24 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         "access-control-allow-headers":"authorization,content-type"};
       if (req.method() === "OPTIONS") return route.fulfill({status:204,headers});
       if (req.headers().authorization === "Bearer fixture-only") {
-        messages.push(req.postDataJSON().messages);
-        const {role,data,text}=consultationTurn(messages.at(-1));
+        // The final results summary can overlap a progress question.
+        // Bind each fixture response to its own request before either waits.
+        const turn=req.postDataJSON().messages;
+        messages.push(turn);
+        const {role,data,text}=consultationTurn(turn);
+        roles.push(role==="stage" ? data.step : role);
         // Let the actual lookup advance while this one fixture answer is pending.
-        if (checkConversation && role==="Planner" && text===progressRequest) {
-          const prompt=messages.at(-1)[0].content;
+        if (checkConversation && role==="Planner" && (text===progressRequest || text===finalProgress)) {
+          const prompt=turn[0].content;
           progressAt=JSON.parse(prompt.match(/\nCase evidence: (.*)\n/)[1]).results.checked;
-          await page.waitForFunction(before=>Number(document.querySelector("#checks").textContent
+          if (text===finalProgress) await page.waitForFunction(()=>!document.querySelector("#site-access .working"));
+          else await page.waitForFunction(before=>Number(document.querySelector("#checks").textContent
             .match(/Public posts checked: (\d+)/)?.[1])>before,progressAt);
         }
-        roles.push(role==="stage" ? data.step : role);
-        const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data,orderKit) :
+        const content = JSON.stringify(reviewKit ? kitDecision(turn,role,data,orderKit) :
           role==="Intake" ? {delegate:"Planner"} :
           role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
-        const input=messages.at(-1).at(-1).content;
+        const input=turn.at(-1).content;
         if (orderKit && !delayed && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="VIDEO") {
           delayed=true;
           await release.promise;
@@ -173,12 +177,12 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     if (face) {
       await page.setInputFiles("#face-photos",[1,2,3].map(i => join(kit,"face-"+i+".jpg")));
       await click("I consent to face comparison on connected sites");
-      if (checkConversation) {
-        await page.waitForFunction(()=>document.querySelector("main").dataset.task==="progress" &&
-          Number(document.querySelector("#checks").textContent.match(/Public posts checked: (\d+)/)?.[1])>=5,null,{timeout:120000});
-        await page.fill("#chat-message",progressRequest);
+      if (checkConversation) for (const [message,at] of [[progressRequest,5],[finalProgress,120]]) {
+        await page.waitForFunction(at=>document.querySelector("main").dataset.task==="progress" &&
+          Number(document.querySelector("#checks").textContent.match(/Public posts checked: (\d+)/)?.[1])>=at,at,{timeout:120000});
+        await page.fill("#chat-message",message);
         await page.press("#chat-message","Enter");
-        const reply=page.locator("p.visitor").filter({hasText:progressRequest}).locator("xpath=following-sibling::p[1]");
+        const reply=page.locator("p.visitor").filter({hasText:message}).locator("xpath=following-sibling::p[1]");
         await reply.filter({hasText:/Checked:|discarded|could not/}).waitFor();
         const checked=Number((await reply.textContent()).match(/Checked: (\d+)/)?.[1]);
         assert.ok(checked>progressAt, "Progress must use the live count: "+await reply.textContent());
@@ -235,7 +239,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       else {
         await page.waitForFunction(()=>document.querySelector("main").dataset.task==="matches");
         await page.locator("#local-reply .result-breakdown").waitFor();
-        assert.deepEqual(roles,checkConversation ? ["Intake","Planner","Intake","Planner","Intake","Planner","matches"] : ["Intake","Planner","matches"]);
+        assert.deepEqual(roles,checkConversation ? ["Intake","Planner","Intake","Planner","Intake","Planner","Intake","Planner","matches"] : ["Intake","Planner","matches"]);
       }
       assert.doesNotMatch(JSON.stringify(messages),/1080|product endorsement|data:image/);
       const usage = await page.evaluate(()=>globalThis.flowChecks.used);
@@ -326,12 +330,13 @@ export async function checkFaceSearch(browser, sites, combined = false) {
 
 // The provider fixture gets only the browser payload. No expected IDs.
 const reorder="Start with marked partnerships and keep the other posts for later.";
+const finalProgress="How many have you checked now?";
 const progressRequest="How many posts have you checked, including any possible matches or holds?";
 const scopeRequest="Use face photos to search both sites. I have no link.";
 function kitDecision(messages,role,data,orderKit) {
   const raw=messages.at(-1).content;
   const input=raw.startsWith("{") && JSON.parse(raw);
-  if (orderKit && (input.current ?? raw)===progressRequest) return role==="Intake" ?
+  if (orderKit && [progressRequest,finalProgress].includes(input.current ?? raw)) return role==="Intake" ?
     {delegate:"Planner",intent:"Read current progress."} : {kind:"discussion",reply:"The earlier totals changed.",fields:["checked","possible","held"]};
   if (orderKit && (input.current ?? raw)===scopeRequest) return role==="Intake" ?
     {delegate:"Planner",intent:"Check both sites by face."} :

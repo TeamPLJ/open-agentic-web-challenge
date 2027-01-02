@@ -572,7 +572,8 @@ export function guidedReplies(directQuestions: () => boolean) {
       return;
     }
     const updating = next?.id==="progress" && active?.id==="progress";
-    if (!updating || next.progressCheck !== progressTurn?.check) progressTurn = undefined;
+    const finishing=next?.id==="matches" && (active?.id==="progress" || active?.id==="matches");
+    if (!finishing && (!updating || next.progressCheck !== progressTurn?.check)) progressTurn = undefined;
     const updatingResult=next?.id==="matches" && active?.id==="matches" && history?.resultRevision!==undefined && history.resultRevision===currentSummary()?.revision;
     const focused = document.activeElement;
     const progressAction = updating && focused instanceof HTMLButtonElement && choices.contains(focused)
@@ -1002,7 +1003,8 @@ export function guidedReplies(directQuestions: () => boolean) {
         if (ticket !== progressTurn || ticket.revision !== revision || main.dataset.thread !== "true" ||
             receipt() !== confirmed || scopeKey() !== scope) return;
         const now=current();
-        if (now?.id==="progress" && now.progressCheck===ticket.check && now.owner?.isConnected) return progress();
+        if (now?.id==="matches" ||
+            (now?.id==="progress" && now.progressCheck===ticket.check && now.owner?.isConnected)) return progress();
       }}),
       ...(resultStep(step) && step!=="change" && {offerReview(sites:readonly ("Weave"|"Frame")[],accept:()=>boolean,canSaveCriteria=false) {
         const buttons=investigation.reviewChoices(sites,accept).map(([label,run])=>{
