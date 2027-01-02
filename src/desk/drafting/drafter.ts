@@ -1,6 +1,6 @@
 import { exact, record, type Service } from "../../platform/common.ts";
 import { category, type Form } from "../../platform/forms/index.ts";
-import { safeReply } from "../chat/reply-safety.ts";
+import { safeReviewReply } from "../chat/reply-safety.ts";
 import { proposal } from "../chat/case-model.ts";
 import type { ChatSession } from "../chat/types.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
@@ -19,7 +19,7 @@ export type DraftFailure = "hold" | "response" | "wording" | "unavailable";
 // This is visitor-facing review text. The status of delivery and any
 // response from a site must come from the local receipt path alone.
 function reviewText(value:unknown):value is string {
-  if (!safeReply(value) || value.length>400 || /\S+@\S+|[\u0000-\u001F]/u.test(value)) return false;
+  if (!safeReviewReply(value) || value.length>400 || /\S+@\S+|[\u0000-\u001F]/u.test(value)) return false;
   // "I never approved that edit" can describe an unauthorized change.
   // Look for claims about delivery, moderation or the site's decision.
   if (/\b(?:report|request|submission)\b[^.?!]{0,80}\b(?:was|is|been)\s+(?:already\s+|successfully\s+)?(?:approved|accepted|rejected|submitted|filed|delivered|sent)\b/iu.test(value)) return false;

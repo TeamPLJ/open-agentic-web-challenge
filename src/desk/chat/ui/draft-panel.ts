@@ -3,7 +3,7 @@ import { reviewStatus } from "../review-request.ts";
 import { changeField, changeHint, unconfirmed } from "./change-help.ts";
 import { showAllowance } from "./allowance-controls.ts";
 import { materialOptions } from "../material-review.ts";
-import { draftText, postQuestions, reviewQueue, type ReviewItem } from "./scoped-answers.ts";
+import { draftText, pendingApproval, postQuestions, reviewQueue, type ReviewItem } from "./scoped-answers.ts";
 import { draftCard, confirmedAttempt, paintDrafts, paintAttempts, type BoardAttempt } from "./case-board.ts";
 import type { caseProgress } from "./case-progress.ts";
 import { verifiedLogin, type LiveCase } from "./live-case.ts";
@@ -971,6 +971,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   }
 
   return { draw, preparationChoice, prepareAllowed, grouping, pending: () => checking.size ? Promise.all(checking.values()) : undefined,
+    awaitingApproval: () => !!pendingApproval(area, area.dataset.focusSite),
     occupied: reports.occupied, stop: withdraw, reset() {
     relationJob?.abort();
     for(const reviewLife of reviews.values()) reviewLife.abort();

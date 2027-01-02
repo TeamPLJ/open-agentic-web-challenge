@@ -4,6 +4,12 @@ import { stampSeconds } from "../../../platform/draft/index.ts";
 import { confirmedChange } from "../../../change-description.ts";
 import { paidLabel } from "../review-request.ts";
 
+// The approval shown ahead of any model question belongs to the active review.
+export function pendingApproval(area: ParentNode, site?: string) {
+  return area.querySelector(site === "SOCIAL" || site === "VIDEO"
+    ? 'article[data-site="' + site + '"] .approve-report' : ".approve-report");
+}
+
 // The caller routes free-form intent. Here only the form's own data contract applies.
 export function draftText(field: string, raw: string, confirmed?:string) {
   const value = raw.trim();
