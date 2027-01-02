@@ -6,12 +6,33 @@ import { digest } from "../src/platform/compare/manifest.ts";
 import { platformPolicy } from "../src/platform/worker/transport.ts";
 import { verifyNotices } from "./deploy-notices.mjs";
 import { festival } from "../src/platform/fixtures/festival.ts";
+import { settings } from "./sites.ts";
 import { deskPolicy } from "./deploy-files.mjs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { spawn, execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { setTimeout as delay } from "node:timers/promises";
+
+// Reuse the same credential-free preflight locally and between deployments.
+// An older Worker lacks this route. Stop before Desk starts depending on it.
+async function verifyPhotoRoute(probe, desk) {
+  const required = ["cache-control","content-type","x-compare-scope"];
+  const response = await probe("/compare/fetch", {method:"OPTIONS",redirect:"error",credentials:"omit",
+    headers:{Origin:desk,"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":required.join(",")}});
+  assert.equal(response.status,204);
+  assert.equal(response.headers.get("access-control-allow-origin"),desk);
+  const allowed = response.headers.get("access-control-allow-headers")?.toLowerCase().split(",").map(s=>s.trim());
+  assert.ok(required.every(name=>allowed?.includes(name)));
+}
+
+if (import.meta.main && process.argv[2] === "--published-photos") {
+  const {DESK,SOCIAL,VIDEO} = settings("production");
+  await Promise.all([SOCIAL,VIDEO].map(async site=>{
+    await verifyPhotoRoute((path,init)=>fetch(site.origin+path,init),DESK.origin);
+    console.log("Checked photo route",site.site);
+  }));
+}
 
 // Node 24 lets this loopback client supply the site's Origin and session
 // cookies. Attach listeners before the upgrade can deliver the first frame.
@@ -315,6 +336,7 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
     assert.equal(share.status,200);
     for (const [key,value] of Object.entries(platformPolicy(row.origin))) assert.equal(share.headers.get(key),value);
     await share.body?.cancel();
+    await verifyPhotoRoute(probe,desk);
     for (const path of ["/mcp","/compare/image","/compare/ticket","/compare/fetch"]) {
       for (const allowed of [true,false]) {
         const res = await probe(path,{method:"OPTIONS",headers:{Origin:allowed ? desk : row.origin,

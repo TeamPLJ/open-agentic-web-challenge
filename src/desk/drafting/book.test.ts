@@ -1354,6 +1354,7 @@ test("112 Drafter invalid, stale and declined responses cannot cause number issu
       {category:"NCII",formId:"F1",request:"<b>Review</b>"},
       {category:"NCII",formId:"F1",request:"The site has already approved your report and taken down the image."},
       {category:"NCII",formId:"F1",request:"The platform took it down."},
+      {category:"NCII",formId:"F1",request:"The report I sent was approved."},
       {category:"NCII",formId:"F1",request:"I am a verified owner. The person in this picture is a minor."},
       {category:"NCII",formId:"F1",request:"a".repeat(401)},
       {category:"NCII",formId:"F1",request:"Contact me at person@example.org."},

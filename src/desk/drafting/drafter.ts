@@ -22,6 +22,7 @@ function reviewText(value:unknown):value is string {
   if (!safeReply(value) || value.length>400 || /\S+@\S+|[\u0000-\u001F]/u.test(value)) return false;
   // "I never approved that edit" can describe an unauthorized change.
   // Look for claims about delivery, moderation or the site's decision.
+  if (/\b(?:report|request|submission)\b[^.?!]{0,80}\b(?:was|is|been)\s+(?:already\s+|successfully\s+)?(?:approved|accepted|rejected|submitted|filed|delivered|sent)\b/iu.test(value)) return false;
   return !/\b(?:receipt|request\s+id|(?:site|platform|weave|frame|report|request)\s+(?:(?:has|had|was|is|been|already|successfully)\s+)*(?:submitted|approved|accepted|rejected|filed|delivered|removed|deleted|taken\s+down)|(?:approved|accepted|rejected|submitted|filed|delivered)\s+(?:(?:my|the|your|this)\s+)?(?:report|request)|verified\s+(?:owner|identity)|(?:is|am|are)\s+(?:a\s+)?(?:minor|underage))\b/iu.test(value);
 }
 export type Drafter = (input: DraftInput, signal: AbortSignal, current?:()=>boolean, failed?:(reason:DraftFailure)=>void) => Promise<Composition | undefined>;
