@@ -19,7 +19,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const orderKit = process.argv.includes("--order-kit");
   const reviewKit = orderKit || process.argv.includes("--review-kit");
   if (reviewKit && sample !== "Casey") throw Error("The draft rehearsal uses --sample=Casey");
-  const story = orderKit ? "Check for edited pictures of me on both sites. Ask before sending." :
+  const story = orderKit ? "Please find where my photos are being used. Ask before sending." :
     reviewKit ? "My face was added without permission. Review only marked paid partnerships. Let me approve drafts." :
     "My face was pasted into a fake ad. I have no link.";
   const copy = scan ? process.argv.includes("--both") || !process.argv.includes("--faces") : combined && !process.argv.includes("--faces");
@@ -34,6 +34,10 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const limits = localLimits();
   const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
   const photoRequests = [], errors = [], sends = [], photos = [], messages = [];
+  // Exercise both directions, before and after granting preparation.
+  const first=Promise.withResolvers();
+  const release=Promise.withResolvers();
+  let delayed=false, waiting=false;
   let approved = false;
   context.on("page", page => page.on("pageerror", error => errors.push(error.message.slice(0,140))));
   await context.route("**/*", async route => {
@@ -65,19 +69,32 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         "access-control-allow-headers":"authorization,content-type"};
       if (req.method() === "OPTIONS") return route.fulfill({status:204,headers});
       if (req.headers().authorization === "Bearer fixture-only") {
-        messages.push(req.postDataJSON().messages);
-        const {role,data,text}=consultationTurn(messages.at(-1));
+        // The final results summary can overlap a progress question.
+        // Bind each fixture response to its own request before either waits.
+        const turn=req.postDataJSON().messages;
+        messages.push(turn);
+        const {role,data,text}=consultationTurn(turn);
+        roles.push(role==="stage" ? data.step : role);
         // Let the actual lookup advance while this one fixture answer is pending.
-        if (checkConversation && role==="Planner" && text===progressRequest) {
-          const prompt=messages.at(-1)[0].content;
+        if (checkConversation && role==="Planner" && (text===progressRequest || text===finalProgress)) {
+          const prompt=turn[0].content;
           progressAt=JSON.parse(prompt.match(/\nCase evidence: (.*)\n/)[1]).results.checked;
-          await page.waitForFunction(before=>Number(document.querySelector("#checks").textContent
+          if (text===finalProgress) await page.waitForFunction(()=>!document.querySelector("#site-access .working"));
+          else await page.waitForFunction(before=>Number(document.querySelector("#checks").textContent
             .match(/Public posts checked: (\d+)/)?.[1])>before,progressAt);
         }
-        roles.push(role==="stage" ? data.step : role);
-        const content = JSON.stringify(reviewKit ? kitDecision(messages.at(-1),role,data,orderKit) :
+        const content = JSON.stringify(reviewKit ? kitDecision(turn,role,data,orderKit) :
           role==="Intake" ? {delegate:"Planner"} :
           role==="Planner" ? initialPlan(["SYNTHETIC"]) : modelStep(data));
+        const input=turn.at(-1).content;
+        if (orderKit && !waiting && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="PHOTO") {
+          waiting=true;
+          await first.promise;
+        }
+        if (orderKit && !delayed && input.startsWith("{") && JSON.parse(input).questionOptions?.[0]?.service==="VIDEO") {
+          delayed=true;
+          await release.promise;
+        }
         return route.fulfill({headers,json:{choices:[{message:{role:"assistant",content}}]}});
       }
     }
@@ -101,7 +118,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       await page.fill("#chat-message",story);
       await page.press("#chat-message","Enter");
       await page.waitForSelector("#local-choices button");
-      for(const answer of ["Yes","Yes","No"]) await click(answer);
+      for(const answer of orderKit ? ["Yes","Yes"] : ["Yes","Yes","No"]) await click(answer);
       if (checkConversation) {
         await page.fill("#chat-message",scopeRequest);
         await page.press("#chat-message","Enter");
@@ -165,12 +182,12 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     if (face) {
       await page.setInputFiles("#face-photos",[1,2,3].map(i => join(kit,"face-"+i+".jpg")));
       await click("I consent to face comparison on connected sites");
-      if (checkConversation) {
-        await page.waitForFunction(()=>document.querySelector("main").dataset.task==="progress" &&
-          Number(document.querySelector("#checks").textContent.match(/Public posts checked: (\d+)/)?.[1])>=5,null,{timeout:120000});
-        await page.fill("#chat-message",progressRequest);
+      if (checkConversation) for (const [message,at] of [[progressRequest,5],[finalProgress,120]]) {
+        await page.waitForFunction(at=>document.querySelector("main").dataset.task==="progress" &&
+          Number(document.querySelector("#checks").textContent.match(/Public posts checked: (\d+)/)?.[1])>=at,at,{timeout:120000});
+        await page.fill("#chat-message",message);
         await page.press("#chat-message","Enter");
-        const reply=page.locator("p.visitor").filter({hasText:progressRequest}).locator("xpath=following-sibling::p[1]");
+        const reply=page.locator("p.visitor").filter({hasText:message}).locator("xpath=following-sibling::p[1]");
         await reply.filter({hasText:/Checked:|discarded|could not/}).waitFor();
         const checked=Number((await reply.textContent()).match(/Checked: (\d+)/)?.[1]);
         assert.ok(checked>progressAt, "Progress must use the live count: "+await reply.textContent());
@@ -227,7 +244,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       else {
         await page.waitForFunction(()=>document.querySelector("main").dataset.task==="matches");
         await page.locator("#local-reply .result-breakdown").waitFor();
-        assert.deepEqual(roles,checkConversation ? ["Intake","Planner","Intake","Planner","Intake","Planner","matches"] : ["Intake","Planner","matches"]);
+        assert.deepEqual(roles,checkConversation ? ["Intake","Planner","Intake","Planner","Intake","Planner","Intake","Planner","matches"] : ["Intake","Planner","matches"]);
       }
       assert.doesNotMatch(JSON.stringify(messages),/1080|product endorsement|data:image/);
       const usage = await page.evaluate(()=>globalThis.flowChecks.used);
@@ -243,6 +260,19 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           await click("Allow drafts");
           if (await page.locator("#site-access .allow-model").count()) await click("Allow model for this investigation");
           if (orderKit) {
+            const asked=page.waitForRequest(r=>!!r.postData()?.includes("questionOptions"));
+            await click("Review possible alterations");
+            const r=await asked;
+            try {
+              await click("Continue review on Frame");
+              await click("Allow drafts");
+              await page.locator('main[data-task="progress"]').waitFor();
+              assert.equal(await page.locator("#local-choices").getByRole("button",{name:"Review possible alterations"}).count(),0);
+              await page.getByRole("button",{name:"Continue review on Weave",exact:true}).waitFor();
+            } finally { first.resolve(); }
+            await (await r.response()).finished();
+            await page.locator('main[data-task="concern"]').waitFor();
+            await click("Continue review on Weave");
             await page.locator('main[data-task^="change-PHOTO/"]').waitFor({timeout:30000});
             const original=await page.getAttribute("main","data-task");
             assert.notEqual(original,"change-PHOTO/1083");
@@ -255,7 +285,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
             await confirm.click();
           }
           await page.locator('main[data-task="change-PHOTO/1083"]').waitFor({timeout:30000});
-          await confirmKitDraft(page,messages,story,orderKit);
+          await confirmKitDraft(page,messages,story,orderKit,release.resolve);
           assert.equal(sends.length,0);
         }
       }
@@ -318,13 +348,14 @@ export async function checkFaceSearch(browser, sites, combined = false) {
 
 // The provider fixture gets only the browser payload. No expected IDs.
 const reorder="Start with marked partnerships and keep the other posts for later.";
+const finalProgress="How many have you checked now?";
 const progressRequest="How many posts have you checked, including any possible matches or holds?";
 const scopeRequest="Use face photos to search both sites. I have no link.";
 function kitDecision(messages,role,data,orderKit) {
   const raw=messages.at(-1).content;
   const input=raw.startsWith("{") && JSON.parse(raw);
-  if (orderKit && (input.current ?? raw)===progressRequest) return role==="Intake" ?
-    {delegate:"Planner",intent:"Read current progress."} : {fields:["checked","possible","held"]};
+  if (orderKit && [progressRequest,finalProgress].includes(input.current ?? raw)) return role==="Intake" ?
+    {delegate:"Planner",intent:"Read current progress."} : {kind:"discussion",reply:"The earlier totals changed.",fields:["checked","possible","held"]};
   if (orderKit && (input.current ?? raw)===scopeRequest) return role==="Intake" ?
     {delegate:"Planner",intent:"Check both sites by face."} :
     {kind:"reply",reply:"Review the search plan before connecting.",answer:"Both sites",edit:"scope:both:face"};
@@ -337,13 +368,13 @@ function kitDecision(messages,role,data,orderKit) {
     {delegate:"Planner",intent:"Change review order.",reviewMode:"ORDER"} : {delegate:"Planner"};
   if (orderKit && role==="Planner") return input.current===reorder ?
     {kind:"priority",edit:"refocus",reply:"Review marked partnerships first?",reviewRefs:"APPEND",reviewFirst:"PAID"} :
-    {...initialPlan(["SYNTHETIC"]),reviewRefs:[0]};
+    {reply:"Check the scope.",goal:"investigate",questions:["subject","region","sites","method"],reviewRefs:[0]};
   if (role==="Intake") return {delegate:"Planner",intent:"Review paid partnerships only.",reviewMode:"LIMIT"};
   if (role==="Planner") return {...initialPlan(["SYNTHETIC"]),reviewRefs:[0],reviewOnly:["PAID"]};
   return modelStep(data);
 }
 
-async function confirmKitDraft(page,messages,story,orderKit) {
+async function confirmKitDraft(page,messages,story,orderKit,release) {
   const statement="A different face was replaced with mine on the compact ad.";
   const question=await page.innerText("#local-question");
   assert.match(question,/paid partnership/i);
@@ -378,8 +409,22 @@ async function confirmKitDraft(page,messages,story,orderKit) {
   if (orderKit) {
     // The pending Weave approval must neither prefetch more questions nor block Frame.
     await choose(page,"Continue review on Frame");
-    await page.locator('main[data-task="prepare-VIDEO"]').waitFor();
-    await choose(page,"Allow drafts");
+    await page.locator('main[data-task="concern"]').waitFor();
+    const pending=page.waitForRequest(req=>!!req.postData()?.includes("questionOptions"));
+    await choose(page,"Review possible alterations");
+    const request=await pending;
+    try {
+      await choose(page,"Continue review on Weave");
+      await page.locator('main[data-task="approval"]').waitFor();
+      await page.getByRole("button",{name:"Continue review on Frame",exact:true}).waitFor();
+      await page.getByRole("button",{name:"Back to investigation results",exact:true}).waitFor();
+    } finally { release(); }
+    const response=await request.response();
+    assert.ok(response?.ok());
+    await response.finished();
+    assert.equal(await page.getAttribute("main","data-task"),"approval");
+    assert.equal(await article.count(),1);
+    await choose(page,"Continue review on Frame");
     await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
     const review=messages.slice(beforeDraft+1).map(m=>JSON.parse(m.at(-1).content));
     assert.deepEqual(review.map(t=>(t.reviewTargets ?? t.questionOptions)?.map(o=>o.service)),[["VIDEO"],["VIDEO"]]);
@@ -391,6 +436,7 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     assert.equal(await page.innerText("#local-question"),frameQuestion);
     assert.equal(messages.length,beforeDraft+3);
     assert.equal(review[1].questionOptions[0].action,"FACT");
+    console.log("Navigated during the Frame request. One classification and one question across both visits.");
     const privateEntry=async value=>{
       await page.click("#show-answers");
       await page.selectOption("#device-field","current");
@@ -419,11 +465,11 @@ async function confirmKitDraft(page,messages,story,orderKit) {
     await article.getByRole("button",{name:"Clear alteration",exact:true}).click();
     await page.locator('main[data-task="change-PHOTO/1083"]').waitFor();
     assert.equal(await page.locator(".approve-report").count(),1);
-    assert.deepEqual(JSON.parse(messages[beforeDraft+4].at(-1).content).reviewTargets,reviews.at(-1).reviewTargets);
+    assert.match(await page.innerText("#local-question"),/Describe the change/);
     await choose(page,"Continue review on Frame");
     await page.locator('main[data-task="approval"]').waitFor();
     assert.equal(await video.count(),1);
-    assert.equal(messages.length,beforeDraft+6);
+    assert.equal(messages.length,beforeDraft+4);
     console.log("One draft per site. Weave correction reopened only Weave. Frame retained its draft.");
   }
   const turns=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v));

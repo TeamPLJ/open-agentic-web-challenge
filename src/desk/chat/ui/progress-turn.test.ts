@@ -160,7 +160,10 @@ test("a read-only progress question uses device counts and status at display tim
     await send(totals,()=>{redraw();count(12);},"Weave — Checked: 12 · Possible matches: 0 · On hold: 0.");
     await send({site:"Weave",fields:["checked"]},()=>count(14),"Weave — Checked: 14.");
     await send({fields:[],status:true},()=>count(17),"Weave — 13 unchecked.");
-    for (const extra of [{reply:"Check again."},{kind:"discussion",reply:general.reply},
+    const mixed={...totals,kind:"discussion",reply:"All the matches are on hold."};
+    await send(mixed,()=>count(18),"Weave — Checked: 18 · Possible matches: 0 · On hold: 0.");
+    for (const extra of [{reply:"Check again."},{kind:"discussion",reply:general.reply,edit:"pause"},
+      {...mixed,answer:"Yes"},{...mixed,suggestions:[]},{...mixed,fields:[]},{...mixed,site:"Frame"},
       {edit:"pause"},{answer:"Yes"},{reviewRefs:[0]},{reviewSites:["Weave"]},{suggestions:[]},
       {site:"Frame"},{reasons:["NO_SESSION"]},{fields:["checked","checked"]}])
       await send({...totals,...extra},count,false);
@@ -171,6 +174,9 @@ for (const change of ["withdraw","exclude","pause","edit","scope","other"] as co
   test(change+" invalidates a pending progress query",async t=>{
     const fixture=await setup(t);
     try { await fixture.send(totals,fixture[change],false); } finally { await fixture.close(); }
+    const second=await setup(t);
+    try { await second.send({kind:"discussion",reply:general.reply,...totals},second[change],false); }
+    finally { await second.close(); }
   });
 
 for (const change of ["withdraw","exclude"] as const)

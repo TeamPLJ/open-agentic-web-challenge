@@ -462,7 +462,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     };
     postQuestions.set(input, { text: task.text!, postQuestion: task.postQuestion, current, proposal: task.proposal && {...task.proposal,
       refocus(confirmReview) {
-        if (!onReview || !current() || input.value || offered!==task.proposal || !grouping()?.live()) return false;
+        if (!onReview || !current() || input.value || offered!==task.proposal || !grouping(true)?.live()) return false;
         if (!confirmReview()) return false;
         draw(false);
         onReview(true);
@@ -489,6 +489,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
   let reviewSite:Site|undefined;
   let decisionFor = ()=>"";
   let offered: ReturnType<typeof review.next>["proposal"];
+  let correcting=false;
   function visibleReview() {
     const snapshot = book.review();
     const visible = ({site}: {site:Site}) => !!verifiedLogin(sessions,site) && (!summary || summary.bind(site));
@@ -770,6 +771,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     }
     const task = review.next(candidates, () => draw(running), !!advisor, otherSite);
     offered = task.proposal;
+    correcting=!!task.correcting;
     if (task.proposal) {
       const rows=evidenceRows(snapshot,followUp);
       rendered=JSON.stringify(rows);
@@ -909,8 +911,13 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         const details = node("details");
         details.append(node("summary", "Correct or clear details"));
         for (const field of edits) details.append(button("Clear " + labels[field], () => {
-          book.edit(ref, field, null);
-          void prepare(site);
+          if (!book.allowed(site)) return;
+          // Retraction invalidates the approval and any in-flight wording
+          // immediately, even while a different post is being prepared.
+          book.edit(ref, field, null, field!=="change");
+          if (field==="change") review.correct(ref,version);
+          if (running || checking.has(site)) draw(running);
+          else void prepare(site,false,false,field==="change" ? {ref,target,version} : undefined);
         }));
         box.append(details);
       }
@@ -965,8 +972,8 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     area.append(form);
   }
 
-  function grouping() {
-    if (running || closed || checking.size) return;
+  function grouping(refocus=false) {
+    if (running || closed || checking.size || (correcting && !refocus)) return;
     const site=reviewSite;
     if (area.dataset.focusSite!==site || (!site && document.querySelector("main")?.dataset.thread==="true")) return;
     const field = area.querySelector<HTMLTextAreaElement>('textarea[name="postChange"]');
@@ -974,17 +981,23 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
     if (!proposal || field?.value) return;
     const task = field && postQuestions.get(field);
     const key = rendered;
-    const decision = decisionFor();
+    const readDecision=decisionFor;
+    const decision = readDecision();
     const coverage=visibleReview().coverage.filter(row=>book.allowed(row.site) && (!site || row.site===site));
     const preparation=Array.from(new Set(coverage.map(row=>row.site)),source=>{
       let life=reviews.get(source);
       if (!life) reviews.set(source,life=new AbortController());
       return life.signal;
     });
-    const live = () => area.dataset.focusSite===site && preparation.every(grant=>!grant.aborted) &&
-      key===rendered && offered===proposal && decision===decisionFor() && (!field || !!task?.current()) &&
-      evidence(visibleReview(),outstanding().follow)===key && !field?.value && !element<HTMLTextAreaElement>("#chat-message").value;
-    return {key,decision,site,preparation,facts:proposal.facts,coverage,live,apply:(...args:Parameters<typeof proposal.apply>)=>live() && proposal.apply(...args)};
+    const unchanged=()=>!closed && !running && !checking.size && preparation.every(grant=>!grant.aborted) &&
+      decision===readDecision() && evidence(visibleReview(),outstanding().follow)===key &&
+      !field?.value && !element<HTMLTextAreaElement>("#chat-message").value;
+    const live = () => area.dataset.focusSite===site && key===rendered && offered===proposal &&
+      (!field || !!task?.current()) && unchanged();
+    const away = () => !!site && !!reviewSite && area.dataset.focusSite===reviewSite && reviewSite!==site && unchanged();
+    return {key,decision,site,preparation,facts:proposal.facts,coverage,live,away,
+      apply:(...args:Parameters<typeof proposal.apply>)=>live() ? proposal.apply(...args) :
+        away() && !!proposal.finishAway?.(...args)};
   }
 
   return { draw, preparationChoice, prepareAllowed, grouping, pending: () => checking.size ? Promise.all(checking.values()) : undefined,

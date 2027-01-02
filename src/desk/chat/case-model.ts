@@ -65,7 +65,13 @@ function plannedReview(raw:unknown, options:readonly Group[], request?:ReviewReq
   const original=ranked.find(p=>p.action==="ASK");
   const order=withOrder ? suggestedTypes({reply:"review",suggestions:raw.order}) : undefined;
   if (withOrder && (!original || !order)) throw invalid();
-  const plan=orderQuestions(ranked,options,request?.first);
+  // Do not let a lower-priority question silently remove an eligible
+  // preferred post from Planner's options. Preserve the all-context check.
+  const preference=request?.first;
+  const ordered=orderQuestions(ranked,options,preference);
+  const plan=preference && ordered.some(row=>row.action==="ASK" || row.action==="FACT")
+    ? ordered.map(row=>row.action==="CONTEXT" && preferredGroup(options[row.choice-1],preference) && canClarify(options[row.choice-1])
+      ? {...row,action:"FACT" as const} : row) : ordered;
   const first=plan.find(p=>p.action==="ASK");
   if (!first) {
     const fact=plan.find(row=>row.action==="FACT");

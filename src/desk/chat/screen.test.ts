@@ -57,7 +57,7 @@ test("one composer sends whole messages and keeps forms and attachments separate
   assert.doesNotMatch(chat, /type="file"|name="reason"|name="subject"/);
   assert.match(chat, /data-testid="chat-input" data-agent-check="input"/);
   assert.match(chat, /data-testid="chat-run" aria-label="Send message" data-agent-check="send"/);
-  assert.match(chat, /id="message-target">Your AI<\/bdi> · Full message sent · Charges may apply/);
+  assert.match(chat, /id="message-target">Your AI<\/bdi> · Full message may be sent · Charges may apply/);
   assert.match(chat, /id="chat-scope"[\s\S]*Enter or the arrow sends. Shift\+Enter adds a line/);
   assert.match(dataScope, /each whole message, including sensitive details/);
   assert.match(dataScope, /Photos, device comparison values and separate private answers stay off the model route/);

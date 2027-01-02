@@ -47,6 +47,7 @@ test("the current post question is untrusted data on this turn only, never a for
     assert.equal(turns.length,2);
     for(const turn of turns) {
       assert.ok(!turn.system.includes(postQuestion));
+      if (procedure==="region") assert.match(turn.system,/Current question: Do you currently live in the United States\?/);
       if (procedure==="change") assert.equal(JSON.parse(turn.input).currentQuestion,postQuestion);
       else assert.ok(!turn.input.includes(postQuestion));
     }
@@ -77,7 +78,24 @@ test("a bare acknowledgment cannot attest an alteration, and full corrections st
   assert.equal(seen.length,2);
   const region=await ask("yes","region") as {answer:string};
   assert.equal(region.answer,"Yes");
+  assert.equal(seen.length,2);
+  await ask("Yes, but I just moved.","region");
   assert.equal(seen.length,4);
+});
+
+test("only exact live eligibility choices can be staged locally, without inferring a scope",async()=>{
+  for (const procedure of ["subject","region","intimate"] as const) {
+    const result=await publicAgent(network)({agent:"Intake",message:" No "},{
+      procedure,answers:["Yes","No"],topics:["method:face"],signal:AbortSignal.timeout(1000),
+      callModel:()=>assert.fail("local answer"),onReviewSelection:()=>assert.fail(),
+    });
+    assert.equal((result as {answer:string}).answer,"No");
+    assert.deepEqual(Object.keys(result as object).sort(),["answer","reply"]);
+    const {turns}=await exercise({delegate:"Planner"},{reply:"Can you clarify?"},{
+      procedure,answers:["Yes"],topics:["method:face"]});
+    assert.match(turns[0].system,/Current choices: \["Yes"\]/);
+    assert.doesNotMatch(turns[0].system,/method:face|Verified public options/);
+  }
 });
 
 test("fixed Otari routes with known capabilities skip the duplicate service lookup",async()=>{
@@ -200,9 +218,11 @@ test("113 one proposed private choice can accompany a scope change, never a gran
 
 test("113 public media types describe posts and both roles know the local comparison boundary",async()=>{
   const params={procedure:"subject" as const,options:["scope:both:face" as const],answers:["Yes","No"]};
-  const {turns}=await exercise({delegate:"Planner"},general,params);
+  const {turns}=await exercise({delegate:"Planner"},general,{...params,procedure:"sites"});
   assert.equal(turns.length,2);
-  for (const {system} of turns) {
+  const eligibility=await exercise({delegate:"Planner"},general,params);
+  assert.doesNotMatch(eligibility.turns[0].system,/on-device face comparison/);
+  for (const {system} of [...turns,eligibility.turns[1]]) {
     assert.match(system,/services describe post types/);
     assert.match(system,/Weave.*on-device face comparison/);
     assert.match(system,/Frame.*on-device face comparison.*representative images only/);
@@ -321,10 +341,9 @@ test("117 site reasons and mixed preparation offers remain separate from executi
   const ask=async(plan:object)=>{
     const turn=await exercise({delegate:"Planner"},plan,{procedure:"matches",result,
       options:["renewPhoto:Weave","restartList:Frame","draft:Weave","draft:Frame"]});
-    for(const {system} of turn.turns) {
-      assert.doesNotMatch(system,/DEVICE_ONLY/);
-      assert.match(system,/"unchecked":11/);
-    }
+    for(const {system} of turn.turns) assert.doesNotMatch(system,/DEVICE_ONLY|no_visible_record/);
+    assert.doesNotMatch(turn.turns[0].system,/Case evidence:/);
+    assert.match(turn.turns[1].system,/"unchecked":11/);
     return turn.result;
   };
   assert.equal((await ask({fields:[],edit:"restartList:Frame"}) as {edit:string}).edit,"restartList:Frame");
@@ -417,11 +436,11 @@ test("one search proposal binds the offered label, edit and combined scope toget
     (await exercise(intake,{reply,...value},{...params,options:[...params.options],...perTurn})).result;
   for (const answer of ["Both sites","both sites"]) {
     for (const edit of ["method:face","scope:both:face"])
-      assert.deepEqual(await ask({kind:"reply",answer,edit}),{reply,edit:"scope:both:face"});
+      assert.deepEqual(await ask({kind:"reply",reply:"Which sites?",answer,edit}),{reply:"Review your search plan — Both sites · Face photos.",edit:"scope:both:face"});
     assert.deepEqual(await ask({answer,edit:"sites:both"}),{reply,answer:"Both sites"});
   }
   const method={procedure:"method" as const,answers:["Face photos","A shared copy"]};
-  assert.deepEqual(await ask({answer:"A shared copy",edit:"sites:Frame"},method),{reply,edit:"scope:Frame:copy"});
+  assert.deepEqual(await ask({answer:"A shared copy",edit:"sites:Frame"},method),{reply:"Review your search plan — Frame · A shared copy.",edit:"scope:Frame:copy"});
   assert.deepEqual(await ask({answer:"Face photos",edit:"scope:Frame:copy"},method),stop);
   const pair={kind:"reply",answer:"Both sites",edit:"scope:both:face"};
   for(const bad of [{answer:"Weave"},{answer:"Frame"},{answer:"No public search"},{answer:"verbatim"},

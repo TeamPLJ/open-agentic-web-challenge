@@ -45,6 +45,7 @@ type PublicFact = import("../case-model.ts").Group;
 // addresses a question group for this turn, never a post or an executable action.
 export type Proposal = {
   refocus?: (confirmReview:()=>boolean)=>boolean;
+  finishAway?: Proposal["apply"];
   facts: readonly PublicFact[];
   apply: (ref: string, order?: readonly HarmType[], grant?:AbortSignal, plan?:ReviewPlan, question?:string) => boolean;
 };
@@ -80,6 +81,16 @@ function context(item: ReviewItem) {
 // version, and D11 alone determines which form answers can be shared.
 export function reviewQueue() {
   const held = new Set<string>();
+  // Clearing an alteration is a request to revisit that version, even if
+  // a different question would now rank first. Bind to the post-edit scope.
+  const corrections=new Map<string,string|undefined>();
+  const away=new Map<string,string>();
+  function correct(ref:string,version:number) {
+    const key=JSON.stringify([ref,version]);
+    generation++;
+    proposals.delete(key);
+    corrections.set(key,undefined);
+  }
   const proposals = new Map<string,{action:Disposition;group:string;cluster?:number;selected:boolean;question?:string;grant?:AbortSignal}>();
   function disposition(ref:string, version:number) {
     const entry=proposals.get(JSON.stringify([ref,version]));
@@ -99,6 +110,8 @@ export function reviewQueue() {
   let generation = 0;
   function refocus() {
     generation++;
+    away.clear();
+    corrections.clear();
     ranked.clear();
     proposals.clear();
     preferenceGrant=undefined;
@@ -122,9 +135,18 @@ export function reviewQueue() {
     // site's pending rows may enter the proposal or any visitor action.
     const scope=(row:typeof pending[number])=>guided ? JSON.stringify([row.group,row.text,row.item.revision]) : row.group;
     const live = new Map(pending.map(row=>[row.key,scope(row)]));
+    away.clear();
     for (const item of otherSite) {
       const row=context(item);
-      if (row && !held.has(row.key)) live.set(row.key,scope(row));
+      if (row && !held.has(row.key)) {
+        live.set(row.key,scope(row));
+        away.set(row.key,scope(row));
+      }
+    }
+    for (const [key,bound] of corrections) {
+      const current=live.get(key);
+      if (!current || (bound!==undefined && bound!==current)) corrections.delete(key);
+      else if (bound===undefined) corrections.set(key,current);
     }
     for (const [key,p] of proposals) if (p.grant?.aborted || live.get(key)!==p.group) {
       proposals.delete(key);
@@ -139,7 +161,8 @@ export function reviewQueue() {
         groups.set(option,row);
     }
     if (preferenceGrant?.aborted) preferred="";
-    const selected = pending.find(row => row.key === preferred) ??
+    const correction=pending.find(row=>corrections.has(row.key));
+    const selected = correction ?? pending.find(row => row.key === preferred) ??
       (guided ? pending.find(row=>proposals.get(row.key)?.selected) : pending[0]);
     if (selected?.key !== preferred && !proposals.has(preferred)) preferred = "";
     const reopen = rows.some(row => held.has(row.key)) ? () => {
@@ -165,8 +188,14 @@ export function reviewQueue() {
       const options = Array.from(groups.values()).sort((a,b) => a.group.localeCompare(b.group));
       const facts = Object.freeze(options.map(row =>
         Object.freeze({ ref: crypto.randomUUID(), ...row.fact, ...(guided && row.text && {publicText:row.text}) })));
-      proposal = { facts, apply(ref,order,grant,plan,question) {
-        if (grant?.aborted || generation !== turn) return false;
+      const finish=(background:boolean):Proposal["apply"]=>(ref,order,grant,plan,question)=>{
+        if (grant?.aborted) return false;
+        if (background) {
+          // Only a completed model decision can settle off screen. It must
+          // still name exactly the same pending versions on the other site.
+          if (!guided || !grant || !plan || pending.length!==away.size ||
+              pending.some(row=>away.get(row.key)!==scope(row))) return false;
+        } else if (generation !== turn) return false;
         const index = facts.findIndex(fact => fact.ref === ref);
         if (!ref && plan?.every(part=>part.action!=="ASK")) {
           if (plan.length!==facts.length) return false;
@@ -179,7 +208,8 @@ export function reviewQueue() {
               (index<0 ? chosen : !plan.some(p=>p.choice===index+1 &&
                 (p.action==="ASK" || (p.action==="FACT" && guided && !!question))))) return false;
         }
-        generation++;
+        if (!background) generation++;
+        else if (pending.some(row=>row.key===preferred)) preferred="";
         for (const row of pending) proposals.delete(row.key);
         if (plan) for (const part of plan) {
           const option=options[part.choice-1];
@@ -191,6 +221,7 @@ export function reviewQueue() {
           }
         }
         if (index<0) {
+          if (background) return true;
           // A hold recommends no action. Keep the optional private form
           // deterministic without turning its display into a model choice.
           preferenceGrant=grant;
@@ -202,11 +233,14 @@ export function reviewQueue() {
           if ((guided ? row!==options[index] : row.group !== options[index].group) || !row.item.target) continue;
           ranked.set(JSON.stringify([row.item.target,row.item.version]),{order:[...order],grant});
         }
-        preferenceGrant=grant;
-        preferred = options[index].key;
-        redraw();
+        if (!background) {
+          preferenceGrant=grant;
+          preferred = options[index].key;
+          redraw();
+        }
         return true;
-      }};
+      };
+      proposal = {facts,apply:finish(false),finishAway:finish(true)};
     }
     if (!selected) {
       const open = (ref:string) => {
@@ -236,7 +270,7 @@ export function reviewQueue() {
       postQuestion ?? changeHint,
       "Only confirm facts about this version. Chat text goes to your AI provider. To keep an answer local, choose Edit on device. If unsure, leave it on hold.",
     ].filter(Boolean).join(" ");
-    return { selected: selected.item, text, postQuestion, hold, reopen, proposal };
+    return { selected: selected.item, text, postQuestion, hold, reopen, proposal, correcting:!!correction };
   }
-  return { next, reset, refocus, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
+  return { next, reset, refocus, correct, suggest, disposition, deferred:(ref:string, version:number)=>held.has(JSON.stringify([ref,version])) };
 }

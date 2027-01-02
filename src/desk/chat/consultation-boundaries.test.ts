@@ -268,8 +268,8 @@ test("a personal question cannot replace, reorder or clear the original review r
   }
   const context = {procedure:"subject" as const,activeReview,answers:["Yes","No"]};
   const answer = {reply:"Please confirm.",answer:"Yes"};
-  assert.deepEqual((await ask(answer,context,"Yes")).result,answer);
-  assert.deepEqual((await ask({...answer,reviewRefs:[0]},context,"Yes")).result,stop);
+  assert.deepEqual((await ask(answer,context,"Yes, I am an adult reporting for myself.")).result,answer);
+  assert.deepEqual((await ask({...answer,reviewRefs:[0]},context,"Yes, I am an adult reporting for myself.")).result,stop);
   assert.deepEqual(await ask({kind:"explanation",reply,reviewRefs:[]},context),
     {result:{reply},selections:[],invalid:[]});
 });

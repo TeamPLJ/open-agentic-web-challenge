@@ -185,7 +185,8 @@ test("112 only an authorized AI thread can review a masked public bio during pre
   assert.deepEqual(desk.evidence(row.candidate),{state:"HOLD"});
 });
 
-test("the panel shows the actual draft category and lets the visitor replace it with the earlier suggestion",async t=>{
+for (const clear of [false,true]) test(clear ? "clearing an alteration retires an in-flight draft immediately" :
+  "the panel shows the actual draft category and lets the visitor replace it with the earlier suggestion",async t=>{
   const root=new Control(), main=new Control();
   main.dataset.thread="true";
   const prior=Object.getOwnPropertyDescriptor(globalThis,"document");
@@ -216,10 +217,14 @@ test("the panel shows the actual draft category and lets the visitor replace it 
     port.close();
   }};
   const inputs:unknown[]=[];
+  let begin!:()=>void, finish!:()=>void;
+  const started=new Promise<void>(resolve=>{begin=resolve;});
+  const release=new Promise<void>(resolve=>{finish=resolve;});
   const panel=draftPanel(desk,reads,ledger,()=>assert.fail("no submission"),new Map([["SOCIAL",login]]),{
     siteWindow:()=>peer,issue:()=>"Q"+inputs.length,suggest:()=>"SYNTHETIC",
     draft:async input=>{
       inputs.push([input.preferred,input.suggested]);
+      if (clear && inputs.length===2) { begin(); await release; }
       return {category:input.preferred??"NCII",formId:"I1",request:"Please review the photo."};
     }
   });
@@ -233,6 +238,19 @@ test("the panel shows the actual draft category and lets the visitor replace it 
   assert.match(text(),/Form I1 · NCII · Request Q1/);
   assert.equal(root.find("Use NCII"),undefined);
   root.find("Use SYNTHETIC")!.onclick!();
+  if (clear) {
+    await started;
+    try {
+      const erase=root.find("Clear alteration")!;
+      erase.onclick!();
+      assert.ok(!erase.isConnected);
+      assert.doesNotMatch(text(),/Request Q/);
+    } finally { finish(); }
+    await panel.pending();
+    assert.doesNotMatch(text(),/Request Q|Approve and send demo report/);
+    assert.equal(inputs.length,2);
+    return;
+  }
   await panel.pending();
   assert.match(text(),/This draft uses SYNTHETIC\./);
   assert.match(text(),/Form I1 · SYNTHETIC · Request Q2/);

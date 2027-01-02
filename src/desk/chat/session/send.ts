@@ -149,7 +149,7 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     if (dropped() || previous !== store.reviewRequest) return false;
     const blocked = turn.blocked();
     if (request?.current() === false) {
-      // A redraw can retire the snapshot while the lookup is still active.
+      // A redraw or normal completion can retire this run’s initial snapshot.
       // Only a standalone explanation or a fresh, device-rendered answer
       // can survive. No accept/apply, selection or offer is consumed.
       if (procedure !== "progress" || !consultation || blocked || call.signal.aborted ||

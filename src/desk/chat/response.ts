@@ -50,7 +50,11 @@ function searchProposal(input:Obj, step:"sites"|"method", answers?:readonly stri
   const match=scopes.find(({code,site,method}) =>
     (step==="sites" ? siteLabels[site]===answer && (edit===code || edit==="method:"+method)
       : methodLabels[method]===answer && (edit===code || edit==="sites:"+site)));
-  if (match && options.includes(match.code)) return {reply,edit:match.code};
+  // Redundant answer + scope is one plan. Render that plan instead of
+  // repeating a possibly contradictory choice prompt. A plain edit with
+  // an accompanying answer (e.g. about price) keeps its explanation.
+  if (match && options.includes(match.code) && safeReply(reply))
+    return {reply:"Review your search plan — "+siteLabels[match.site]+" · "+methodLabels[match.method]+".",edit:match.code};
   // Repeating only the active answer still needs its usual confirmation.
   const labels=step==="sites" ? siteLabels : methodLabels;
   if (Object.entries(labels).some(([id,label])=>label===answer && edit===step+":"+id))

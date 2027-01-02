@@ -180,14 +180,15 @@ test("an omitted or empty optional preference cannot swallow the visitor's main 
   }
 });
 
-test("113 both roles see verified services without an extra options request", async t => {
+test("113 Planner gets verified services without an extra options request during eligibility", async t => {
   const {session} = await open(publicAgent({...network, publicOptions:()=>({
     supported:[{name:"Frame",services:["VIDEO"]}],investigation:"guide",status:"status"
   })}));
   const fetch = t.mock.method(globalThis,"fetch",async (_url:unknown,init:RequestInit)=>{
     const body = JSON.parse(String(init.body));
     assert.equal(body.tools,undefined);
-    assert.match(body.messages[0].content,/Verified public options.*Frame.*VIDEO/);
+    if (body.messages[0].content.includes("You are Intake.")) assert.doesNotMatch(body.messages[0].content,/Verified public options/);
+    else assert.match(body.messages[0].content,/Verified public options.*Frame.*VIDEO/);
     return answer(JSON.stringify({reply:"The relevant service is Frame."}));
   });
   assert.ok(await session.send("왜 이걸 물어봐?",undefined,{step:"region",confirmedMessage:"왜 이걸 물어봐?",current:()=>true,options:[],apply:()=>assert.fail()}));
@@ -388,8 +389,12 @@ test("117 an unconfirmed choice does not announce the next question or an eligib
   const step:import("./turn.ts").Turn={confirmedMessage:"Yes",step:"subject",current:()=>true,
     options:[],answers:["Yes","No"],accept:()=>true,apply:()=>assert.fail()};
   assert.ok(await session.send("Yes",undefined,step));
+  assert.equal(replies.length,4);
   assert.match(session.view().replies.at(-1)!,/confirm or change/);
-  assert.ok(await session.send("Yes",undefined,step));
+  for (const message of ["Yes, I am an adult acting for myself.", "Yes, and what does this cost?"]) {
+    assert.ok(await session.send(message,undefined,{...step,confirmedMessage:message}));
+    if (replies.length) assert.match(session.view().replies.at(-1)!,/confirm or change/);
+  }
   assert.equal(session.view().replies.at(-1),consultation);
   assert.doesNotMatch(session.view().replies.join(" "),/eligible|Which site/);
 });

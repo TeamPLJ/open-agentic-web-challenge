@@ -106,3 +106,58 @@ test("the manual fallback does not ask for confirmation of a held group", () => 
   assert.ok(initial.proposal!.apply("",undefined,undefined,[{choice:1,action:"GOAL"}]));
   assert.doesNotMatch(draw().text!,/Each needs its own confirmation/);
 });
+
+test("only an unchanged pending version receives its in-flight question off screen",()=>{
+  const photo=post(1),video=post(2,"VIDEO");
+  for (const exit of ["same","revised","different","withdrawn","refocused"]) {
+    const queue=reviewQueue(),grant=new AbortController();
+    const ask=queue.next([photo],()=>assert.fail("must not redraw a different site"),true).proposal!;
+    const changed=exit==="revised" ? {...photo,revision:"updated"} : exit==="different" ? post(3) : photo;
+    const front=queue.next([video],()=>{},true,[changed]);
+    if (exit==="withdrawn") grant.abort();
+    if (exit==="refocused") queue.refocus();
+    const ref=ask.facts[0].ref;
+    assert.equal(ask.apply(ref),false);
+    assert.equal(ask.finishAway!(ref,undefined,grant.signal,[{choice:1,action:"ASK"}],"What changed?"),exit==="same");
+    if (exit==="same") {
+      assert.equal(front.proposal!.apply(front.proposal!.facts[0].ref),true);
+      const back=queue.next([photo],()=>{},true,[video]);
+      assert.equal(back.postQuestion,"What changed?");
+    }
+  }
+});
+
+test("a late decision supersedes a manual preference on its own site only",()=>{
+  const a=post(1),b=post(2),video=post(3,"VIDEO");
+  for (const hold of [false,true]) {
+    const queue=reviewQueue();
+    const draw=()=>queue.next([a,b],()=>{},true,[video]);
+    const old=draw().proposal!;
+    old.apply("",undefined,undefined,[{choice:1,action:"CONTEXT"},{choice:2,action:"CONTEXT"}]);
+    draw().open!(a.ref);
+    const current=draw();
+    assert.equal(current.selected,a);
+    const p=current.proposal!;
+    queue.next([video],()=>{},true,[a,b]);
+    assert.ok(p.finishAway!(hold ? "" : p.facts[1].ref,undefined,new AbortController().signal,
+      [{choice:1,action:"CONTEXT"},{choice:2,action:hold ? "CONTEXT" : "ASK"}],hold ? undefined : "What changed?"));
+    assert.equal(draw().selected,hold ? undefined : b);
+  }
+});
+
+test("clearing a statement reopens only the eligible corrected version until held or replaced",()=>{
+  const photo=post(1),other=post(2),video=post(3,"VIDEO");
+  for (const exit of ["same","modified","excluded","held","refocused"]) {
+    const queue=reviewQueue();
+    queue.correct(photo.ref,photo.version);
+    const edit=queue.next([other,photo],()=>{},true);
+    assert.ok(edit.correcting);
+    assert.equal(edit.selected,photo);
+    assert.equal(edit.postQuestion,undefined);
+    if (exit==="held") edit.hold!();
+    if (exit==="refocused") queue.refocus();
+    const pending=exit==="excluded" ? [other] : [other,exit==="modified" ? {...photo,revision:"changed"} : photo];
+    assert.equal(queue.next([video],()=>{},true,pending).selected,undefined);
+    assert.equal(queue.next([photo,other],()=>{},true,[video]).selected,exit==="same" ? photo : undefined);
+  }
+});

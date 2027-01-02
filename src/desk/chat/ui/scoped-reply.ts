@@ -357,13 +357,16 @@ export function investigationTurns(options?:{guided:boolean}) {
     if (guided && requested && stateAtPrompt?.allowed) {
       const review = Array.from(access.querySelectorAll<HTMLButtonElement>("button")).filter(b=>
         !!b.dataset.concern);
+      if (review.length && !reviewCard && matchSite(requested) && review.every(b=>b.disabled))
+        return state("Finishing the current review before checking the next concern…");
       if (stateAtPrompt.concern && matchSite(requested) && review.length) {
         // A reopened window can redraw the action after permission was granted.
         queueMicrotask(()=>applyPending(stateAtPrompt));
         return state("Checking the selected concern…");
       }
       if (review.length && matchSite(requested) && !reviewCard) {
-        return {id:"concern",text:"Which concern should I review on "+(requested==="SOCIAL"?"Weave":"Frame")+"? A resemblance alone does not establish harm.",
+        // A site redraw may replace the action without changing its label.
+        return {id:"concern",owner:review[0],text:"Which concern should I review on "+(requested==="SOCIAL"?"Weave":"Frame")+"? A resemblance alone does not establish harm.",
           choices:review.map(b=>[b.textContent!,()=>applyConcern(stateAtPrompt,b)])};
       }
     }

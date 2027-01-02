@@ -1,6 +1,6 @@
 import { onPauseRequest, decidingWithdrawal } from "../../decision.ts";
 import { modelHints, shownInChat } from "./error-panel.ts";
-import { publishResults, clearResults, runningSummary, type Recovery } from "./conversation-results.ts";
+import { publishResults, clearResults, progressSummary, type Recovery } from "./conversation-results.ts";
 import { reportWindow } from "./report-window.ts";
 import { bindPlan, bindWithdrawal, command } from "./lookup-command.ts";
 import { bindProgress, type ProgressCheck } from "./scoped-reply.ts";
@@ -108,7 +108,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   const provider = runtime?.provider;
   let model = runtime?.propose && runtime.choose;
   let profilePermission=false;
-  let choosing: AbortController | undefined;
+  let choosing: {controller:AbortController; redraw:boolean; prepare:boolean} | undefined;
   const cycle = reviewCycle();
   let groupRetry = false;
   // Keep only the validated, anonymous decision, never text or ephemeral refs.
@@ -122,7 +122,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let groupLimit: Blocked["reason"] | undefined;
   function cancelGrouping() {
     pendingQuestion=undefined;
-    choosing?.abort();
+    choosing?.controller.abort();
     choosing = undefined;
   }
   const imageSelection = new Set(photos ? permissions.keys() : []);
@@ -528,8 +528,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     draw();
   }
 
-  function draw() {
+  function draw() { renderPanel(true); }
+  function renderPanel(updateDrafts:boolean) {
     if (ended) return;
+    if (choosing) choosing.redraw=true;
     consentPending = !canResume();
     const stats = reads.report();
     const onHold = paused();
@@ -549,7 +551,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     });
     paintSites(sites);
     // Pause discovery without locking separate, user-initiated report actions.
-    forms.draw(running);
+    if (updateDrafts) forms.draw(running);
     area.replaceChildren();
     const recoveries=new Map<Site,Recovery>();
     const notes = stats.warnings.map(item => names[item.site] + " — " + item.message);
@@ -662,7 +664,14 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
             notes.push(names[site]+" could not start photo access. Withdraw this site's permission and reconnect to try again.");
           if (needsPhotos.has(site)) line.append("The old image permission ended. Select photos and allow comparison again. ");
         }
-        const preparation = forms.preparationChoice(site, settled);
+        const preparation = forms.preparationChoice(site, preparing=>{
+          if (!choosing) return settled(preparing);
+          // The user granted preparation during a review. Recheck the
+          // grants after this slot is released before starting the work.
+          choosing.prepare=true;
+          choosing.redraw=true;
+          return false;
+        });
         if (preparation) {
           if (windowForReport && !draftRuntime?.siteWindow(site)) {
             const buttonForWindow=button("Open "+names[site]+" for preparation",()=>windowForReport.open(site));
@@ -802,8 +811,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         if (!name.value.trim()) return name.focus();
         confirm("IMPERSONATION");
       },false));
-      const altered=button("Review possible alterations",()=>confirm("SYNTHETIC"));
-      const intimate=button("Check for intimate images shared without consent",()=>confirm("NCII"));
+      const altered=button("Review possible alterations",()=>confirm("SYNTHETIC"),false);
+      const intimate=button("Check for intimate images shared without consent",()=>confirm("NCII"),false);
       altered.dataset.concern="SYNTHETIC";
       intimate.dataset.concern="NCII";
       area.append(explanation, details, altered, intimate,operator);
@@ -879,7 +888,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const checks = element("#checks");
     checks.dataset.viewing=String(viewing);
     checks.setAttribute?.("aria-live", running ? "off" : "polite");
-    publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
+    // A review occupies a ledger slot while the lookup itself is complete.
+    // Keep its existing results navigable. Starting new work still uses settled().
+    const reviewing=!!choosing && !choosing.controller.signal.aborted;
+    publishResults(desk, report, running, settled(reviewing) || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
     showChecks(report, choice => {
       if (ended) return;
       if (choice === "STOP") {
@@ -955,10 +967,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         const access = reviewAccess(site,images ? "photo" : "post");
         return () => permissions.get(site) === consent && images === imageSelection.has(site) && !!access?.current();
       });
-      const same = () => progressCheck === capture && running && valid() && !paused() &&
+      const same = () => progressCheck === capture && valid() && !paused() &&
         !desk.closed.aborted && plan === scopeRevision && grants.length > 0 &&
         grants.length === permissions.size && grants.every(current => current());
-      if (same()) return () => same() ? runningSummary(desk) : undefined;
+      // A question asked during this run can use its final counters.
+      // The next run replaces capture, even if its grants are identical.
+      if (running && same()) return () => same() ? progressSummary(desk) : undefined;
     };
     progressCheck = capture;
     try {
@@ -1013,8 +1027,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     } catch {
       if (valid()) message = "Investigation paused because the next step could not be verified.";
     } finally {
-      if (progressCheck === capture) progressCheck = undefined;
       if (active === revision) { running = false; comparing = undefined; }
+      if (progressCheck===capture && (!valid() || !settled())) progressCheck=undefined;
       if (active === revision && !ended) draw();
       if (rerun && valid()) {
         rerun = false;
@@ -1061,7 +1075,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   async function prioritize(group: NonNullable<ReturnType<typeof forms.grouping>>) {
     if (!provider || !runtime || choosing || !cycle.offer(group) || !settled() || !group.live()) return;
-    const owner = choosing = new AbortController();
+    const owner = new AbortController();
+    choosing={controller:owner,redraw:false,prepare:false};
+    // A concern on another site can predate this slot. Keep navigation,
+    // but never acknowledge a choice that confirm() cannot apply yet.
+    const concerns=Array.from(area.querySelectorAll<HTMLButtonElement>("button[data-concern]"));
+    for (const control of concerns) control.disabled=true;
     const input = element<HTMLTextAreaElement>("#chat-message");
     const stop = () => owner.abort();
     input.addEventListener("input",stop,{once:true});
@@ -1074,10 +1093,11 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       if (group.live()) return group;
       const next=forms.grouping();
       const shape=(rows:typeof group.facts)=>JSON.stringify(rows.map(({ref,...fact})=>fact));
-      if (next?.key===group.key && next.decision===group.decision && next.live() && shape(group.facts)===shape(next.facts)) return next;
+      if (next?.key===group.key && next.site===group.site && next.decision===group.decision && next.live() && shape(group.facts)===shape(next.facts)) return next;
     }
-    const valid = (ownSlot = false) => choosing === owner && !owner.signal.aborted && !ended && settled(ownSlot) && !!current() &&
+    const permitted = (ownSlot=false) => choosing?.controller===owner && !owner.signal.aborted && !ended && settled(ownSlot) &&
       grants.length > 0 && grants.every(s=>!s.aborted) && !!runtime.ready?.();
+    const valid = (ownSlot = false) => permitted(ownSlot) && !!current();
     const progressNote = document.createElement("p");
     progressNote.setAttribute("role","status");
     try {
@@ -1098,11 +1118,14 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           ledger.internal("planning","Normalizer");
           return provider.prioritize(group.facts,goal,owner.signal,group.coverage,true,true);
         });
-        if (!valid()) return;
+        if (!permitted() || (!current() && !group.away())) return;
         if (!selection || !("plan" in selection) || !selection.plan) throw new Error("Incomplete review");
         pendingQuestion={key:group.key,decision:group.decision,grant:AbortSignal.any(grants),
           plan:selection.plan,order:"ref" in selection ? selection.order : undefined};
       }
+      // An already issued call can finish on its own site. Never start
+      // a new one for a site the visitor has left.
+      if (!current()) return;
       const saved=pendingQuestion;
       const plan=saved.plan;
       const first=plan.find(row=>row.action==="ASK");
@@ -1114,8 +1137,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         ledger.internal("planning");
         return provider.postQuestion(group.facts,plan,goal,owner.signal);
       }) : undefined;
-      if (!valid()) return;
-      const active=current();
+      if (!permitted()) return;
+      const active=current() ?? (group.away() ? group : undefined);
       if (!active) return;
       const order=first && picked && group.facts[first.choice-1]?.ref===picked.ref ? saved.order : undefined;
       const index=group.facts.findIndex(f=>f.ref===picked?.ref);
@@ -1131,7 +1154,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       groupRetry = false;
       const reason=picked ? undefined : reviewHoldReason(context ? "CONTEXT" : clarify ? "FACT" : plan[0]?.action);
       cycle.complete(group,grant,reason);
-      if (reason) showHeld(current() ?? active,reason);
+      if (group.away()) queueMicrotask(requestReview);
+      else if (reason) showHeld(current() ?? active,reason);
     } catch (error) {
       if (valid()) {
         if (error instanceof Blocked) groupLimit = error.reason;
@@ -1144,8 +1168,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       progressNote.remove();
       input.removeEventListener("input",stop);
       for (const signal of grants) signal.removeEventListener("abort",stop);
-      if (choosing === owner) {
+      if (choosing?.controller === owner) {
+        const {redraw,prepare}=choosing;
         choosing = undefined;
+        if (!redraw) for (const control of concerns) control.disabled=false;
         if (groupRetry && !ended && !input.value && grants.some(signal=>signal.aborted)) {
           groupRetry=false;
           queueMicrotask(requestReview);
@@ -1161,8 +1187,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
           // A cancelled model call must not wipe the visitor's draft.
           const control = area.querySelector<HTMLButtonElement>(".group-model");
           if (control) control.disabled = false;
-          if (!input.value && group.live()) draw();
+          if (!redraw && !input.value && group.live()) draw();
         }
+        // Restore controls hidden during the call without replacing a
+        // different site's active form or its unconfirmed input.
+        if (redraw) renderPanel(false);
+        if (prepare && settled()) forms.prepareAllowed();
       }
     }
   }

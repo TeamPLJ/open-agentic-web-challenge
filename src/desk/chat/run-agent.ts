@@ -2,7 +2,7 @@ import { intakeEnvelope, visitorEnvelope, offeredLabel, resultEnvelope } from ".
 import { plainReply } from "./reply-safety.ts";
 import { initialChoices, readPlan, safeReply } from "./conversation-plan.ts";
 import { searches, searchFrom, allowed, editFrom, compoundEdit } from "./turn.ts";
-import { procedureRule, questionPlan, type Procedure } from "./procedure.ts";
+import { fixedQuestions, procedureRule, questionPlan, type Procedure } from "./procedure.ts";
 import { exact, text, record } from "../../platform/common.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { reasonPlan, suggestedTypes } from "./suggestions.ts";
@@ -85,6 +85,14 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     let support: ReturnType<typeof supportedSites> | undefined;
     const stop = { state: "STOP", calls: 0 };
     if (signal.aborted) return stop;
+    // An exact, currently offered label can only stage a reversible answer.
+    // The UI checks the live question and still requires explicit confirmation.
+    const fixed = !network.preview && (procedure==="subject" || procedure==="region" || procedure==="intimate")
+      ? procedure : undefined;
+    if (fixed) {
+      const answer=offeredLabel(message,answers ?? []);
+      if (answer==="Yes" || answer==="No") return {reply:"Please confirm your answer to the current question.",answer};
+    }
     // The alteration field needs a description. A bare acknowledgement
     // cannot fill it or grant access, no matter how the question was phrased.
     // Keep any explanation, correction or other request on the normal path.
@@ -102,7 +110,8 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const confirmed = receiptConfirmed ?? result?.receiptConfirmed;
     const evidence = !network.preview && followUp ? "\nCase evidence: " + JSON.stringify({
       results: resultContext(result) ?? null,
-      receipt: confirmed === true ? "confirmed" : confirmed === false ? "unconfirmed" : "no_visible_record"
+      receipt: confirmed === true ? "confirmed" : confirmed === false ? "unconfirmed" :
+        procedure==="delivery" ? "no_visible_record" : undefined
     }) + "\n" : "";
     // A question at any step can concern the whole process. Reference only
     // the verified public roles. A model-authored question can accompany the
@@ -110,7 +119,8 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const intake = network.roleInstructions?.("Intake") ?? INTAKE_INSTRUCTIONS;
     const part = (key: keyof typeof INTAKE_OPERATIONS) =>
       network.operationInstructions?.("Intake",key) ?? INTAKE_OPERATIONS[key];
-    const guidance = rule ? "Current step: " + procedure + ". Current Desk rule: " + rule + " " : "";
+    const guidance = rule ? "Current step: " + procedure + ". Current Desk rule: " + rule +
+      (fixed ? " Current question: "+fixedQuestions[fixed] : "") + " " : "";
     if (!network.preview && network.publicOptions) support = supportedSites(network.publicOptions().supported);
     const recent = (["SYNTHETIC", "IMPERSONATION", "INTIMATE", "Weave", "Frame", "post link",
       "method:face", "method:copy", "method:both", "method:none"] as const)
@@ -127,9 +137,10 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       const parts = [intake, "You are Intake."];
       if (!network.preview) {
         if (rule) parts.push(part("followUp"), guidance, "Model usage may incur charges at the provider’s rates. No current price is available.");
-        if (evidence) parts.push(part("caseEvidence"), evidence);
+        if (followUp) parts.push(part("caseEvidence"));
         if (activeReview.length) parts.push(part("review"));
-        parts.push(history, services());
+        if (fixed) parts.push("Current choices: "+JSON.stringify(initialChoices[fixed].filter(label=>answers?.includes(label))));
+        else parts.push(history, services());
       }
       if (guide) parts.push(part("guide"));
       parts.push(part(network.preview ? "preview" : "connected"));
@@ -218,11 +229,22 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       if ("state" in next) return next;
       if (signal.aborted) return stop;
       const original = publicChoice(next.reply, !!network.publicOptions);
-      // Do not let normalization turn a mixed response into a read-only query.
-      progressQuery = procedure==="progress" && !reviewMode && record(original) &&
-        Object.keys(original).every(key=>["site","fields","status","reasons"].includes(key));
+      // Project a count request before normalization. Even on a fast reply,
+      // never pair model prose about an earlier snapshot with live numbers.
+      if (procedure==="progress" && !reviewMode && record(original)) {
+        let query=original;
+        if (original.kind==="discussion" && safeReply(original.reply) &&
+            Array.isArray(original.fields) && original.fields.length) {
+          const {kind,reply,...refs}=original;
+          query=refs;
+        }
+        if (Object.keys(query).every(key=>["site","fields","status","reasons"].includes(key))) {
+          progressQuery=true;
+          choice=query;
+        }
+      }
       const order = procedure==="matches" ? currentReviewOrder(original,options,result) : undefined;
-      choice = order ?? visitorEnvelope(original,procedure,answers,options);
+      if (!progressQuery) choice = order ?? visitorEnvelope(original,procedure,answers,options);
       // A general question cannot change the case, even if Intake mistook
       // a phrase such as "paid posts only" for a request to change scope.
       if (exact(choice, ["kind","reply"]) && choice.kind==="explanation" && safeReply(choice.reply)) {
