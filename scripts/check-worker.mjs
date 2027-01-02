@@ -250,6 +250,12 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
       assert.ok(small.length > 100);
       assert.ok(files.some(f => f.path === "public/_internal/compare/" + digest(small) + ".jpg"));
       assert.equal((await compare("image",{ticket})).status,403);
+      const direct = await compare("fetch",{...location,version:video ? 1 : 2,purpose:"COMPARE",quality:"SMALL"});
+      assert.equal(direct.status,200);
+      assert.equal(direct.headers.get("content-type"),"image/jpeg");
+      assert.equal(direct.headers.get("cache-control"),"no-store");
+      assert.deepEqual(Buffer.from(await direct.arrayBuffer()),small);
+      assert.equal((await compare("fetch",{...location,version:99,purpose:"COMPARE",quality:"SMALL"})).status,409);
       if (edition === "festival") {
         const manifest = JSON.parse(readFileSync(join(dirname(config),"public/_internal/compare/manifest.json"),"utf8"));
         const issued = await compare("ticket",{...additional,version:extra.version,purpose:"COMPARE",quality:"SMALL"});
@@ -309,7 +315,7 @@ async function run({config,row,desk,env,dir,key,cert,dispatcher,secret,files,end
     assert.equal(share.status,200);
     for (const [key,value] of Object.entries(platformPolicy(row.origin))) assert.equal(share.headers.get(key),value);
     await share.body?.cancel();
-    for (const path of ["/mcp","/compare/image","/compare/ticket"]) {
+    for (const path of ["/mcp","/compare/image","/compare/ticket","/compare/fetch"]) {
       for (const allowed of [true,false]) {
         const res = await probe(path,{method:"OPTIONS",headers:{Origin:allowed ? desk : row.origin,
           "Access-Control-Request-Method":"POST","Access-Control-Request-Headers":path === "/mcp" ? "X-Demo-View" : "X-Compare-Scope"}});

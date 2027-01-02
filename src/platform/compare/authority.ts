@@ -1,10 +1,9 @@
-import { photoLifetime } from "./contracts.ts";
 import { randomBytes } from "node:crypto";
 import { exact, type Site } from "../common.ts";
 import type { Library, Session } from "../fixtures/catalog.ts";
 import { digest, type Resolve } from "./manifest.ts";
 import {
-  allowedImage, detailUnavailable, scopePattern, ticketLifetime, ticketPattern, validTicketRequest, type Quality, type TicketRequest,
+  allowedImage, detailUnavailable, photoLifetime, scopePattern, ticketLifetime, ticketPattern, validTicketRequest, type ComparisonAction, type Quality, type TicketRequest,
 } from "./contracts.ts";
 
 type Scope = { session: Session; epoch: number; expires: number };
@@ -18,7 +17,7 @@ const max = {
   // 600 pairs and 64 MiB for those separately ticketed checks.
   detailIssued: 48, detailSent: 40, detailBytes: 8 * 1024 * 1024,
 };
-const error = (status: number) => ({ status } as const);
+const error = <T extends number>(status: T) => ({ status } as const);
 
 /** Owned by a single local site's space. Never serialize sessions or scope values.
  * The transient maps start empty on a local server restart. A restarted site
@@ -84,14 +83,14 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     if (asset?.id === t.asset) return asset;
   }
 
-  async function request(path: "ticket" | "image", raw: string, data: unknown) {
+  async function request(path: ComparisonAction, raw: string, data: unknown) {
     const now = cleanup();
     if (!scopePattern.test(raw)) return error(403);
     const owner = digest(raw);
     const scope = scopes.get(owner);
     if (!scope) return error(403);
     if (charge("attempt")) return throttled("attempt");
-    if (path === "ticket") {
+    if (path === "ticket" || path === "fetch") {
       if (!validTicketRequest(db.site, data)) return error(400);
       const row = db.find(data);
       if (!row || row.version !== data.version || !row.fixture) return error(409);
@@ -101,8 +100,15 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
       if (denied === 429) return throttled("issue");
       if (denied) return error(denied);
       const expiresAt = Math.min(now + ticketLifetime, scope.expires);
+      const grant: Ticket = { ...data, owner, media: row.fixture, site: db.site, asset: asset.id, expires: expiresAt };
+      if (path === "fetch") {
+        // Redeem immediately under the same lock and quotas. This ticket
+        // never leaves the call or becomes available for a second use.
+        if (charge("attempt")) return throttled("attempt");
+        return consume(grant);
+      }
       const ticket = "img_" + randomBytes(32).toString("base64url");
-      tickets.set(digest(ticket), { ...data, owner, media: row.fixture, site: db.site, asset: asset.id, expires: expiresAt });
+      tickets.set(digest(ticket), grant);
       return { status: 200, value: { ticket, expiresAt } } as const;
     }
     if (path !== "image" || !exact(data, ["ticket"]) || typeof data.ticket !== "string" ||
@@ -112,6 +118,10 @@ export function comparisonAuthority(db: Library, resolve: Resolve) {
     if (!t || t.owner !== owner) return error(403);
     // No await between validation, consumption and charging the fixed size.
     tickets.delete(id);
+    return consume(t);
+  }
+
+  async function consume(t: Ticket) {
     const asset = current(t);
     if (!asset) return error(409);
     const denied = charge("send", t.quality, asset.length);

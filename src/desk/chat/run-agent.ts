@@ -1,4 +1,5 @@
 import { intakeEnvelope, visitorEnvelope, offeredLabel, resultEnvelope } from "./response.ts";
+import { plainReply } from "./reply-safety.ts";
 import { initialChoices, readPlan, safeReply } from "./conversation-plan.ts";
 import { searches, searchFrom, allowed, editFrom, compoundEdit } from "./turn.ts";
 import { procedureRule, questionPlan, type Procedure } from "./procedure.ts";
@@ -158,7 +159,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
             (procedure==="change" ?
               " Current per-post turn: activeReview gives context, not a list to echo. An answer about an alteration to this version is not a change to the review request. " +
               "For this turn statement and discussion have exactly kind and reply. Never add reviewRefs, even unchanged or empty, to either. " +
-              "Only priority can contain reviewRefs and requires the refocus edit. With reviewMode use reviewRefs:\"APPEND\" to add this request to earlier ones. " +
+              "Only priority can contain reviewRefs and requires the refocus edit. With ORDER or LIMIT use reviewRefs:\"APPEND\" for additions. " +
               "For count or receipt questions use the separate verified fields format." : "") :
             "Initial visitor message. Allowed search codes: "+JSON.stringify(searches)+
             ". Question IDs with public control labels: "+JSON.stringify(initialChoices));
@@ -218,6 +219,16 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       const original = publicChoice(next.reply, !!network.publicOptions);
       const order = procedure==="matches" ? currentReviewOrder(original,options,result) : undefined;
       choice = order ?? visitorEnvelope(original,procedure,answers);
+      // A general question cannot change the case, even if Intake mistook
+      // a phrase such as "paid posts only" for a request to change scope.
+      if (exact(choice, ["kind","reply"]) && choice.kind==="explanation" && safeReply(choice.reply)) {
+        if (!procedure) return choice;
+        const display = {reply:choice.reply};
+        // Only the exact, non-numeric explanation may survive a result redraw.
+        if (procedure==="progress" && exact(original,["kind","reply"]) && !/\p{N}/u.test(choice.reply))
+          onProgressExplanation?.(display);
+        return display;
+      }
       // APPEND explicitly selects this message and keeps the earlier originals.
       // A per-post edit is staged only. The current question must still be live
       // when the visitor confirms it. No site, draft or answer is selected.
@@ -246,13 +257,13 @@ export function publicAgent(network: DeskNetwork): RunAgent {
         const reviewContext=!procedure || procedure==="matches" || procedure==="change" || "reviewRefs" in choice;
         const separate="nameCandidates" in choice || (procedure==="change" &&
           (choice.kind==="statement" || choice.kind==="discussion"));
-        if (("reviewFirst" in choice && ((reviewMode!=="ORDER" && reviewMode!=="RESET") || !current ||
+        if (("reviewFirst" in choice && (!reviewMode || !current ||
             !!procedure && procedure!=="matches" && procedure!=="change")) ||
             (procedure==="change" && choice.kind==="priority" && Array.isArray(choice.reviewRefs) &&
               choice.reviewRefs.length && !current) ||
-            (restricted && reviewMode!=="LIMIT") ||
+            (restricted && reviewMode!=="LIMIT" && reviewMode!=="RESET") ||
             ((remove || (clearAll && activeReview.only?.length && !separate)) && reviewMode!=="RESET") ||
-            (reviewMode==="RESET" && (!activeReview.only?.length || (!clearAll && !(current && remove)))) ||
+            (reviewMode==="RESET" && (!activeReview.only?.length || (!clearAll && !(current && (remove || restricted))))) ||
             ((reviewMode==="ORDER" || reviewMode==="LIMIT") && reviewContext && !separate &&
               (!current || (reviewMode==="LIMIT" && !restricted)))) {
           onInvalidReply?.("Planner","priority");
@@ -266,12 +277,13 @@ export function publicAgent(network: DeskNetwork): RunAgent {
           (choice.edit==="exclude:Weave" || choice.edit==="exclude:Frame"))
         choice={fields:[],edit:choice.edit};
       // Resolve the alternate initial envelope before staging any proposal.
-      if (choice && typeof choice === "object" && "kind" in choice && choice.kind === "consultation") {
-        const {kind, ...plan} = choice as Record<string, unknown>;
+      if (record(choice) && choice.kind === "consultation") {
+        const {kind, ...plan} = choice;
         const ids = plan.questions;
         if (procedure || network.preview || !questionPlan(ids) || !ids.length ||
             ["answer","edit","reviewRefs","nameCandidates"].some(key => key in plan) ||
-            !readPlan(JSON.stringify(plan.prompt), {step:ids[0], choices:initialChoices[ids[0]], sites:[]})) {
+            (record(original) && original.prompt===null) ||
+            (plan.prompt!==undefined && (!record(plan.prompt) || !offeredLabel(plan.prompt.question,[ids[0]])))) {
           onInvalidReply?.("Planner");
           return stop;
         }
@@ -282,7 +294,8 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       // During a procedure only offered edits can change the selected issues.
       // Reject incompatible proposals before staging names or review text.
       if (record(choice) && (("reviewOnly" in choice && !("reviewRefs" in choice)) ||
-          (procedure && ("suggestions" in choice || (personalQuestions.has(procedure) && "reviewRefs" in choice))))) {
+          (procedure && ("suggestions" in choice ||
+            ((personalQuestions.has(procedure) || procedure==="delivery") && "reviewRefs" in choice))))) {
         onInvalidReply?.("Planner", rejectedAction);
         return stop;
       }
@@ -305,22 +318,13 @@ export function publicAgent(network: DeskNetwork): RunAgent {
         onInvalidReply?.("Planner", rejectedAction);
         return stop;
       }
-      if (exact(choice, ["kind","reply"]) && choice.kind==="explanation" && safeReply(choice.reply)) {
-        // Only a display response. No selection, answer, edit or outcome is attached.
-        if (!procedure) return choice;
-        const display = {reply:choice.reply};
-        // Keep the provenance before optional fields are normalized. Even
-        // empty references or a possible figure stay bound to the snapshot.
-        if (procedure==="progress" && exact(original,["kind","reply"]) && !/\p{N}/u.test(choice.reply))
-          onProgressExplanation?.(display);
-        return display;
-      }
       if (!network.preview && choice && typeof choice==="object" && "reviewRefs" in choice) {
         const {reviewRefs, reviewOnly, reviewFirst, ...answer} = choice as Record<string,unknown>;
         const selected=selectReview(message,activeReview,reviewRefs,reviewOnly,reviewFirst,reviewMode);
         if (!selected || !Array.isArray(reviewRefs) || "answer" in answer ||
+            (typeof answer.edit==="string" && answer.edit.startsWith("edit:")) ||
             ((reviewOnly!==undefined || reviewFirst!==undefined) && procedure==="change" && answer.kind!=="priority")) {
-          onInvalidReply?.("Planner", rejectedAction);
+          onInvalidReply?.("Planner", !selected && (reviewMode || activeReview.only?.length) ? "priority" : rejectedAction);
           return stop;
         }
         // A preference-only correction has no results to render. Keep
@@ -362,6 +366,14 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       return stop;
     };
     if (!network.preview && followUp) {
+      // An unstructured delivery answer cannot verify a receipt. Project
+      // only a standalone reply onto the same device status as status:true.
+      // Safe procedural explanations already returned above. Discard
+      // unsupported claims even when mislabeled as an explanation.
+      if (procedure==="delivery" && !reviewProposed && (exact(choice,["reply"]) ||
+          (exact(choice,["kind","reply"]) && (choice.kind==="discussion" || choice.kind==="explanation"))) &&
+          plainReply(choice.reply))
+        choice={fields:[],status:true};
       if (procedure!=="change" && record(choice) && ("reviewSites" in choice || ("question" in choice && "edit" in choice))) {
         return reviewOffer(choice,options,result) ?? invalidReply();
       }
@@ -434,8 +446,10 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       }
       if (prompt !== undefined) {
         if (!questionPlan(questions) || !exact(prompt,["question","reply","actions"]) ||
-            !questions.some(id=>id===prompt.question) || !safeReply(prompt.reply) ||
-            !Array.isArray(prompt.actions) || !prompt.actions.every(action=>typeof action==="string")) return invalidReply();
+            !safeReply(prompt.reply) || !Array.isArray(prompt.actions)) return invalidReply();
+        const step=questions.find(id=>id===prompt.question);
+        if (!step || (prompt.actions.length && !readPlan(JSON.stringify(prompt),
+            {step,choices:initialChoices[step],sites:[]}))) return invalidReply();
       }
       if (search !== undefined) {
         if (!planning || network.preview || !searchFrom(search)) return invalidReply();

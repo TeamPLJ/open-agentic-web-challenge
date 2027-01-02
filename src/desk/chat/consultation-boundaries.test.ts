@@ -143,6 +143,90 @@ test("a conflicting review plan asks for clarification without changing an exist
   assert.equal(queue.length,0);
 });
 
+test("an independent initial plan can omit fixed display hints without accepting unknown controls",async()=>{
+  const plan={reply,questions:["subject","sites"],goal:"investigate",search:"method:face"};
+  const misplaced={question:"region",reply:"Which country?",actions:[]};
+  for(const marker of [{},{kind:"consultation"}]) {
+    for(const extra of [{},{language:"en"},{prompt:misplaced}])
+      assert.deepEqual((await ask({...plan,...marker,...extra})).result,plan);
+    for(const extra of [{language:"submit"},{permission:true},{submit:true},
+      {prompt:{...misplaced,reply:"Visit https://example.org"}},{prompt:{...misplaced,grant:true}},
+      {prompt:{...prompt,actions:["Yes","No","Submit"]}},{prompt:{...misplaced,question:"approval"}}])
+      assert.deepEqual((await ask({...plan,...marker,...extra})).result,stop);
+  }
+});
+
+test("a filter and a priority can coexist, and lifting one filter preserves other instructions",async()=>{
+  const matches={procedure:"matches" as const};
+  const fields={fields:[],reviewRefs:[0]};
+  const request="Only paid posts. Review photos first.";
+  const mixed=await ask({...fields,reviewOnly:["PAID"],reviewFirst:"PHOTO"},matches,request,limit);
+  assert.deepEqual(mixed.selections[0].only,["PAID"]);
+  assert.equal(mixed.selections[0].first,"PHOTO");
+  assert.match((mixed.result as {reply:string}).reply,/photos first.*paid partnerships/);
+  const original="Only paid photos. Exclude the family gathering.";
+  const prior=selectReview(original,[],[0],["PHOTO","PAID"])!;
+  const context={...matches,activeReview:prior};
+  const change="Keep photos only, but remove the sponsorship restriction.";
+  const update={...fields,reviewOnly:["PHOTO"],reviewRefs:[1,0]};
+  const result=await ask(update,context,change,reset);
+  assert.deepEqual([...result.selections[0]],[original,change]);
+  assert.deepEqual(result.selections[0].only,["PHOTO"]);
+  for(const invalid of [{reviewOnly:["VIDEO"]},{reviewOnly:["PHOTO","PAID"]},
+    {reviewFirst:"VIDEO"},{reviewRefs:[0]},{reviewRefs:[0,1]},{grant:true}])
+    assert.deepEqual((await ask({...update,...invalid},context,change,reset)).result,stop);
+  assert.deepEqual((await ask({...fields,reviewOnly:["PHOTO"]},context,change,limit)).result,stop);
+  assert.deepEqual((await ask(fields,context,change)).result,stop);
+  assert.deepEqual((await ask({...fields,reviewOnly:["PHOTO"],reviewFirst:"VIDEO"},matches,request,limit)).result,stop);
+});
+
+test("an explanation cannot change review scope even when Intake requests a change",async()=>{
+  const plan={kind:"explanation",reply:"You can choose to review one group first."};
+  for(const intake of [order,limit,reset]) {
+    for(const procedure of [undefined,"matches","change"] as const) {
+      const result=await ask(plan,{procedure},"What does reviewing photos first mean?",intake);
+      assert.deepEqual(result,{result:procedure ? {reply:plan.reply} : plan,selections:[],invalid:[]});
+    }
+  }
+});
+
+test("only a standalone offered correction can reopen an answer from the results or a post",async()=>{
+  for (const procedure of ["change","matches"] as const) {
+    for (const edit of ["edit:last","edit:region","edit:subject","edit:intimate"] as const) {
+      const context={procedure,options:[edit]};
+      for(const plan of [{edit,fields:[]},{edit,reply:"I changed that answer."}]) {
+        const accepted=await ask(plan,context);
+        assert.deepEqual(accepted.result,{edit,reply:"Review the earlier answer before making a correction."});
+        assert.deepEqual((await ask(plan,{procedure,options:[]})).result,stop);
+        for (const extra of [{answer:"Yes"},{reviewRefs:[0]},{kind:"statement"},{grant:true}])
+          assert.deepEqual((await ask({...plan,...extra},context)).result,stop);
+      }
+    }
+  }
+});
+
+test("delivery chat takes receipt status from this device and keeps procedural explanations separate",async()=>{
+  const plan={reply:"The recipient has it."};
+  for (const receiptConfirmed of [true,false,undefined]) {
+    const context={procedure:"delivery" as const,receiptConfirmed};
+    const status=await ask({fields:[],status:true},context);
+    assert.match((status.result as {reply:string}).reply,receiptConfirmed ? /A receipt is confirmed/ : /cannot verify a receipt/);
+    assert.deepEqual(await ask({fields:[],status:true,reviewRefs:[0]},context),
+      {result:stop,selections:[],invalid:["Planner"]});
+    for (const shape of [plan,{...plan,kind:"discussion"}]) {
+      assert.deepEqual(await ask(shape,context),status);
+      for(const extra of [{submit:true},{answer:"Yes"},{edit:"draft:Weave"},{reply:"https://example.org"}])
+        assert.deepEqual((await ask({...shape,...extra},context)).result,stop);
+    }
+    const explanation={kind:"explanation",reply:"Approval is separate for each report."};
+    assert.deepEqual((await ask(explanation,context)).result,{reply:explanation.reply});
+    for(const role of [{},{kind:"discussion"},{kind:"explanation"}]) {
+      assert.deepEqual(await ask({...role,reply:"Your request went through."},context),status);
+      assert.deepEqual((await ask({...role,reply:"Your request went through.",submit:true},context)).result,stop);
+    }
+  }
+});
+
 test("both initial plan formats keep unanswered search choices open, even with site hints", async () => {
   for (const marker of [{}, {kind:"consultation"}]) {
     for (const search of ["scope:both:face", ["method:face","sites:both"]]) {

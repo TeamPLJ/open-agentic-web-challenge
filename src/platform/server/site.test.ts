@@ -6,7 +6,7 @@ import { createSite } from './site.ts'
 import { videoMcp } from '../video-mcp/server.ts'
 import { Reply } from '../worker/transport.ts'
 
-test('HTTPS Desk read preflights permit no-store only on the three investigation routes', async t => {
+test('HTTPS Desk read preflights permit no-store only on the investigation routes', async t => {
   const desk = 'https://desk.test'
   const { server } = createSite('VIDEO', 443, desk, videoMcp, undefined, { origin: 'https://frame.test', tls: {} })
   t.after(() => { server.close() })
@@ -19,7 +19,7 @@ test('HTTPS Desk read preflights permit no-store only on the three investigation
         'access-control-request-method': 'POST', 'access-control-request-headers': names } }, res)
     })
   }
-  for (const path of ['/mcp', '/compare/ticket', '/compare/image']) {
+  for (const path of ['/mcp', '/compare/fetch', '/compare/ticket', '/compare/image']) {
     const header = path === '/mcp' ? 'x-demo-view, mcp-protocol-version' : 'x-compare-scope'
     const fields = 'Content-Type, cache-control, ' + header
     const allowed = await preflight(path, fields)

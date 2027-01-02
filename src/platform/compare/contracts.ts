@@ -1,5 +1,12 @@
 import { exact, versioned, type Site, type Versioned } from "../common.ts";
 
+export function comparisonAction(path?: string) {
+  if (path === "/compare/fetch") return "fetch";
+  if (path === "/compare/ticket") return "ticket";
+  if (path === "/compare/image") return "image";
+}
+export type ComparisonAction = NonNullable<ReturnType<typeof comparisonAction>>;
+
 export type Quality = "SMALL" | "DETAIL";
 export type TicketRequest = Versioned & { purpose: "COMPARE"; quality: Quality };
 export const scopePattern = /^cmp_[A-Za-z0-9_-]{43}$/;

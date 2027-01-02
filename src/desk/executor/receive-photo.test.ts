@@ -96,13 +96,13 @@ async function scene(t: TestContext, options: Settings = {}) {
     { lookup: true, scope: "TARGETS" } as const;
   assert.ok(q.approve(site, origin, choice));
 
-  // Replace only the transport mapping. MCP and both comparison routes use the live catalog.
+  // Replace only the transport mapping. MCP and image requests use the live catalog.
   t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
     const target = new URL(url);
     const path = target.pathname;
     const peer = target.origin === origin ? local : target.origin === frameSession.origin ? frame : undefined;
     if (!peer || target.search || target.hash) { invalid.push("destination"); throw Error(); }
-    const picture = path === "/compare/ticket" || path === "/compare/image";
+    const picture = path === "/compare/fetch";
     const post = picture || path === "/mcp";
     if (init.method !== (post ? "POST" : "GET") || init.cache !== (post ? "default" : "no-store") ||
         init.credentials !== "omit" || init.referrerPolicy !== "no-referrer" ||
@@ -173,30 +173,22 @@ async function scene(t: TestContext, options: Settings = {}) {
     expireScope: () => { local.scope.expiresAt = Date.now(); } };
 }
 
-test("a device clock behind or ahead of the site still uses a fresh ticket", async t => {
-  // A ticket from the future is a slow device clock. One already in the past is a fast clock.
-  for (const shift of [50, 60_000, -60_000]) await t.test(String(shift), async t => {
-    const { desk, counts, one, match, pictures } = await scene(t, { inspect: async (path, reply) => {
-      if (path !== "/compare/ticket") return reply;
-      const data = await reply.json();
-      const shifted = Response.json({ ...data, expiresAt: data.expiresAt + shift }, { headers: { "Cache-Control": "no-store" } });
-      Object.defineProperty(shifted, "url", { value: reply.url });
-      return shifted;
-    } });
-    const ref = await one();
-    desk.request("COPY", copy);
-    assert.equal(await match(ref), "MATCH");
-    assert.equal(counts.copy, 1);
-    assert.equal(pictures().length, 2);
-  });
+test("a post changed before transfer is refused without a second image request", async t => {
+  const { desk, db, counts, one, match, pictures } = await scene(t);
+  const ref = await one();
+  desk.request("COPY", copy);
+  assert.ok(db.moderate(operator, location, "REVISE"));
+  assert.equal(await match(ref), undefined);
+  assert.equal(counts.copy, 0);
+  assert.equal(desk.candidate(ref), undefined);
+  assert.equal(pictures().length, 1);
 });
 
 test("a known local photo change discards the reply without stopping the other site", async t => {
-  for (const mode of ["ticket", "image", "material", "stream", "uncertain"]) await t.test(mode, async t => {
+  for (const mode of ["image", "material", "stream", "uncertain"]) await t.test(mode, async t => {
     const { desk, q, match, counts, expireScope, replace } = await scene(t, { both: true, noLocation: true,
       inspect: async (path, reply) => {
-        if (path === "/compare/ticket" && mode === "ticket") expireScope();
-        if (path !== "/compare/image") return reply;
+        if (path !== "/compare/fetch") return reply;
         if (mode === "material") replace();
         if (mode === "image") expireScope();
         if (mode === "stream") {
@@ -229,28 +221,29 @@ test("a known local photo change discards the reply without stopping the other s
   });
 });
 
-for (const site of ["SOCIAL", "VIDEO"] as const) test(site + " exact location → ticket → image → K04 → recheck", async t => {
+for (const site of ["SOCIAL", "VIDEO"] as const) test(site + " exact location → one image POST → K04 → recheck", async t => {
   const { desk, q, counts, one, match, pictures, traffic, buffers } = await scene(t, { site });
   const ref = await one();
   assert.equal(await match(ref), undefined);
   assert.equal(pictures().length, 0);
   desk.request("COPY", copy);
   assert.equal(await match(ref), "MATCH");
-  assert.equal(q.report().used.remote, 9);
-  assert.equal(traffic.length, 9);
+  assert.equal(q.report().used.remote, 8);
+  assert.equal(traffic.length, 8);
   assert.equal(counts.copy, 1);
   assert.equal(counts.face, 0);
   assert.equal(counts.model, 1);
-  const [ticket, image] = pictures();
-  assert.deepEqual(Object.keys(ticket.args).sort(), ["postId", "purpose", "quality", "service", "version"]);
-  assert.deepEqual(Object.keys(image.args), ["ticket"]);
-  assert.equal(ticket.args.postId, site === "SOCIAL" ? "17" : "51");
+  const [image] = pictures();
+  assert.equal(pictures().length, 1);
+  assert.equal(image.path, "/compare/fetch");
+  assert.deepEqual(Object.keys(image.args).sort(), ["postId", "purpose", "quality", "service", "version"]);
+  assert.equal(image.args.postId, site === "SOCIAL" ? "17" : "51");
   assert.ok(buffers[0].every(value => !value));
   assert.deepEqual(q.progress().performed[0].finding,
     { code: "MATCH", signal: "PHOTO_SIMILAR", basis: "sscd", recheck: false });
   assert.deepEqual(desk.evidence(ref), hold);
   assert.equal(await match(ref), "MATCH");
-  assert.equal(traffic.length, 9);
+  assert.equal(traffic.length, 8);
   assert.equal((await q.list(site)).state, "STOP");
   desk.revoke("COPY");
   assert.equal(q.progress().performed.length, 0);
@@ -285,11 +278,11 @@ test("only independently verified material permits D09 reuse. All approvals expi
   assert.deepEqual(desk.evidence(ref), hold);
 });
 
-test("pause before issue, before receipt and after processing. A double click never replays the previous stage", async t => {
-  const { desk, q, one, match, pictures, counts, buffers } = await scene(t, { limit: 6, max: 9 });
+test("pause before transfer and after processing. A double click never replays the previous stage", async t => {
+  const { desk, q, one, match, pictures, counts, buffers } = await scene(t, { limit: 6, max: 8 });
   const ref = await one();
   desk.request("COPY", copy);
-  for (const [i, phase] of ["photo permission", "photo", "verify post"].entries()) {
+  for (const [i, phase] of ["photo", "verify post"].entries()) {
     assert.equal(q.progress().state, "CONTINUE");
     const offer = q.continuation()!;
     assert.equal(offer.next, phase);
@@ -303,7 +296,7 @@ test("pause before issue, before receipt and after processing. A double click ne
     assert.ok(buffers.every(b => b.every(v => !v)));
   }
   assert.equal(counts.copy, 1);
-  assert.equal(q.report().used.remote, 9);
+  assert.equal(q.report().used.remote, 8);
   assert.equal(q.progress().state, "CHECKED");
 });
 
@@ -331,8 +324,8 @@ test("listed posts, including the lowest-ranked later page, are examined once wi
   assert.equal(q.progress().performed.filter(item => item.result === "MATCH").length, 1);
   assert.equal(counts.copy, 7);
   assert.equal(counts.face + counts.model, 0);
-  assert.equal(pictures().length, 14);
-  assert.equal(traffic.length, 5 + 4 + 7 * 3);
+  assert.equal(pictures().length, 7);
+  assert.equal(traffic.length, 5 + 4 + 7 * 2);
   assert.equal(q.report().used.remote, traffic.length);
   assert.equal(q.report().decisions.filter(d => d.sent).length, traffic.length);
 });
@@ -343,13 +336,11 @@ test("late responses, replaced photos, changed authority and missing K modules d
     const { desk, q, db, counts, match, one, session, replace, pictures } = await scene(t, {
       same: true, unprepared: mode === "no-core", badScope: mode === "invalid",
       inspect: async (path, reply) => {
-        if (path === "/compare/ticket") {
+        if (path === "/compare/fetch") {
           if (mode === "private") db.moderate(operator, location, "PRIVATE");
           if (mode === "replace") replace();
           if (mode === "session") session.session = "B";
           if (mode === "settings") q.changeSettings();
-        }
-        if (path === "/compare/image") {
           if (mode === "withdraw") q.withdraw("SOCIAL");
           if (mode === "revoke") desk.revoke("COPY");
           if (mode === "cancel") q.finish("STOP");
@@ -370,7 +361,7 @@ test("late responses, replaced photos, changed authority and missing K modules d
     assert.equal(q.progress().performed.length, 0);
     assert.deepEqual(desk.evidence(ref), hold);
     if (mode === "no-core" || mode === "invalid") assert.equal(pictures().length, 0);
-    if (!["delete", "revise", "after-image"].includes(mode)) assert.equal(counts.copy, 0);
+    if (!["private", "delete", "revise", "after-image"].includes(mode)) assert.equal(counts.copy, 0);
     if (mode === "revise") assert.equal(desk.candidate(ref)?.version, 3);
     if (mode === "private" || mode === "delete") assert.equal(desk.candidate(ref), undefined);
   });
@@ -394,7 +385,7 @@ test("only an explicit quality problem permits a second, separately ticketed fac
     const result = await match(ref, "FACE_PAST");
     assert.equal(counts.copy, 0);
     assert.equal(counts.face, mode === "low-quality" ? 2 : 1);
-    assert.deepEqual(pictures().filter(x => x.path === "/compare/ticket").map(x => x.args.quality),
+    assert.deepEqual(pictures().map(x => x.args.quality),
       mode === "low-quality" ? ["SMALL", "DETAIL"] : ["SMALL"]);
     if (mode === "one" || mode === "error" || mode === "throws") {
       assert.equal(result, undefined);
@@ -416,13 +407,13 @@ test("an unconfirmed image, redirect, invalid format or rate limit never reaches
   for (const mode of ["redirect", "size", "type", "cache", "site-limit", "wrong-url", "ticket", "malformed"]) {
     await t.test(mode, async t => {
       const { desk, q, counts, one, match } = await scene(t, { inspect: async (path, response) => {
-        if (mode === "ticket" && path === "/compare/ticket") {
-          const data = await response.json();
-          const forged = Response.json({ ...data, extra: "private" }, { headers: { "Cache-Control": "no-store" } });
+        if (mode === "ticket" && path === "/compare/fetch") {
+          await response.body?.cancel();
+          const forged = Response.json({ ticket: "img_" + "t".repeat(43), expiresAt: Date.now()+15000 }, { headers: { "Cache-Control": "no-store" } });
           Object.defineProperty(forged, "url", { value: response.url });
           return forged;
         }
-        if (path !== "/compare/image") return response;
+        if (path !== "/compare/fetch") return response;
         const data = mode === "size" ? new Uint8Array(300_000) : mode === "malformed" ? new Uint8Array([1, 2]) :
           await response.arrayBuffer();
         const fake = new Response(data, { status: mode === "site-limit" ? 429 : 200,
@@ -459,7 +450,7 @@ test("time runs out before the first photo check: resume only with a usable gran
     assert.equal(q.progress().skipped[0].reason, "BUDGET");
     const offer = q.continuation();
     if (mode === "no agent") {
-      assert.equal(offer?.next, "photo permission");
+      assert.equal(offer?.next, "photo");
       assert.equal(offer.change.limit, "seconds");
       assert.equal(q.progress().state, "CONTINUE");
       assert.equal(pictures().length, 0);
@@ -467,7 +458,7 @@ test("time runs out before the first photo check: resume only with a usable gran
       await q.step(async () => assert.fail("a photo check needs no planner call"));
       assert.equal(q.progress().performed.length, 1);
       assert.equal(q.report().used.agent, 0);
-      assert.equal(pictures().length, 2);
+      assert.equal(pictures().length, 1);
     } else {
       assert.equal(offer, undefined);
       assert.equal(q.progress().state, "HOLD");
@@ -477,14 +468,14 @@ test("time runs out before the first photo check: resume only with a usable gran
 });
 
 test("continuation counts a paused photo and every outstanding check, not only the next action", async t => {
-  const { desk, q } = await scene(t, { noLocation: true, limit: 16 });
+  const { desk, q } = await scene(t, { noLocation: true, limit: 13 });
   desk.request("COPY", copy);
   await q.list("SOCIAL");
   for (let i = 0; i < 4; i++) await q.step(async () => assert.fail());
-  assert.equal(q.report().used.remote, 16);
+  assert.equal(q.report().used.remote, 13);
   assert.equal(q.progress().performed.length, 3);
   assert.equal(q.progress().skipped.length, 4);
-  assert.equal(q.continuation()?.next, "photo");
+  assert.equal(q.continuation()?.next, "verify post");
   assert.equal(q.continuation()?.remainingWork, 4);
 });
 
@@ -531,7 +522,7 @@ test("the actual derivative of the permitted original can support D09 after a pr
     assert.ok(await desk.prepareCopy(raw));
     assert.ok(raw.every(b => !b));
     assert.equal(await match(ref), "MATCH");
-    assert.equal(pictures().length, 2);
+    assert.equal(pictures().length, 1);
     assert.equal("qualified" in desk.evidence(ref), name === "isle");
     desk.revoke("COPY");
     assert.deepEqual(desk.evidence(ref), hold);
@@ -561,20 +552,23 @@ test("a quality retry cannot end in a definitive negative while another check is
       ({ verdict, performed: ["face"], retry: verdict === "NO_FACE" ? "SMALL_FACE" : "LOW_QUALITY" }) });
     desk.request("FACE_PAST", face);
     await match(await one(), "FACE_PAST");
-    assert.deepEqual(pictures().filter(p => p.path === "/compare/ticket").map(p => p.args.quality), ["SMALL", "DETAIL"]);
+    assert.deepEqual(pictures().map(p => p.args.quality), ["SMALL", "DETAIL"]);
     assert.equal(q.finish().state, "HOLD");
   });
 });
 
 test("an uncertain photo request or post refresh holds subsequent requests", async t => {
-  for (const step of ["ticket", "image", "refresh", "lost", "unknown"]) await t.test(step, async t => {
+  for (const step of ["fetch", "lost image", "refresh", "lost", "unknown"]) await t.test(step, async t => {
     let photo = false, failed = false;
     const { desk, q, traffic } = await scene(t, { noLocation: true, inspect: async (path, r) => {
-      if (path === "/compare/image") photo = true;
+      if (path === "/compare/fetch") photo = true;
       const refresh = photo && path === "/mcp" && ["refresh", "lost", "unknown"].includes(step);
-      if (path !== "/compare/" + step && !refresh) return r;
+      if (!refresh && !(path === "/compare/fetch" && (step === "fetch" || step === "lost image"))) return r;
       failed = true;
-      if (step === "lost") throw new TypeError("connection lost");
+      if (step === "lost" || step === "lost image") {
+        await r.body?.cancel();
+        throw new TypeError("connection lost");
+      }
       const error = step === "unknown" ? Response.json({ ...await r.json(),
         result: { structuredContent: { code: "ERROR" }, isError: false } }) : new Response(null, { status: 503 });
       Object.defineProperty(error, "url", { value: r.url });
@@ -604,10 +598,11 @@ for (const phase of ["photo", "verify post"] as const) test("pause before a last
   let clock = 0;
   t.mock.method(performance, "now", () => clock);
   const { desk, q, one, match, pictures, counts } = await scene(t, { site: "VIDEO", inspect: async (path, reply) => {
-    if (path === (phase === "photo" ? "/compare/ticket" : "/compare/image")) clock = 299_850;
+    if (phase === "photo" ? path === "/mcp" && reply.status === 200 && (await reply.clone().json()).result?.structuredContent
+      : path === "/compare/fetch") clock = 299_850;
     // A 250 ms image response would outlive the remaining 150 ms if
     // dispatched before consent. After extension it fits comfortably.
-    if (phase === "photo" && path === "/compare/image") await new Promise(resolve => setTimeout(resolve, 250));
+    if (phase === "photo" && path === "/compare/fetch") await new Promise(resolve => setTimeout(resolve, 250));
     return reply;
   } });
   const ref = await one();
@@ -617,13 +612,13 @@ for (const phase of ["photo", "verify post"] as const) test("pause before a last
   const offer = q.continuation()!;
   assert.equal(offer.next, phase);
   assert.equal(offer.change.limit, "seconds");
-  assert.equal(pictures().length, phase === "photo" ? 1 : 2);
-  assert.equal(q.report().used.remote, phase === "photo" ? 7 : 8);
+  assert.equal(pictures().length, phase === "photo" ? 0 : 1);
+  assert.equal(q.report().used.remote, phase === "photo" ? 6 : 7);
   assert.equal((await q.resume(offer)).state, "REPLAN");
   assert.equal(await match(ref), "MATCH");
-  assert.equal(pictures().length, 2);
+  assert.equal(pictures().length, 1);
   assert.equal(counts.copy, 1);
-  assert.equal(q.report().used.remote, 9);
+  assert.equal(q.report().used.remote, 8);
 });
 
 test("local comparison timeout resumes with a fresh ticket after clearing the old image", async t => {
@@ -641,8 +636,8 @@ test("local comparison timeout resumes with a fresh ticket after clearing the ol
   assert.equal(offer.change.limit, "seconds");
   await q.resume(offer);
   assert.equal(await match(ref), "MATCH");
-  assert.equal(pictures().length, 4);
-  assert.equal(q.report().used.remote, 11);
+  assert.equal(pictures().length, 2);
+  assert.equal(q.report().used.remote, 9);
   assert.equal(q.progress().state, "CHECKED");
 });
 
@@ -653,19 +648,19 @@ test("DETAIL cannot erase an unresolved face in the original comparison", async 
     : { verdict: "MATCH", basis: "face", performed: ["face"], crossChecked: true, faces: [{ recheck: false }] } });
   desk.request("FACE_PAST", face);
   assert.equal(await match(await one(), "FACE_PAST"), "MATCH");
-  assert.deepEqual(pictures().filter(p => p.path === "/compare/ticket").map(p => p.args.quality), ["SMALL", "DETAIL"]);
+  assert.deepEqual(pictures().map(p => p.args.quality), ["SMALL", "DETAIL"]);
   assert.equal(q.progress().performed[0].finding?.recheck, true);
   assert.equal(q.progress().state, "HOLD");
 });
 
 test("only a detail-specific denial preserves report and status access", async t => {
-  for (const phase of ["ticket", "image"]) for (const status of [422, 429]) {
-    await t.test(phase + " " + status, async t => {
+  for (const status of [422, 429]) {
+    await t.test(String(status), async t => {
       let count = 0;
       const { desk, one, match, ledger, counts, q } = await scene(t, {
         match: async () => ({ verdict: "NO_MATCH", performed: ["face"], retry: "SMALL_FACE" }),
         inspect: async (path, response) => {
-          if (path !== "/compare/" + phase || ++count !== 2) return response;
+          if (path !== "/compare/fetch" || ++count !== 2) return response;
           await response.body?.cancel();
           return Object.defineProperty(new Response(null, { status }), "url", { value: response.url });
         },
@@ -696,7 +691,7 @@ test("14 discovery finish cannot interrupt the pending photo path",async t=>{
   assert.equal(counts.copy,0);
   await q.step(async()=>assert.fail("mandatory photo check requires no proposal"));
   assert.equal(counts.copy,1);
-  assert.equal(pictures().length,2);
+  assert.equal(pictures().length,1);
   assert.equal(q.progress().state,"CHECKED");
 });
 
@@ -725,7 +720,7 @@ for (const mode of ["quality","human","error"]) test("35 unresolved "+mode,async
   const item=q.progress().skipped.find(c=>c.candidateRef===ref)!;
   assert.equal(item.reason,mode==="error"?"ERROR":"HOLD");
   assert.equal(item.review,mode==="error"?undefined:mode.toUpperCase());
-  assert.deepEqual(pictures().filter(p=>p.path==="/compare/ticket").map(p=>p.args.quality),
+  assert.deepEqual(pictures().map(p=>p.args.quality),
     mode==="quality"?["SMALL","DETAIL"]:["SMALL"]);
   assert.deepEqual(desk.evidence(ref),hold);
 });
@@ -733,7 +728,7 @@ for (const mode of ["quality","human","error"]) test("35 unresolved "+mode,async
 test("113 exclude just before the comparison response and keep the other site usable",async t=>{
   let dropped=false;
   const {desk,q,match,counts}=await scene(t,{both:true,noLocation:true,inspect:async(path,reply)=>{
-    if(!dropped && path==="/compare/image") dropped=q.exclude("SOCIAL");
+    if(!dropped && path==="/compare/fetch") dropped=q.exclude("SOCIAL");
     return reply;
   }});
   assert.ok(q.approve("VIDEO",siteOrigin("VIDEO"),{lookup:true,scope:"LIST",explore:true}));

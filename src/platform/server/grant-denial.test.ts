@@ -4,7 +4,7 @@ import { denyGrant } from './http.ts'
 
 test('112 local refusal is readable only by the credential-free Desk caller', () => {
   const origin = 'https://desk.example'
-  for (const url of ['/mcp', '/compare/ticket', '/compare/image', '/private/session']) {
+  for (const url of ['/mcp', '/compare/fetch', '/compare/ticket', '/compare/image', '/private/session']) {
     for (const headers of [{ origin }, { origin: 'https://other.example' }, { origin, cookie: 'present' },
       { origin, authorization: 'present' }]) {
       const response = new Headers()

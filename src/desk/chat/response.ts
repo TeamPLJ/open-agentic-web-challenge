@@ -1,4 +1,6 @@
-import { record, type Obj } from "../../platform/common.ts";
+import { exact, record, type Obj } from "../../platform/common.ts";
+import { safeReply } from "./reply-safety.ts";
+import { questionPlan } from "./procedure.ts";
 import { scopes, searchFrom } from "./turn.ts";
 import { reviewMode } from "./review-request.ts";
 
@@ -46,6 +48,18 @@ export function visitorEnvelope(input: unknown, step: string | undefined, answer
       // Keep the independent plan and let the UI offer a local retry.
       if (!("actions" in prompt)) prompt.actions=[];
       result.prompt=prompt;
+    }
+    if (questionPlan(result.questions) && result.questions.length &&
+        !["answer","edit","reviewRefs","nameCandidates"].some(key=>key in result)) {
+      if (result.language==="en") delete result.language;
+      // The device supplies fixed wording and controls. A misplaced hint
+      // with no actions can be discarded without guessing a different plan.
+      const {prompt,questions}=result;
+      const fixed=["subject","region","intimate","sites","method"];
+      if (exact(prompt,["question","reply","actions"]) && safeReply(prompt.reply) &&
+          Array.isArray(prompt.actions) && !prompt.actions.length &&
+          typeof prompt.question==="string" && fixed.includes(prompt.question) &&
+          fixed.includes(questions[0]) && prompt.question!==questions[0]) delete result.prompt;
     }
     if (Array.isArray(result.search) && result.search.length === 1) result.search = result.search[0];
     // Both initial formats keep unanswered choices open. Site mentions

@@ -12,11 +12,15 @@ async function checkDeskGuide(browser) {
   const unexpected = []
   let loaded = false
   let readingStory = false
+  let showingKit = false
+  const samples = []
   page.on('pageerror', error => unexpected.push(error.message))
   await context.route('**/*', route => {
     const url = new URL(route.request().url())
     const storyAsset = readingStory && /^\/(?:how-it-works\.(?:html|css|mjs)|desk-story-[1-6]\.png|favicon\.ico)$/.test(url.pathname)
-    if ((loaded && !storyAsset) || url.search || url.origin !== DESK.origin || route.request().method() !== 'GET') {
+    const sample = showingKit && route.request().resourceType() === 'image' && /^\/face-[123]\.jpg$/.test(url.pathname)
+    if (sample) samples.push(url.pathname)
+    if ((loaded && !storyAsset && !sample) || url.search || url.origin !== DESK.origin || route.request().method() !== 'GET') {
       unexpected.push(url.pathname)
       return route.abort()
     }
@@ -36,6 +40,7 @@ async function checkDeskGuide(browser) {
   await page.locator('main:not([inert])').waitFor()
   loaded = true
   const guide = page.locator('#demo-guide')
+  const hasKit = !await guide.locator('#reference-kit').evaluate(el => el.hidden)
   const resources = guide.locator('#guide-resources')
   const state = () => page.evaluate(() => ({
     home: document.querySelector('main').dataset.home,
@@ -84,7 +89,13 @@ async function checkDeskGuide(browser) {
   const active = await state()
   assert.ok(active.keyEmpty)
   for (const close of ['escape', 'button']) {
+    showingKit = hasKit
     await page.click('#show-guide')
+    if (hasKit) {
+      await guide.locator('#reference-kit img').evaluateAll(images => Promise.all(images.map(img => img.decode())))
+      assert.deepEqual(samples.sort(), ['/face-1.jpg', '/face-2.jpg', '/face-3.jpg'])
+    }
+    showingKit = false
     assert.equal(await resources.evaluate(el => el.open), false)
     assert.ok(await guide.locator('#guide-message').evaluate(el => el.readOnly && el.value.length > 0))
     assert.match(await guide.innerText(), /No report goes to a real platform/)

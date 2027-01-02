@@ -795,6 +795,7 @@ export function draftPanel(desk: Desk, reads: ReturnType<typeof createPublicLook
         });
         retry.disabled=busy || checking.has(site);
         const reason=item.draftFailure==="hold" ? "The AI left this post on hold." :
+          item.draftFailure==="wording" ? "The form matched, but the suggested wording could not be used. Retry this draft without re-entering your facts." :
           item.draftFailure==="response" ? "The draft response did not match the verified form or evidence." :
           "The draft request could not be completed.";
         box.append(node("p",reason),retry);

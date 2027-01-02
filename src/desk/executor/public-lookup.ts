@@ -20,7 +20,6 @@ import { bounded, createPublicPeer, PeerError, validDemoView, type DemoViewReade
 import { Blocked, createReadLedger, localLimits, type Extension, type Limits, type ReadLedger } from "./read-ledger.ts";
 
 type Channel = {
-  excluded?: Map<string, number | undefined>;
   locations?: Map<string, number>;
   cursorSince?:number;
   heldPhotos?: Set<string>; listing?: boolean; pageSize?: number; uncertain?: boolean;
@@ -86,7 +85,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
   const channels = new Map<Site, Channel>();
   const connections = new Map<Site, AbortSignal>();
   const excludedGrants = new Set<string>();
-  const completed = completedChecks();
+  const completed = completedChecks(desk.checkBasis);
   desk.closed.addEventListener("abort", completed.clear, { once: true });
   const jobs = new Map<Attempt, Job>();
   const events: Event[] = [];
@@ -228,8 +227,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     // an outstanding allowance decision belonging to another site.
     if (options.demoView && !validDemoView(options.demoView(site), site, origin)) return false;
     const resumeList = !!options.demoView && consent.scope === "LIST";
-    desk.authorize(site, consent, resumeList ? target =>
-      channels.get(site)?.excluded?.has(target) || !!occupied?.(target) : occupied);
+    desk.authorize(site, consent, occupied);
     const access = desk.access(site);
     if (!access || access.context.origin !== origin) return false;
     if (tabId && access.context.tab !== tabId) {
@@ -395,18 +393,14 @@ export function createPublicLookup(desk: Desk, options: Options) {
             (reply.code === "LOOKUP_FAILED" || reply.code === "DENIED" || reply.code === "UNSUPPORTED")) {
           throw new PeerError(reply.code);
         }
-        // Cursors and candidate references never cross a grant. Only exclude
-        // unchanged, completed versions during this synchronous page admission.
+        // Reuse never crosses a change in requested checks or reference data.
         let history;
         if (valid && completed.hasHistory(site) && validPage(reply, site, original)) {
           history = await completed.exclusions(site, reply.posts);
           if (!live(channel) || !desk.pageCurrent(site, original)) return stop;
-          channel.excluded = history?.skipped;
         }
-        const skipped = channel.excluded;
-        let rows;
-        try { rows = desk.receivePage(site, original, valid && !concluding && photoAllowed(channel) ? reply : undefined); }
-        finally { channel.excluded = undefined; }
+        const skipped = history?.skipped;
+        const rows = desk.receivePage(site, original, valid && !concluding && photoAllowed(channel) ? reply : undefined, history);
         if (rows === "UNKNOWN") throw new PeerError("ERROR");
         if (!rows) {
           if (live(channel)) channel.message = "Could not confirm the full public page. Some posts remain unchecked.";
@@ -872,7 +866,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const row = desk.candidate(check.candidateRef);
     const channel = row && channels.get(row.key[1] as Site);
     if (!channel || !photoAllowed(channel) || !channel.peer.supports("get_post_public")) return;
-    const calls = check.next === "photo permission" ? 3 : check.next === "photo" ? 2 : 1;
+    const calls = check.next === "photo" ? 2 : 1;
     const access = live(channel);
     let scope;
     try { scope = options.photoScope?.(channel.site); } catch { /* no verified photo scope */ }
@@ -893,7 +887,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const channel=channels.get(site);
     if (!channel || closed || !photoAllowed(channel) || !options.renewPhoto ||
         !options.canRenewPhoto?.(site) || ledger.budget().projected.parallel || channel.listing) return false;
-    return ledger.tab.quota.remaining>=4 && "allowed" in ledger.judge(ledger.project(channel.peer.delegate,true));
+    return ledger.tab.quota.remaining>=3 && "allowed" in ledger.judge(ledger.project(channel.peer.delegate,true));
   }
   async function renewPhoto(site:Site, consent:AbortSignal) {
     const channel=channels.get(site);
@@ -907,7 +901,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const signal=AbortSignal.any([channel.signal,consent]);
     try {
       const renewed=await ledger.run(signal,()=>bounded(signal,ledger,async request=>{
-        if (closed || signal.aborted || !photoAllowed(channel) || ledger.tab.quota.remaining<4 ||
+        if (closed || signal.aborted || !photoAllowed(channel) || ledger.tab.quota.remaining<3 ||
             (first ? paused || options.initialPhoto?.(site)!==consent : !options.canRenewPhoto?.(site))) return false;
         let response:Promise<boolean>|undefined;
         if (!ledger.remote("photo permission",site,channel.peer.delegate,()=>{
@@ -946,7 +940,7 @@ export function createPublicLookup(desk: Desk, options: Options) {
 
   // The renewal itself costs a remote call. If its budget and the photo
   // scope both expire, offer time/calls first. Only the separate renewal
-  // control can grant access. A fresh check needs another three calls.
+  // control can grant access. A fresh check needs another two calls.
   function renewalExtension(checks: readonly Check[]) {
     if (!options.canRenewPhoto || !options.renewPhoto) return;
     for (const check of checks) {
@@ -954,8 +948,8 @@ export function createPublicLookup(desk: Desk, options: Options) {
       if (status?.reason !== "PHOTO_UNAVAILABLE") continue;
       const { channel } = status;
       if (!channel.listing && options.canRenewPhoto(channel.site) &&
-          (ledger.tab.quota.remaining<4 || !("allowed" in ledger.judge(ledger.project(channel.peer.delegate,true)))) &&
-          !ledger.obstacle(channel.peer.delegate,4,0)) return { channel, next:"photo permission" };
+          (ledger.tab.quota.remaining<3 || !("allowed" in ledger.judge(ledger.project(channel.peer.delegate,true)))) &&
+          !ledger.obstacle(channel.peer.delegate,3,0)) return { channel, next:"photo permission" };
     }
   }
 
@@ -979,9 +973,9 @@ export function createPublicLookup(desk: Desk, options: Options) {
     const channel = picture?.channel ?? job?.channel ?? clues[0]?.channel ?? (page || undefined) ??
       detail?.channel ?? (local && channels.get(local.key[1] as Site));
     if (!channel) return;
-    const next = picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
+    const next = startingPhotos ? "photo permission" : picture?.next ?? (localChoice ? "on-device check" : page && page.peer.next() === "tools/call" ? "list" : channel.peer.next());
     const projection = localChoice ? ledger.project(undefined, false, localPlanner) : ledger.project(channel.peer.delegate, true);
-    if (startingPhotos) projection.projected.remote+=3;
+    if (startingPhotos) projection.projected.remote+=2;
     const decision = ledger.judge(projection);
     if (concluding && "allowed" in decision) return;
     const limit = "allowed" in decision ? job?.limit ??

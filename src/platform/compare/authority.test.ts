@@ -127,6 +127,55 @@ test("a moderation event while loading bytes discards the buffer and never refun
   assert.equal((await image(ticket)).status, 403);
 });
 
+test("an immediate redemption charges both attempts before loading and exposes no ticket", async () => {
+  const { auth, issue, image, scope } = setup();
+  const pending = auth.request("fetch", scope, request);
+  const usage = auth.snapshot();
+  assert.deepEqual(usage.map(u => u.step), ["attempt", "issue", "attempt", "send"]);
+  const response = await pending;
+  assert.ok("bytes" in response && response.bytes);
+  assert.ok(!("value" in response));
+  assert.equal(usage[3].length, response.bytes.byteLength);
+  const legacy = await image(await issue());
+  assert.ok("bytes" in legacy && legacy.bytes);
+  assert.deepEqual(response.bytes, legacy.bytes);
+  const steps = auth.snapshot().map(({ step, quality, length }) => ({ step, quality, length }));
+  assert.deepEqual(steps.slice(0,4), steps.slice(4));
+});
+
+for (const event of ["scope", "expiry", "version"]) {
+  test("immediate redemption discards bytes after a change during loading: " + event, async t => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    let bytes: Uint8Array | undefined;
+    const { auth, db, owner, scope } = setup((name, quality) => {
+      const asset = resolve(name, quality)!;
+      return { ...asset, async load() {
+        bytes = await asset.load();
+        if (event === "scope") owner.epoch++;
+        if (event === "expiry") now += 60_001;
+        if (event === "version") db.moderate(operator, position, "REVISE");
+        return bytes;
+      } };
+    });
+    assert.equal((await auth.request("fetch", scope, request)).status, 409);
+    assert.ok(bytes?.every(b => b === 0));
+    assert.equal(auth.snapshot().length, 4);
+    if (event === "scope") assert.equal((await auth.request("fetch", scope, request)).status, 403);
+  });
+}
+
+test("immediate redemption cannot spend an unavailable second attempt", async () => {
+  const { auth } = setup();
+  const at = Date.now();
+  auth.restore(Array.from({ length: 1199 }, () => ({ at, step: "attempt", length: 0 })));
+  const { scope } = auth.authorize(visitor())!;
+  const response = await auth.request("fetch", scope, request);
+  assert.equal(response.status, 429);
+  assert.ok("retryAfter" in response && typeof response.retryAfter === "number" && response.retryAfter > 0);
+  assert.deepEqual(auth.snapshot().slice(1199).map(u => u.step), ["attempt", "issue"]);
+});
+
 test("a late photo can still be fetched once inside both extended lifetimes", async t => {
   let now = Date.now();
   t.mock.method(Date, "now", () => now);
@@ -178,6 +227,10 @@ for (const quality of ["SMALL", "DETAIL"] as const) test(quality + " rolling byt
     assert.ok("bytes" in first && first.bytes);
     const size = first.bytes.byteLength;
     auth.restore([{ at: Date.now(), step: "send", quality, length: (quality === "SMALL" ? 64 : 8) * 1024 * 1024 - size + extra }]);
+    const before = auth.snapshot();
+    const immediate = await auth.request("fetch", auth.authorize(visitor())!.scope, { ...request, quality });
+    assert.equal(immediate.status, extra ? (quality === "SMALL" ? 429 : 422) : 200);
+    auth.restore(before);
     const { scope } = auth.authorize(visitor())!;
     const issued = await auth.request("ticket", scope, { ...request, quality });
     assert.ok("value" in issued && issued.value);
@@ -229,29 +282,37 @@ async function serve(t: TestContext, site: "SOCIAL" | "VIDEO") {
 for (const site of ["SOCIAL", "VIDEO"] as const) test(site + " uses only desk CORS and cookie-free one-shot image delivery", async t => {
   const { post, headers, cookie, origin } = await serve(t, site);
   const args = site === "SOCIAL" ? request : { ...request, service: "VIDEO", postId: "51", version: 1 };
-  const path = "/compare/ticket";
-  for (const bad of [{ origin: desk }, { ...headers, cookie }, { ...headers, origin: "https://other.example" },
-    { ...headers, "x-demo-view": "view" }, { origin: desk, "x-compare-scope": "view" }]) {
-    assert.equal((await post(path, args, bad)).status, 403);
+  for (const path of ["/compare/fetch", "/compare/ticket"]) {
+    for (const bad of [{ origin: desk }, { ...headers, cookie }, { ...headers, origin: "https://other.example" },
+      { ...headers, "x-demo-view": "view" }, { origin: desk, "x-compare-scope": "view" }]) {
+      assert.equal((await post(path, args, bad)).status, 403);
+    }
+    for (const bad of [{ ...args, postId: "01" }, { ...args, service: "SOCIAL" }, { ...args, version: "1" },
+      { ...args, purpose: "REPORT" }, { ...args, quality: "FULL" }, { ...args, url: "https://other.example" }]) {
+      assert.equal((await post(path, bad, headers)).status, 400);
+    }
+    assert.equal((await post(path + "?secret=bad", args, headers)).status, 403);
+    const preflight = (value: string) => fetch(origin + path, { method: "OPTIONS", headers: { origin: desk,
+      "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": value } });
+    assert.equal((await preflight("content-type, x-compare-scope")).status, 204);
+    assert.equal((await preflight("x-demo-view")).status, 403);
+    const permission = await post(path, args, headers);
+    assert.equal(permission.headers.get("access-control-allow-origin"), desk);
+    assert.equal(permission.headers.get("set-cookie"), null);
+    if (path === "/compare/fetch") {
+      assert.equal(permission.status, 200);
+      assert.equal(permission.headers.get("cache-control"), "no-store");
+      assert.equal(permission.headers.get("content-type"), "image/jpeg");
+      assert.ok(allowedImage(new Uint8Array(await permission.arrayBuffer()), "SMALL"));
+      continue;
+    }
+    const data = await permission.json();
+    assert.deepEqual(Object.keys(data).sort(), ["expiresAt", "ticket"]);
+    const results = await Promise.all([1, 2].map(() => post("/compare/image", { ticket: data.ticket }, headers)));
+    assert.deepEqual(results.map(r => r.status).sort(), [200, 403]);
+    const reply = results.find(r => r.ok)!;
+    assert.equal(reply.headers.get("cache-control"), "no-store");
+    assert.equal(reply.headers.get("content-type"), "image/jpeg");
+    assert.ok(allowedImage(new Uint8Array(await reply.arrayBuffer()), "SMALL"));
   }
-  for (const bad of [{ ...args, postId: "01" }, { ...args, service: "SOCIAL" }, { ...args, version: "1" },
-    { ...args, purpose: "REPORT" }, { ...args, quality: "FULL" }, { ...args, url: "https://other.example" }]) {
-    assert.equal((await post(path, bad, headers)).status, 400);
-  }
-  assert.equal((await post(path + "?secret=bad", args, headers)).status, 403);
-  const preflight = (value: string) => fetch(origin + path, { method: "OPTIONS", headers: { origin: desk,
-    "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": value } });
-  assert.equal((await preflight("content-type, x-compare-scope")).status, 204);
-  assert.equal((await preflight("x-demo-view")).status, 403);
-  const permission = await post(path, args, headers);
-  assert.equal(permission.headers.get("access-control-allow-origin"), desk);
-  assert.equal(permission.headers.get("set-cookie"), null);
-  const data = await permission.json();
-  assert.deepEqual(Object.keys(data).sort(), ["expiresAt", "ticket"]);
-  const results = await Promise.all([1, 2].map(() => post("/compare/image", { ticket: data.ticket }, headers)));
-  assert.deepEqual(results.map(r => r.status).sort(), [200, 403]);
-  const reply = results.find(r => r.ok)!;
-  assert.equal(reply.headers.get("cache-control"), "no-store");
-  assert.equal(reply.headers.get("content-type"), "image/jpeg");
-  assert.ok(allowedImage(new Uint8Array(await reply.arrayBuffer()), "SMALL"));
 });

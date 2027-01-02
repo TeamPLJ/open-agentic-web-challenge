@@ -32,9 +32,9 @@ export async function checkFaceSearch(browser, sites, combined = false) {
   const parts = new Set(), roles = [], activations = [];
   const limits = localLimits();
   const panel = !guided && panelFixture(readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8"),{listOnly:true});
-  const tickets = [], errors = [], sends = [], photos = [], messages = [];
+  const photoRequests = [], errors = [], sends = [], photos = [], messages = [];
   let approved = false;
-  context.on("page", page => page.on("pageerror", error => errors.push(error.name)));
+  context.on("page", page => page.on("pageerror", error => errors.push(error.message.slice(0,140))));
   await context.route("**/*", route => {
     const req = route.request(), url = new URL(req.url());
     if (origins.includes(url.origin)) {
@@ -50,13 +50,13 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         }
       }
       if (url.pathname === "/compare/renew" && req.method() === "POST" && req.postDataJSON().start === true)
-        activations.push({site:url.origin, parts:parts.size, priorTickets:tickets.filter(t=>t.site===url.origin).length});
-      if (url.pathname === "/compare/ticket" && req.method() === "POST") {
+        activations.push({site:url.origin, parts:parts.size, priorPhotos:photoRequests.filter(t=>t.site===url.origin).length});
+      if (url.pathname === "/compare/fetch" && req.method() === "POST") {
         const {service, postId, quality} = req.postDataJSON();
-        tickets.push({site:url.origin,id:service + "/" + postId,quality});
-        if (tickets.length % 40 === 0) console.log("Tickets requested",tickets.length);
+        photoRequests.push({site:url.origin,id:service + "/" + postId,quality});
+        if (photoRequests.length % 40 === 0) console.log("Photos requested",photoRequests.length);
       }
-      if (url.pathname === "/compare/image" && req.method() === "POST") photos.push(url.origin);
+      if (["/compare/ticket","/compare/image"].includes(url.pathname)) errors.push("split comparison request");
       return route.continue();
     }
     if (guided && req.url() === endpoint) {
@@ -75,6 +75,11 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     }
     errors.push("Unexpected destination");
     return route.abort();
+  });
+  context.on("response", response => {
+    const url = new URL(response.url());
+    if (url.pathname === "/compare/fetch" && response.request().method() === "POST" &&
+        response.status() === 200 && response.headers()["content-type"] === "image/jpeg") photos.push(url.origin);
   });
   const page = await context.newPage();
   page.setDefaultTimeout(15000);
@@ -133,13 +138,21 @@ export async function checkFaceSearch(browser, sites, combined = false) {
       await page.setInputFiles("#copy-photo",join(kit,"original.jpg"));
       await click("Allow copy comparison");
       await finish("copy");
-      assert.equal(new Set(tickets.filter(t=>t.quality==="SMALL").map(t=>t.id)).size,137);
+      assert.equal(new Set(photoRequests.filter(t=>t.quality==="SMALL").map(t=>t.id)).size,137);
       assert.equal(sends.length,0);
     }
     if (face) {
       await page.setInputFiles("#face-photos",[1,2,3].map(i => join(kit,"face-"+i+".jpg")));
       await click("I consent to face comparison on connected sites");
       await finish(combined ? "both" : "face");
+      const inference = page.workers().find(w=>new URL(w.url()).pathname.endsWith("/match/engine/infer-worker.js"));
+      assert.ok(inference);
+      const state = await inference.evaluate(async()=>{
+        const ort = await import(new URL("../../ort/ort.wasm.min.mjs",location.href).href);
+        return {isolated:self.crossOriginIsolated,threads:ort.env.wasm.numThreads,cores:navigator.hardwareConcurrency};
+      });
+      console.log("Comparison worker",state);
+      assert.equal(state.threads,state.isolated ? Math.min(4,state.cores||1) : 1);
     }
     const checks = await page.textContent("#checks");
     console.log(checks.slice(0,1100));
@@ -156,12 +169,12 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     if (Number(counts[2])) {
       assert.equal(Number(checks.match(/comparison inconclusive \((\d+)\)/)?.[1]),Number(counts[2]));
     }
-    assert.equal(photos.length,tickets.length);
-    assert.ok(tickets.some(t => t.id === "PHOTO/1080" && t.quality === "SMALL"));
+    assert.equal(photos.length,photoRequests.length);
+    assert.ok(photoRequests.some(t => t.id === "PHOTO/1080" && t.quality === "SMALL"));
     if (!copy) assert.equal(await page.locator("#copy-photo").count(),0);
     for (const [site,count] of [[sites.SOCIAL.origin,103],[sites.VIDEO.origin,34]]) {
-      const primary = tickets.filter(t => t.site === site && t.quality === "SMALL");
-      const detail = tickets.filter(t => t.site === site && t.quality === "DETAIL");
+      const primary = photoRequests.filter(t => t.site === site && t.quality === "SMALL");
+      const detail = photoRequests.filter(t => t.site === site && t.quality === "DETAIL");
       assert.equal(primary.length,count * (combined ? 2 : 1));
       for (const t of primary) assert.equal(primary.filter(k=>k.id===t.id).length,combined ? 2 : 1);
       assert.equal(new Set(primary.map(t => t.id)).size,count);
@@ -174,7 +187,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     if (reviewKit && !copy) {
       assert.equal(activations.length,2);
       for (const site of [sites.SOCIAL.origin,sites.VIDEO.origin])
-        assert.deepEqual(activations.filter(a=>a.site===site),[{site,parts:parts.size,priorTickets:0}]);
+        assert.deepEqual(activations.filter(a=>a.site===site),[{site,parts:parts.size,priorPhotos:0}]);
     }
     if (guided || scan) {
       assert.equal(sends.length,0);
@@ -214,7 +227,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
           assert.equal(sends.length,0);
         }
       }
-      assert.ok(usage >= photos.length * 2 && usage <= 1000);
+      assert.ok(usage >= photos.length + Number(counts[1]) && usage <= 1000);
       assert.deepEqual(errors,[]);
       console.log("Scan passed", {face,copy,extensions},usage, "calls", photos.length, "images, no reports.");
       return;
@@ -251,7 +264,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     const report = await page.textContent("#case-report");
     assert.match(report,/PHOTO\/1080/);
     const usage = Number(report.match(/Investigation calls: (\d+)/)?.[1]);
-    assert.ok(usage >= photos.length * 2 && usage <= 1000);
+    assert.ok(usage >= photos.length + Number(counts[1]) && usage <= 1000);
     console.log("Investigation calls",usage);
     if (Number(counts[2])) assert.ok(report.includes("Outstanding local checks: " + counts[2] + "."));
     assert.deepEqual(sends,["/case-report/send"]);
@@ -260,10 +273,12 @@ export async function checkFaceSearch(browser, sites, combined = false) {
     assert.deepEqual(errors,[]);
     console.log("Face-only panel passed: 137 posts, one statement, one approval and one simulated receipt. No provider calls.");
   } catch (error) {
-    console.log("Stopped at",await page.getAttribute("main","data-task"),await page.textContent("#local-choices"),"parts",parts.size,"model",roles);
-    for (const id of ["photo-checks","checks","lookup-error","drafts"]) console.log(id,(await page.innerText("#"+id)).slice(0,420));
+    console.log("Stopped at",await page.evaluate(()=>document.querySelector("main")?.dataset.task),
+      "parts",parts.size,"model",roles);
+    for (const id of ["local-choices","photo-checks","checks","lookup-error","drafts"])
+      console.log(id,await page.evaluate(id=>document.getElementById(id)?.innerText.slice(0,420),id));
     console.log("Requests",photos.length,sends.length,messages.length,errors);
-    console.log("Detail by site",origins.map(site => tickets.filter(t => t.site === site && t.quality === "DETAIL").length));
+    console.log("Detail by site",origins.map(site => photoRequests.filter(t => t.site === site && t.quality === "DETAIL").length));
     if (await row.count()) console.log((await row.innerText()).slice(0,400));
     throw error;
   } finally { await context.close(); }

@@ -100,13 +100,15 @@ export function consultation(suggest?: Suggest, question?: (event: Event) => Gui
       controls.dataset.failed = "";
       const { error, modelFailure, model } = session.view();
       const priority = error?.action === "priority";
-      const outcome = priority ? "I couldn’t change the review order." : "I couldn’t apply that request.";
-      const status = priority ? "Your current order and any holds are unchanged." :
+      const outcome = priority ? "Which kinds of posts should I review first? Are there any limits to add or remove?" :
+        "I couldn’t apply that request.";
+      const status = priority ? "Your review order, limits and holds are unchanged." :
         "Your progress is unchanged. No site action was started by this message.";
       const cause = modelFailure ? (stage ? stage + " · " : "") + explainInChat(modelFailure) :
-        priority ? "Planner · "+outcome : error?.display === "INTAKE_FAILED" ? "Intake · Your AI replied, but the answer didn’t match the required format for understanding your message." :
+        priority ? outcome : error?.display === "INTAKE_FAILED" ? "Intake · Your AI replied, but the answer didn’t match the required format for understanding your message." :
         error?.display === "PLANNER_FAILED" ? "Planner · Your AI replied, but the proposed next step was incomplete or didn’t match the current choices." : outcome;
-      const options = model?.ready ? "You can edit your request or try again. I’ll only retry if you ask, and charges may apply." :
+      const options = model?.ready ? (priority ? "Use Edit to clarify your original request. " :
+        "You can edit your request or try again. ")+"I’ll only retry if you ask, and charges may apply." :
         "Reconnect your AI before sending a new message. Nothing will be retried automatically.";
       answer.textContent = cause + " " + status + "\n" + options;
       if (!model?.ready) {

@@ -1,4 +1,4 @@
-import { photoConsent, photoLifetime } from "../compare/contracts.ts";
+import { comparisonAction, photoConsent, photoLifetime, type ComparisonAction } from "../compare/contracts.ts";
 import { randomInt } from 'node:crypto'
 import { exact, positive, serviceAt, validId, type Site } from '../common.ts'
 import { comparisonAuthority } from '../compare/authority.ts'
@@ -313,9 +313,11 @@ export class PlatformSpace {
           return result
         })
       }
+      const action = comparisonAction(full)
+      if (!action) return res.deny()
       const data = await body(req)
       const scope = request.headers.get('x-compare-scope')!
-      return () => this.#compare(scope, data, res, v, full === '/compare/ticket' ? 'ticket' : 'image', grant)
+      return () => this.#compare(scope, data, res, v, action, grant)
     }
     const path = full.slice('/private'.length)
     const valid = access.login && v.login?.hash === digest(access.login)
@@ -433,7 +435,7 @@ export class PlatformSpace {
     return res.response()
   }
 
-  async #compare(scope: string, data: unknown, res: Reply, v: Visitor, action: 'ticket' | 'image', grant: Grant) {
+  async #compare(scope: string, data: unknown, res: Reply, v: Visitor, action: ComparisonAction, grant: Grant) {
     // Neither manifest lookup nor image transfer may block a reset.
     if (!this.#resolve) {
       const manifest = await asset(this.#env, '/_internal/compare/manifest.json')

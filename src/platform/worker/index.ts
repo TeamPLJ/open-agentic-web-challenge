@@ -1,3 +1,4 @@
+import { comparisonAction } from '../compare/contracts.ts'
 import { serviceAt, validId, validSite } from '../common.ts'
 import { Library } from '../fixtures/catalog.ts'
 import { publicRead } from './public-read.ts'
@@ -51,7 +52,7 @@ async function route(request: Request, env: Env, res: Reply) {
       request.url !== env.SITE_ORIGIN + path || path.includes('%') || path.includes('//')) return res.deny()
 
   const events = path === '/private/events'
-  const compare = path === '/compare/ticket' || path === '/compare/image'
+  const compare = !!comparisonAction(path)
   const renew = path === '/compare/renew'
   const report = reportPath.test(path)
   if (h.has(createHeader) || (h.has('x-demo-view') && path !== '/mcp') || (h.has('x-compare-scope') && !compare) ||

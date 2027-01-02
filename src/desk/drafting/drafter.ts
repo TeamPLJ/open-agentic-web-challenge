@@ -15,14 +15,14 @@ export type DraftInput = {
   confirmedEvidence: readonly EvidenceKind[];
 };
 export type Composition = { category: HarmType; formId: Form; request: string };
-export type DraftFailure = "hold" | "response" | "unavailable";
+export type DraftFailure = "hold" | "response" | "wording" | "unavailable";
 // This is visitor-facing review text. The status of delivery and any
 // response from a site must come from the local receipt path alone.
 function reviewText(value:unknown):value is string {
   if (!safeReply(value) || value.length>400 || /\S+@\S+|[\u0000-\u001F]/u.test(value)) return false;
   // "I never approved that edit" can describe an unauthorized change.
   // Look for claims about delivery, moderation or the site's decision.
-  return !/\b(?:receipt|request\s+id|(?:site|platform|weave|frame|report|request)\b[^.?!]{0,56}\b(?:submitted|approved|accepted|rejected|filed|delivered|removed|deleted|taken\s+down)|(?:approved|accepted|rejected|submitted|filed|delivered)\s+(?:(?:my|the|your|this)\s+)?(?:report|request)|(?:was|been|already)\s+(?:taken\s+down|removed|deleted))\b/iu.test(value);
+  return !/\b(?:receipt|request\s+id|(?:site|platform|weave|frame|report|request)\s+(?:(?:has|had|was|is|been|already|successfully)\s+)*(?:submitted|approved|accepted|rejected|filed|delivered|removed|deleted|taken\s+down)|(?:approved|accepted|rejected|submitted|filed|delivered)\s+(?:(?:my|the|your|this)\s+)?(?:report|request)|verified\s+(?:owner|identity)|(?:is|am|are)\s+(?:a\s+)?(?:minor|underage))\b/iu.test(value);
 }
 export type Drafter = (input: DraftInput, signal: AbortSignal, current?:()=>boolean, failed?:(reason:DraftFailure)=>void) => Promise<Composition | undefined>;
 
@@ -55,9 +55,10 @@ export function drafter(network:DeskNetwork, session:Pick<ChatSession,"askForLoo
       if (draft.service===service) delete draft.service;
     }
     if (!exact(draft,["category","formId","request"]) || !category(draft.category) ||
-        (preferred && preferred!==draft.category) || !reviewText(draft.request)) { failed?.("response"); return; }
+        (preferred && preferred!==draft.category)) { failed?.("response"); return; }
     const formId=options[draft.category];
-    if (formId && formId===draft.formId) return {category:draft.category,formId,request:draft.request};
-    failed?.("response");
+    if (!formId || formId!==draft.formId) { failed?.("response"); return; }
+    if (!reviewText(draft.request)) { failed?.("wording"); return; }
+    return {category:draft.category,formId,request:draft.request};
   };
 }

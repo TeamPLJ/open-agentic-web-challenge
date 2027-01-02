@@ -1284,7 +1284,8 @@ test("112 Drafter selects between verified reasons and only local identifiers co
     book.withdraw("SOCIAL");
     let calls=0;
     let actual:unknown;
-    const request="Please review this publication for "+category+".";
+    const request=category==="SYNTHETIC" ? "I request that this altered image be removed." :
+      "Please review this publication for "+category+".";
     const draft=drafter(draftNetwork,{askForLookup:async messages=>{
       calls++;
       actual=[messages[0].content,JSON.parse(messages[1].content)];
@@ -1352,6 +1353,8 @@ test("112 Drafter invalid, stale and declined responses cannot cause number issu
       {category:"NCII",formId:"F1",request:"Visit https://wrong.example"},
       {category:"NCII",formId:"F1",request:"<b>Review</b>"},
       {category:"NCII",formId:"F1",request:"The site has already approved your report and taken down the image."},
+      {category:"NCII",formId:"F1",request:"The platform took it down."},
+      {category:"NCII",formId:"F1",request:"I am a verified owner. The person in this picture is a minor."},
       {category:"NCII",formId:"F1",request:"a".repeat(401)},
       {category:"NCII",formId:"F1",request:"Contact me at person@example.org."},
       {category:"NCII",formId:"F1",request:"late"}]) {
@@ -1369,7 +1372,8 @@ test("112 Drafter invalid, stale and declined responses cannot cause number issu
     assert.deepEqual(issued,[]);
     if (reply.request!=="late") {
       assert.equal(item("PROFILE/83").reasonCode,"DRAFT_MODEL_HELD");
-      assert.equal(item("PROFILE/83").draftFailure,reply.hold ? "hold" : "response");
+      assert.equal(item("PROFILE/83").draftFailure,reply.hold ? "hold" :
+        reply.category==="NCII" && reply.formId==="F1" && !reply.postId ? "wording" : "response");
     }
   }
 });

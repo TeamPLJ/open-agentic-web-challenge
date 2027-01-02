@@ -23,7 +23,7 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     config.add.remote = 2;
   }
   const context = await browser.newContext({ viewport: {width:390,height:844} });
-  const events = [], errors = [], tickets = [], verified = [], offsite = [];
+  const events = [], errors = [], photoRequests = [], verified = [], offsite = [];
   const identity = (url, args) => [url.origin, args.service, args.postId].join("/");
   const origins = Object.values(sites).map(s => s.origin);
   const main = readFileSync("dist/local/desk/desk/chat/ui/main.js","utf8");
@@ -83,7 +83,7 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
         const closing = url.origin === sites.SOCIAL.origin && url.pathname === "/compare/renew" &&
           req.postData() === JSON.stringify({close:true});
         events.push(closing ? "close-photo-renewal" : url.pathname);
-        if(url.pathname==="/compare/ticket")tickets.push(identity(url, req.postDataJSON()));
+        if(url.pathname==="/compare/fetch")photoRequests.push(identity(url, req.postDataJSON()));
       }
       return route.continue();
     });
@@ -142,7 +142,7 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     const { coverage } = await settled(page, { paused: false });
     if (expire) assert.deepEqual(list().slice(0,3),["first","next","first"]);
     else assert.equal(list().filter(s=>s==="first").length,1);
-    assert.deepEqual(tickets,[]);
+    assert.deepEqual(photoRequests,[]);
     assert.ok(!events.includes("/compare/renew"));
     assert.equal(coverage.length, 1);
     assert.equal(coverage[0].site, "SOCIAL");
@@ -159,7 +159,7 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     await click("Allow copy comparison");
     await page.waitForFunction(()=>globalThis.comparisons>=2);
     await settled(page);
-    assert.ok(tickets.length > 1 && tickets.length <= total);
+    assert.ok(photoRequests.length > 1 && photoRequests.length <= total);
     const stages = [];
     const inspect = async () => {
       const { coverage: [compared], used, remaining } = await settled(page);
@@ -171,12 +171,12 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
       assert.equal(compared.known, total);
       assert.equal(compared.checked + compared.held + compared.unchecked, total);
       await checkListCount();
-      assert.ok(confirmed <= judged && judged <= tickets.length && tickets.length <= confirmed+1);
-      assert.equal(new Set(tickets).size,tickets.length);
-      assert.deepEqual(verified, tickets.slice(0, confirmed));
+      assert.ok(confirmed <= judged && judged <= photoRequests.length && photoRequests.length <= confirmed+1);
+      assert.equal(new Set(photoRequests).size,photoRequests.length);
+      assert.deepEqual(verified, photoRequests.slice(0, confirmed));
       assert.equal(used + remaining, config.limits.remote + stages.length * config.add.remote);
       assert.ok(used <= config.maximum.remote);
-      stages.push({used,issued:tickets.length,judged,confirmed});
+      stages.push({used,issued:photoRequests.length,judged,confirmed});
     };
     await inspect();
     const more=page.locator("#checks").getByRole("button",{name:"Continue",exact:true});
@@ -190,19 +190,17 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     }
     assert.equal(await more.count(),0);
     assert.equal(events.filter(path=>path==="/compare/renew").length,1);
-    assert.equal(events.indexOf("/compare/renew")+1,events.indexOf("/compare/ticket"));
+    assert.equal(events.indexOf("/compare/renew")+1,events.indexOf("/compare/fetch"));
     if (constrained) {
-      // First activation costs one call. At 46/48 the next ticket,
-      // image and version check cannot all fit. One more call allows a
-      // complete comparison and exercises all four explicit extensions.
-      assert.deepEqual(stages.map(s=>s.used),extra ? [41,43,45,47,49] : [40,42,44,46]);
-      assert.equal(stages.at(-1).issued,stages.at(-1).confirmed);
+      // Each additional pair of calls must complete one more version.
+      assert.deepEqual(stages.map(s=>s.used),[40,42,44,46,48].map(n=>n+extra));
+      for (const [i,stage] of stages.entries()) assert.equal(stage.confirmed, stages[0].confirmed+i);
       assert.ok(stages.at(-1).confirmed < total);
     } else {
       assert.equal(stages.length,1);
       assert.equal(stages[0].confirmed,total);
       assert.equal(stages[0].judged,total);
-      assert.equal(tickets.length,total);
+      assert.equal(photoRequests.length,total);
       for (const path of ["/PROFILE/17","/PHOTO/17"]) assert.ok(verified.includes(sites.SOCIAL.origin + path));
       assert.equal((await settled(page)).coverage[0].unchecked, 0);
     }
@@ -225,7 +223,7 @@ async function checkBudget(browser, sites, expire, constrained, extra = 0) {
     assert.deepEqual(errors,[]);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     console.log("PASS",JSON.stringify({constrained,expire,elapsed:Date.now()-started,clickMs:paused-before,
-      settleMs:pausedAt-paused,pages:list(),coverage,stages,tickets:tickets.length,withdrawMore:0,external:0}));
+      settleMs:pausedAt-paused,pages:list(),coverage,stages,photoRequests:photoRequests.length,withdrawMore:0,external:0}));
   } catch(e) {
     console.log("list check",events.slice(-20),errors,(await access.innerText()).slice(-620));
     throw e;

@@ -202,9 +202,9 @@ test("112 result follow-ups retain the same evidence when reconnecting or review
         signal:AbortSignal.timeout(1000),procedure,result,
         callModel:async()=>({reply:JSON.stringify(queue.shift()),calls:1})});
     };
-    for(const reply of ["후보 아홉 건, 보류 네 건이에요.","신고가 접수되었습니다."]) {
-      assert.deepEqual(await ask({reply}),{state:"STOP",calls:0});
-    }
+    const fallback=procedure==="delivery" ? await ask({fields:[],status:true}) : {state:"STOP",calls:0};
+    for(const reply of ["후보 아홉 건, 보류 네 건이에요.","신고가 접수되었습니다."])
+      assert.deepEqual(await ask({reply}),fallback);
     assert.deepEqual(await ask({fields:["held","possible"]}),
       {reply:"On hold: 9 · Possible matches: 4.\nThe summary has no verified reason for the holds.\nA possible match does not establish harm."});
     assert.ok("reply" in (await ask({fields:[],status:true}) as object));
@@ -220,10 +220,11 @@ test("112 result references during reconnection and receipt assertions without a
         signal:AbortSignal.timeout(1000),procedure,result,
         callModel:async()=>({reply:JSON.stringify(queue.shift()),calls:1})});
     };
-    assert.deepEqual(await ask({reply:"후보 3건"},facts),{state:"STOP",calls:0});
+    const fallback=procedure==="delivery" ? await ask({fields:[],status:true}) : {state:"STOP",calls:0};
+    assert.deepEqual(await ask({reply:"후보 3건"},facts),fallback);
     assert.deepEqual(await ask({fields:["checked"]},facts),{reply:"Checked: 19."});
     if(procedure==="approval" || procedure==="delivery" || procedure==="prepare"){
-      assert.deepEqual(await ask({reply:"접수됐어요."}),{state:"STOP",calls:0});
+      assert.deepEqual(await ask({reply:"접수됐어요."}),fallback);
       assert.deepEqual(await ask({fields:["held"]}),{state:"STOP",calls:0});
       const status={fields:[],status:true};
       const line=async(data?:typeof facts & {receiptConfirmed?:boolean})=>(await ask(status,data) as {reply:string}).reply;
@@ -245,9 +246,11 @@ test("112 receipt independent of an unavailable summary across status turns",asy
       return {reply:JSON.stringify(queue.shift()),calls:1};
     }});
   }
-  for(const bad of [{reply:"Submitted."},{reply:"후보 3건"},{fields:["held"]}])
-   assert.deepEqual(await ask(bad,false),{state:"STOP",calls:0});
   const status={fields:[],status:true};
+  const fallback=procedure==="delivery" ? await ask(status,false) : {state:"STOP",calls:0};
+  for(const bad of [{reply:"Submitted."},{reply:"후보 3건"}])
+   assert.deepEqual(await ask(bad,false),fallback);
+  assert.deepEqual(await ask({fields:["held"]},false),{state:"STOP",calls:0});
   assert.match((await ask(status,true) as {reply:string}).reply,/A receipt is confirmed/);
   if(procedure!=="delivery")assert.doesNotMatch((await ask(status) as {reply:string}).reply,/sending again|cannot verify a receipt/);
   assert.match((await ask(status,false) as {reply:string}).reply,/cannot verify a receipt/);
@@ -294,7 +297,12 @@ test("113 dialogue: Planner explains without proposing an action",async()=>{
        }});
    };
    assert.deepEqual(await ask({reply}),{reply});
-   for(const bad of [{reply,edit:"draft:Weave"},{reply,fields:["checked"]},{reply,status:true},{reply:"I submitted a report."}])
+   const claim=await ask({reply:"I submitted a report."});
+   if(procedure==="delivery") {
+     assert.match((claim as {reply:string}).reply,/A receipt is confirmed/);
+     assert.doesNotMatch((claim as {reply:string}).reply,/I submitted/);
+   } else assert.deepEqual(claim,{state:"STOP",calls:0});
+   for(const bad of [{reply,edit:"draft:Weave"},{reply,fields:["checked"]},{reply,status:true}])
      assert.deepEqual(await ask(bad),{state:"STOP",calls:0});
  }
 });

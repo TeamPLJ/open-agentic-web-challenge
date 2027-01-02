@@ -63,5 +63,8 @@ export async function serveDesk(request: IncomingMessage, response: ServerRespon
 }
 if (import.meta.main) {
   const port = Number(process.argv[2] ?? 4320);
-  createServer(serveDesk).listen(port, "127.0.0.1", () => console.log(`Desk http://127.0.0.1:${port}`));
+  createServer((request,response)=>{
+    response.setHeader("Document-Isolation-Policy", "isolate-and-require-corp");
+    return serveDesk(request,response);
+  }).listen(port, "127.0.0.1", () => console.log(`Desk http://127.0.0.1:${port}`));
 }
