@@ -478,7 +478,10 @@ if (network === null || !guideNetwork) {
     main.dataset.thread = String(!!network && canAsk && !manual);
     guide.refresh();
     travel.refresh();
-    document.getElementById("show-guide")!.hidden = !canAsk || !!manual || travel.view() !== "chat";
+    // The sample guide needs no model or case permission.
+    const guideView = travel.view();
+    document.getElementById("show-guide")!.hidden = privateRoute || !!manual ||
+      (guideView !== "chat" && guideView !== "setup");
     updatePhase();
   }
   redraw();
