@@ -68,9 +68,16 @@ function writeFlow<B extends ReportBody | ReferenceBody>(options: Options, accep
   const released = new Set<string>();
   const key = (attempt: Attempt) => JSON.stringify([attempt.caseId, attempt.site, attempt.account, attempt.requestId]);
   function canRelease(a: Attempt, status: CardEntry) {
-    return status.site === a.site && status.requestId === a.requestId && status.code === "REJECTED" &&
-      status.rejectCode === "NOT_ACCEPTED_FINAL" && status.revision === 0 && !status.receiptId &&
-      !released.has(key(a)) && entries.some(e => key(e.attempt) === key(a) && e.result?.state === "UNRESOLVED");
+    if (status.site !== a.site || status.requestId !== a.requestId || status.code !== "REJECTED" ||
+        status.revision !== 0 || status.receiptId || released.has(key(a))) return false;
+    const record = entries.find(e => key(e.attempt) === key(a) && e.attempt.target === a.target && e.attempt.purpose === a.purpose);
+    const result = record?.result;
+    if (result?.state === "UNRESOLVED") return status.rejectCode === "NOT_ACCEPTED_FINAL";
+    // Only a verified zero-write rejection of this report can reopen review.
+    // A conflicting number or in-progress request may already have a receipt.
+    return a.purpose === "REPORT" && result?.state === "SENT" && "state" in result.outcome &&
+      result.outcome.state === "REJECTED" && result.outcome.code === status.rejectCode &&
+      (status.rejectCode === "INVALID" || status.rejectCode === "NOT_FOUND");
   }
   const preparing = new Set<Attempt>();
   let entries: Entry<B>[] = [];
@@ -93,13 +100,14 @@ function writeFlow<B extends ReportBody | ReferenceBody>(options: Options, accep
     if (!validSite(site)) return stop();
     const { requestId } = body;
     const scope = { caseId, site, account, purpose, target, requestId };
-    // A direct rejection ends this attempt. A pending receipt still occupies the post.
+    // Each number is single use. For reports a new number also requires
+    // explicit reopening of the rejected target, just as in the review UI.
     function conflicts(other: Attempt, active: boolean) {
       return other.site === site && other.account === account &&
         (other.requestId === requestId || (active && other.target === target));
     }
     const blocked = () => entries.some(({ attempt, result }) =>
-      conflicts(attempt, !released.has(key(attempt)) && (result?.state !== "SENT" || "response" in result.outcome)));
+      conflicts(attempt, !released.has(key(attempt)) && (attempt.purpose === "REPORT" || result?.state !== "SENT" || "response" in result.outcome)));
     if (blocked() || [...preparing].some(other => conflicts(other, true))) return stop();
 
     const controller = new AbortController();

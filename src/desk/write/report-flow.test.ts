@@ -341,3 +341,24 @@ test("the thirteenth report needs an explicit extension, never a replay of an ol
   assert.equal(usage.checks.remaining(), 1);
   assert.equal(usage.report().entries.filter(row => row.stage === "submission").length, 13);
 });
+
+test("an explicit zero-write refusal can reopen review without releasing the old number", async () => {
+  for (const code of ["INVALID","NOT_FOUND","CONFLICT","IN_PROGRESS"] as const) {
+    const {flow}=setup();
+    await flow.submit(draft().read, async()=>async()=>({code,stored:0}));
+    const [{attempt}]=flow.attempts();
+    const status={site:"VIDEO",requestId:"QV1",revision:0,code:"REJECTED",rejectCode:code} as const;
+    assert.equal(flow.occupied(attempt.target),true);
+    assert.equal(flow.canRelease({...attempt,target:"VIDEO/52"},status),false);
+    assert.equal(flow.canRelease(attempt,{...status,rejectCode:"NOT_ACCEPTED_FINAL"}),false);
+    assert.equal(flow.canRelease(attempt,{...status,receiptId:"RV1"}),false);
+    const fresh=code==="INVALID" || code==="NOT_FOUND";
+    assert.equal(flow.canRelease(attempt,status),fresh);
+    assert.deepEqual(await flow.submit(draft("51","QV2").read,accepted),stopped);
+    flow.release(attempt,status);
+    assert.equal(flow.occupied(attempt.target),!fresh);
+    assert.equal(flow.attempts().length,1);
+    assert.deepEqual(await flow.submit(draft().read,accepted),stopped);
+    if (fresh) assert.equal((await flow.submit(draft("51","QV2").read,accepted)).state,"SENT");
+  }
+});
