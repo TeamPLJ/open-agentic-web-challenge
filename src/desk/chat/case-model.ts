@@ -1,5 +1,5 @@
 import { investigationEnvelope, reviewEnvelope, questionEnvelope } from "./response.ts";
-import { safeReply } from "./reply-safety.ts";
+import { safeReviewReply } from "./reply-safety.ts";
 import { relationInput, validateRelations, type Relation } from "./material-review.ts";
 import { suggestedTypes } from "./suggestions.ts";
 import { exact, record, validAlias, validId, validSite } from "../../platform/common.ts";
@@ -334,7 +334,7 @@ export function caseModel(network: DeskNetwork, session: Pick<ChatSession, "askF
     if (options.every(row=>row.action==="FACT") && exact(answer,["hold"]) && answer.hold===true) return;
     // An explanation carries no choice, authority or text for display.
     const explained=exact(answer,["choice","question","reason"]) && typeof answer.reason==="string" && answer.reason.trim();
-    if ((!explained && !exact(answer,["choice","question"])) || !safeReply(answer.question)) throw invalid();
+    if ((!explained && !exact(answer,["choice","question"])) || !safeReviewReply(answer.question)) throw invalid();
     const picked=options.find(row=>row.choice===answer.choice);
     if (!picked) throw invalid();
     return {ref:groups[picked.choice-1].ref,question:answer.question};

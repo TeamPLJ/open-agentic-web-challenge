@@ -3,7 +3,7 @@ import type { Site } from "../../../platform/common.ts";
 import { element } from "./panel.ts";
 import { faceRisk } from "./permission-guide.ts";
 import { confirmChange } from "./change-help.ts";
-import { draftText, postQuestions, type Proposal } from "./scoped-answers.ts";
+import { draftText, pendingApproval, postQuestions, type Proposal } from "./scoped-answers.ts";
 
 import { binding, withdrawal, type Command } from "./lookup-command.ts";
 // A progress element is replaced after each read. Only the running lookup
@@ -405,7 +405,7 @@ export function investigationTurns(options?:{guided:boolean}) {
         .map(item=>[item.dataset.receiptSite,item.dataset.request]);
       const delivery = requests.length ? JSON.stringify(requests) : "";
       const receipt = "Check the original request below. Do not send it again.";
-      const approval = drafts.querySelector(requested ? 'article[data-site="'+requested+'"] .approve-report' : ".approve-report");
+      const approval = pendingApproval(drafts, requested);
       const hasReview = row || approval || reviewCard;
       if (delivery && (!hasReview || reviewedReceipt !== delivery)) {
         if (hasReview) extras.unshift(["Continue review", () => { reviewedReceipt = delivery; }]);

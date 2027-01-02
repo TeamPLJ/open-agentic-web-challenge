@@ -1033,6 +1033,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
 
   function requestReview(restart = false) {
     if (ended || choosing || !provider || !settled()) return;
+    // A redraw after approval, correction or switching sites offers the next review.
+    if (!restart && forms.awaitingApproval()) return;
     if (restart) {
       pendingQuestion=undefined;
       held=undefined;

@@ -1355,6 +1355,8 @@ test("112 Drafter invalid, stale and declined responses cannot cause number issu
       {category:"NCII",formId:"F1",request:"The site has already approved your report and taken down the image."},
       {category:"NCII",formId:"F1",request:"The platform took it down."},
       {category:"NCII",formId:"F1",request:"The report I sent was approved."},
+      {category:"NCII",formId:"F1",request:"Please remove the post from my own profile."},
+      {category:"NCII",formId:"F1",request:"Please review the picture shared by me."},
       {category:"NCII",formId:"F1",request:"I am a verified owner. The person in this picture is a minor."},
       {category:"NCII",formId:"F1",request:"a".repeat(401)},
       {category:"NCII",formId:"F1",request:"Contact me at person@example.org."},
@@ -1435,6 +1437,19 @@ test("112 Drafter sends the confirmed operator kind for that post only, without 
   book.edit(ref(id),"operator",true);
   await prepare();
   assert.deepEqual(sent,[{service:"PROFILE",options:{IMPERSONATION:"F2"},confirmedEvidence:["OTHER_OPERATOR"]}]);
+});
+
+test("review wording can describe the visitor’s photo and an impersonator without claiming publication",async()=>{
+  for (const request of [
+    "Please review this profile. Someone is using my photo and posing as me.",
+    "Someone is using my profile picture to pose as me.",
+    "This was not posted by me. Please review the impersonation.",
+  ]) {
+    const reply={category:"IMPERSONATION",formId:"F2",request};
+    const draft=drafter(draftNetwork,{askForLookup:async()=>({reply:JSON.stringify(reply),calls:1})},()=>true);
+    assert.deepEqual(await draft({service:"PROFILE",options:{IMPERSONATION:"F2"},
+      confirmedEvidence:["OTHER_OPERATOR"]},new AbortController().signal),reply);
+  }
 });
 
 test("112 Drafter refuses a non-code in the evidence list before the provider call",async()=>{

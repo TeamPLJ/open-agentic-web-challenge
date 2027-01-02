@@ -4,6 +4,12 @@ import { stampSeconds } from "../../../platform/draft/index.ts";
 import { confirmedChange } from "../../../change-description.ts";
 import { paidLabel } from "../review-request.ts";
 
+// The approval shown ahead of any model question belongs to the active review.
+export function pendingApproval(area: ParentNode, site?: string) {
+  return area.querySelector(site === "SOCIAL" || site === "VIDEO"
+    ? 'article[data-site="' + site + '"] .approve-report' : ".approve-report");
+}
+
 // The caller routes free-form intent. Here only the form's own data contract applies.
 export function draftText(field: string, raw: string, confirmed?:string) {
   const value = raw.trim();
@@ -100,7 +106,7 @@ export function reviewQueue() {
     held.clear();
     refocus();
   }
-  function next(items: ReviewItem[], redraw: () => void, guided=false) {
+  function next(items: ReviewItem[], redraw: () => void, guided=false, otherSite: readonly ReviewItem[] = []) {
     const turn = ++generation;
     const rows = items.map(context).filter(row => !!row);
     // The manual form lists equivalent private questions together. Guided review
@@ -110,7 +116,13 @@ export function reviewQueue() {
     // Equally informative questions receive the same recommendation.
     // Break a display tie locally, without leaking any post identifiers
     // or letting delivery order choose a different version to ask about.
+    // Navigation alone does not retire the last question. Only the active
+    // site's pending rows may enter the proposal or any visitor action.
     const live = new Map(pending.map(row=>[row.key,row.group]));
+    for (const item of otherSite) {
+      const row=context(item);
+      if (row && !held.has(row.key)) live.set(row.key,row.group);
+    }
     for (const [key,p] of proposals)
       if (p.grant?.aborted || live.get(key)!==p.group) proposals.delete(key);
     const identity = (row: typeof pending[number]) =>
@@ -123,7 +135,7 @@ export function reviewQueue() {
     }
     if (preferenceGrant?.aborted) preferred="";
     const selected = pending.find(row => row.key === preferred) ?? (guided ? undefined : pending[0]);
-    if (selected?.key !== preferred) preferred = "";
+    if (selected?.key !== preferred && !proposals.has(preferred)) preferred = "";
     const reopen = rows.some(row => held.has(row.key)) ? () => {
       if (turn !== generation) return;
       generation++;

@@ -207,7 +207,7 @@ export async function checkFaceSearch(browser, sites, combined = false) {
         console.log(sample,"possible matches",entries.filter(line=>line.includes("Possible match")).map(line=>line.slice(0,32)));
         if (reviewKit) {
           assert.ok(entries.some(line=>line.includes("Weave photo 1083 ")));
-          await results.getByRole("button",{name:"Review Weave only",exact:true}).click();
+          await results.getByRole("button",{name:orderKit ? "Review both · Weave first" : "Review Weave only",exact:true}).click();
           await click("Allow drafts");
           if (await page.locator("#site-access .allow-model").count()) await click("Allow model for this investigation");
           if (orderKit) {
@@ -291,7 +291,7 @@ function kitDecision(messages,role,data,orderKit) {
   const input=raw.startsWith("{") && JSON.parse(raw);
   if (input.reviewTargets) return {plan:input.reviewTargets.map(({choice,advertised})=>
     ({choice,group:choice,action:orderKit && advertised ? "GOAL" : "ASK"}))};
-  if (input.questionOptions) return {choice:input.questionOptions[0].choice,question:"What, if anything, looks different in this photo?"};
+  if (input.questionOptions) return {choice:input.questionOptions[0].choice,question:"What, if anything, looks different in this version?"};
   if (input.confirmedEvidence) return {category:"SYNTHETIC",formId:input.options.SYNTHETIC,request:"Please review the unauthorized alteration to my photo."};
   if (orderKit && role==="Intake") return input.current===reorder ?
     {delegate:"Planner",intent:"Change review order.",reviewMode:"ORDER"} : {delegate:"Planner"};
@@ -308,8 +308,7 @@ async function confirmKitDraft(page,messages,story,orderKit) {
   const question=await page.innerText("#local-question");
   assert.match(question,/paid partnership/i);
   assert.match(question,/What, if anything, looks different/);
-  // A confirmed statement resolves that version and can trigger a fresh
-  // ranking of the remaining items. Compare the sets before that happens.
+  // Both rankings must use the same posts until the visitor confirms a change.
   const reviews=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v)).filter(t=>t.reviewTargets);
   const review=reviews[0];
   assert.deepEqual(review.goal,[story]);
@@ -328,12 +327,39 @@ async function confirmKitDraft(page,messages,story,orderKit) {
   await page.fill("#device-value",statement);
   await page.click("#apply-device");
   assert.match(await page.innerText("#apply-device"),/confirm.*without my permission/);
+  const beforeDraft=messages.length;
   await page.click("#apply-device");
   await page.locator('main[data-task="approval"]').waitFor({timeout:30000});
   assert.equal(await page.locator(".approve-report").count(),1);
   const article=page.locator("article:has(.approve-report)");
   assert.equal(await article.getAttribute("data-target"),"PHOTO/1083");
   assert.match(await article.textContent(),/unauthorized alteration to my photo/);
+  assert.equal(messages.length,beforeDraft+1);
+  if (orderKit) {
+    // The pending Weave approval must neither prefetch more questions nor block Frame.
+    await choose(page,"Continue review on Frame");
+    await page.locator('main[data-task="prepare-VIDEO"]').waitFor();
+    await choose(page,"Allow drafts");
+    await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
+    const review=messages.slice(beforeDraft+1).map(m=>JSON.parse(m.at(-1).content));
+    assert.deepEqual(review.map(t=>(t.reviewTargets ?? t.questionOptions)?.map(o=>o.service)),[["VIDEO"],["VIDEO"]]);
+    const frameQuestion=await page.innerText("#local-question");
+    await choose(page,"Continue review on Weave");
+    await page.locator('main[data-task="approval"]').waitFor();
+    await choose(page,"Continue review on Frame");
+    await page.locator('main[data-task^="change-VIDEO/"]').waitFor();
+    assert.equal(await page.innerText("#local-question"),frameQuestion);
+    await choose(page,"Continue review on Weave");
+    await page.locator('main[data-task="approval"]').waitFor();
+    assert.equal(await article.getAttribute("data-target"),"PHOTO/1083");
+    assert.equal(messages.length,beforeDraft+3);
+    await article.getByText("Correct or clear details",{exact:true}).click();
+    await article.getByRole("button",{name:"Clear alteration",exact:true}).click();
+    await page.locator('main[data-task="change-PHOTO/1083"]').waitFor();
+    assert.equal(await page.locator(".approve-report").count(),0);
+    assert.deepEqual(JSON.parse(messages[beforeDraft+3].at(-1).content).reviewTargets,reviews.at(-1).reviewTargets);
+    console.log("Weave approval made no further calls. Frame was reviewed separately. Correction resumed Weave.");
+  }
   const turns=messages.map(m=>m.at(-1).content).filter(v=>v.startsWith("{")).map(v=>JSON.parse(v));
   assert.deepEqual(turns.filter(t=>t.confirmedEvidence).map(t=>t.confirmedEvidence),[["ALTERATION"]]);
   assert.ok(!JSON.stringify(messages).includes(statement));

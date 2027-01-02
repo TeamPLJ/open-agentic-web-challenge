@@ -677,7 +677,10 @@ test("a fragment or an order is not enough to exclude a version from clarificati
   const answer={choice:1,question,reason:"The visitor can clarify."};
   assert.deepEqual(await model(answer).postQuestion(rows,plan,ordered,signal),{ref:rows[0].ref,question});
   for(const extra of [{reason:true},{submit:true},{question:"The platform took it down. Was this altered?"},
-      {question:"We confirmed your photo was edited. What changed?"}]) {
+      {question:"We confirmed your photo was edited. What changed?"},
+      {question:"What changed from the picture you first uploaded?"},
+      {question:"Is this the clip you originally published?"},
+      {question:"How does this compare with the picture on your profile?"}]) {
     await assert.rejects(model({...answer,...extra}).postQuestion(rows,plan,ordered,signal));
   }
 });
