@@ -33,6 +33,11 @@ export type ReportView = {
 export type ChatTopic = "SYNTHETIC" | "IMPERSONATION" | "INTIMATE" | "Weave" | "Frame" | "post link"
   | "method:face" | "method:copy" | "method:both" | "method:none";
 
+export type ProgressDisplay = {
+  result: {reply:string};
+  render?: (latest: import("./review-turn.ts").Counts) => string | undefined;
+};
+
 /**
  * R05. It answers `{ reply }` or `{ state, code? }`; neither is trusted before it is read.
  * `signal` aborts when the settings or the key change or the tab is cleared: nothing
@@ -49,7 +54,7 @@ export type RunAgent = (
     activeReview?: ReviewRequest;
     onNameProposal?: (name: string) => void;
     onReviewSelection?: (selected: ReviewRequest, criteriaOnly?: boolean) => void;
-    onProgressExplanation?: (result: {reply:string}) => void;
+    onProgressDisplay?: (display: ProgressDisplay) => void;
     onDelegationDenied?: () => void;
     canConfirmDraft?: boolean;
     onStage?: (stage: "Intake" | "Planner") => void;

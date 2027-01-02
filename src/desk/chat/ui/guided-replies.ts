@@ -9,7 +9,7 @@ import type { ChatSession } from "../types.ts";
 import type { DeskNetwork } from "../../executor/desk-network.ts";
 import { showConversationResults, updateConversationMeter, currentSummary, resultHeadline, showBreakdown } from "./conversation-results.ts";
 import { procedureFor, nextQuestion, intakeQuestions, type IntakeQuestion } from "../procedure.ts";
-import { type Search, scopes, compoundEdit, type Edit, type Turn } from "../turn.ts";
+import { type Search, siteLabels, methodLabels, scopes, compoundEdit, type Edit, type Turn } from "../turn.ts";
 import { caseFacts } from "./case-facts.ts";
 import { accountReplies } from "./account-replies.ts";
 import { linksIn } from "./intake-answers.ts";
@@ -264,7 +264,7 @@ export function guidedReplies(directQuestions: () => boolean) {
         const task=answerForIntake(id);
         available[id]=knownChoices((task?.choices??[]).map(([name])=>name));
       }
-      return {id:"plan",text:"Choose Retry to ask your AI for the next question, or come back later.",available,
+      return {id:"intakePlan",text:"Choose Retry to ask your AI for the next question, or come back later.",available,
         identityStep:missing?.id==="unauthorized" || missing?.id==="captureOther" ? missing.id : undefined};
     }
     if (next === "issue") {
@@ -300,13 +300,12 @@ export function guidedReplies(directQuestions: () => boolean) {
         " Where should I look? " + sites.map(s => s.closest("label")!.textContent!.trim()).join(". ") +
         ". Nothing opens yet. For protection alone, skip public search." +
         (eligible ? " You can add an account under Account options before connecting." : " Eligibility is checked before connecting."),
-        choices:[["Weave",()=>selectSites("SOCIAL")],["Frame",()=>selectSites("VIDEO")],["Both sites",()=>selectSites("both")],
-          ["No public search",()=>selectSites("none")]],
+        choices:Object.entries(siteLabels).map(([site,label]) =>
+          [label,()=>selectSites(site==="Weave" ? "SOCIAL" : site==="Frame" ? "VIDEO" : site)]),
         edits};
     }
     if (next === "method") {
-      const options: Option[] = [["Face photos",()=>selectMethod("face")],["A shared copy",()=>selectMethod("copy")],
-        ["Face and copy",()=>selectMethod("both")],["No photo",()=>selectMethod("none")]];
+      const options: Option[] = Object.entries(methodLabels).map(([method,label]) => [label,()=>selectMethod(method)]);
       if (hasLink) options.unshift(options.pop()!);
       return {id:"method", text:(hasLink ? "A post link or confirmed account is enough for a targeted check. " : "If you have no link, two different face photos or one shared copy can help. ") +
         "Would you like a local comparison? Your files stay on this device. You’ll attach them after connecting.",
@@ -408,7 +407,7 @@ export function guidedReplies(directQuestions: () => boolean) {
       "sites:Weave":()=>selectSites("SOCIAL"), "sites:Frame":()=>selectSites("VIDEO"),
       "sites:both":()=>selectSites("both"), "sites:none":()=>selectSites("none"),
     };
-    if (selected.length) for (const kind of ["face","copy","both","none"] as const)
+    if (selected.length || !siteSelected) for (const kind of ["face","copy","both","none"] as const)
       edits[`method:${kind}`] = ()=>selectMethod(kind);
     return edits;
   }
@@ -734,7 +733,7 @@ export function guidedReplies(directQuestions: () => boolean) {
         renderChoices(next,missingQuestion ? new Set(["Not now"]) : undefined);
       }
       if (!lastPlan) {
-        question.textContent = step==="matches" ? next.text : "Planning the next step…";
+        question.textContent = step==="matches" ? [next.text,next.notice].filter(Boolean).join(" ") : "Planning the next step…";
         if(step==="matches") {
           if (!planRequest && summaryAttempt?.key===key) {
             showRetry(summaryAttempt.failure ?? "The AI summary was interrupted.");
@@ -954,12 +953,12 @@ export function guidedReplies(directQuestions: () => boolean) {
     };
     const confirmed=resultStep(step) ? receipt() : undefined;
     const check = step==="progress" && snapshot ? task.progressCheck : undefined;
-    const grants = check?.();
-    const ticket = check && grants ? {revision,check} : undefined;
+    const progress = check?.();
+    const ticket = check && progress ? {revision,check} : undefined;
     progressTurn = ticket;
     const scope = ticket && scopeKey();
-    const live=()=>revision===turn && isCurrent(task,generation) && (!grants || grants()) &&
-      (!resultStep(step) || (currentSummary()===snapshot && receipt()===confirmed));
+    const live=()=>revision===turn && isCurrent(task,generation) &&
+      (!resultStep(step) || ((progress ? progress() : currentSummary())===snapshot && receipt()===confirmed));
     const answers = step==="issue" && task.choices?.some(([name])=>name===unsure) ? [unsure] :
       ["subject","region","intimate","self","sites","method","private","ageAtCreation","consent","medium","operator","unauthorized","captureOther"].includes(step)
       ? knownChoices((task.choices??[]).map(([name])=>name)) : [];
@@ -1004,11 +1003,11 @@ export function guidedReplies(directQuestions: () => boolean) {
         if (answers.length && confirming!==generation) showPendingQuestion(generation,pending);
       },
       result:snapshot,receiptConfirmed:confirmed,current:live,
-      ...(ticket && grants && {explanationCurrent() {
+      ...(ticket && progress && {progressSummary() {
         if (ticket !== progressTurn || ticket.revision !== revision || main.dataset.thread !== "true" ||
-            !currentSummary() || receipt() !== confirmed || scopeKey() !== scope || !grants()) return false;
+            receipt() !== confirmed || scopeKey() !== scope) return;
         const now=current();
-        return now?.id==="progress" && now.progressCheck===ticket.check && !!now.owner?.isConnected;
+        if (now?.id==="progress" && now.progressCheck===ticket.check && now.owner?.isConnected) return progress();
       }}),
       ...(resultStep(step) && step!=="change" && {offerReview(sites:readonly ("Weave"|"Frame")[],accept:()=>boolean,canSaveCriteria=false) {
         const buttons=investigation.reviewChoices(sites,accept).map(([label,run])=>{
@@ -1112,6 +1111,20 @@ export function guidedReplies(directQuestions: () => boolean) {
         if (!live()) return false;
         const run=combined ? intakeEdits(task)[code] : edits[code];
         if (!run || (combined && combined.edit!==code)) return false;
+        // A longer answer to one question may also revise a choice the
+        // visitor already made. Show both values before replacing that choice.
+        const pair=scopes.find(s=>s.code===code);
+        if (pair && (step==="method" || step==="sites")) {
+          const {selected,face,copy}=scopeControls();
+          const site=selected.length===2 ? "both" : selected[0]?.name==="SOCIAL" ? "Weave" :
+            selected[0]?.name==="VIDEO" ? "Frame" : "none";
+          const method=face.checked ? (copy.checked ? "both" : "face") : copy.checked ? "copy" : "none";
+          if ((step==="method" && siteSelected && site!==pair.site) ||
+              (step==="sites" && methodSelected && method!==pair.method)) {
+            confirmStatement(siteLabels[pair.site]+" · "+methodLabels[pair.method],run);
+            return true;
+          }
+        }
         const keepQuestion=combined && task.id===selectedQuestion ? selectedQuestion : undefined;
         revision++;
         const ok=run(confirmReview);
@@ -1119,12 +1132,12 @@ export function guidedReplies(directQuestions: () => boolean) {
         if (ok !== false && !intake.hidden && (code.startsWith("scope:") || code.startsWith("method:") ||
             (code.startsWith("sites:") && code !== "sites:review"))) {
           const {selected,face,copy} = scopeControls();
-          const where = selected.map(site => site.name === "SOCIAL" ? "Weave" : "Frame").join(" and ");
+          const where = siteSelected ? selected.map(site => site.name === "SOCIAL" ? "Weave" : "Frame").join(" and ") : "Sites still open";
           const how = [face.checked && "face",copy.checked && "copy"].filter(Boolean).join(" and ");
           const change = document.createElement("p");
           change.className = "scope-change";
           change.textContent = "Updated plan · " + (where || "No public search") +
-            (where ? " · " + (how || "No photo comparison") : "") + ". Site access and photo comparison still need permission.";
+            (where ? " · " + (methodSelected ? how || "No photo comparison" : "Method still open") : "") + ". Site access and photo comparison still need permission.";
           log.append(change);
         }
         if (!combined || ok===false) { refresh(); return ok; }

@@ -78,7 +78,7 @@ function supportedSites(sites: Services) {
 }
 
 export function publicAgent(network: DeskNetwork): RunAgent {
-  return async ({ message }, { callModel, signal, modelRoute, topics, procedure, options, result, receiptConfirmed, answers, postQuestion, checkStep, activeReview = [], onNameProposal, onReviewSelection, onProgressExplanation, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
+  return async ({ message }, { callModel, signal, modelRoute, topics, procedure, options, result, receiptConfirmed, answers, postQuestion, checkStep, activeReview = [], onNameProposal, onReviewSelection, onProgressDisplay, onDelegationDenied, onInvalidReply, onStage, canConfirmDraft }) => {
     // Only a closed action label may accompany a rejected reply. Never
     // display rejected prose or infer an action from the visitor's text.
     let rejectedAction: "priority" | undefined;
@@ -208,6 +208,7 @@ export function publicAgent(network: DeskNetwork): RunAgent {
     const planning = requested && network.delegate(network.start, "Planner", undefined, budget);
     if (requested && !planning) { onDelegationDenied?.(); return stop; }
     let reviewProposed = false;
+    let progressQuery = false;
     if (planning) {
       const intent = choice && typeof choice==="object" && "intent" in choice &&
         typeof choice.intent==="string" ? choice.intent : legacy;
@@ -217,16 +218,18 @@ export function publicAgent(network: DeskNetwork): RunAgent {
       if ("state" in next) return next;
       if (signal.aborted) return stop;
       const original = publicChoice(next.reply, !!network.publicOptions);
+      // Do not let normalization turn a mixed response into a read-only query.
+      progressQuery = procedure==="progress" && !reviewMode && record(original) &&
+        Object.keys(original).every(key=>["site","fields","status","reasons"].includes(key));
       const order = procedure==="matches" ? currentReviewOrder(original,options,result) : undefined;
-      choice = order ?? visitorEnvelope(original,procedure,answers);
+      choice = order ?? visitorEnvelope(original,procedure,answers,options);
       // A general question cannot change the case, even if Intake mistook
       // a phrase such as "paid posts only" for a request to change scope.
       if (exact(choice, ["kind","reply"]) && choice.kind==="explanation" && safeReply(choice.reply)) {
         if (!procedure) return choice;
         const display = {reply:choice.reply};
-        // Only the exact, non-numeric explanation may survive a result redraw.
         if (procedure==="progress" && exact(original,["kind","reply"]) && !/\p{N}/u.test(choice.reply))
-          onProgressExplanation?.(display);
+          onProgressDisplay?.({result:display});
         return display;
       }
       // APPEND explicitly selects this message and keeps the earlier originals.
@@ -424,8 +427,10 @@ export function publicAgent(network: DeskNetwork): RunAgent {
         }
         choice = data;
       }
-      const accepted = planning && reviewTurn(procedure==="change" ? "change" : "matches", choice, options, result,
-        rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined);
+      const status = rule ? {rule,receiptConfirmed,delivery:procedure==="delivery"} : undefined;
+      const accepted = planning && reviewTurn(procedure==="change" ? "change" : "matches", choice, options, result, status);
+      if (accepted && progressQuery) onProgressDisplay?.({result:accepted,
+        render:latest=>reviewTurn("matches",choice,undefined,latest,status)?.reply});
       if (accepted && offer && "edit" in accepted && accepted.edit)
         return {reply:accepted.reply, draftOffer:accepted.edit};
       if (accepted) return accepted;

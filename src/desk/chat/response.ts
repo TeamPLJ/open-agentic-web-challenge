@@ -1,7 +1,7 @@
 import { exact, record, type Obj } from "../../platform/common.ts";
 import { safeReply } from "./reply-safety.ts";
 import { questionPlan } from "./procedure.ts";
-import { scopes, searchFrom } from "./turn.ts";
+import { scopes, searchFrom, siteLabels, methodLabels, type Edit } from "./turn.ts";
 import { reviewMode } from "./review-request.ts";
 
 // These are spelling changes to a closed, already offered vocabulary.
@@ -33,7 +33,31 @@ export function intakeEnvelope(input: unknown) {
   return result;
 }
 
-export function visitorEnvelope(input: unknown, step: string | undefined, answers?: readonly string[]) {
+// A choice label names one dimension of the same search the editor offers.
+// Resolve it once. No action can be inferred from prose, and a contradiction
+// must not turn into a partial update of the other dimension.
+function searchProposal(input:Obj, step:"sites"|"method", answers?:readonly string[], options?:readonly Edit[]) {
+  const {kind,...rest}=input;
+  const value=kind==="reply" ? rest : input;
+  if (exact(value,["reply","answer"]) && typeof value.answer==="string" &&
+      answers?.includes(value.answer)) return value;
+  const edit=searchFrom(value.edit);
+  if (!edit || !options?.includes(edit)) return;
+  const {reply,answer}=value;
+  if (exact(value,["reply","edit"])) return value;
+  if (!exact(value,["reply","answer","edit"]) || typeof answer!=="string" ||
+      !answers?.includes(answer)) return;
+  const match=scopes.find(({code,site,method}) =>
+    (step==="sites" ? siteLabels[site]===answer && (edit===code || edit==="method:"+method)
+      : methodLabels[method]===answer && (edit===code || edit==="sites:"+site)));
+  if (match && options.includes(match.code)) return {reply,edit:match.code};
+  // Repeating only the active answer still needs its usual confirmation.
+  const labels=step==="sites" ? siteLabels : methodLabels;
+  if (Object.entries(labels).some(([id,label])=>label===answer && edit===step+":"+id))
+    return {reply,answer};
+}
+
+export function visitorEnvelope(input: unknown, step: string | undefined, answers?: readonly string[], options?:readonly Edit[]) {
   if (!record(input)) return input;
   const result = optionalFields(input, step ? ["suggestions"] :
     ["goal","prompt","suggestions","sites","questions","search","focus","preference"], ["suggestions"]);
@@ -88,6 +112,8 @@ export function visitorEnvelope(input: unknown, step: string | undefined, answer
     if (offeredLabel(result.question,[step])) delete result.question;
     result.answer = offeredLabel(result.answer,answers ?? []) ?? result.answer;
   }
+  if (step==="sites" || step==="method")
+    return searchProposal(result,step,answers,options) ?? result;
   return result;
 }
 

@@ -6,7 +6,7 @@ import { safeReply } from "../reply-safety.ts";
 import { reviewSummary } from "../review-request.ts";
 import { chatLink, reasonPlan, suggestedTypes, type ReasonPlan } from "../suggestions.ts";
 import { handleChat } from "../handle-chat.ts";
-import type { ChatStore, ChatTopic } from "../types.ts";
+import type { ChatStore, ChatTopic, ProgressDisplay } from "../types.ts";
 import { turnLimits } from "./consultation.ts";
 import { modelCaller } from "./call-model.ts";
 import { showCallFailure, showState } from "./show-state.ts";
@@ -128,7 +128,7 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     let selection: ChatStore["reviewRequest"];
     let canSaveCriteria=false;
     let proposedName: string | undefined;
-    let explanation: {reply:string} | undefined;
+    let progress: ProgressDisplay | undefined;
     let rejectedAction: "priority" | undefined;
     let invalidStage: "Intake" | "Planner" | undefined;
     const result = await Promise.race([deadline, store.deps.runAgent({ ...output, message }, { signal: call.signal,
@@ -138,7 +138,7 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
           canSaveCriteria=criteriaOnly && !!previous?.length && selected.includes(message);
         }}),
       canConfirmDraft: !!request?.offerDraft,
-      onProgressExplanation: display => { explanation = display; },
+      onProgressDisplay: display => { progress = display; },
       onStage: stage => { if (!dropped() && !call.signal.aborted) onStage?.(stage); },
       onDelegationDenied: () => { denied=true; },
       onInvalidReply: (stage, action) => { invalidStage = stage; rejectedAction = action; },
@@ -149,14 +149,17 @@ export async function send(store: ChatStore, message: string, suggest?: (types: 
     if (dropped() || previous !== store.reviewRequest) return false;
     const blocked = turn.blocked();
     if (request?.current() === false) {
-      // A lookup redraw can retire the result snapshot during a model call.
-      // This exit can only display the exact Planner explanation. It never
-      // invokes accept/apply, commits a selection or consumes an offer.
+      // A redraw can retire the snapshot while the lookup is still active.
+      // Only a standalone explanation or a fresh, device-rendered answer
+      // can survive. No accept/apply, selection or offer is consumed.
       if (procedure !== "progress" || !consultation || blocked || call.signal.aborted ||
           denied || invalidStage || selection !== undefined || proposedName !== undefined ||
-          !explanation || result !== explanation || !exact(result,["reply"]) ||
-          !safeReply(result.reply) || !request.explanationCurrent?.()) return false;
-      const shown = handleChat({public:true,reply:result.reply});
+          !progress || result !== progress.result || !exact(result,["reply"])) return false;
+      const latest=request.progressSummary?.();
+      if (!latest) return false;
+      const reply=progress.render ? progress.render(latest) : result.reply;
+      if (!safeReply(reply)) return false;
+      const shown = handleChat({public:true,reply});
       if (!("display" in shown) || typeof shown.display !== "string") return false;
       store.view.replies.push(shown.display);
       return true;

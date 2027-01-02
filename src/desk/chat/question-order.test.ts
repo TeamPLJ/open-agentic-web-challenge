@@ -31,7 +31,7 @@ test("112 unranked questions never default to the first field; validate only the
   assert.equal(procedure.nextQuestion(["subject"],pending),undefined);
   const {readPlan}=await import("./conversation-plan.ts");
   const available={issue:["Impersonation","Altered or synthetic images"],sites:["Weave","Frame","Both sites","No public search"]};
-  const ctx={step:"plan" as const,available,choices:[],sites:[]};
+  const ctx={step:"intakePlan" as const,available,choices:[],sites:[]};
   const ask=(question:string,actions:string[])=>readPlan(JSON.stringify({question,actions,reply:"Please choose."}),ctx);
   for(const id of ["issue","sites"] as const) assert.equal(ask(id,available[id])?.question,id);
   assert.equal(ask("sites",available.issue),undefined);

@@ -24,7 +24,7 @@ async function publishedNetwork(t: import("node:test").TestContext) {
 test("Planner gets only offered question IDs even when a different rule describes an option", async t => {
   const network = await publishedNetwork(t);
   const single: StepContext = {step:"identity", choices:["Not now"], sites:["Weave","Frame"], method:"face"};
-  const multiple: StepContext = {...single, step:"plan", choices:[], identityStep:"unauthorized",
+  const multiple: StepContext = {...single, step:"intakePlan", choices:[], identityStep:"unauthorized",
     available:{region:["Yes","No"], identity:["Yes","No","Not now"]}};
   for (const context of [single, multiple, ...(["default","proposed","user"] as const).map(sites =>
     ({...single,scopeSource:{sites,method:"proposed" as const}}))] as StepContext[]) {

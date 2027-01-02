@@ -1,6 +1,6 @@
 import { onPauseRequest, decidingWithdrawal } from "../../decision.ts";
 import { modelHints, shownInChat } from "./error-panel.ts";
-import { publishResults, clearResults, type Recovery } from "./conversation-results.ts";
+import { publishResults, clearResults, runningSummary, type Recovery } from "./conversation-results.ts";
 import { reportWindow } from "./report-window.ts";
 import { bindPlan, bindWithdrawal, command } from "./lookup-command.ts";
 import { bindProgress, type ProgressCheck } from "./scoped-reply.ts";
@@ -75,13 +75,21 @@ export function reviewGrants(rows: readonly {site:Site}[], access:(site:Site)=>A
 }
 
 export function reviewCycle() {
-  let completed: {decision:string;grant:AbortSignal} | undefined;
+  type Scope={site?:Site;decision:string};
+  const completed=new Map<Site|undefined,{decision:string;grant:AbortSignal;reason?:string}>();
+  function current(group:Scope) {
+    const last=completed.get(group.site);
+    if (last && last.decision===group.decision && !last.grant.aborted) return last;
+  }
   return {
-    offer<T extends {decision:string}>(group:T|undefined) {
-      return group && (group.decision!==completed?.decision || completed.grant.aborted) ? group : undefined;
+    offer<T extends Scope>(group:T|undefined) {
+      return group && !current(group) ? group : undefined;
     },
-    complete(group:{decision:string},grant:AbortSignal) { completed={decision:group.decision,grant}; },
-    reset() { completed=undefined; },
+    reason(group:Scope) { return current(group)?.reason; },
+    complete(group:Scope,grant:AbortSignal,reason?:string) {
+      completed.set(group.site,{decision:group.decision,grant,reason});
+    },
+    reset(group?:Scope) { if (group) completed.delete(group.site); else completed.clear(); },
   };
 }
 
@@ -102,7 +110,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   let profilePermission=false;
   let choosing: AbortController | undefined;
   const cycle = reviewCycle();
-  let held: {key:string;reason:string}|undefined;
   let groupRetry = false;
   // Keep only the validated, anonymous decision, never text or ephemeral refs.
   // A failed follow-up question must not trigger a new classification.
@@ -191,7 +198,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     canReviewBio: ()=>profilePermission && model===provider.choose,
     bio: (text,signal)=>profilePermission && model===provider.choose
       ? provider.bio(text,signal) : Promise.resolve(false),
-    relate:provider.relate, ready:()=>!ended && !choosing && !paused() && canResume() && !!runtime?.ready?.(),
+    relate:provider.relate, ready:()=>!ended && !choosing && !reads.pauseHeld() && canResume() && !!runtime?.ready?.(),
   }:undefined);
   const eligible = desk.eligibility();
   const references = referencePanel(element("#references"), eligible?.type === null ? undefined : eligible, sessions, ledger, resetSignal,
@@ -256,7 +263,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
         message=source+" is out of this search. Checks already sent may still cost money.";
       }
       cancelGrouping();
-      held=undefined;
       groupRetry=false;
       groupLimit=undefined;
       cycle.reset();
@@ -479,11 +485,12 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
   }
 
   function settled(preparing = false) {
-    if (!runtime || ended || running || rerun || paused() || !canResume()) return false;
+    if (!runtime || ended || running || rerun || reads.pauseHeld() || !canResume()) return false;
     const state = reads.progress().state;
-    // A held item does not block another site's ready reports. Paused plans,
-    // in-flight reads and allowance decisions still belong to the lookup.
-    return state === "CHECKED" || state === "HOLD" || (state === "WAIT" && preparing);
+    // Viewing pauses discovery only. Existing results can be reviewed within
+    // their grants while the investigation waits for an allowance decision.
+    return state === "CHECKED" || state === "HOLD" || (state === "WAIT" && preparing) ||
+      (viewing && (state==="CONTINUE" || state==="REPLAN"));
   }
 
   function validRenewal(item:Renewal) {
@@ -803,7 +810,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     }
     const available = provider && !choosing && settled() ? forms.grouping() : undefined;
     const offerGroups = cycle.offer(available);
-    if (available && !offerGroups && held?.key===available.decision) showHeld(available,held.reason);
+    const reason=available && cycle.reason(available);
+    if (available && reason) showHeld(available,reason);
     offeredReview = offerGroups?.live;
     const extension = groupLimit && ledger.extension(groupLimit.limit);
     if (offerGroups && groupLimit && !extension) {
@@ -820,10 +828,10 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       });
       grant.className = "group-model";
       area.append(note,grant);
-    } else if (provider && offerGroups && !onHold && !consentPending && !running && groupRetry) {
+    } else if (provider && offerGroups && groupRetry) {
       const notice=document.createElement("p");
       notice.textContent="Retry this review using the same public evidence and selected requests. Your provider may charge for this call.";
-      const retry=reviewRetry(offerGroups.facts.length,()=>!ended && !paused() && !running &&
+      const retry=reviewRetry(offerGroups.facts.length,()=>settled() &&
         !!model && !!runtime?.ready?.() && offerGroups.live(),()=>void prioritize(offerGroups));
       area.append(notice,retry);
     }
@@ -869,6 +877,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (warning.textContent !== alert) warning.textContent = alert;
     summary?.progress(stats, report, viewing || (!!message && report.state !== "CHECKED"));
     const checks = element("#checks");
+    checks.dataset.viewing=String(viewing);
     checks.setAttribute?.("aria-live", running ? "off" : "polite");
     publishResults(desk, report, running, settled() || viewing, reviewAccess, reads.previousChecks, reads.reviewLocations, recoveries);
     showChecks(report, choice => {
@@ -949,7 +958,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const same = () => progressCheck === capture && running && valid() && !paused() &&
         !desk.closed.aborted && plan === scopeRevision && grants.length > 0 &&
         grants.length === permissions.size && grants.every(current => current());
-      return same() ? same : undefined;
+      if (same()) return () => same() ? runningSummary(desk) : undefined;
     };
     progressCheck = capture;
     try {
@@ -1023,8 +1032,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     note.textContent=reason;
     const retry=button("Ask my model to review again",()=>{
       if (choosing || !settled() || !group.live() || !runtime?.ready?.()) return;
-      held=undefined;
-      cycle.reset();
+      cycle.reset(group);
       void prioritize(group);
     },false);
     retry.className="group-model";
@@ -1037,7 +1045,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     if (!restart && forms.awaitingApproval()) return;
     if (restart) {
       pendingQuestion=undefined;
-      held=undefined;
       cycle.reset();
       offeredReview=undefined;
     }
@@ -1059,6 +1066,7 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     const stop = () => owner.abort();
     input.addEventListener("input",stop,{once:true});
     const grants = reviewGrants(group.coverage,site=>desk.access(site)?.signal);
+    if (grants.length) grants.push(...group.preparation);
     for (const signal of grants) signal.addEventListener("abort",stop,{once:true});
     // A redraw reissues random labels. Map by equivalent options only under
     // the same local evidence identity, never across a correction.
@@ -1099,7 +1107,8 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const plan=saved.plan;
       const first=plan.find(row=>row.action==="ASK");
       const clarify=plan.some(row=>row.action==="FACT");
-      const picked=(first || clarify) ? await ledger.run(owner.signal,async()=>{
+      const context=plan.some(row=>row.checkContext);
+      const picked=(first || clarify || context) ? await ledger.run(owner.signal,async()=>{
         if (!valid(true)) return;
         // Planner resumes its own turn after the Normalizer delegate returns.
         ledger.internal("planning");
@@ -1112,19 +1121,17 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
       const index=group.facts.findIndex(f=>f.ref===picked?.ref);
       if (picked?.ref && index<0) throw new Error("Expired option");
       const grant=AbortSignal.any(grants);
-      if (!active.apply(index<0 ? "" : active.facts[index].ref,order,grant,plan,picked?.question))
+      const reviewed=context && picked ? plan.map(row=>row.checkContext && row.choice===index+1
+        ? {...row,action:"FACT" as const} : row) : plan;
+      if (!active.apply(index<0 ? "" : active.facts[index].ref,order,grant,reviewed,picked?.question))
         throw new Error("Expired review");
       area.querySelector("[data-review-hold]")?.remove();
       if (visible) visible.remove();
       pendingQuestion=undefined;
-      cycle.complete(group,grant);
       groupRetry = false;
-      held=undefined;
-      if (!picked?.ref || index<0) {
-        const reason=reviewHoldReason(clarify ? "FACT" : plan[0]?.action);
-        held={key:group.decision,reason};
-        showHeld(current() ?? active,reason);
-      }
+      const reason=picked ? undefined : reviewHoldReason(context ? "CONTEXT" : clarify ? "FACT" : plan[0]?.action);
+      cycle.complete(group,grant,reason);
+      if (reason) showHeld(current() ?? active,reason);
     } catch (error) {
       if (valid()) {
         if (error instanceof Blocked) groupLimit = error.reason;
@@ -1166,7 +1173,6 @@ export function lookupPanel(desk: Desk, permissions: Map<Site, Consent>, onPeerC
     clearResults();
     cancelGrouping();
     cycle.reset();
-    held=undefined;
     groupRetry = false;
     groupLimit = undefined;
     if (ended) return;

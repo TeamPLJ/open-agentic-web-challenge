@@ -1,3 +1,4 @@
+import { siteLabels, methodLabels } from "./turn.ts";
 import type { ChatSession } from "./types.ts";
 import type { DeskNetwork } from "../executor/desk-network.ts";
 import { procedureRule, questionPlan, type IntakeQuestion, type Procedure } from "./procedure.ts";
@@ -26,14 +27,13 @@ export type Plan = { fallback?: boolean; question: Procedure; reply: string; act
 export const initialChoices = {
   subject:["Yes","No"], region:["Yes","No"], intimate:["Yes","No","Unsure"],
   issue:["Intimate images shared without permission","Altered or synthetic images","Impersonation"],
-  sites:["Weave","Frame","Both sites","No public search"],
-  method:["Face photos","A shared copy","Face and copy","No photo"],
+  sites:Object.values(siteLabels),
+  method:Object.values(methodLabels),
   identity:["Not now"],
 } satisfies Record<IntakeQuestion,string[]>;
 const labels = new Set([
   "Intimate images shared without permission", "Altered or synthetic images", "Impersonation",
-  "Yes", "No", "Unsure", "Weave", "Frame", "Both sites", "No public search",
-  "Face photos", "A shared copy", "Face and copy", "No photo", "Review investigation",
+  "Yes", "No", "Unsure", ...initialChoices.sites, ...initialChoices.method, "Review investigation",
   "Change sites", "Account options", "Connect Weave", "Connect Frame",
   "Reconnect Weave", "Reconnect Frame", "Review possible matches", "View investigation",
   "Include images", "Exclude images", "Attach photos", "Skip face comparison",
@@ -126,7 +126,7 @@ export async function planControls(session: ChatSession, network: DeskNetwork, c
   if (!rule || knownChoices(choices).length !== choices.length ||
       !sites.every(s=>s==="Weave" || s==="Frame") || (method && !["face","copy","both","none"].includes(method))) return;
   const available=context.available && Object.keys(context.available);
-  if (available && (step!=="plan" || available.length<2 || !questionPlan(available))) return;
+  if (available && (step!=="intakePlan" || available.length<2 || !questionPlan(available))) return;
   // A more specific description can apply to an offered ID without renaming it.
   const descriptions: Record<string,string> = available ? {} : {[step]:rule};
   const alternatives:Partial<Record<IntakeQuestion,string[]>>={};
